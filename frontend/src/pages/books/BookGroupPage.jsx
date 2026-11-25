@@ -1,11 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import PageHeader from '../../components/PageHeader';
-import { Loading, ErrorNote } from '../../components/StateMessage';
-import BackLink from '../../components/BackLink';
+import { BkTitle, BkBack, BkLoading, BkError } from './ui';
 import BookCard from './BookCard';
 import { getJson } from './booksApi';
-import './books.css';
 
 // An author's books (grouped by series, then the rest) or a series in order (phase 1a, 2026-11-25).
 export default function BookGroupPage({ kind }) {
@@ -13,9 +10,10 @@ export default function BookGroupPage({ kind }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => { setData(null); setError(null); getJson(`/api/bookshelf/${kind === 'author' ? 'authors' : 'series'}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id]);
-  const back = <BackLink to={`/books?tab=${kind === 'author' ? 'authors' : 'series'}`} label={kind === 'author' ? 'Authors' : 'Series'} follow />;
-  if (error) return <div className="bks-page curated-page">{back}<ErrorNote>{error}</ErrorNote></div>;
-  if (!data) return <div className="bks-page curated-page"><Loading /></div>;
+  useEffect(() => { if (data) document.title = `${data.name} · Books · Omnibus`; }, [data]);
+  const back = <BkBack to={kind === 'author' ? '/books/authors' : '/books/series'} label={kind === 'author' ? 'Authors' : 'Series'} />;
+  if (error) return <div className="bks-wrap">{back}<BkError>{error}</BkError></div>;
+  if (!data) return <div className="bks-wrap"><BkLoading /></div>;
 
   let body;
   if (kind === 'series') {
@@ -43,9 +41,10 @@ export default function BookGroupPage({ kind }) {
     );
   }
   return (
-    <div className="bks-page">
-      <PageHeader title={data.name} note={`${data.books.length} book${data.books.length === 1 ? '' : 's'}`} />
-      <div className="curated-page">{back}{body}</div>
+    <div className="bks-wrap">
+      {back}
+      <BkTitle eyebrow={kind === 'author' ? 'Author' : 'Series'} title={data.name} note={`${data.books.length} book${data.books.length === 1 ? '' : 's'} here`} />
+      {body}
     </div>
   );
 }

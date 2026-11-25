@@ -44,11 +44,11 @@ import { ReportProblemHost, reportProblem } from './components/ReportProblem';
 import MyRequestsPage from './pages/MyRequestsPage';
 import AdminInboxPage from './pages/AdminInboxPage';
 import AchievementsPage from './pages/AchievementsPage';
-// Books side, phase 1a (2026-11-25; claude/BOOKS_DESIGN.md)
-import BooksHome from './pages/books/BooksHome';
-import BookDetail from './pages/books/BookDetail';
-import BookGroupPage from './pages/books/BookGroupPage';
-import BooksScanReport from './pages/books/BooksScanReport';
+// Comics or Books (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): the side picker, and the Books shell, loaded
+// only when Books is opened.
+import SidePicker from './components/SidePicker';
+import { chosenSide, chooseSide } from './components/sideChoice';
+const BooksShell = React.lazy(() => import('./pages/books/BooksShell'));
 import AchievementToasts from './components/AchievementToasts';
 import { AiActivity } from './components/AiInfo';
 
@@ -333,6 +333,8 @@ export default function App() {
               <Route path="/login"         element={<LoginPage />} />
               <Route path="/auth-callback" element={<AuthCallbackPage />} />
               <Route path="/read/:bookId"  element={<RequireAuth><ReaderPage /></RequireAuth>} />
+              <Route path="/start"         element={<RequireAuth><SidePicker /></RequireAuth>} />
+              <Route path="/books/*"       element={<RequireAuth><React.Suspense fallback={<div className="books-loading" role="status">Opening Books…</div>}><BooksShell /></React.Suspense></RequireAuth>} />
               <Route path="/*"             element={<RequireAuth><Shell /></RequireAuth>} />
             </Routes>
           </BrowserRouter>
@@ -343,8 +345,17 @@ export default function App() {
   );
 }
 
+// The comics home, unless Omnibus was just opened in this tab: then the side picker first (2026-11-25).
+function ComicsHomeGate() {
+  if (!chosenSide()) return <Navigate to="/start" replace />;
+  return <HomePage />;
+}
+
 function Shell() {
   const asUser = useViewAsUser();
+  const shellLocation = useLocation();
+  // Opened straight at a comics page (a bookmark): that counts as choosing Comics for this tab.
+  React.useEffect(() => { if (shellLocation.pathname !== '/') chooseSide('comics'); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const [splashDone, setSplashDone] = React.useState(false);
   React.useEffect(() => {
     // Show splash for minimum 1.2s then fade out
@@ -352,6 +363,8 @@ function Shell() {
     return () => clearTimeout(t);
   }, []);
 
+  // Just opened at the comics home: the side picker comes before the splash.
+  if (shellLocation.pathname === '/' && !chosenSide()) return <Navigate to="/start" replace />;
   if (!splashDone) return (
     <div className="app-splash">
       <OmnibusLogo className="app-splash-logo" />
@@ -367,17 +380,12 @@ function Shell() {
         <TopBar />
         <main className="main-content">
           <Routes>
-            <Route path="/"                element={<HomePage />} />
+            <Route path="/"                element={<ComicsHomeGate />} />
             <Route path="/series"          element={<SeriesPage />} />
             <Route path="/collections"     element={<CollectionsPage key="all" />} />
             <Route path="/my-boxes"        element={<CollectionsPage key="mine" mine />} />
             <Route path="/collections/:id" element={<CollectionDetail />} />
             <Route path="/series/:id"      element={<SeriesDetail />} />
-            <Route path="/books"           element={<BooksHome />} />
-            <Route path="/books/book/:id"  element={<BookDetail />} />
-            <Route path="/books/author/:id" element={<BookGroupPage key="author" kind="author" />} />
-            <Route path="/books/series/:id" element={<BookGroupPage key="series" kind="series" />} />
-            <Route path="/books/report"    element={<RequireAdmin><BooksScanReport /></RequireAdmin>} />
             <Route path="/authors"         element={<Moved to={(id, q) => (q.get('creator') ? `/series?creator=${encodeURIComponent(q.get('creator'))}` : '/series')} />} />
             <Route path="/characters"      element={<Moved to="/series" />} />
             <Route path="/search"          element={<SearchPage />} />
@@ -453,7 +461,7 @@ function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <Link to="/" className="sidebar-logo">
+      <Link to="/start" className="sidebar-logo" title="Choose Comics or Books">
         <OmnibusLogo size="sm" className="sidebar-logo-mark" />
         <span className="sidebar-logo-text">Omnibus</span>
       </Link>
@@ -519,6 +527,7 @@ function TopBar() {
       <button type="button" ref={searchToggle} className="search-toggle" aria-label="Open search" aria-expanded={searchOpen} onClick={() => { setOpen(false); setSearchOpen(true); }}><SearchIcon /><span>Search</span></button>
       <TopbarSearch query={query} setQuery={setQuery} inputRef={searchInput} libraryId={activeLibrary?.id || null}
         onClose={closeSearch} onDone={() => setSearchOpen(false)} icon={<SearchIcon />} />
+      <Link to="/books" className="side-switch" onClick={() => chooseSide('books')} title="Switch to Books"><BooksIcon /><span>Books</span></Link>
       <div className="toolbar-account"><UserBadge /></div>
     </div>
   );
@@ -570,6 +579,7 @@ function UserBadge() {
             <div style={{ fontSize: '0.85rem', color: 'var(--om-text)', fontWeight: 600 }}>{user.username}</div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>{user.role}</div>
           </div>
+          <div style={dropItemStyle} onClick={() => { setOpen(false); chooseSide('books'); navigate('/books'); }}>Switch to Books</div>
           <div style={dropItemStyle} onClick={() => { setOpen(false); navigate('/achievements'); }}>Achievements</div>
           <div style={dropItemStyle} onClick={() => { setOpen(false); navigate('/appearance'); }}>Appearance</div>
           <div style={dropItemStyle} onClick={() => { setOpen(false); navigate('/offline'); }}>Offline comics</div>
@@ -610,7 +620,6 @@ function navigationGroups(dlAdminOnly, libraryBadge) {
   const browseGroup = [
     { path: '/collections', icon: <CollectionsIcon />, label: 'Comic Box'        },
     { path: '/series',      icon: <SeriesIcon />,      label: 'Series'           },
-    { path: '/books',       icon: <BooksIcon />,       label: 'Books'            },   // books side, phase 1a
   ];
   const curatedGroup = [
     { path: '/canon',       icon: <CanonIcon />,       label: 'Top Shelf'        },

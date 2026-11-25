@@ -1,11 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Loading, ErrorNote } from '../../components/StateMessage';
-import BackLink from '../../components/BackLink';
+import { BkBack, BkLoading, BkError } from './ui';
 import { isAdmin } from '../../App';
 import { BookCover } from './BookCard';
 import { getJson, fileSize } from './booksApi';
-import './books.css';
 
 // A book (phase 1a, 2026-11-25): what the scan found, its series neighbours and its copies (formats).
 // Reading comes with the reader step; admins also see where each file is and what the scan noticed.
@@ -14,12 +12,13 @@ export default function BookDetail() {
   const [book, setBook] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => { setBook(null); setError(null); getJson(`/api/bookshelf/books/${encodeURIComponent(id)}`).then(setBook, e => setError(e.message)); }, [id]);
-  if (error) return <div className="bks-page curated-page"><ErrorNote>{error}</ErrorNote></div>;
-  if (!book) return <div className="bks-page curated-page"><Loading /></div>;
+  useEffect(() => { if (book) document.title = `${book.title} · Books · Omnibus`; }, [book]);
+  if (error) return <div className="bks-wrap"><BkError>{error}</BkError></div>;
+  if (!book) return <div className="bks-wrap"><BkLoading /></div>;
   const facts = [['Published', [book.year, book.publisher].filter(Boolean).join(' · ')], ['ISBN', book.isbn], ['Language', book.language]].filter(([, v]) => v);
   return (
-    <div className="bks-page curated-page">
-      <BackLink to="/books" label="Books" follow />
+    <div className="bks-wrap">
+      <BkBack to="/books/library" label="Library" />
       <div className="bks-detail">
         <div className="bks-detail-art"><BookCover book={book} className="bks-cover-large" /></div>
         <div className="bks-detail-main">

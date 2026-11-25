@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import PageHeader from '../../components/PageHeader';
-import { Loading, ErrorNote } from '../../components/StateMessage';
-import BackLink from '../../components/BackLink';
+import { BkTitle, BkBack, BkLoading, BkError } from './ui';
 import { getJson, sqlTime } from './booksApi';
-import './books.css';
 
 // What the last scan of the books folder found and what it could not settle (admins; phase 1a, 2026-11-25).
 // Nothing in the folder is changed by a scan.
@@ -19,8 +16,9 @@ export default function BooksScanReport() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!r?.running) return undefined; const t = setInterval(load, 3000); return () => clearInterval(t); }, [r?.running, load]);
   const scan = () => getJson('/api/admin/bookshelf/scan', { method: 'POST' }).then(load, e => setError(e.message));
-  if (error) return <div className="bks-page curated-page"><ErrorNote onRetry={load}>{error}</ErrorNote></div>;
-  if (!r) return <div className="bks-page curated-page"><Loading /></div>;
+  useEffect(() => { document.title = 'Books scan report · Omnibus'; }, []);
+  if (error) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
+  if (!r) return <div className="bks-wrap"><BkLoading /></div>;
   const s = r.run?.stats;
   const rows = s ? [
     ['Book files', `${s.files} (${Object.entries(s.formats || {}).sort((a, b) => b[1] - a[1]).map(([f, n]) => `${n} ${f.toUpperCase()}`).join(', ')})`],
@@ -29,12 +27,12 @@ export default function BooksScanReport() {
     ['Folders with several books', s.multiBookFolders], ['Duplicate files', s.duplicates || 0], ['Unreadable EPUBs', s.unreadable], ['Audio files (for the Audio side later)', s.audioFiles],
   ] : [];
   return (
-    <div className="bks-page">
-      <PageHeader title="Books scan report" />
-      <div className="curated-page">
-        <BackLink to="/books" label="Books" follow />
+    <div className="bks-wrap">
+      <div>
+        <BkBack to="/books" label="Books home" />
+        <BkTitle eyebrow="Admin" title="Books scan report" note="What the last scan of the books folder found. A scan never changes the folder." />
         <div className="bks-adminbar">
-          <button className="adm-btn adm-btn-primary" onClick={scan} disabled={r.running}>{r.running ? 'Scanning…' : 'Scan again'}</button>
+          <button className="bks-btn bks-btn-primary" onClick={scan} disabled={r.running}>{r.running ? 'Scanning…' : 'Scan again'}</button>
           <span className="bks-muted">Folder {r.root}{r.rootFound ? '' : ' — not found (is it mounted?)'}</span>
         </div>
         {!r.run && <p className="bks-muted">No scan yet.</p>}

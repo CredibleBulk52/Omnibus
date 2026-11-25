@@ -1,0 +1,40 @@
+/* Side picker (2026-11-25): neutral ground, each tile in its side's own look. */
+.sp-page { min-height: 100vh; background: #0D0E10; color: #E8E6E1; font-family: 'DM Sans', system-ui, sans-serif; display: flex; align-items: center; justify-content: center; padding: 32px 16px; box-sizing: border-box; }
+.sp-main { width: 100%; max-width: 920px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.sp-hello { margin: 0; color: #9A968E; font-size: 15px; }
+.sp-ask { margin: 0 0 22px; font-size: clamp(1.7rem, 4vw, 2.4rem); font-weight: 700; letter-spacing: -.01em; text-align: center; }
+.sp-tiles { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 22px; }
+.sp-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; min-height: 320px; padding: 28px 24px; border-radius: 16px;
+  text-decoration: none; overflow: hidden; box-sizing: border-box; transition: transform .15s ease, box-shadow .15s ease; outline-offset: 4px; }
+.sp-tile:hover { transform: translateY(-3px); }
+.sp-tile:focus-visible { outline: 3px solid #F5C518; }
+.sp-sub { position: relative; font-size: 14px; text-align: center; }
+
+.sp-comics { background: #E8151F; color: #FFF6D6; border: 3px solid #000; box-shadow: 6px 6px 0 #000; }
+.sp-comics:hover { box-shadow: 8px 9px 0 #000; }
+.sp-comics-dots { position: absolute; inset: 0; background-image: radial-gradient(rgba(0,0,0,.22) 1.4px, transparent 1.6px); background-size: 9px 9px; }
+.sp-comics-logo { position: relative; width: 118px; height: 118px; margin-bottom: auto; margin-top: 6px; }
+.sp-comics-word { position: relative; font-family: 'Bangers', cursive; font-size: 54px; letter-spacing: .06em; color: #F5C518; -webkit-text-stroke: 2px #000; text-shadow: 4px 4px 0 #000; line-height: 1; }
+.sp-comics .sp-sub { color: #FFF6D6; font-weight: 600; text-shadow: 0 1px 0 rgba(0,0,0,.5); }
+
+.sp-books { background: radial-gradient(ellipse at 30% 20%, rgba(224,180,106,.18), transparent 60%), #16191D; color: #E8E3D8; border: 1px solid #2A2E34; box-shadow: 0 18px 40px rgba(0,0,0,.5); }
+.sp-books:hover { box-shadow: 0 22px 48px rgba(0,0,0,.6); }
+.sp-books:focus-visible { outline-color: #E0B46A; }
+.sp-books-shelf { position: relative; align-self: stretch; margin-bottom: auto; height: 150px; border-radius: 8px; background-size: auto, 520px; display: flex; align-items: flex-end; justify-content: center; gap: 10px; padding: 0 20px 14px; box-shadow: inset 0 14px 22px rgba(0,0,0,.55); }
+.sp-spine { width: 58px; height: 92px; border-radius: 2px; box-shadow: 0 8px 14px rgba(0,0,0,.55); }
+.sp-spine-tall { height: 104px; }
+.sp-board { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background-size: 520px; background-position: 0 -300px; border-radius: 0 0 8px 8px; box-shadow: inset 0 2px 0 rgba(255,235,200,.18), 0 6px 10px rgba(0,0,0,.5); }
+.sp-books-word { position: relative; font-family: 'Literata', Georgia, serif; font-size: 46px; font-weight: 600; color: #F1ECE2; line-height: 1; }
+.sp-books .sp-sub { color: #B3AC9F; }
+
+.sp-foot { margin: 18px 0 0; color: #9A968E; font-size: 14px; text-align: center; }
+.sp-signout { background: none; border: 0; padding: 0 0 0 6px; color: #C9C4BB; font: inherit; text-decoration: underline; cursor: pointer; }
+@media (max-width: 600px) { .sp-tile { min-height: 250px; } .sp-comics-logo { width: 86px; height: 86px; } .sp-comics-word { font-size: 44px; } .sp-books-word { font-size: 38px; } }
+
+/* Comics top bar: the switch to Books (2026-11-25). */
+.side-switch { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; margin-left: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14);
+  color: var(--om-text, #f0f0f0); text-decoration: none; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.side-switch:hover { border-color: var(--td-yellow, #f5c518); color: var(--td-yellow, #f5c518); }
+.side-switch .om-nav-art { width: 20px; height: 20px; }
+@media (max-width: 700px) { .side-switch span { display: none; } .side-switch { padding: 0 8px; } }
+.books-loading { min-height: 100vh; background: #121417; color: #B3AC9F; display: flex; align-items: center; justify-content: center; font-family: Georgia, serif; }
