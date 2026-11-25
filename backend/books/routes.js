@@ -1,0 +1,140 @@
+'use strict';
+// ─── Books: routes for the Books pages and the scan report (phase 1a, 2026-11-25) ───
+// /api/bookshelf/…        signed-in readers: summary, books, a book, authors, an author, series, a series
+// /api/bookshelf/covers/:id  a book's cover (public like comic covers: <img> cannot send a sign-in header)
+// /api/admin/bookshelf/scan  admins: start a scan (POST) and read the last scan's report (GET)
+// Under /api/bookshelf rather than /api/books, which the comics side uses for issues.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { initBooksSchema } = require('./schema');
+const { createBookScanner } = require('./scanner');
+const { readZipEntry } = require('./sidecars');
+
+const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
+module.exports.NEEDS = NEEDS;
+
+module.exports.registerBookRoutes = function registerBookRoutes(deps) {
+  const missing = NEEDS.filter(k => deps[k] === undefined);
+  if (missing.length) throw new Error(`registerBookRoutes: missing ${missing.join(', ')}`);
+  const { app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, sharp } = deps;
+  initBooksSchema(db);
+  // The books folder: Settings › books_path, else BOOKS_PATH, else /books (docker-compose.test.yml mounts it).
+  const getRoot = () => getSetting('books_path') || process.env.BOOKS_PATH || '/books';
+  const scanner = createBookScanner({ db, logger, getRoot });
+  const coverDir = path.join(dbDir, 'book-covers');
+  const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
+
+  const authorsOf = db.prepare(`SELECT p.id, p.name, p.sort_name AS sortName FROM book_credits c JOIN book_people p ON p.id = c.person_id
+    WHERE c.book_id = ? AND c.role = 'author' ORDER BY c.position`);
+  const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?`);
+  const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
+  const card = b => ({ id: b.id, title: b.title, year: b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
+    formats: formatsOf.all(b.id).map(r => r.format), hasCover: !!b.cover_copy_id });
+
+  app.get('/api/bookshelf/summary', requireAuth, (req, res) => {
+    const n = sql => db.prepare(sql).get().n;
+    const last = db.prepare('SELECT id, root, started_at, finished_at, stats, error FROM book_scan_runs ORDER BY id DESC LIMIT 1').get() || null;
+    res.json({ books: n('SELECT COUNT(*) AS n FROM books'), authors: n('SELECT COUNT(*) AS n FROM book_people'), series: n('SELECT COUNT(*) AS n FROM book_series'),
+      copies: n('SELECT COUNT(*) AS n FROM book_copies'), root: getRoot(), rootFound: fs.existsSync(getRoot()), scanning: scanner.isRunning(),
+      lastScan: last && { ...last, stats: last.stats ? JSON.parse(last.stats) : null } });
+  });
+
+  app.get('/api/bookshelf/books', requireAuth, (req, res) => {
+    const sort = req.query.sort === 'recent' ? 'b.created_at DESC, b.sort_title' : req.query.sort === 'year' ? 'b.year IS NULL, b.year DESC, b.sort_title' : 'b.sort_title';
+    const rows = db.prepare(`SELECT b.* FROM books b ORDER BY ${sort}`).all();
+    const q = String(req.query.q || '').trim().toLowerCase();
+    let out = rows.map(card);
+    if (q) out = out.filter(c => c.title.toLowerCase().includes(q) || c.authors.some(a => a.name.toLowerCase().includes(q)) || (c.series?.name || '').toLowerCase().includes(q));
+    // By author's sort name ("Tchaikovsky, Adrian"); books with no author last.
+    const by = c => c.authors[0]?.sortName || c.authors[0]?.name || '';
+    if (req.query.sort === 'author') out.sort((a, b) => (!by(a)) - (!by(b)) || by(a).localeCompare(by(b)) || a.title.localeCompare(b.title));
+    res.json({ books: out });
+  });
+
+  app.get('/api/bookshelf/books/:id', requireAuth, (req, res) => {
+    const b = db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id);
+    if (!b) return res.status(404).json({ error: 'Book not found' });
+    const root = path.resolve(getRoot());
+    const copies = db.prepare('SELECT id, format, path, size, identified_by FROM book_copies WHERE book_id = ? ORDER BY format').all(b.id)
+      .map(c => ({ id: c.id, format: c.format, size: c.size, file: path.basename(c.path), folder: req.user?.role === 'admin' ? path.relative(root, path.dirname(c.path)) || '.' : undefined }));
+    const series = seriesOf.all(b.id).map(s => {
+      const list = db.prepare(`SELECT b.id, b.title, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`).all(s.id);
+      const i = list.findIndex(x => x.id === b.id);
+      return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
+    });
+    res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
+      isbn: b.isbn, asin: b.asin, genres: json(b.genres), authors: authorsOf.all(b.id), series, copies, hasCover: !!b.cover_copy_id,
+      identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined });
+  });
+
+  app.get('/api/bookshelf/authors', requireAuth, (req, res) => {
+    res.json({ authors: db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(*) AS books, (SELECT c2.book_id FROM book_credits c2 JOIN books b2 ON b2.id = c2.book_id
+        WHERE c2.person_id = p.id AND b2.cover_copy_id IS NOT NULL LIMIT 1) AS coverBook
+      FROM book_people p JOIN book_credits c ON c.person_id = p.id GROUP BY p.id ORDER BY COALESCE(p.sort_name, p.name) COLLATE NOCASE`).all() });
+  });
+  app.get('/api/bookshelf/authors/:id', requireAuth, (req, res) => {
+    const p = db.prepare('SELECT id, name, sort_name FROM book_people WHERE id = ?').get(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Author not found' });
+    const books = db.prepare(`SELECT b.* FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? ORDER BY b.sort_title`).all(p.id).map(card);
+    res.json({ ...p, books });
+  });
+
+  app.get('/api/bookshelf/series', requireAuth, (req, res) => {
+    res.json({ series: db.prepare(`SELECT s.id, s.name, COUNT(*) AS books, MIN(e.book_id) AS anyBook FROM book_series s JOIN book_series_entries e ON e.series_id = s.id
+      GROUP BY s.id ORDER BY s.name COLLATE NOCASE`).all().map(s => {
+        const first = db.prepare(`SELECT b.id FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? AND b.cover_copy_id IS NOT NULL ORDER BY e.sort IS NULL, e.sort LIMIT 1`).get(s.id);
+        const authors = db.prepare(`SELECT DISTINCT p.id, p.name FROM book_series_entries e JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0
+          JOIN book_people p ON p.id = c.person_id WHERE e.series_id = ? LIMIT 3`).all(s.id);
+        return { id: s.id, name: s.name, books: s.books, coverBook: first?.id || null, authors };
+      }) });
+  });
+  app.get('/api/bookshelf/series/:id', requireAuth, (req, res) => {
+    const s = db.prepare('SELECT id, name FROM book_series WHERE id = ?').get(req.params.id);
+    if (!s) return res.status(404).json({ error: 'Series not found' });
+    const books = db.prepare(`SELECT b.*, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`)
+      .all(s.id).map(b => ({ ...card(b), position: b.position }));
+    res.json({ ...s, books });
+  });
+
+  // Cover: cover.jpg beside the book when it belongs to it, else the EPUB's own cover image; resized to
+  // 720 px tall JPEG once and kept in <data>/book-covers (re-made when the source file changes).
+  app.get('/api/bookshelf/covers/:id', async (req, res) => {
+    try {
+      const b = db.prepare('SELECT cover_copy_id FROM books WHERE id = ?').get(req.params.id);
+      const c = b?.cover_copy_id && db.prepare('SELECT path, mtime, cover_path, cover_entry FROM book_copies WHERE id = ?').get(b.cover_copy_id);
+      if (!c) return res.status(404).end();
+      const source = c.cover_path || c.path;
+      const key = crypto.createHash('sha1').update(`${source}|${c.cover_entry || ''}|${c.mtime || ''}`).digest('hex').slice(0, 16);
+      const file = path.join(coverDir, `${req.params.id.replace(/[^\w-]/g, '')}-${key}.jpg`);
+      if (!fs.existsSync(file)) {
+        const input = c.cover_path ? await fs.promises.readFile(c.cover_path) : await readZipEntry(c.path, c.cover_entry);
+        const out = await sharp(input).rotate().resize({ height: 720, withoutEnlargement: true }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+        await fs.promises.mkdir(coverDir, { recursive: true });
+        await fs.promises.writeFile(file, out);
+      }
+      res.set('Cache-Control', 'private, max-age=86400');
+      res.type('jpeg').sendFile(file);
+    } catch (e) {
+      logger.warn('books', 'Book cover failed', { id: req.params.id, error: e.message });
+      res.status(404).end();
+    }
+  });
+
+  // Scan: start one (it runs in the background; the page polls the report).
+  app.post('/api/admin/bookshelf/scan', requireAdmin, (req, res) => {
+    if (scanner.isRunning()) return res.json({ started: false, running: true });
+    scanner.scan();
+    res.json({ started: true, running: true });
+  });
+  app.get('/api/admin/bookshelf/scan', requireAdmin, (req, res) => {
+    const run = db.prepare('SELECT * FROM book_scan_runs ORDER BY id DESC LIMIT 1').get();
+    const notes = run ? db.prepare('SELECT path, level, message FROM book_scan_notes WHERE run_id = ? ORDER BY level, path').all(run.id) : [];
+    const byLevel = {}; for (const n of notes) (byLevel[n.level] ||= []).push(n);
+    res.json({ running: scanner.isRunning(), root: getRoot(), rootFound: fs.existsSync(getRoot()),
+      run: run ? { id: run.id, startedAt: run.started_at, finishedAt: run.finished_at, error: run.error, stats: run.stats ? JSON.parse(run.stats) : null } : null,
+      notes: byLevel });
+  });
+
+  return { scanner };
+};

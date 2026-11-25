@@ -23,7 +23,8 @@ const MODULES = { 'cbr.js': 'createCbr', 'eventGenerator.js': 'registerEventGene
   'refreshDirectory.js': 'createRefreshDirectory', 'libraryImport.js': 'registerLibraryImport', 'weeklyReleases.js': 'registerWeeklyReleases',
   'eventReconcile.js': 'createEventReconcile', 'eventRoutes.js': 'registerEventRoutes',   // events, 2026-11-24
   'auth.js': 'createAuth', 'userRoutes.js': 'registerUserRoutes',   // shared core step 0a, 2026-11-25
-  'cvGateway.js': 'createCvGateway' };   // shared core step 0b, 2026-11-25
+  'cvGateway.js': 'createCvGateway',   // shared core step 0b, 2026-11-25
+  'books/routes.js': 'registerBookRoutes' };   // books side, phase 1a, 2026-11-25
 const needs = file => /const (?:missing|NEEDS) = \[([^\]]*)\]/.exec(fs.readFileSync(path.join(__dirname, file), 'utf8'))[1]
   .split(',').map(s => s.trim().replace(/'/g, '')).filter(Boolean);
 

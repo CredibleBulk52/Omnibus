@@ -1,0 +1,85 @@
+'use strict';
+// ─── Books: catalogue tables (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md "Data model") ───
+// The book is the unit; a copy is one file of it in one format (EPUB, PDF …; audiobooks join in phase 2).
+// People (authors now, narrators later) and series group books. Ids are stable across rescans: a book's id
+// comes from its title and first author, a copy's from its path.
+function initBooksSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS books (
+      id            TEXT PRIMARY KEY,
+      title         TEXT NOT NULL,
+      subtitle      TEXT,
+      sort_title    TEXT,
+      description   TEXT,
+      language      TEXT,
+      year          INTEGER,
+      publisher     TEXT,
+      isbn          TEXT,
+      asin          TEXT,
+      genres        TEXT,                 -- JSON array
+      identified_by TEXT,                 -- metadata.opf | metadata.json | epub | file name
+      notes         TEXT,                 -- JSON array: what disagreed or was missing during the scan
+      cover_copy_id TEXT,
+      created_at    TEXT DEFAULT (datetime('now')),
+      updated_at    TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS book_copies (
+      id            TEXT PRIMARY KEY,
+      book_id       TEXT NOT NULL,
+      kind          TEXT NOT NULL DEFAULT 'ebook',   -- ebook | audio (phase 2)
+      format        TEXT NOT NULL,                   -- epub, pdf, mobi, azw3 …
+      path          TEXT NOT NULL UNIQUE,
+      size          INTEGER,
+      mtime         INTEGER,
+      calibre_id    TEXT,
+      calibre_uuid  TEXT,
+      identified_by TEXT,
+      cover_path    TEXT,                            -- cover.jpg beside the file, when it belongs to this book
+      cover_entry   TEXT,                            -- the cover image inside the EPUB
+      seen_at       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS book_copies_book ON book_copies(book_id);
+    CREATE TABLE IF NOT EXISTS book_people (
+      id        TEXT PRIMARY KEY,
+      name      TEXT NOT NULL,
+      sort_name TEXT
+    );
+    CREATE TABLE IF NOT EXISTS book_credits (
+      book_id   TEXT NOT NULL,
+      person_id TEXT NOT NULL,
+      role      TEXT NOT NULL DEFAULT 'author',      -- author (narrator, translator … later)
+      position  INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (book_id, person_id, role)
+    );
+    CREATE INDEX IF NOT EXISTS book_credits_person ON book_credits(person_id);
+    CREATE TABLE IF NOT EXISTS book_series (
+      id        TEXT PRIMARY KEY,
+      name      TEXT NOT NULL,
+      parent_id TEXT                                  -- nesting (Cosmere > Stormlight Archive), not filled yet
+    );
+    CREATE TABLE IF NOT EXISTS book_series_entries (
+      book_id   TEXT NOT NULL,
+      series_id TEXT NOT NULL,
+      position  TEXT,                                 -- as written: "3", "1.5", "0"
+      sort      REAL,
+      PRIMARY KEY (book_id, series_id)
+    );
+    CREATE INDEX IF NOT EXISTS book_series_entries_series ON book_series_entries(series_id);
+    CREATE TABLE IF NOT EXISTS book_scan_runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      root        TEXT,
+      started_at  TEXT DEFAULT (datetime('now')),
+      finished_at TEXT,
+      stats       TEXT,                             -- JSON
+      error       TEXT
+    );
+    CREATE TABLE IF NOT EXISTS book_scan_notes (
+      run_id  INTEGER NOT NULL,
+      path    TEXT,
+      level   TEXT NOT NULL,                        -- warning | conflict | error | skipped
+      message TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS book_scan_notes_run ON book_scan_notes(run_id);
+  `);
+}
+module.exports = { initBooksSchema };

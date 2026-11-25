@@ -1,4 +1,4 @@
-import { HomeIcon, CollectionsIcon, MyBoxesIcon, PullBoxIcon, SeriesIcon, CanonIcon, EssentialsIcon, EventsIcon, OfflineIcon, DownloadMgrIcon, CVAdminIcon, SettingsIcon } from './components/NavigationIcons';
+import { HomeIcon, CollectionsIcon, MyBoxesIcon, PullBoxIcon, SeriesIcon, BooksIcon, CanonIcon, EssentialsIcon, EventsIcon, OfflineIcon, DownloadMgrIcon, CVAdminIcon, SettingsIcon } from './components/NavigationIcons';
 import PullBoxPage from './pages/PullBoxPage';
 import Modal from './components/Modal';
 import { prepareReaderSession, revokeSession } from './session.mjs';
@@ -44,6 +44,11 @@ import { ReportProblemHost, reportProblem } from './components/ReportProblem';
 import MyRequestsPage from './pages/MyRequestsPage';
 import AdminInboxPage from './pages/AdminInboxPage';
 import AchievementsPage from './pages/AchievementsPage';
+// Books side, phase 1a (2026-11-25; claude/BOOKS_DESIGN.md)
+import BooksHome from './pages/books/BooksHome';
+import BookDetail from './pages/books/BookDetail';
+import BookGroupPage from './pages/books/BookGroupPage';
+import BooksScanReport from './pages/books/BooksScanReport';
 import AchievementToasts from './components/AchievementToasts';
 import { AiActivity } from './components/AiInfo';
 
@@ -368,6 +373,11 @@ function Shell() {
             <Route path="/my-boxes"        element={<CollectionsPage key="mine" mine />} />
             <Route path="/collections/:id" element={<CollectionDetail />} />
             <Route path="/series/:id"      element={<SeriesDetail />} />
+            <Route path="/books"           element={<BooksHome />} />
+            <Route path="/books/book/:id"  element={<BookDetail />} />
+            <Route path="/books/author/:id" element={<BookGroupPage key="author" kind="author" />} />
+            <Route path="/books/series/:id" element={<BookGroupPage key="series" kind="series" />} />
+            <Route path="/books/report"    element={<RequireAdmin><BooksScanReport /></RequireAdmin>} />
             <Route path="/authors"         element={<Moved to={(id, q) => (q.get('creator') ? `/series?creator=${encodeURIComponent(q.get('creator'))}` : '/series')} />} />
             <Route path="/characters"      element={<Moved to="/series" />} />
             <Route path="/search"          element={<SearchPage />} />
@@ -600,6 +610,7 @@ function navigationGroups(dlAdminOnly, libraryBadge) {
   const browseGroup = [
     { path: '/collections', icon: <CollectionsIcon />, label: 'Comic Box'        },
     { path: '/series',      icon: <SeriesIcon />,      label: 'Series'           },
+    { path: '/books',       icon: <BooksIcon />,       label: 'Books'            },   // books side, phase 1a
   ];
   const curatedGroup = [
     { path: '/canon',       icon: <CanonIcon />,       label: 'Top Shelf'        },

@@ -1,0 +1,213 @@
+'use strict';
+// Books side, phase 1a (2026-11-25): names, sidecars, EPUB metadata, the scan and the routes, on a small
+// library laid out like D:\Books (claude/BOOKS_DESIGN.md "Survey of the current folders").
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'), os = require('os'), path = require('path');
+const archiver = require('archiver');
+const sharp = require('sharp');
+const Database = require('better-sqlite3');
+const express = require('express');
+const N = require('./names');
+const S = require('./sidecars');
+const { readLibrary, applyCatalog, createBookScanner, bookIdFor } = require('./scanner');
+const { initBooksSchema } = require('./schema');
+
+// The user's own metadata.opf for Children of Memory (Calibre 8.16.2), trimmed.
+const OPF = `<?xml version='1.0' encoding='utf-8'?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uuid_id" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:identifier opf:scheme="calibre" id="calibre_id">10</dc:identifier>
+    <dc:identifier opf:scheme="uuid" id="uuid_id">f9334123-11b7-4646-9f09-5d2f4e425acd</dc:identifier>
+    <dc:title>Children of Memory</dc:title>
+    <dc:creator opf:file-as="Tchaikovsky, Adrian" opf:role="aut">Adrian Tchaikovsky</dc:creator>
+    <dc:contributor opf:file-as="calibre" opf:role="bkp">calibre (8.16.2) [https://calibre-ebook.com]</dc:contributor>
+    <dc:date>2023-01-30T00:00:00+00:00</dc:date>
+    <dc:description>&lt;B&gt;The modern classic of space opera that began with&amp;#160;&lt;I&gt;Children of Time &lt;/I&gt;continues.&lt;/B&gt;&lt;BR /&gt; Earth failed.</dc:description>
+    <dc:publisher>Orbit</dc:publisher>
+    <dc:language>eng</dc:language>
+    <meta name="calibre:series" content="Children of Time"/>
+    <meta name="calibre:series_index" content="3"/>
+  </metadata>
+  <guide><reference type="cover" title="Cover" href="cover.jpg"/></guide>
+</package>`;
+const JSON_SIDE = { title: 'Children of Memory', authors: ['Adrian Tchaikovsky'], narrators: [], series: ['Children of Time #3'], genres: ['Space Opera', 'Science Fiction'],
+  publishedYear: '2023', publisher: 'Orbit', description: 'The modern classic…', isbn: '9781529087208', asin: null, language: 'eng' };
+
+test('names: titles, authors, years and positions from file and folder names', () => {
+  assert.deepEqual(N.parseFileName('Children of Memory - Adrian Tchaikovsky.epub'), { title: 'Children of Memory', author: 'Adrian Tchaikovsky', year: null, position: null });
+  assert.deepEqual(N.parseFileName('12. A Fugitive Green - Diana Gabaldon (2022).epub'), { title: 'A Fugitive Green', author: 'Diana Gabaldon', year: 2022, position: '12' });
+  assert.deepEqual(N.parseFileName('Refugees of the Revolution - Allan, Diana; (2013).epub'), { title: 'Refugees of the Revolution', author: 'Diana Allan', year: 2013, position: null });
+  assert.deepEqual(N.parseFileName('Elder Race.mobi'), { title: 'Elder Race', author: null, year: null, position: null });
+  assert.deepEqual(N.parseCalibreFolder('Islamic History_ A Very Short Introduction (70)'), { title: 'Islamic History: A Very Short Introduction', calibreId: '70' });
+  assert.equal(N.sameTitle('Children of Memory', 'children of memory: a novel'), true);
+  assert.equal(N.sameTitle('Children of Memory', 'Children of Ruin'), false);
+  assert.equal(N.sortName('Adrian Tchaikovsky'), 'Tchaikovsky, Adrian');
+  // Seen in the first probe of D:\Books (2026-11-25).
+  assert.deepEqual(N.splitPeople('Dodgson, Mark; Gann, David;'), ['Mark Dodgson', 'David Gann']);
+  assert.deepEqual(N.splitPeople('Joel Beinin, Bassam Haddad, and Sherene Seikaly'), ['Joel Beinin', 'Bassam Haddad', 'Sherene Seikaly']);
+  assert.deepEqual(N.splitPeople('Brzezinski, Zbigniew, 1928-'), ['Zbigniew Brzezinski']);
+  assert.deepEqual(N.splitPeople('Dixon, Martin, MA'), ['Martin Dixon']);
+  assert.deepEqual(N.splitPeople('Niall Ferguson, David Li, Fareed Zakaria, Henry Kissinger'), ['Niall Ferguson', 'David Li', 'Fareed Zakaria', 'Henry Kissinger']);
+  assert.equal(N.personKey('J.R.R. Tolkien'), N.personKey('J. R. R. Tolkien'));
+  assert.deepEqual(N.parseFileName("Guoqi Xu - China and the Great War: China's Pursuit of a New National Identity (2005) (2021).pdf"),
+    { title: "China and the Great War: China's Pursuit of a New National Identity", author: 'Guoqi Xu', year: 2005, position: null }, 'author first, title second');
+  assert.equal(N.parseFileName('Hamas Contained - Tareq Baconi (2018).epub').author, 'Tareq Baconi', 'the usual order is left alone');
+});
+
+test('sidecars: Calibre metadata.opf and Audiobookshelf metadata.json', async () => {
+  const o = await S.parseOpf(OPF);
+  assert.equal(o.title, 'Children of Memory');
+  assert.deepEqual(o.authors, [{ name: 'Adrian Tchaikovsky', sort: 'Tchaikovsky, Adrian' }]);   // the Calibre contributor is not an author
+  assert.equal(o.series, 'Children of Time'); assert.equal(o.seriesIndex, '3');
+  assert.equal(o.year, 2023); assert.equal(o.publisher, 'Orbit'); assert.equal(o.calibreId, '10');
+  assert.match(o.description, /^The modern classic of space opera that began with Children of Time continues\.\s+Earth failed\.$/);
+  assert.equal(o.coverHref, 'cover.jpg');
+  const j = S.fromMetadataJson(JSON_SIDE);
+  assert.equal(j.series, 'Children of Time'); assert.equal(j.seriesIndex, '3'); assert.equal(j.isbn, '9781529087208');
+  assert.deepEqual(j.subjects, ['Space Opera', 'Science Fiction']);
+  // EPUB 3 collections.
+  const e3 = await S.parseOpf(`<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Oathbringer</dc:title><dc:creator>Brandon Sanderson</dc:creator><dc:identifier>urn:isbn:978-0-7653-2637-9</dc:identifier>
+    <meta property="belongs-to-collection" id="c01">The Stormlight Archive</meta><meta refines="#c01" property="group-position">3.0</meta></metadata>
+    <manifest><item id="img" href="images/cover%20art.jpg" media-type="image/jpeg" properties="cover-image"/></manifest></package>`);
+  assert.deepEqual([e3.series, e3.seriesIndex, e3.isbn, e3.coverHref], ['The Stormlight Archive', '3', '9780765326379', 'images/cover art.jpg']);
+});
+
+// ─── A small library like D:\Books ─────────────────────────────────
+async function epub(file, { title, author, series, index, cover = true }) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const out = fs.createWriteStream(file), z = archiver('zip');
+  const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
+  z.pipe(out);
+  z.append('application/epub+zip', { name: 'mimetype', store: true });
+  z.append('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', { name: 'META-INF/container.xml' });
+  z.append(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>${title}</dc:title>${author ? `<dc:creator opf:role="aut">${author}</dc:creator>` : ''}${series ? `<meta name="calibre:series" content="${series}"/><meta name="calibre:series_index" content="${index}"/>` : ''}
+    ${cover ? '<meta name="cover" content="cov"/>' : ''}</metadata><manifest>${cover ? '<item id="cov" href="images/front.jpg" media-type="image/jpeg"/>' : ''}</manifest></package>`, { name: 'OEBPS/content.opf' });
+  if (cover) z.append(await sharp({ create: { width: 60, height: 90, channels: 3, background: '#a33' } }).jpeg().toBuffer(), { name: 'OEBPS/images/front.jpg' });
+  z.finalize(); await done;
+}
+async function library() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'books-'));
+  const L = path.join(root, 'CalibreLibrary');
+  const put = async (rel, text) => { const f = path.join(L, rel); await fs.promises.mkdir(path.dirname(f), { recursive: true }); await fs.promises.writeFile(f, text); };
+  // 1. Calibre book folder with both sidecars and a cover beside it; the EPUB itself has an odd title.
+  await epub(path.join(L, 'Adrian Tchaikovsky/Children of Memory (10)/Children of Memory - Adrian Tchaikovsky.epub'), { title: 'Children of Memory (Children of Time 3)', author: 'Adrian Tchaikovsky', cover: false });
+  await put('Adrian Tchaikovsky/Children of Memory (10)/metadata.opf', OPF);
+  await put('Adrian Tchaikovsky/Children of Memory (10)/metadata.json', JSON.stringify(JSON_SIDE));
+  await fs.promises.writeFile(path.join(L, 'Adrian Tchaikovsky/Children of Memory (10)/cover.jpg'), await sharp({ create: { width: 200, height: 300, channels: 3, background: '#135' } }).jpeg().toBuffer());
+  // 2. An author folder with two loose books and one shared metadata.json describing only one of them, plus a PDF copy.
+  await epub(path.join(L, 'Andy Weir/Project Hail Mary - Andy Weir (2021).epub'), { title: 'Project Hail Mary', author: 'Andy Weir' });
+  await put('Andy Weir/Project Hail Mary - Andy Weir (2021).pdf', '%PDF-1.4 stand-in');
+  await epub(path.join(L, 'Andy Weir/The Martian - Andy Weir (2014).epub'), { title: 'The Martian', author: 'Andy Weir', cover: false });
+  await put('Andy Weir/metadata.json', JSON.stringify({ title: 'Project Hail Mary', authors: ['Andy Weir'], isbn: '9780593135204', genres: ['Science Fiction'] }));
+  // 3. A numbered series folder under its author.
+  await epub(path.join(L, 'Diana Gabaldon/Outlander/12. A Fugitive Green - Diana Gabaldon (2022).epub'), { title: 'A Fugitive Green', author: 'Diana Gabaldon' });
+  await epub(path.join(L, 'Diana Gabaldon/Outlander/1. Outlander - Diana Gabaldon (1992).epub'), { title: 'Outlander', author: 'Diana Gabaldon' });
+  // 4. A MOBI with nothing but its name, in its author's folder; a file in the library root; a broken EPUB; a non-book.
+  await put('Adrian Tchaikovsky/Elder Race.mobi', 'mobi');
+  await put('Crisis.pdf', '%PDF');
+  await put('Malcolm David Evans/Malcolm David Evans - International Law (2014).pdf', '%PDF');   // author first, a short title
+  await put('Untitled.pdf', '%PDF a'); await put('admin/Untitled.pdf', '%PDF b');   // two unrelated PDFs with no author: not one book
+  await put('Broken - Some One.epub', 'not a zip');
+  await put('Andy Weir/notes.txt.bak', 'x');
+  await put('.caltrash/b/old.epub', 'hidden');
+  return { root, L };
+}
+
+test('scan: sidecars first, shared metadata.json only for its own book, series folders, copies, notes', async t => {
+  const { root } = await library(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const r = await readLibrary(root);
+  const byTitle = Object.fromEntries([...r.books.values()].map(b => [b.fields.title, b]));
+  assert.deepEqual(Object.keys(byTitle).sort(), ['A Fugitive Green', 'Broken', 'Children of Memory', 'Crisis', 'Elder Race', 'International Law', 'Outlander', 'Project Hail Mary', 'The Martian', 'Untitled']);
+  assert.equal([...r.books.values()].filter(b => b.fields.title === 'Untitled').length, 2, 'two unrelated Untitled PDFs stay two books');
+  assert.ok([...r.books.values()].filter(b => b.fields.title === 'Untitled').every(b => !b.fields.authors.length), '"admin" is not an author');
+  const com = byTitle['Children of Memory'].fields;
+  assert.equal(com.identifiedBy, 'metadata.opf'); assert.equal(com.series, 'Children of Time'); assert.equal(com.seriesIndex, '3');
+  assert.equal(com.isbn, '9781529087208', 'ISBN from metadata.json fills what metadata.opf lacks');
+  assert.deepEqual(com.authors.map(a => a.name), ['Adrian Tchaikovsky']);
+  assert.equal(byTitle['Children of Memory'].copies[0].coverPath.endsWith('cover.jpg'), true);
+  assert.equal(byTitle['Children of Memory'].copies[0].calibreId, '10');
+  // Shared metadata.json: Project Hail Mary gets its ISBN; The Martian does not.
+  assert.equal(byTitle['Project Hail Mary'].fields.isbn, '9780593135204');
+  assert.equal(byTitle['Project Hail Mary'].fields.identifiedBy, 'metadata.json');
+  assert.deepEqual(byTitle['Project Hail Mary'].copies.map(c => c.format).sort(), ['epub', 'pdf'], 'EPUB and PDF of one book are two copies');
+  assert.equal(byTitle['The Martian'].fields.isbn, null); assert.equal(byTitle['The Martian'].fields.identifiedBy, 'epub');
+  // Series folder with numbered files.
+  assert.deepEqual([byTitle['A Fugitive Green'].fields.series, byTitle['A Fugitive Green'].fields.seriesIndex], ['Outlander', '12']);
+  assert.equal(byTitle['A Fugitive Green'].fields.year, 2022);
+  // Names only: the author folder gives the author; the root file has none.
+  assert.deepEqual(byTitle['Elder Race'].fields.authors.map(a => a.name), ['Adrian Tchaikovsky']);
+  assert.equal(byTitle['Elder Race'].fields.identifiedBy, 'file name');
+  assert.deepEqual(byTitle['Crisis'].fields.authors, []);
+  assert.deepEqual(byTitle['International Law'].fields.authors.map(a => a.name), ['Malcolm David Evans'], 'the folder shows which side of the dash is the author');
+  assert.ok(byTitle['Crisis'].fields.notes.includes('no author found'));
+  // Notes for the report.
+  const msgs = r.notes.map(n => `${n.level}: ${n.path}: ${n.message}`);
+  assert.ok(msgs.some(m => /^error: CalibreLibrary\/Broken - Some One\.epub: EPUB could not be read/.test(m)), msgs.join('\n'));
+  assert.ok(msgs.some(m => /^warning: CalibreLibrary\/Andy Weir: metadata\.json here describes "Project Hail Mary" and was used for that book only/.test(m)));
+  assert.ok(msgs.some(m => /^skipped: CalibreLibrary\/Andy Weir\/notes\.txt\.bak/.test(m)));
+  assert.ok(!msgs.some(m => /caltrash/.test(m)), 'hidden Calibre folders are skipped');
+  assert.equal(r.stats.multiBookFolders, 3);   // Andy Weir, Outlander, and the library root (Crisis, Broken)
+  assert.equal(r.stats.files, 12);
+});
+
+test('catalogue: written, ids stable, removed files leave, the routes answer', async t => {
+  const { root, L } = await library(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const db = new Database(':memory:'); initBooksSchema(db);
+  let res = await readLibrary(root); let stats = applyCatalog(db, res, { root, runId: 1 });
+  assert.equal(stats.books, 11); assert.equal(stats.people, 5);   // Tchaikovsky, Weir, Gabaldon, "Some One" (Broken's file name)
+  assert.equal(stats.series, 2);
+  const com = bookIdFor('Children of Memory', 'Adrian Tchaikovsky');
+  assert.equal(db.prepare('SELECT title FROM books WHERE id = ?').get(com).title, 'Children of Memory');
+  // A second scan changes no ids; deleting a file removes its copy, and the book once it has none.
+  res = await readLibrary(root); applyCatalog(db, res, { root, runId: 2 });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM books').get().n, 11);
+  fs.rmSync(path.join(L, 'Andy Weir/Project Hail Mary - Andy Weir (2021).pdf'));
+  fs.rmSync(path.join(L, 'Adrian Tchaikovsky/Elder Race.mobi'));
+  res = await readLibrary(root); applyCatalog(db, res, { root, runId: 3 });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM books').get().n, 10);
+  assert.deepEqual(db.prepare("SELECT format FROM book_copies WHERE book_id = ?").all(bookIdFor('Project Hail Mary', 'Andy Weir')).map(r => r.format), ['epub']);
+
+  // Routes, as server.js registers them.
+  const app = express(); app.use(express.json());
+  const as = role => (req, res, next) => { req.user = { sub: 'u', role }; next(); };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookdata-')); t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  require('./routes').registerBookRoutes({ app, db, dbDir: dataDir, getSetting: k => (k === 'books_path' ? root : null), logger: { info() {}, warn() {} },
+    requireAdmin: as('admin'), requireAuth: as('admin'), sharp });
+  const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
+  const get = async (u, m = 'GET') => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method: m }); return { status: r.status, type: r.headers.get('content-type'), body: /json/.test(r.headers.get('content-type') || '') ? await r.json() : await r.arrayBuffer() }; };
+  const sum = (await get('/api/bookshelf/summary')).body;
+  assert.deepEqual([sum.books, sum.authors, sum.series, sum.rootFound], [10, 5, 2, true]);
+  const list = (await get('/api/bookshelf/books?sort=author')).body.books;
+  assert.deepEqual(list.map(b => b.authors[0]?.name ?? null), ['Malcolm David Evans', 'Diana Gabaldon', 'Diana Gabaldon', 'Some One', 'Adrian Tchaikovsky', 'Andy Weir', 'Andy Weir', null, null, null], 'by sort name, no author last');
+  assert.deepEqual((await get('/api/bookshelf/books?q=outlander')).body.books.map(b => b.title).sort(), ['A Fugitive Green', 'Outlander']);
+  const book = (await get(`/api/bookshelf/books/${com}`)).body;
+  assert.equal(book.series[0].name, 'Children of Time'); assert.equal(book.series[0].position, '3');
+  assert.equal(book.copies[0].folder, path.join('CalibreLibrary', 'Adrian Tchaikovsky', 'Children of Memory (10)'));
+  const outlander = (await get('/api/bookshelf/series')).body.series.find(s => s.name === 'Outlander');
+  assert.deepEqual((await get(`/api/bookshelf/series/${outlander.id}`)).body.books.map(b => [b.position, b.title]), [['1', 'Outlander'], ['12', 'A Fugitive Green']]);
+  const weir = (await get('/api/bookshelf/authors')).body.authors.find(a => a.name === 'Andy Weir');
+  assert.equal((await get(`/api/bookshelf/authors/${weir.id}`)).body.books.length, 2);
+  // Covers: cover.jpg beside the book (200×300 → kept small), and an EPUB's own cover.
+  for (const id of [com, bookIdFor('Project Hail Mary', 'Andy Weir')]) {
+    const c = await get(`/api/bookshelf/covers/${id}`);
+    assert.equal(c.status, 200); assert.match(c.type, /jpeg/);
+    const meta = await sharp(Buffer.from(c.body)).metadata(); assert.ok(meta.height <= 720);
+  }
+  assert.equal((await get(`/api/bookshelf/covers/${bookIdFor('The Martian', 'Andy Weir')}`)).status, 404, 'no cover');
+  // Scan through the route: runs and leaves a report.
+  assert.equal((await get('/api/admin/bookshelf/scan', 'POST')).body.started, true);
+  for (let i = 0; i < 50 && (await get('/api/admin/bookshelf/scan')).body.running; i++) await new Promise(r => setTimeout(r, 50));
+  const report = (await get('/api/admin/bookshelf/scan')).body;
+  assert.equal(report.run.stats.books, 10); assert.ok(report.notes.error.length >= 1);
+});
+
+test('a missing books folder is reported, not thrown', async () => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const s = createBookScanner({ db, logger: null, getRoot: () => '/nope/books' });
+  const r = await s.scan();
+  assert.match(r.error, /is not there/);
+  assert.match(db.prepare('SELECT error FROM book_scan_runs').get().error, /is not there/);
+});

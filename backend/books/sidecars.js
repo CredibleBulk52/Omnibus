@@ -1,0 +1,158 @@
+'use strict';
+// ─── Books: metadata from sidecar files and from inside EPUBs (phase 1a, 2026-11-25) ───
+// metadata.opf  Calibre's sidecar (and the package file inside every EPUB): Dublin Core title, creators,
+//               identifiers, publisher, date, description, subjects; Calibre's series meta tags or
+//               EPUB 3's belongs-to-collection with group-position.
+// metadata.json Audiobookshelf's sidecar: title, subtitle, authors, narrators, series ["Name #3"],
+//               genres, publishedYear, publisher, description, isbn, asin, language.
+// Nothing here writes to a book file or folder.
+const fs = require('fs');
+const path = require('path');
+const yauzl = require('yauzl');
+const xml2js = require('xml2js');
+const { splitPeople, tidy } = require('./names');
+
+const MAX_XML = 2 * 1024 * 1024, MAX_IMAGE = 25 * 1024 * 1024;
+const strip = xml2js.processors.stripPrefix;
+const text = v => { const x = Array.isArray(v) ? v[0] : v; return x == null ? '' : String(typeof x === 'object' ? (x._ ?? '') : x).trim(); };
+const attr = (v, k) => { const x = Array.isArray(v) ? v[0] : v; return x && typeof x === 'object' && x.$ ? (x.$[k] ?? null) : null; };
+const yearOf = s => { const m = /(\d{4})/.exec(String(s || '')); return m ? Number(m[1]) : null; };
+const htmlToText = s => String(s || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
+  .replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, "'")
+  .replace(/&ldquo;|&rdquo;/g, '"').replace(/&ndash;/g, '–').replace(/&mdash;/g, '—').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+function isbnOf(s) {
+  const d = String(s || '').replace(/[-\s]/g, '');
+  const m = /(97[89]\d{10})|(?:^|\D)(\d{9}[\dXx])(?:\D|$)/.exec(d);
+  return m ? (m[1] || m[2]).toUpperCase() : null;
+}
+
+// Parse OPF text. → { title, authors:[{name, sort}], description, publisher, year, language, isbn, asin,
+//   calibreId, uuid, series, seriesIndex, subjects:[], coverHref, manifest } — fields absent when not given.
+async function parseOpf(xml) {
+  const doc = await xml2js.parseStringPromise(xml, { tagNameProcessors: [strip], attrNameProcessors: [strip], explicitArray: true });
+  const pkg = doc.package || {};
+  const md = (pkg.metadata || [])[0] || {};
+  const out = { authors: [], subjects: [] };
+  out.title = text(md.title) || null;
+  for (const c of md.creator || []) {
+    const role = attr([c], 'role');
+    if (role && role !== 'aut') continue;
+    const names = splitPeople(text([c]));   // "Dodgson, Mark; Gann, David" in one creator: two people
+    names.forEach(name => out.authors.push({ name, sort: names.length === 1 ? attr([c], 'file-as') || null : null }));
+  }
+  out.description = md.description ? htmlToText(text(md.description)) || null : null;
+  out.publisher = text(md.publisher) || null;
+  out.year = yearOf(text(md.date));
+  out.language = text(md.language) || null;
+  for (const s of md.subject || []) { const v = text([s]); if (v) out.subjects.push(v); }
+  for (const id of md.identifier || []) {
+    const scheme = String(attr([id], 'scheme') || '').toLowerCase(), v = text([id]);
+    if (scheme === 'calibre') out.calibreId = v;
+    else if (scheme === 'uuid' || /^urn:uuid:/i.test(v)) out.uuid = v.replace(/^urn:uuid:/i, '');
+    else if (scheme === 'amazon' || scheme === 'asin' || scheme === 'mobi-asin') out.asin = v;
+    else if (!out.isbn && (scheme === 'isbn' || /isbn/i.test(v) || /^\d{9}[\dX]$|^97[89]\d{10}$/i.test(v.replace(/[-\s]/g, '')))) out.isbn = isbnOf(v);
+  }
+  const metas = md.meta || [];
+  const metaByName = n => { const m = metas.find(x => x.$ && x.$.name === n); return m ? m.$.content : null; };
+  out.series = metaByName('calibre:series') || null;
+  out.seriesIndex = metaByName('calibre:series_index') || null;
+  if (!out.series) {   // EPUB 3: <meta property="belongs-to-collection" id="c">Name</meta> + group-position
+    const coll = metas.find(x => x.$ && x.$.property === 'belongs-to-collection');
+    if (coll) {
+      out.series = text([coll]) || null;
+      const pos = coll.$.id && metas.find(x => x.$ && x.$.refines === '#' + coll.$.id && x.$.property === 'group-position');
+      out.seriesIndex = pos ? text([pos]) : null;
+    }
+  }
+  if (out.seriesIndex != null) out.seriesIndex = String(Number(out.seriesIndex)) === 'NaN' ? out.seriesIndex : String(Number(out.seriesIndex));
+  // Cover: EPUB 3 manifest property, else <meta name="cover" content="<id>">, else the guide's cover reference.
+  const items = ((pkg.manifest || [])[0]?.item || []).map(i => i.$ || {});
+  out.manifest = items;
+  const coverId = metaByName('cover');
+  const cover = items.find(i => /(^|\s)cover-image(\s|$)/.test(i.properties || ''))
+    || (coverId && items.find(i => i.id === coverId))
+    || items.find(i => /image\//.test(i['media-type'] || '') && /cover/i.test(i.id + ' ' + i.href));
+  out.coverHref = cover ? decodeURIComponent(cover.href) : null;
+  if (!out.coverHref) {
+    const ref = (((pkg.guide || [])[0]?.reference) || []).map(r => r.$ || {}).find(r => r.type === 'cover' && /\.(jpe?g|png|gif|webp)$/i.test(r.href || ''));
+    if (ref) out.coverHref = decodeURIComponent(ref.href);
+  }
+  return out;
+}
+
+// Audiobookshelf's metadata.json (already parsed). Same shape as parseOpf.
+function fromMetadataJson(j) {
+  if (!j || typeof j !== 'object') return null;
+  const out = { authors: [], subjects: [] };
+  out.title = tidy(j.title) || null;
+  out.subtitle = tidy(j.subtitle) || null;
+  for (const a of Array.isArray(j.authors) ? j.authors : []) for (const name of splitPeople(a)) out.authors.push({ name, sort: null });
+  out.narrators = (Array.isArray(j.narrators) ? j.narrators : []).flatMap(splitPeople);
+  const s = (Array.isArray(j.series) ? j.series : []).map(String).find(Boolean);
+  if (s) { const m = /^(.*?)\s*#\s*([\d.]+)\s*$/.exec(s); out.series = (m ? m[1] : s).trim() || null; out.seriesIndex = m ? m[2] : null; }
+  out.subjects = [...(Array.isArray(j.genres) ? j.genres : []), ...(Array.isArray(j.tags) ? j.tags : [])].map(String).filter(Boolean);
+  out.year = yearOf(j.publishedYear || j.publishedDate);
+  out.publisher = tidy(j.publisher) || null;
+  out.description = j.description ? htmlToText(j.description) : null;
+  out.isbn = isbnOf(j.isbn);
+  out.asin = j.asin || null;
+  out.language = j.language || null;
+  return out;
+}
+
+// ─── EPUB (a zip) ─────────────────────────────────────────────────
+function openZip(file) { return new Promise((res, rej) => yauzl.open(file, { lazyEntries: true, autoClose: false }, (e, z) => e ? rej(e) : res(z))); }
+function listEntries(zip) {
+  return new Promise((res, rej) => {
+    const out = new Map();
+    zip.on('entry', e => { out.set(e.fileName, e); zip.readEntry(); });
+    zip.on('end', () => res(out)); zip.on('error', rej); zip.readEntry();
+  });
+}
+function readEntry(zip, entry, max) {
+  return new Promise((res, rej) => {
+    if (entry.uncompressedSize > max) return rej(new Error(`${entry.fileName} is too large (${entry.uncompressedSize} bytes)`));
+    zip.openReadStream(entry, (e, s) => {
+      if (e) return rej(e);
+      const parts = []; let n = 0;
+      s.on('data', d => { n += d.length; if (n > max) { s.destroy(); rej(new Error(`${entry.fileName} is too large`)); } else parts.push(d); });
+      s.on('end', () => res(Buffer.concat(parts))); s.on('error', rej);
+    });
+  });
+}
+const resolveIn = (opfPath, href) => path.posix.normalize(path.posix.join(path.posix.dirname(opfPath), href)).replace(/^\.\//, '');
+
+// The EPUB's package metadata. → same shape as parseOpf plus coverEntry (the cover image's name in the zip).
+async function readEpub(file) {
+  const zip = await openZip(file);
+  try {
+    const entries = await listEntries(zip);
+    const container = entries.get('META-INF/container.xml');
+    if (!container) throw new Error('not an EPUB (no META-INF/container.xml)');
+    const c = await xml2js.parseStringPromise((await readEntry(zip, container, MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] });
+    const opfPath = c?.container?.rootfiles?.[0]?.rootfile?.[0]?.$?.['full-path'];
+    if (!opfPath || !entries.get(opfPath)) throw new Error('EPUB package file not found');
+    const meta = await parseOpf((await readEntry(zip, entries.get(opfPath), MAX_XML)).toString('utf8'));
+    meta.coverEntry = null;
+    if (meta.coverHref) { const name = resolveIn(opfPath, meta.coverHref); if (entries.get(name)) meta.coverEntry = name; }
+    if (!meta.coverEntry) { const any = [...entries.keys()].find(n => /(^|\/)cover[^/]*\.(jpe?g|png|webp)$/i.test(n)); if (any) meta.coverEntry = any; }
+    delete meta.manifest;
+    return meta;
+  } finally { zip.close(); }
+}
+// One file from inside a zip (the EPUB cover). → Buffer
+async function readZipEntry(file, name) {
+  const zip = await openZip(file);
+  try {
+    const entries = await listEntries(zip);
+    const e = entries.get(name);
+    if (!e) throw new Error(`${name} not found in ${path.basename(file)}`);
+    return await readEntry(zip, e, MAX_IMAGE);
+  } finally { zip.close(); }
+}
+
+async function readSidecarOpf(file) { return parseOpf(await fs.promises.readFile(file, 'utf8')); }
+async function readSidecarJson(file) { return fromMetadataJson(JSON.parse(await fs.promises.readFile(file, 'utf8'))); }
+
+module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText };

@@ -16,6 +16,9 @@ export function PullBoxIcon() { return <InkIcon><g transform="translate(0 9) sca
 
 export function SeriesIcon() { return <InkIcon><path d="M3 13 22 5 35 35 16 43Z"/><path d="M12 7 34 5 38 40 16 42Z"/><g transform="rotate(10 30.5 26)"><path d="M19 8h23v36H19Z"/><path className="cut" d="M22 11h17v30H22Z"/><g transform="translate(30.5 26) scale(.4) translate(-24 -24.5)"><path className="burst" d="M23 7 27 17 35 11 32 21 42 23 32 27 38 36 28 32 25 42 21 32 11 38 16 28 6 24 16 21 10 11 21 16Z"/></g></g></InkIcon>; }
 
+// Books side (2026-11-25): three spines and a leaning book.
+export function BooksIcon() { return <InkIcon><path d="M4 7h11v36H4Z"/><path d="M16 11h10v32H16Z"/><path d="m28 12 9-3 9 31-9 3Z"/><path className="detail light-line" d="M7 13h5M7 37h5M19 17h4M19 37h4"/></InkIcon>; }
+
 export function CanonIcon() { return <InkIcon><path d="M11 9H3v9q0 10 13 11M37 9h8v9q0 10-13 11"/><path className="cut" d="M7 13h5v10q-5-1-5-6ZM36 13h5v4q0 5-5 6Z"/><path d="M11 4h26v12q0 13-10 15v7h8v7H13v-7h8v-7Q11 29 11 16Z"/><path className="cut" d="m24 10 3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z"/></InkIcon>; }
 
 export function EssentialsIcon() { return <InkIcon><path d="M6 4h29v39H6Z"/><path className="cut" d="M10 8h21v31H10Z"/><path className="detail light-line" d="M14 33h11q6 0 6-6t-6-6h-6q-5 0-5-5t5-5h5"/><circle cx="14" cy="33" r="3"/><path d="m23 6 7 5-7 5Z"/></InkIcon>; }

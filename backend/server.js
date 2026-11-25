@@ -6320,6 +6320,9 @@ const { resolveCanonRun, canonResolveResults } = require('./topShelf').registerT
 // filterRunsByCategory is declared further down, so it is passed as a call.
 require('./canonGenerator').registerCanonGenerator({ ai, aiInfo, aiRunStep, app, db, filterRunsByCategory: (...a) => filterRunsByCategory(...a), forGptPrompt, getAnthropicKey, logger, modelCatalog, requireAdmin, setAiJobOutcome });
 
+// ─── Books side (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md): catalogue, folder scan, Books pages' routes ───
+require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, sharp: require('sharp') });
+
 // ─── STATIC + CATCH-ALL — MUST BE LAST — NO NEW ROUTES BELOW THIS LINE ───
 // Safe to cache those for 1 year — the hash changes when content changes.
 // index.html must never be long-cached (it's the SPA entry point, no hash).
