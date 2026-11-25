@@ -53,3 +53,7 @@ _work/*
 !_work/duplicate-review.html
 /frontend/src/components/ThemeArtwork.local.jsx
 /frontend/src/themes/characterThemes.local.js
+
+# Test instance (deploy-test.ps1): its data and its settings with test-only secrets
+_test-data/
+.env.test

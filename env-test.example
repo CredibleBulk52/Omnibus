@@ -1,0 +1,19 @@
+# Test instance settings. deploy-test.ps1 copies this to .env.test the first time and fills in
+# the two secrets; then set the three folders below and run .\deploy-test.ps1 again.
+#
+# The secrets are NOT the live ones on purpose: API keys stored in the copied database are
+# encrypted with the live OMNIBUS_SECRET, so the test server cannot read them and never uses
+# your Comic Vine, Metron or AI keys. Do not add API keys here.
+PORT=9811
+OMNIBUS_URL=http://localhost:9811
+LOG_LEVEL=info
+# No FlareSolverr, Prowlarr or SABnzbd for the test server
+FLARESOLVERR_URL=http://127.0.0.1:9
+TZ=America/Chicago
+JWT_SECRET=
+OMNIBUS_SECRET=
+
+# Folders on this PC (mounted read-only into the test container)
+COMICS_HOST_PATH=
+BOOKS_HOST_PATH=D:\Books
+AUDIOBOOKS_HOST_PATH=D:\AudioBooks

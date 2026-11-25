@@ -1,0 +1,28 @@
+# Test instance for work in progress (the books side, claude/BOOKS_DESIGN.md, and shared-core steps).
+# Its own container, image, port and data folder, so the live Omnibus is never touched.
+# Run it with .\deploy-test.ps1 (reads .env.test). Comics, books and audiobooks are mounted read-only:
+# the test server can read the real files but cannot change them.
+name: omnibus-test
+services:
+  omnibus:
+    build: .
+    image: omnibus-test:latest
+    container_name: omnibus-test
+    ports:
+      - "${PORT:-9811}:${PORT:-9811}"
+    env_file:
+      - .env.test
+    volumes:
+      - ./_test-data:/appdata
+      - ./_test-data/backups:/backups
+      - ./_test-data/logs:/logs
+      - "${COMICS_HOST_PATH}:/comics:ro"
+      - "${BOOKS_HOST_PATH}:/books:ro"
+      - "${AUDIOBOOKS_HOST_PATH}:/audiobooks:ro"
+    restart: "no"
+    stop_grace_period: 150s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"

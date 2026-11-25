@@ -13,3 +13,7 @@ Claude outputs
 # Local secrets: the app writes its own enricher configs at run time; never ship this file
 scripts/config.yaml
 _work
+
+# Test instance data and settings never go into an image
+_test-data
+**/.env.test
