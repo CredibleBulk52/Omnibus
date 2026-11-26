@@ -66,6 +66,8 @@
 .bka-cand { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 8px; border-radius: 8px; border: 1px solid transparent; }
 .bka-cand.is-sure { border-color: rgba(156,203,152,.45); background: rgba(156,203,152,.06); }
 .bka-cand-cover img, .bka-cand-cover .bks-cover { width: 46px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; display: block; }
+.bka-cover { width: 64px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 3px; display: block; background: var(--bk-bg); }
+.bka-cover-list { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .bka-cand-cover .bks-cover-none { font-size: 6px; padding: 3px; }
 .bka-cand-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13.5px; color: var(--bk-soft); }
 .bka-cand-text strong { color: var(--bk-head); font-weight: 600; }

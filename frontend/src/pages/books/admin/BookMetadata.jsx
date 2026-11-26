@@ -14,10 +14,12 @@ import './booksAdmin.css';
 const post = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 const show = v => (v == null || v === '' || (Array.isArray(v) && !v.length) ? '—' : Array.isArray(v) ? v.join(', ') : String(v));
 const ROWS = [
-  ['title', 'Title'], ['subtitle', 'Subtitle'], ['authors', 'People'], ['series', 'Series'], ['line', 'Publisher line'], ['firstPublished', 'First published'],
+  ['title', 'Title'], ['subtitle', 'Subtitle'], ['authors', 'People'], ['series', 'Series'], ['line', 'Publisher line'], ['firstPublished', 'First published'], ['year', 'Year'],
   ['publisher', 'Publisher'], ['editionDate', 'Edition date'], ['language', 'Language'], ['isbn', 'ISBN'], ['pages', 'Pages'], ['genres', 'Genres'],
   ['tags', 'Tags'], ['kind', 'Kind'], ['audience', 'Audience'], ['description', 'Description'],
 ];
+// "hardcover+google" (genres and tags come from several sources) → "Hardcover + Google Books".
+const srcLabel = v => (v ? String(v).split('+').map(x => SOURCE[x] || x).join(' + ') : '');
 function valueOf(r, k) {
   if (k === 'authors') return (r.people || r.authors || []).map(p => `${p.name}${p.role && p.role !== 'author' ? ` (${p.role})` : ''}`);
   if (k === 'series') return r.series ? `${r.series}${r.seriesIndex ? ` #${r.seriesIndex}` : ''}` : null;
@@ -84,11 +86,16 @@ export default function BookMetadata() {
                   <th scope="row">{label}</th>
                   <td className={k === 'description' ? 'bka-desc' : ''}>{show(valueOf(rec, k))}</td>
                   <td className="bka-src">
-                    {SOURCE[rec.sources?.[k]] || rec.sources?.[k] || ''}
+                    {srcLabel(rec.sources?.[k])}
                     {locked.has(k) && <button type="button" className="bka-lock" title="Locked: lookups and scans leave it. Unlock?" onClick={() => unlock(k)}>locked ✕</button>}
                   </td>
                 </tr>
               ))}
+              <tr>
+                <th scope="row">Cover</th>
+                <td><img className="bka-cover" src={`/api/bookshelf/covers/${encodeURIComponent(id)}?v=${encodeURIComponent(rec.sources?.cover || 'file')}`} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} /></td>
+                <td className="bka-src">{rec.sources?.cover ? srcLabel(rec.sources.cover) : 'Files'}{locked.has('cover') && <button type="button" className="bka-lock" title="Locked: lookups leave it. Unlock?" onClick={() => unlock('cover')}>locked ✕</button>}</td>
+              </tr>
               <tr><th scope="row">Identifiers</th><td colSpan={2}>{rec.identifiers.length ? rec.identifiers.map(i => `${i.scheme}: ${i.value}`).join(' · ') : '—'}</td></tr>
             </tbody>
           </table>
@@ -159,10 +166,23 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
               return (
                 <tr key={k} className={now !== next ? 'is-changed' : ''}>
                   <th scope="row">{label}</th><td className={k === 'description' ? 'bka-desc' : ''}>{now}</td><td className={k === 'description' ? 'bka-desc' : ''}>{next}</td>
-                  <td className="bka-src">{SOURCE[lab.from[k === 'authors' ? 'authors' : k]] || ''}{(rec.locked || []).includes(k) && ' · locked, kept'}</td>
+                  <td className="bka-src">{srcLabel(lab.from[k])}{(rec.locked || []).includes(k) && ' · locked, kept'}</td>
                 </tr>
               );
             })}
+            {lab.record.coverUrls?.length > 0 && (
+              <tr>
+                <th scope="row">Cover</th>
+                <td><img className="bka-cover" src={`/api/bookshelf/covers/${encodeURIComponent(rec.id)}?v=${encodeURIComponent(rec.sources?.cover || 'file')}`} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} /></td>
+                <td>
+                  <span className="bka-cover-list">
+                    {lab.record.coverUrls.slice(0, 4).map(c => <img key={c.url} className="bka-cover" src={c.url} alt="" title={SOURCE[c.source]} loading="lazy" referrerPolicy="no-referrer" />)}
+                  </span>
+                  <span className="bka-hint">Tried in this order when applied. Taken only if book-shaped, at least 400 px tall, and clearly larger than the files' own cover; otherwise the cover stays.</span>
+                </td>
+                <td className="bka-src">{lab.record.coverUrls.map(c => SOURCE[c.source]).filter((v, i, a) => a.indexOf(v) === i).join(', ')}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       )}
@@ -181,7 +201,7 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
                   <span className="bka-cand-text">
                     <strong>{c.title}{c.subtitle ? `: ${c.subtitle}` : ''}</strong>
                     <span>{(c.authors || []).map(a => a.name).join(', ')}{c.firstPublished ? ` · ${String(c.firstPublished).slice(0, 4)}` : ''}{c.publisher ? ` · ${c.publisher}` : ''}</span>
-                    <span className="bka-src">{c.sure ? 'sure' : `${Math.round(c.match.score * 100)}%`}{c.match.byIsbn ? ' · same ISBN' : ''}{c.url && <> · <a href={c.url} target="_blank" rel="noreferrer">view</a></>}</span>
+                    <span className="bka-src">{c.sure ? (c.match.agrees ? `sure · agrees with ${c.match.agrees.map(x => SOURCE[x]).join(', ')}` : 'sure') : `${Math.round(c.match.score * 100)}%`}{c.match.byIsbn ? ' · same ISBN' : ''}{c.url && <> · <a href={c.url} target="_blank" rel="noreferrer">view</a></>}</span>
                     {c.raw && <details><summary>Raw answer</summary><pre>{JSON.stringify(c.raw, null, 2).slice(0, 20000)}</pre></details>}
                   </span>
                   {!c.sure && <button type="button" className="bks-btn" disabled={!!busy} onClick={() => onPick(c)}>Use this</button>}

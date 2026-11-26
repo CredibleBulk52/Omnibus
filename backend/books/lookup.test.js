@@ -165,7 +165,8 @@ test('Dark Agent (first real run): the fuller Hardcover copy; Google sure despit
   assert.deepEqual(r.sure.sort(), ['google', 'hardcover', 'openlibrary']);
   assert.equal(r.record.series, "Time's Shadow"); assert.equal(r.record.seriesIndex, '2');
   assert.equal(r.record.firstPublished, 2023, "Open Library's search year is kept after its details call");
-  assert.match(r.record.description, /^Google:/); assert.equal(r.record.language, undefined, 'no ISBN-matched edition: edition facts stay unset');
+  assert.match(r.record.description, /^Google:/); assert.equal(r.record.publisher, undefined, 'no ISBN-matched edition: edition facts stay unset');
+  assert.equal(r.record.language, 'en', 'language from any sure source'); assert.deepEqual(r.record.tags, [], 'tags answered (empty) so old ones go');
   assert.ok(!(r.record.tags || []).includes('kindle-import'));
   // Covers: Hardcover's is a square photo, Google's large picture is taken.
   await L.apply('da', r.record, r.from, { by: 'lookup' });

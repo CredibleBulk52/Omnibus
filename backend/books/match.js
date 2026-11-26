@@ -143,6 +143,8 @@ function merge(file, sure) {
     set('language', STD.language(ed.language), ed.source); set('isbn', STD.isbn13(ed.matchedIsbn || ed.isbn13 || ed.isbn10), ed.source);
     if (!rec.firstPublished) set('year', STD.validYear(ed.editionDate), ed.source);
   }
+  // Language belongs to the text more than the edition: any sure source's, when the edition gave none.
+  if (!rec.language) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
   // No first publication from any source: the earliest edition date any sure source gives, as the year.
   if (!rec.firstPublished && !rec.year) {
     const dated = sure.map(c => ({ y: STD.validYear(c.editionDate), s: c.source })).filter(x => x.y).sort((a, b) => a.y - b.y)[0];
@@ -161,6 +163,9 @@ function merge(file, sure) {
   const g = mapSubjects(subjects);
   const subjectSources = [...new Set(sure.filter(c => c.subjects?.length).map(c => c.source))].join('+') || 'file';
   set('genres', g.genres, subjectSources); set('tags', g.tags, subjectSources); set('kind', g.kind, subjectSources); set('audience', g.audience, subjectSources);
+  // A source answered about subjects: its genres and tags replace earlier ones even when empty (an old
+  // "kindle-import" tag from an earlier lookup does not stay).
+  if (subjectSources !== 'file') { rec.genres = g.genres; rec.tags = g.tags; from.genres = from.tags = subjectSources; }
   // A publisher's line the edition names (Open Library: "Very short introductions ; 87") when no story series.
   const line = sure.flatMap(c => c.series || []).find(s => STD.isPublisherLine(s.name));
   if (line && !rec.series) { set('line', STD.seriesName(line.name), 'openlibrary'); set('lineIndex', STD.position(line.position), 'openlibrary'); }

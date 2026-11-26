@@ -50,6 +50,7 @@ const NAMES = new Set(GENRES.map(g => g[0]));
 const FICTION = /\bfiction\b|\bnovels?\b/i, NONFICTION = /non-?fiction/i;
 const AUDIENCE = [['children', /juvenile|children'?s|picture book/i], ['young adult', /young adult|\bya\b|teen/i]];
 // Shelf and reading-status labels readers give their own copies, from any source: never genres or tags.
+const KIND_ONLY = /^(?:fiction|non-?fiction|general|novels?|literature (?:&|and) fiction|fiction (?:&|and) literature)$/i;
 const NOISE = /^(?:to[- ]?read|currently[- ]?reading|read|owned|own|wish[- ]?list|tbr|favou?rites?|e-?books?|audio-?books?|kindle(?:[- ].*)?|.*[- ]import(?:ed)?|calibre|library|books?|default)$/i;
 
 // Source subjects → { genres (up to 4, most specific first), tags (the rest), kind, audience }.
@@ -59,6 +60,8 @@ function mapSubjects(subjects, { max = 4 } = {}) {
   for (const raw of subjects || []) {
     const s = String(raw || '').trim();
     if (!s || NOISE.test(s)) continue;
+    // "Fiction", "Nonfiction", "General": they say the kind, nothing more (not a tag).
+    if (KIND_ONLY.test(s)) { if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++; continue; }
     if (NAMES.has(s)) { hits.set(s, (hits.get(s) || 0) + 3); continue; }
     if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++;
     for (const [a, re] of AUDIENCE) if (!audience && re.test(s)) audience = a;
