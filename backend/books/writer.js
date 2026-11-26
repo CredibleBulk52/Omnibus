@@ -110,8 +110,14 @@ function sidecarPlan(root, r) {
   let names = []; try { names = fs.readdirSync(dir); } catch {}
   const bookFiles = names.filter(n => N.BOOK_FORMATS.has(N.extOf(n)));
   const own = new Set(files.filter(f => path.dirname(f) === dir).map(f => path.basename(f)));
-  const alone = bookFiles.every(n => own.has(n));
+  // metadata.opf only in a folder that is this book's own (Calibre's "Title (id)", Audiobookshelf's book
+  // folder): the only book there AND the folder named after it or already holding a metadata file. A book
+  // lying alone in an author's folder ("Neal Asher/Dark Agent.mobi") gets "Dark Agent.opf", so a second book
+  // added there later does not collide with it, and the folder's cover.jpg is not taken as its cover.
   const stem = N.stripExt(path.basename(files[0]));
+  const folder = path.basename(dir).replace(/\s*\(\d+\)\s*$/, '');
+  const alone = bookFiles.every(n => own.has(n))
+    && (N.sameTitle(folder, r.title) || N.sameTitle(folder, stem) || names.includes('metadata.opf') || names.includes('metadata.json'));
   const target = path.join(dir, alone ? 'metadata.opf' : `${stem}.opf`);
   const cover = names.find(n => /^cover\.(jpe?g|png|webp)$/i.test(n)) || null;
   // Old files to delete: Audiobookshelf's metadata.json and Calibre's metadata.opf, when they describe this

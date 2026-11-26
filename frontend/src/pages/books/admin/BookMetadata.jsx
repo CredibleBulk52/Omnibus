@@ -18,6 +18,13 @@ const ROWS = [
   ['publisher', 'Publisher'], ['editionDate', 'Edition date'], ['language', 'Language'], ['isbn', 'ISBN'], ['pages', 'Pages'], ['genres', 'Genres'],
   ['tags', 'Tags'], ['kind', 'Kind'], ['audience', 'Audience'], ['description', 'Description'],
 ];
+// The book's cover as the Books pages show it, or "none" when it has none.
+function CurrentCover({ id, v }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [id, v]);
+  if (failed) return <span className="bks-muted">None</span>;
+  return <img className="bka-cover" src={`/api/bookshelf/covers/${encodeURIComponent(id)}?v=${encodeURIComponent(v)}`} alt="" onError={() => setFailed(true)} />;
+}
 // "hardcover+google" (genres and tags come from several sources) → "Hardcover + Google Books".
 const srcLabel = v => (v ? String(v).split('+').map(x => SOURCE[x] || x).join(' + ') : '');
 function valueOf(r, k) {
@@ -93,7 +100,7 @@ export default function BookMetadata() {
               ))}
               <tr>
                 <th scope="row">Cover</th>
-                <td><img className="bka-cover" src={`/api/bookshelf/covers/${encodeURIComponent(id)}?v=${encodeURIComponent(rec.sources?.cover || 'file')}`} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} /></td>
+                <td><CurrentCover id={id} v={rec.sources?.cover || 'file'} /></td>
                 <td className="bka-src">{rec.sources?.cover ? srcLabel(rec.sources.cover) : 'Files'}{locked.has('cover') && <button type="button" className="bka-lock" title="Locked: lookups leave it. Unlock?" onClick={() => unlock('cover')}>locked ✕</button>}</td>
               </tr>
               <tr><th scope="row">Identifiers</th><td colSpan={2}>{rec.identifiers.length ? rec.identifiers.map(i => `${i.scheme}: ${i.value}`).join(' · ') : '—'}</td></tr>
@@ -173,7 +180,7 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
             {lab.record.coverUrls?.length > 0 && (
               <tr>
                 <th scope="row">Cover</th>
-                <td><img className="bka-cover" src={`/api/bookshelf/covers/${encodeURIComponent(rec.id)}?v=${encodeURIComponent(rec.sources?.cover || 'file')}`} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} /></td>
+                <td><CurrentCover id={rec.id} v={rec.sources?.cover || 'file'} /></td>
                 <td>
                   <span className="bka-cover-list">
                     {lab.record.coverUrls.slice(0, 4).map(c => <img key={c.url} className="bka-cover" src={c.url} alt="" title={SOURCE[c.source]} loading="lazy" referrerPolicy="no-referrer" />)}

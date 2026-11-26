@@ -135,3 +135,20 @@ test('writer refuses paths outside the books folder; EPUB 3 packages get collect
   await assert.rejects(createBookWriter({ db, getRoot: () => root }).write('x'), /outside the books folder/);
   assert.ok(!fs.existsSync(path.join(elsewhere, 'metadata.opf')));
 });
+
+test("a book alone in an author's folder gets <file>.opf, not metadata.opf; a title folder gets metadata.opf", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-side-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'Neal Asher'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Neal Asher/Dark Agent.mobi'), 'mobi');
+  fs.writeFileSync(path.join(root, 'Neal Asher/cover.jpg'), 'x');
+  fs.mkdirSync(path.join(root, 'Mira Okafor/The Salt Archive (12)'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Mira Okafor/The Salt Archive (12)/The Salt Archive - Mira Okafor.mobi'), 'mobi');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  applyCatalog(db, await readLibrary(root), { root, runId: 1 });
+  const W = createBookWriter({ db, getRoot: () => root });
+  const plan = title => W.plan(db.prepare('SELECT id FROM books WHERE title = ?').get(title).id);
+  const da = plan('Dark Agent');
+  assert.equal(path.basename(da.sidecar), 'Dark Agent.opf'); assert.equal(da.alone, false);
+  assert.doesNotMatch(da.opf, /cover\.jpg/, "the author folder's cover.jpg is not this book's");
+  assert.equal(path.basename(plan('The Salt Archive').sidecar), 'metadata.opf');
+});

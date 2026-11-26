@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const N = require('./names');
 const STD = require('./standard');
-const { rank, merge, fill, corroborates } = require('./match');
+const { rank, merge, fill, corroborates, sameWork } = require('./match');
 const { readZipEntry } = require('./sidecars');
 const { createOpenLibrary } = require('./sources/openlibrary');
 const { createGoogleBooks } = require('./sources/google');
@@ -95,6 +95,12 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     // No source answered at all (offline, or none set up): nothing is known, so the book is not marked.
     const reached = Object.values(bySource).some(s => !s.error);
     const status = sure.length ? 'matched' : all.some(c => c.match.score >= 0.5) ? 'review' : reached ? 'none' : 'unavailable';
+    // Each sure candidate's other editions from the same source (same book, another date): the earliest year
+    // stands in when no source gives a first publication.
+    for (const c of sure) {
+      const list = bySource[c.source]?.candidates || [];
+      c.editionYears = list.filter(o => o === c || sameWork(o, c)).map(o => STD.validYear(o.editionDate) || STD.validYear(o.firstPublished)).filter(Boolean);
+    }
     const { record, from } = merge(book, sure);
     // Keep the possible matches for the review list (the best three per source).
     db.transaction(() => {

@@ -204,6 +204,9 @@ test('covers: thumbnails, photos and smaller pictures than the files\' own are n
   assert.equal(db.prepare('SELECT cover_file FROM books WHERE id = ?').get('c2').cover_file, null);
   await L.apply('c2', { coverUrls: [{ url: 'https://covers.openlibrary.org/big.jpg', source: 'openlibrary' }] }, {}, { by: 'review' });
   assert.ok(db.prepare('SELECT cover_file FROM books WHERE id = ?').get('c2').cover_file);
+  // No first publication anywhere: the earliest edition year of the same book stands in.
+  const y = M.merge({ title: 'Dark Agent', genres: [] }, [{ source: 'google', title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], editionDate: '2026-02-03', editionYears: [2026, 2025] }]);
+  assert.equal(y.record.year, 2025); assert.equal(y.from.year, 'google');
   assert.equal(M.stripSeries("Dark Agent: Time's Shadow Book 2"), 'Dark Agent');
   assert.equal(M.stripSeries('Leviathan Wakes (The Expanse #1)'), 'Leviathan Wakes');
   assert.equal(M.stripSeries('Kant: A Very Short Introduction'), 'Kant: A Very Short Introduction');

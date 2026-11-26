@@ -147,7 +147,7 @@ function merge(file, sure) {
   if (!rec.language) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
   // No first publication from any source: the earliest edition date any sure source gives, as the year.
   if (!rec.firstPublished && !rec.year) {
-    const dated = sure.map(c => ({ y: STD.validYear(c.editionDate), s: c.source })).filter(x => x.y).sort((a, b) => a.y - b.y)[0];
+    const dated = sure.flatMap(c => [STD.validYear(c.editionDate), ...(c.editionYears || [])].filter(Boolean).map(y => ({ y, s: c.source }))).sort((a, b) => a.y - b.y)[0];
     if (dated) set('year', dated.y, dated.s);
   }
   // A description worth showing: the first in order with at least a couple of sentences.
