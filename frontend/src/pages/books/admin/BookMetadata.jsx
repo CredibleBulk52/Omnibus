@@ -1,0 +1,243 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { BkTitle, BkBack, BkLoading, BkError } from '../ui';
+import { getJson, sqlTime } from '../booksApi';
+import { SOURCE } from './BooksAdmin';
+import './booksAdmin.css';
+
+// One book's metadata (admins; /books/book/:id/metadata; 2026-11-26, design doc "Metadata standard"):
+//   Record   every field of the standard record, where it came from, and which fields are locked
+//   Look up  ask Open Library, Hardcover and Google Books; their raw answers, how Omnibus read them, and the
+//            record they make together; apply it or pick one candidate
+//   Edit     change fields by hand (they are locked against lookups and scans)
+//   Write    see exactly what writing will change on disk, then write
+const post = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const show = v => (v == null || v === '' || (Array.isArray(v) && !v.length) ? '—' : Array.isArray(v) ? v.join(', ') : String(v));
+const ROWS = [
+  ['title', 'Title'], ['subtitle', 'Subtitle'], ['authors', 'People'], ['series', 'Series'], ['line', 'Publisher line'], ['firstPublished', 'First published'],
+  ['publisher', 'Publisher'], ['editionDate', 'Edition date'], ['language', 'Language'], ['isbn', 'ISBN'], ['pages', 'Pages'], ['genres', 'Genres'],
+  ['tags', 'Tags'], ['kind', 'Kind'], ['audience', 'Audience'], ['description', 'Description'],
+];
+function valueOf(r, k) {
+  if (k === 'authors') return (r.people || r.authors || []).map(p => `${p.name}${p.role && p.role !== 'author' ? ` (${p.role})` : ''}`);
+  if (k === 'series') return r.series ? `${r.series}${r.seriesIndex ? ` #${r.seriesIndex}` : ''}` : null;
+  if (k === 'line') return r.line ? `${r.line}${r.lineIndex ? ` #${r.lineIndex}` : ''}` : null;
+  return r[k];
+}
+
+export default function BookMetadata() {
+  const { id } = useParams();
+  const [rec, setRec] = useState(null);
+  const [error, setError] = useState(null);
+  const [lab, setLab] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [plan, setPlan] = useState(null);
+  const [result, setResult] = useState(null);
+  const [confirmWrite, setConfirmWrite] = useState(false);
+  const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/record`).then(r => { setRec(r); setError(null); }, e => setError(e.message)), [id]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (rec) document.title = `Metadata · ${rec.title} · Omnibus`; }, [rec]);
+  const act = async (name, fn) => { setBusy(name); setError(null); try { await fn(); } catch (e) { setError(e.message); } setBusy(''); };
+
+  const lookup = () => act('lookup', async () => { setLab(await post(`/api/admin/bookshelf/books/${id}/lookup`)); });
+  const applyLab = () => act('apply', async () => { await post(`/api/admin/bookshelf/books/${id}/apply`, { record: lab.record, from: lab.from, by: 'lookup' }); setLab(null); setPlan(null); await load(); });
+  const pick = c => act(`pick:${c.source}:${c.sourceId}`, async () => { await post(`/api/admin/bookshelf/books/${id}/pick`, { source: c.source, sourceId: c.sourceId }); setLab(null); setPlan(null); await load(); });
+  const unlock = k => act(`unlock:${k}`, async () => { await post(`/api/admin/bookshelf/books/${id}`, { unlock: [k] }, 'PUT'); await load(); });
+  const preview = () => act('plan', async () => { setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); setResult(null); setConfirmWrite(false); });
+  const write = () => act('write', async () => { setResult(await post(`/api/admin/bookshelf/books/${id}/write`)); setConfirmWrite(false); await load(); setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); });
+
+  if (error && !rec) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
+  if (!rec) return <div className="bks-wrap"><BkLoading /></div>;
+  const locked = new Set(rec.locked || []);
+  return (
+    <div className="bks-wrap bka-page">
+      <BkTitle back={<BkBack to={`/books/book/${id}`} label="Book" />} eyebrow="Metadata" title={rec.title} icon="metadata"
+        note={`${STATUS_TEXT[rec.status || 'new']}${rec.lookedUpAt ? ` · looked up ${sqlTime(rec.lookedUpAt)}` : ''}${rec.written.at ? ` · written ${sqlTime(rec.written.at)}${rec.written.current ? '' : ' (changed since)'}` : ' · never written'}`} />
+      {error && <p className="bka-error" role="alert">{error}</p>}
+
+      <section className="bka-card">
+        <div className="bka-card-head">
+          <h2>Record</h2>
+          <div className="bka-actions">
+            <button type="button" className="bks-btn" onClick={() => setEditing(e => !e)}>{editing ? 'Close editor' : 'Edit'}</button>
+            <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={lookup}>{busy === 'lookup' ? 'Looking up…' : 'Look up'}</button>
+          </div>
+        </div>
+        {editing ? <Editor rec={rec} onSaved={async () => { setEditing(false); setPlan(null); await load(); }} /> : (
+          <table className="bka-record">
+            <tbody>
+              {ROWS.map(([k, label]) => (
+                <tr key={k}>
+                  <th scope="row">{label}</th>
+                  <td className={k === 'description' ? 'bka-desc' : ''}>{show(valueOf(rec, k))}</td>
+                  <td className="bka-src">
+                    {SOURCE[rec.sources?.[k]] || rec.sources?.[k] || ''}
+                    {locked.has(k) && <button type="button" className="bka-lock" title="Locked: lookups and scans leave it. Unlock?" onClick={() => unlock(k)}>locked ✕</button>}
+                  </td>
+                </tr>
+              ))}
+              <tr><th scope="row">Identifiers</th><td colSpan={2}>{rec.identifiers.length ? rec.identifiers.map(i => `${i.scheme}: ${i.value}`).join(' · ') : '—'}</td></tr>
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {lab && <Lab lab={lab} rec={rec} busy={busy} onApply={applyLab} onPick={pick} />}
+
+      <section className="bka-card">
+        <div className="bka-card-head">
+          <h2>Write to disk</h2>
+          <div className="bka-actions">
+            <button type="button" className="bks-btn" disabled={!!busy} onClick={preview}>{busy === 'plan' ? 'Checking…' : 'Preview'}</button>
+          </div>
+        </div>
+        {!plan && <p className="bka-hint">Shows every file that will be written or deleted, and the metadata.opf text, before anything changes.</p>}
+        {plan && (
+          <>
+            <ul className="bka-plan">
+              <li><span className="bka-plan-act bka-act-write">{plan.alone ? 'write' : 'write (shared folder)'}</span><code>{plan.sidecar}</code></li>
+              {plan.files.map(f => <li key={f.path}><span className={`bka-plan-act ${f.action === 'unchanged' ? '' : 'bka-act-write'}`}>{f.action}</span><code>{f.path}</code></li>)}
+              {plan.delete.map(p => <li key={p}><span className="bka-plan-act bka-act-delete">delete</span><code>{p}</code></li>)}
+            </ul>
+            {plan.outside?.length > 0 && <p className="bka-error">Outside the books folder, so writing is refused: {plan.outside.join(', ')}</p>}
+            <details className="bka-opf"><summary>metadata.opf as it will be written</summary><pre>{plan.opf}</pre></details>
+            <div className="bka-actions">
+              {!confirmWrite ? (
+                <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy || plan.outside?.length > 0} onClick={() => setConfirmWrite(true)}>Write…</button>
+              ) : (
+                <>
+                  <button type="button" className="bks-btn bks-btn-primary bka-danger" disabled={!!busy} onClick={write}>
+                    {busy === 'write' ? 'Writing…' : `Yes, write${plan.delete.length ? ` and delete ${plan.delete.length} old file${plan.delete.length === 1 ? '' : 's'}` : ''}`}
+                  </button>
+                  <button type="button" className="bks-btn" onClick={() => setConfirmWrite(false)}>Cancel</button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+        {result && (
+          <div className="bka-job" role="status">
+            <p>Written: {result.sidecar ? 'metadata file' : 'no metadata file'}{result.files.length ? `, ${result.files.length} book file${result.files.length === 1 ? '' : 's'}` : ''}{result.deleted.length ? `; deleted ${result.deleted.length} old file${result.deleted.length === 1 ? '' : 's'}` : ''}.</p>
+            {[...result.skipped.map(x => `Skipped ${x}`), ...result.errors].map(x => <p key={x} className={/Skipped/.test(x) ? 'bks-muted' : 'bka-error'}>{x}</p>)}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+const STATUS_TEXT = { new: 'Not looked up yet', matched: 'Matched, not applied', settled: 'Settled', edited: 'Edited by hand', review: 'Waiting for review', none: 'No match found' };
+
+// The lookup lab: per source, what was asked, any refusal, the candidates (with their raw answer), then the
+// record the sure ones make, beside the current one.
+function Lab({ lab, rec, busy, onApply, onPick }) {
+  const changed = ROWS.filter(([k]) => lab.record[k] !== undefined || (k === 'authors' && lab.record.authors) || (k === 'series' && lab.record.series !== undefined) || (k === 'line' && lab.record.line !== undefined));
+  return (
+    <section className="bka-card">
+      <div className="bka-card-head">
+        <h2>Lookup: {lab.status === 'matched' ? `sure match from ${lab.sure.map(s => SOURCE[s]).join(', ')}` : lab.status === 'review' ? 'possible matches, none sure' : lab.status === 'unavailable' ? 'no source could be reached (the book stays not looked up)' : 'nothing found'}</h2>
+        {lab.status === 'matched' && <div className="bka-actions"><button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={onApply}>{busy === 'apply' ? 'Applying…' : 'Apply this record'}</button></div>}
+      </div>
+      {lab.status === 'matched' && (
+        <table className="bka-record bka-diff">
+          <thead><tr><th /><th>Now</th><th>From the lookup</th><th /></tr></thead>
+          <tbody>
+            {changed.map(([k, label]) => {
+              const now = show(valueOf(rec, k)), next = show(valueOf(lab.record, k));
+              return (
+                <tr key={k} className={now !== next ? 'is-changed' : ''}>
+                  <th scope="row">{label}</th><td className={k === 'description' ? 'bka-desc' : ''}>{now}</td><td className={k === 'description' ? 'bka-desc' : ''}>{next}</td>
+                  <td className="bka-src">{SOURCE[lab.from[k === 'authors' ? 'authors' : k]] || ''}{(rec.locked || []).includes(k) && ' · locked, kept'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div className="bka-sources">
+        {Object.entries(lab.bySource).map(([name, s]) => (
+          <div key={name} className="bka-source">
+            <h3>{SOURCE[name]}</h3>
+            <p className="bka-hint">{s.asked.length ? `Asked by ${s.asked.join(', then ')}.` : 'Not asked (no ISBN, and the title says nothing).'}</p>
+            {s.error && <p className="bka-error">{s.error}</p>}
+            {s.problems?.map(p => <p key={p} className="bks-muted">Answer had to be asked again more simply: {p}</p>)}
+            {!s.candidates.length && !s.error && <p className="bks-muted">No candidates.</p>}
+            <ul className="bka-cands">
+              {s.candidates.map(c => (
+                <li key={c.sourceId} className={`bka-cand${c.sure ? ' is-sure' : ''}`}>
+                  <span className="bka-cand-cover">{c.coverUrl ? <img src={c.coverUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}</span>
+                  <span className="bka-cand-text">
+                    <strong>{c.title}{c.subtitle ? `: ${c.subtitle}` : ''}</strong>
+                    <span>{(c.authors || []).map(a => a.name).join(', ')}{c.firstPublished ? ` · ${String(c.firstPublished).slice(0, 4)}` : ''}{c.publisher ? ` · ${c.publisher}` : ''}</span>
+                    <span className="bka-src">{c.sure ? 'sure' : `${Math.round(c.match.score * 100)}%`}{c.match.byIsbn ? ' · same ISBN' : ''}{c.url && <> · <a href={c.url} target="_blank" rel="noreferrer">view</a></>}</span>
+                    {c.raw && <details><summary>Raw answer</summary><pre>{JSON.stringify(c.raw, null, 2).slice(0, 20000)}</pre></details>}
+                  </span>
+                  {!c.sure && <button type="button" className="bks-btn" disabled={!!busy} onClick={() => onPick(c)}>Use this</button>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// Edit by hand. Only changed fields are sent; they become locked.
+function Editor({ rec, onSaved }) {
+  const [genres, setGenres] = useState([]);
+  const [f, setF] = useState(() => ({
+    title: rec.title || '', subtitle: rec.subtitle || '', people: (rec.people || []).map(p => `${p.name}${p.role !== 'author' ? ` (${p.role})` : ''}`).join('; '),
+    series: rec.series || '', seriesIndex: rec.seriesIndex || '', line: rec.line || '', lineIndex: rec.lineIndex || '', firstPublished: rec.firstPublished || '',
+    publisher: rec.publisher || '', editionDate: rec.editionDate || '', language: rec.language || '', isbn: rec.isbn || '', pages: rec.pages || '',
+    description: rec.description || '', genres: rec.genres || [], kind: rec.kind || '', audience: rec.audience || '',
+  }));
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { getJson('/api/admin/bookshelf/genres').then(d => setGenres(d.genres), () => {}); }, []);
+  const set = k => e => setF(x => ({ ...x, [k]: e.target.value }));
+  const save = async e => {
+    e.preventDefault(); setSaving(true); setError(null);
+    const fields = {};
+    const same = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
+    for (const k of ['title', 'subtitle', 'publisher', 'editionDate', 'language', 'isbn', 'description', 'kind', 'audience']) if (!same(f[k], rec[k] || '')) fields[k] = f[k].trim() || null;
+    if (!same(f.firstPublished, rec.firstPublished || '')) fields.firstPublished = Number(f.firstPublished) || null;
+    if (!same(f.pages, rec.pages || '')) fields.pages = Number(f.pages) || null;
+    if (f.series !== (rec.series || '') || f.seriesIndex !== (rec.seriesIndex || '')) { fields.series = f.series.trim() || null; fields.seriesIndex = f.seriesIndex.trim() || null; }
+    if (f.line !== (rec.line || '') || f.lineIndex !== (rec.lineIndex || '')) { fields.line = f.line.trim() || null; fields.lineIndex = f.lineIndex.trim() || null; }
+    if (!same(f.genres, rec.genres || [])) fields.genres = f.genres;
+    const people = f.people.split(';').map(s => s.trim()).filter(Boolean).map(s => { const m = /^(.*?)\s*\((editor|translator|illustrator)\)$/i.exec(s); return m ? { name: m[1], role: m[2].toLowerCase() } : { name: s, role: 'author' }; });
+    if (!same(people, (rec.people || []).map(p => ({ name: p.name, role: p.role })))) fields.authors = people;
+    if (!Object.keys(fields).length) { setSaving(false); return onSaved(); }
+    try { await post(`/api/admin/bookshelf/books/${rec.id}`, { fields }, 'PUT'); await onSaved(); } catch (err) { setError(err.message); }
+    setSaving(false);
+  };
+  const input = (k, label, props = {}) => <label className="bka-field"><span>{label}</span><input value={f[k]} onChange={set(k)} {...props} /></label>;
+  return (
+    <form className="bka-editor" onSubmit={save}>
+      <p className="bka-hint">Fields you change here are locked: lookups and scans will not replace them. Unlock a field from the record to let sources set it again.</p>
+      <div className="bka-editor-grid">
+        {input('title', 'Title', { required: true })}{input('subtitle', 'Subtitle')}
+        <label className="bka-field bka-span2"><span>People (separate with ";", add (editor), (translator) or (illustrator) after a name)</span><input value={f.people} onChange={set('people')} /></label>
+        {input('series', 'Series')}{input('seriesIndex', 'Number in series', { inputMode: 'decimal' })}
+        {input('line', 'Publisher line')}{input('lineIndex', 'Number in line')}
+        {input('firstPublished', 'First published (year)', { inputMode: 'numeric' })}{input('editionDate', 'Edition date')}
+        {input('publisher', 'Publisher')}{input('language', 'Language (en, fr …)')}
+        {input('isbn', 'ISBN')}{input('pages', 'Pages', { inputMode: 'numeric' })}
+        <label className="bka-field"><span>Kind</span><select value={f.kind} onChange={set('kind')}><option value="">—</option><option value="fiction">Fiction</option><option value="nonfiction">Nonfiction</option></select></label>
+        <label className="bka-field"><span>Audience</span><select value={f.audience} onChange={set('audience')}><option value="">—</option><option value="adult">Adult</option><option value="young adult">Young adult</option><option value="children">Children</option></select></label>
+        <label className="bka-field bka-span2"><span>Description</span><textarea rows={7} value={f.description} onChange={set('description')} /></label>
+        <fieldset className="bka-field bka-span2 bka-genres"><legend>Genres (up to 4)</legend>
+          {genres.filter(g => !f.kind || g.kind === f.kind || f.genres.includes(g.name)).map(g => (
+            <label key={g.name} className={f.genres.includes(g.name) ? 'on' : ''}>
+              <input type="checkbox" checked={f.genres.includes(g.name)} disabled={!f.genres.includes(g.name) && f.genres.length >= 4}
+                onChange={e => setF(x => ({ ...x, genres: e.target.checked ? [...x.genres, g.name] : x.genres.filter(n => n !== g.name) }))} />{g.name}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+      {error && <p className="bka-error" role="alert">{error}</p>}
+      <div className="bka-actions"><button type="submit" className="bks-btn bks-btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button></div>
+    </form>
+  );
+}

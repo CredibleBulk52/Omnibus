@@ -89,6 +89,9 @@ async function readLibrary(root, { logger = null } = {}) {
       const nameTitle = calibreFolder && single ? calibreFolder.title : named.title;
       const trust = side => side && side.title && (single || N.sameTitle(side.title, nameTitle));
       const sources = [];
+      // "<book file>.opf": written by Omnibus for a book sharing its folder (writer.js); it is this book's own.
+      const ownOpfName = files.find(f => f.toLowerCase() === `${N.stripExt(groupFiles[0])}.opf`.toLowerCase());
+      if (ownOpfName) { try { sources.push(['metadata.opf', await S.readSidecarOpf(path.join(dir, ownOpfName))]); } catch (e) { note(path.join(dir, ownOpfName), 'error', `${ownOpfName} could not be read: ${e.message}`); } }
       if (trust(opf)) { sources.push(['metadata.opf', opf]); usedOpf = true; }
       if (trust(json)) { sources.push(['metadata.json', json]); usedJson = true; }
       let epub = null;
@@ -125,7 +128,10 @@ async function readLibrary(root, { logger = null } = {}) {
         title, subtitle: pick('subtitle'), description: pick('description'), language: pick('language'), year: pick('year'),
         publisher: pick('publisher'), isbn: pick('isbn'), asin: pick('asin'), genres: [...new Set(pick('subjects') || [])].slice(0, 12),
         authors, series: pick('series'), seriesIndex: pick('series') ? (sources.find(([, s]) => s.series)?.[1].seriesIndex ?? null) : null,
-        identifiedBy: titleFrom, notes: [], pages: pdf?.pages || null,
+        identifiedBy: titleFrom, notes: [], pages: pick('pages') || pdf?.pages || null,
+        // Written by Omnibus into metadata.opf (writer.js): kept when the catalogue is rebuilt from the files.
+        line: pick('line'), lineIndex: pick('lineIndex'), firstPublished: pick('firstPublished'), kind: pick('kind'), audience: pick('audience'), tags: pick('tags') || [],
+        identifiers: pick('identifiers') || {},
       };
       const fields = STD.standardize(raw);
       // Disagreements worth a look.
@@ -182,12 +188,13 @@ function splitLines(books) {
   }
   for (const b of books.values()) {
     const f = b.fields, e = f.series && bySeries.get(N.titleKey(f.series));
+    if (f.line) continue;   // already a line (Omnibus wrote it)
     if (e && STD.isPublisherLine(f.series, { books: e.books, firstAuthors: e.authors.size })) { f.line = f.series; f.lineIndex = f.seriesIndex; f.series = null; f.seriesIndex = null; }
   }
 }
 
 // Fields a scan may set. A field whose source is a lookup or an edit, or that is locked, keeps its value.
-const FILE_FIELDS = ['title', 'subtitle', 'description', 'language', 'year', 'publisher', 'isbn', 'asin', 'genres', 'authors', 'series', 'line', 'pages'];
+const FILE_FIELDS = ['title', 'subtitle', 'description', 'language', 'year', 'publisher', 'isbn', 'asin', 'genres', 'authors', 'series', 'line', 'pages', 'firstPublished', 'kind', 'audience', 'tags'];
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 
 // Write a scan into the catalogue: upsert what was found, drop copies whose files are gone and books left
@@ -208,13 +215,14 @@ function applyCatalog(db, { stats, books, notes }, { root, runId }) {
   }
   const up = {
     book: db.prepare(`INSERT INTO books (id, title, subtitle, sort_title, description, language, year, publisher, isbn, asin, genres, identified_by, notes, cover_copy_id,
-        pages, line, line_index, junk_title, field_sources, updated_at)
+        pages, line, line_index, junk_title, field_sources, first_published, kind, audience, tags, updated_at)
       VALUES (@id, @title, @subtitle, @sort_title, @description, @language, @year, @publisher, @isbn, @asin, @genres, @identified_by, @notes, @cover_copy_id,
-        @pages, @line, @line_index, @junk_title, @field_sources, @now)
+        @pages, @line, @line_index, @junk_title, @field_sources, @first_published, @kind, @audience, @tags, @now)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, subtitle=excluded.subtitle, sort_title=excluded.sort_title, description=excluded.description,
         language=excluded.language, year=excluded.year, publisher=excluded.publisher, isbn=excluded.isbn, asin=excluded.asin, genres=excluded.genres,
         identified_by=excluded.identified_by, notes=excluded.notes, cover_copy_id=excluded.cover_copy_id, pages=excluded.pages, line=excluded.line,
-        line_index=excluded.line_index, junk_title=excluded.junk_title, field_sources=excluded.field_sources, updated_at=excluded.updated_at`),
+        line_index=excluded.line_index, junk_title=excluded.junk_title, field_sources=excluded.field_sources, first_published=excluded.first_published,
+        kind=excluded.kind, audience=excluded.audience, tags=excluded.tags, updated_at=excluded.updated_at`),
     existing: db.prepare('SELECT * FROM books WHERE id = ?'),
     ident: db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)'),
     copy: db.prepare(`INSERT INTO book_copies (id, book_id, kind, format, path, size, mtime, calibre_id, calibre_uuid, identified_by, cover_path, cover_entry, seen_at)
@@ -241,7 +249,10 @@ function applyCatalog(db, { stats, books, notes }, { root, runId }) {
         language: v('language', f.language || null), year: v('year', f.year || null), publisher: v('publisher', f.publisher || null), isbn: v('isbn', f.isbn || null),
         asin: v('asin', f.asin || null), genres: v('genres', JSON.stringify(f.genres || [])), identified_by: f.identifiedBy, notes: JSON.stringify(f.notes || []),
         cover_copy_id: cover?.id || null, pages: v('pages', f.pages || null), line: v('line', f.line || null), line_index: keep('line') ? old.line_index : (f.lineIndex ?? null),
-        junk_title: keep('title') ? (old.junk_title || 0) : (f.junkTitle ? 1 : 0), field_sources: JSON.stringify(sources), now });
+        junk_title: keep('title') ? (old.junk_title || 0) : (f.junkTitle ? 1 : 0), field_sources: JSON.stringify(sources),
+        first_published: v('firstPublished', f.firstPublished || null, 'first_published'), kind: v('kind', f.kind || null), audience: v('audience', f.audience || null),
+        tags: v('tags', JSON.stringify(f.tags || [])), now });
+      for (const [scheme, value] of Object.entries(f.identifiers || {})) if (value) up.ident.run(b.id, scheme, String(value));
       if (f.isbn) up.ident.run(b.id, 'isbn', f.isbn);
       if (f.asin) up.ident.run(b.id, 'asin', f.asin);
       for (const c of b.copies) if (c.calibreUuid) up.ident.run(b.id, 'calibre_uuid', c.calibreUuid);

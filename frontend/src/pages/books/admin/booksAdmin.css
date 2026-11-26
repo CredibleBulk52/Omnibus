@@ -1,0 +1,127 @@
+/* Books admin pages (2026-11-26): Library, Metadata review, a book's metadata, and the shared settings in the
+   Books look. Prefix bka-. Colours come from the Books tokens (--bk-*, books.css). */
+.bka-page { display: flex; flex-direction: column; gap: 22px; }
+.bka-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 20px; }
+.bka-wide { grid-column: 1 / -1; }
+.bka-card { background: var(--bk-panel); border: 1px solid var(--bk-line); border-radius: 12px; padding: 20px 22px; min-width: 0; }
+.bka-card h2 { margin: 0 0 12px; font: 600 20px/1.2 var(--bk-serif); color: var(--bk-head); }
+.bka-card h3 { margin: 0 0 6px; font: 600 16px/1.2 var(--bk-serif); color: var(--bk-head); }
+.bka-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+.bka-card-head h2 { margin: 0; }
+.bka-hint { margin: 8px 0 0; color: var(--bk-soft); font-size: 14px; line-height: 1.55; }
+.bka-hint code, .bka-plan code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--bk-text); word-break: break-all; }
+.bka-error { margin: 8px 0 0; color: var(--bk-danger); font-size: 14px; }
+.bka-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.bka-card-head .bka-actions { margin-top: 0; }
+.bks-btn.bka-danger { background: #B4533F; border-color: #B4533F; color: #FFF4EC; }
+.bka-field { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; font-size: 13px; color: var(--bk-soft); min-width: 0; }
+.bka-field input, .bka-field select, .bka-field textarea { background: var(--bk-bg); border: 1px solid var(--bk-line-strong); border-radius: 8px; color: var(--bk-text);
+  font: 15px var(--bk-sans); padding: 9px 12px; width: 100%; box-sizing: border-box; }
+.bka-field textarea { font-family: var(--bk-serif); line-height: 1.6; resize: vertical; }
+
+/* Switches */
+.bka-switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px 24px; margin-top: 14px; }
+.bka-inline { grid-template-columns: repeat(auto-fit, minmax(240px, max-content)); }
+.bka-switch { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.bka-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.bka-switch-ui { flex: none; width: 38px; height: 22px; margin-top: 1px; border-radius: 11px; background: var(--bk-line-strong); position: relative; transition: background .15s ease; }
+.bka-switch-ui::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--bk-head); transition: transform .15s ease; }
+.bka-switch input:checked + .bka-switch-ui { background: var(--bk-accent); }
+.bka-switch input:checked + .bka-switch-ui::after { transform: translateX(16px); background: var(--bk-on-accent); }
+.bka-switch input:focus-visible + .bka-switch-ui { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+.bka-switch strong { display: block; color: var(--bk-text); font-weight: 500; font-size: 14.5px; }
+.bka-switch small { display: block; color: var(--bk-muted); font-size: 13px; line-height: 1.45; margin-top: 2px; }
+
+/* Counts and runs */
+.bka-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.bka-count { display: flex; flex-direction: column; min-width: 96px; padding: 10px 14px; border-radius: 10px; background: var(--bk-bg); border: 1px solid var(--bk-line); }
+.bka-count strong { font: 600 24px/1.1 var(--bk-serif); color: var(--bk-head); }
+.bka-count span { font-size: 12.5px; color: var(--bk-muted); }
+.bka-count-settled strong, .bka-count-edited strong { color: #9CCB98; }
+.bka-count-review strong { color: var(--bk-accent); }
+.bka-count-none strong { color: var(--bk-danger); }
+.bka-job { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--bk-bg); border: 1px solid var(--bk-line); font-size: 14px; }
+.bka-job p { margin: 0; }
+.bka-job progress { width: 100%; height: 8px; margin-bottom: 8px; accent-color: var(--bk-accent); }
+.bka-job ul { margin: 6px 0 0 18px; padding: 0; color: var(--bk-soft); font-size: 13px; }
+
+/* Record and lookup tables */
+.bka-record { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bka-record th, .bka-record td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--bk-line); }
+.bka-record tbody th { width: 150px; color: var(--bk-muted); font-weight: 500; white-space: nowrap; }
+.bka-record thead th { color: var(--bk-muted); font-weight: 500; font-size: 12.5px; text-transform: uppercase; letter-spacing: .08em; }
+.bka-desc { white-space: pre-line; max-width: 72ch; font-family: var(--bk-serif); line-height: 1.6; }
+.bka-src { color: var(--bk-muted); font-size: 12.5px; white-space: nowrap; }
+.bka-diff tr.is-changed td:nth-child(3) { color: var(--bk-head); background: rgba(224,180,106,.07); }
+.bka-lock { margin-left: 8px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--bk-line-strong); background: none; color: var(--bk-accent); font-size: 11.5px; cursor: pointer; }
+.bka-lock:hover { border-color: var(--bk-accent); }
+.bka-sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; margin-top: 18px; }
+.bka-source { padding: 14px; border-radius: 10px; background: var(--bk-bg); border: 1px solid var(--bk-line); min-width: 0; }
+.bka-cands { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.bka-cand { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 8px; border-radius: 8px; border: 1px solid transparent; }
+.bka-cand.is-sure { border-color: rgba(156,203,152,.45); background: rgba(156,203,152,.06); }
+.bka-cand-cover img, .bka-cand-cover .bks-cover { width: 46px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; display: block; }
+.bka-cand-cover .bks-cover-none { font-size: 6px; padding: 3px; }
+.bka-cand-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13.5px; color: var(--bk-soft); }
+.bka-cand-text strong { color: var(--bk-head); font-weight: 600; }
+.bka-cand-text pre, .bka-opf pre { max-height: 360px; overflow: auto; margin: 6px 0 0; padding: 10px; border-radius: 6px; background: #0C0D10; color: #CFC9BC; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }
+.bka-cand-text details summary, .bka-opf summary { cursor: pointer; color: var(--bk-accent); font-size: 12.5px; margin-top: 4px; }
+
+/* Review list */
+.bka-review { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.bka-review-book { padding: 16px 18px; border-radius: 12px; background: var(--bk-panel); border: 1px solid var(--bk-line); }
+.bka-review-book header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.bks-shell .bka-review-title { font: 600 18px/1.25 var(--bk-serif); color: var(--bk-head); text-decoration: none; }
+.bka-review .bka-cands { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
+
+/* Write plan */
+.bka-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bka-plan li { display: flex; gap: 10px; align-items: baseline; }
+.bka-plan-act { flex: none; min-width: 150px; font-size: 12.5px; color: var(--bk-muted); }
+.bka-act-write { color: #9CCB98; }
+.bka-act-delete { color: var(--bk-danger); font-weight: 600; }
+.bka-opf { margin-top: 12px; }
+
+/* Editor */
+.bka-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.bka-span2 { grid-column: 1 / -1; }
+.bka-genres { border: 1px solid var(--bk-line); border-radius: 8px; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.bka-genres legend { padding: 0 6px; }
+.bka-genres label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 14px; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); font-size: 13px; cursor: pointer; }
+.bka-genres label.on { border-color: var(--bk-accent); color: var(--bk-head); background: rgba(224,180,106,.1); }
+.bka-genres input { accent-color: var(--bk-accent); margin: 0; }
+
+@media (max-width: 760px) {
+  .bka-editor-grid { grid-template-columns: 1fr; }
+  .bka-record tbody th { width: 96px; white-space: normal; }
+  .bka-plan li { flex-direction: column; gap: 2px; }
+  .bka-src { white-space: normal; }
+}
+
+/* ── The shared settings in the Books look ─────────────────────────
+   The comics sections draw every colour from a few roots (App.css, adminUi.css). Redefining the roots and the
+   values derived from them here recolours them for Books without changing their code. */
+.bks-shared {
+  --om-base: #1A1D21; --om-secondary: #A57C3A; --om-highlight: #E0B46A; --om-text: #E8E3D8;
+  --om-banner-text: #22170A; --om-on-secondary: #22170A; --om-action: #E0B46A; --om-on-action: #121417;
+  --td-red: var(--om-secondary); --td-yellow: var(--om-highlight); --td-cream: #E8E3D8; --td-cream-muted: #B3AC9F;
+  --color-primary: #E0B46A; --color-accent: #F2CD8E; --color-muted: #9B958A; --color-vibrant: #E0B46A;
+  --bg-base: #121417; --bg-surface: #1A1D21; --bg-elevated: #20242A; --bg-hover: rgba(224,180,106,.06); --bg-card: #1A1D21;
+  --text-primary: #E8E3D8; --text-secondary: #B3AC9F; --text-muted: #9B958A; --text-accent: #F2CD8E;
+  --border-subtle: #262A30; --border-active: rgba(224,180,106,.4);
+  --adm-g0: #121417; --adm-g1: #1A1D21; --adm-g2: #1F2227; --adm-g3: #262A30; --adm-g4: #3A3F46;
+  --adm-g5: #5E5A53; --adm-g6: #7A756C; --adm-g7: #9B958A; --adm-g8: #B3AC9F; --adm-g9: #E8E3D8;
+}
+.bks-shared .admin-groups { padding-top: 0; }
+.bks-shared .admin-group { border-radius: 12px; }
+.bks-shared .admin-group-title, .bks-shared .settings-section-title, .bks-shared .settings-page-title {
+  font-family: var(--bk-serif); text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--bk-head); }
+.bks-shared .admin-group-title { font-size: 19px; }
+.bks-shared .settings-section-title { font-size: 18px; }
+.bks-shared .settings-card-title { font-family: var(--bk-sans); letter-spacing: .1em; color: var(--bk-accent); }
+.bks-shared .settings-card { border-radius: 10px; background: var(--bk-bg); }
+.bks-shared .form-input, .bks-shared .adm-input, .bks-shared input[type="text"], .bks-shared input[type="password"], .bks-shared select, .bks-shared textarea {
+  font-family: var(--bk-sans); }
+.bks-shared .adm-btn { font-family: var(--bk-sans); border-radius: 8px; }
+.bks-shared .adm-btn-primary { background: var(--bk-accent); border-color: var(--bk-accent); color: var(--bk-on-accent); }
+.bks-shared .settings-section { padding: 26px 0; }

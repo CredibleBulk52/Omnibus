@@ -1,0 +1,54 @@
+'use strict';
+// The metadata admin routes and the flow (metadataRoutes.js, 2026-11-26), with lookups switched off so nothing
+// leaves the machine: settings, an edit that locks, the write plan, a run that writes settled books once.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'), os = require('os'), path = require('path');
+const express = require('express');
+const Database = require('better-sqlite3');
+const { initBooksSchema } = require('./schema');
+const { readLibrary, applyCatalog } = require('./scanner');
+const { registerMetadataRoutes } = require('./metadataRoutes');
+
+test('routes: settings, edit (locked), write plan, a run writes settled books once', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-mr-')), data = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-mrd-'));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(data, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(root, 'Mira Okafor/The Salt Archive'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Mira Okafor/The Salt Archive/The Salt Archive - Mira Okafor.mobi'), 'mobi');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+  applyCatalog(db, await readLibrary(root), { root, runId: 1 });
+  const id = db.prepare('SELECT id FROM books').get().id;
+  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  const app = express(); app.use(express.json());
+  const admin = (req, res, next) => { req.user = { role: 'admin' }; next(); };
+  registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting: (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v), logger: null, requireAdmin: admin, getRoot: () => root });
+  const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
+  const call = async (u, method = 'GET', body) => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+
+  assert.equal((await call('/api/admin/bookshelf/settings', 'PUT', { openlibrary_contact: 'me@example.org', books_auto_write: '1', nope: 'x' })).status, 200);
+  const st = (await call('/api/admin/bookshelf/settings')).body;
+  assert.equal(st.openlibrary_contact, 'me@example.org'); assert.equal(st.books_auto_write, '1'); assert.equal(st.nope, undefined); assert.deepEqual(st.keys, { hardcover: false, google: false });
+
+  assert.equal((await call(`/api/admin/bookshelf/books/${id}`, 'PUT', { fields: { title: ' ' } })).status, 400);
+  const ed = await call(`/api/admin/bookshelf/books/${id}`, 'PUT', { fields: { subtitle: 'A Tidewright Novel', series: 'The Tidewright Cycle', seriesIndex: '2', genres: ['Epic Fantasy', 'Fantasy'] } });
+  assert.equal(ed.status, 200);
+  const b = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
+  assert.equal(b.metadata_status, 'edited'); assert.deepEqual(JSON.parse(b.locked).sort(), ['genres', 'series', 'subtitle']);
+
+  const plan = (await call(`/api/admin/bookshelf/books/${id}/write-plan`)).body;
+  assert.equal(path.basename(plan.sidecar), 'metadata.opf'); assert.match(plan.opf, /calibre:series" content="The Tidewright Cycle"/);
+  assert.deepEqual(plan.files.map(f => f.action), ['unchanged']);   // a MOBI: sidecar only
+
+  // A run without lookups writes the edited book, once.
+  await call('/api/admin/bookshelf/metadata/run', 'POST', { lookup: false, write: true });
+  for (let i = 0; i < 50 && (await call('/api/admin/bookshelf/metadata/job')).body.job?.running; i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal((await call('/api/admin/bookshelf/metadata/job')).body.job.written, 1);
+  assert.ok(fs.existsSync(path.join(root, 'Mira Okafor/The Salt Archive/metadata.opf')));
+  await call('/api/admin/bookshelf/metadata/run', 'POST', { lookup: false, write: true });
+  for (let i = 0; i < 50 && (await call('/api/admin/bookshelf/metadata/job')).body.job?.running; i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal((await call('/api/admin/bookshelf/metadata/job')).body.job.written, 0, 'unchanged record: not written again');
+
+  const rv = (await call('/api/admin/bookshelf/review')).body;
+  assert.deepEqual(rv.counts, { edited: 1 }); assert.deepEqual(rv.books, []);
+});

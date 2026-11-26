@@ -1,0 +1,100 @@
+'use strict';
+// ─── Books: reading Hardcover (2026-11-26) ───
+// GraphQL at https://api.hardcover.app/v1/graphql with the user's token ("Bearer …" from hardcover.app's
+// account settings; it expires after a year). 60 requests a minute. Hardcover is the best source for series
+// and positions, and good for descriptions, genres and covers.
+// Its published docs are thin (2026-11-26), so each question has a full query and a smaller one made only of
+// fields the docs show; when Hardcover refuses the full one (an unknown field), the smaller one is asked and
+// the refusal is kept for the metadata lab to show.
+const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
+
+const BOOK_FULL = `id title subtitle description release_year release_date pages slug cached_contributors cached_tags image { url }
+  book_series { position series { id name } }`;
+const BOOK_SMALL = `id title subtitle description release_year release_date pages slug contributions { author { name } contribution }`;
+const ED_FULL = `id isbn_13 isbn_10 asin title subtitle pages release_date publisher { name } image { url }`;
+const ED_SMALL = `id title pages release_date isbn_10 isbn_13 publisher { name }`;
+
+function createHardcover({ lane, token = () => '' }) {
+  const auth = () => { const t = String(token() || '').trim(); return t ? (/^bearer\s/i.test(t) ? t : `Bearer ${t}`) : ''; };
+  const problems = [];
+  async function gql(query, variables, key) {
+    const a = auth();
+    if (!a) return { error: 'No Hardcover token saved (Settings › Connections)' };
+    const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, headers: { 'Content-Type': 'application/json', authorization: a },
+      body: JSON.stringify({ query, variables }) });
+    if (r.status === 401) return { error: 'Hardcover refused the token (expired or wrong)' };
+    if (r.status !== 200) return { error: `Hardcover answered ${r.status}` };
+    if (r.body?.errors?.length) return { error: r.body.errors.map(e => e.message).join('; ') };
+    return { data: r.body?.data };
+  }
+  // The full query first, then the small one.
+  async function ask(name, full, small, variables) {
+    let r = await gql(full, variables, `${name}:full:${JSON.stringify(variables)}`);
+    if (r.error && !/token|No Hardcover/.test(r.error)) { problems.push(`${name}: ${r.error}`); r = await gql(small, variables, `${name}:small:${JSON.stringify(variables)}`); }
+    return r;
+  }
+
+  async function byIsbn(isbn) {
+    const full = `query($isbn: String!) { editions(where: {isbn_13: {_eq: $isbn}}, limit: 1) { ${ED_FULL} book { ${BOOK_FULL} } } }`;
+    const small = `query($isbn: String!) { editions(where: {isbn_13: {_eq: $isbn}}, limit: 1) { ${ED_SMALL} book { ${BOOK_SMALL} } } }`;
+    const r = await ask('isbn', full, small, { isbn });
+    const ed = r.data?.editions?.[0];
+    return ed?.book ? { ...fromHardcover(ed.book, ed), matchedIsbn: isbn } : (r.error ? { error: r.error } : null);
+  }
+  async function search({ title, author, limit = 5 }) {
+    const q = [title, author].filter(Boolean).join(' ');
+    const r = await gql('query($q: String!, $n: Int!) { search(query: $q, query_type: "Book", per_page: $n, page: 1) { results } }', { q, n: limit }, `search:${q}:${limit}`);
+    if (r.error) return [{ error: r.error }];
+    const hits = r.data?.search?.results?.hits || [];
+    return hits.map(h => fromSearchHit(h.document || h));
+  }
+  async function details(candidate) {
+    const id = Number(candidate.sourceId);
+    if (!id) return candidate;
+    const r = await ask('book', `query($id: Int!) { books(where: {id: {_eq: $id}}) { ${BOOK_FULL} } }`, `query($id: Int!) { books(where: {id: {_eq: $id}}) { ${BOOK_SMALL} } }`, { id });
+    const b = r.data?.books?.[0];
+    return b ? { ...fromHardcover(b, null), matchedIsbn: candidate.matchedIsbn || null, isbns: candidate.isbns } : candidate;
+  }
+  return { byIsbn, search, details, problems };
+}
+
+const ROLE = c => { const s = String(c || '').toLowerCase(); return !s || s === 'author' ? 'author' : /editor/.test(s) ? 'editor' : /translat/.test(s) ? 'translator' : /illustrat/.test(s) ? 'illustrator' : /narrat|reader/.test(s) ? 'narrator' : 'other'; };
+const parseJson = v => { if (v == null) return null; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return null; } };
+
+// cached_contributors: [{ author: { name }, contribution }]; contributions: the same shape.
+function peopleOf(b) {
+  const list = parseJson(b.cached_contributors) || b.contributions || [];
+  return list.map(c => ({ name: c.author?.name || c.name, role: ROLE(c.contribution) })).filter(p => p.name);
+}
+// cached_tags: { Genre: [{ tag }], Mood: […], Tag: […] } → genre and tag words.
+function tagsOf(b) {
+  const t = parseJson(b.cached_tags) || {};
+  return [...new Set([...(t.Genre || t.genre || []), ...(t.Tag || t.tag || [])].map(x => x.tag || x).filter(x => typeof x === 'string'))].slice(0, 20);
+}
+
+function fromHardcover(b, edition) {
+  return {
+    source: 'hardcover', sourceId: String(b.id), url: b.slug ? `https://hardcover.app/books/${b.slug}` : null,
+    title: b.title || null, subtitle: b.subtitle || null, authors: peopleOf(b),
+    series: (b.book_series || []).map(s => ({ name: s.series?.name, position: s.position == null ? null : String(s.position) })).filter(s => s.name),
+    firstPublished: b.release_year || b.release_date || null,
+    publisher: edition?.publisher?.name || null, editionDate: edition?.release_date || null, pages: edition?.pages || b.pages || null, language: null,
+    isbn13: edition?.isbn_13 || null, isbn10: edition?.isbn_10 || null, matchedIsbn: null,
+    identifiers: { hardcover: String(b.id), asin: edition?.asin || null },
+    description: b.description || null, subjects: tagsOf(b), coverUrl: edition?.image?.url || b.image?.url || null, raw: { book: b, edition },
+  };
+}
+// A search hit's document (Hardcover's search index): author_names, isbns, series_names, featured_series …
+function fromSearchHit(d) {
+  const fs = d.featured_series;
+  return {
+    source: 'hardcover', sourceId: String(d.id), url: d.slug ? `https://hardcover.app/books/${d.slug}` : null, title: d.title || null, subtitle: d.subtitle || null,
+    authors: (d.author_names || []).map(name => ({ name, role: 'author' })),
+    series: fs?.series?.name ? [{ name: fs.series.name, position: fs.position == null ? null : String(fs.position) }] : (d.series_names || []).map(name => ({ name, position: null })),
+    firstPublished: d.release_year || null, publisher: null, editionDate: null, pages: d.pages || null, language: null,
+    isbn13: (d.isbns || []).find(x => /^97[89]\d{10}$/.test(x)) || null, isbn10: null, matchedIsbn: null, isbns: (d.isbns || []).slice(0, 50),
+    identifiers: { hardcover: String(d.id) }, description: d.description || null, subjects: (d.genres || []).slice(0, 20), coverUrl: d.image?.url || null, raw: { search: d },
+  };
+}
+
+module.exports = { createHardcover, fromHardcover, fromSearchHit, peopleOf, tagsOf };

@@ -11,6 +11,7 @@ const { initBooksSchema } = require('./schema');
 const { createBookScanner } = require('./scanner');
 const { readZipEntry } = require('./sidecars');
 const { firstPageImage } = require('./pdf');
+const { registerMetadataRoutes } = require('./metadataRoutes');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -23,6 +24,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // The books folder: Settings › books_path, else BOOKS_PATH, else /books (docker-compose.test.yml mounts it).
   const getRoot = () => getSetting('books_path') || process.env.BOOKS_PATH || '/books';
   const scanner = createBookScanner({ db, logger, getRoot });
+  // Metadata: lookups, review, edits, the writer and the automatic flow (metadataRoutes.js, 2026-11-26). Books
+  // settings are plain settings rows; the Hardcover token and Google Books key are saved through the shared
+  // Settings › Connections, which encrypts them.
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
+  let version = ''; try { version = require('../package.json').version; } catch {}
+  const metadata = registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 
@@ -33,7 +40,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
   const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
-    formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), hasCover: !!b.cover_copy_id });
+    formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), hasCover: !!(b.cover_copy_id || b.cover_file) });
 
   app.get('/api/bookshelf/summary', requireAuth, (req, res) => {
     const n = sql => db.prepare(sql).get().n;
@@ -67,7 +74,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
-      isbn: b.isbn, asin: b.asin, genres: json(b.genres), authors: authorsOf.all(b.id), series, copies, hasCover: !!b.cover_copy_id,
+      isbn: b.isbn, asin: b.asin, genres: json(b.genres), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
       // The standard record's other fields (2026-11-26).
       line: b.line ? { name: b.line, number: b.line_index || null } : null, firstPublished: b.first_published || null, pages: b.pages || null,
@@ -77,7 +84,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
 
   app.get('/api/bookshelf/authors', requireAuth, (req, res) => {
     // covers: up to three of the author's books with covers (the Authors page fans them out).
-    const coversOf = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND b.cover_copy_id IS NOT NULL
+    const coversOf = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND (b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL)
       ORDER BY b.year IS NULL, b.year, b.sort_title LIMIT 3`);
     res.json({ authors: db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(*) AS books
       FROM book_people p JOIN book_credits c ON c.person_id = p.id GROUP BY p.id ORDER BY COALESCE(p.sort_name, p.name) COLLATE NOCASE`).all()
@@ -90,7 +97,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     res.json({ ...p, books });
   });
 
-  const entriesOf = db.prepare(`SELECT b.id, b.title, b.cover_copy_id, e.position, (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id
+  const entriesOf = db.prepare(`SELECT b.id, b.title, b.cover_copy_id, b.cover_file, e.position, (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id
       WHERE c.book_id = b.id AND c.role = 'author' ORDER BY c.position LIMIT 1) AS author
     FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`);
   app.get('/api/bookshelf/series', requireAuth, (req, res) => {
@@ -98,7 +105,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       GROUP BY s.id ORDER BY s.name COLLATE NOCASE`).all().map(s => {
         // entries: every book in series order, for the series shelves (one wood shelf per series).
         // covers: the first three with covers (kept for older callers).
-        const entries = entriesOf.all(s.id).map(e => ({ id: e.id, title: e.title, position: e.position, hasCover: !!e.cover_copy_id, author: e.author || null }));
+        const entries = entriesOf.all(s.id).map(e => ({ id: e.id, title: e.title, position: e.position, hasCover: !!(e.cover_copy_id || e.cover_file), author: e.author || null }));
         const covers = entries.filter(e => e.hasCover).slice(0, 3).map(e => e.id);
         const authors = db.prepare(`SELECT DISTINCT p.id, p.name FROM book_series_entries e JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0
           JOIN book_people p ON p.id = c.person_id WHERE e.series_id = ? LIMIT 3`).all(s.id);
@@ -117,8 +124,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // 720 px tall JPEG once and kept in <data>/book-covers (re-made when the source file changes).
   app.get('/api/bookshelf/covers/:id', async (req, res) => {
     try {
-      const b = db.prepare('SELECT cover_copy_id FROM books WHERE id = ?').get(req.params.id);
-      const c = b?.cover_copy_id && db.prepare('SELECT path, mtime, cover_path, cover_entry FROM book_copies WHERE id = ?').get(b.cover_copy_id);
+      const b = db.prepare('SELECT cover_copy_id, cover_file FROM books WHERE id = ?').get(req.params.id);
+      // A cover saved from a source (Hardcover, Open Library, Google Books) comes first.
+      const fromSource = b?.cover_file && fs.existsSync(b.cover_file) ? b.cover_file : null;
+      const c = fromSource ? { cover_path: fromSource, path: fromSource, mtime: fs.statSync(fromSource).mtimeMs, cover_entry: null }
+        : b?.cover_copy_id && db.prepare('SELECT path, mtime, cover_path, cover_entry FROM book_copies WHERE id = ?').get(b.cover_copy_id);
       if (!c) return res.status(404).end();
       const source = c.cover_path || c.path;
       const key = crypto.createHash('sha1').update(`${source}|${c.cover_entry || ''}|${c.mtime || ''}`).digest('hex').slice(0, 16);
@@ -142,7 +152,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // Scan: start one (it runs in the background; the page polls the report).
   app.post('/api/admin/bookshelf/scan', requireAdmin, (req, res) => {
     if (scanner.isRunning()) return res.json({ started: false, running: true });
-    scanner.scan();
+    scanner.scan().then(r => { if (r && !r.error) metadata.afterScan(); });
     res.json({ started: true, running: true });
   });
   app.get('/api/admin/bookshelf/scan', requireAdmin, (req, res) => {
@@ -154,5 +164,5 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       notes: byLevel });
   });
 
-  return { scanner };
+  return { scanner, metadata };
 };

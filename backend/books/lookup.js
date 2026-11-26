@@ -1,0 +1,169 @@
+'use strict';
+// ─── Books: looking a book up and applying the result (2026-11-26; design doc "Metadata standard") ───
+// For one book: ask each source by the book's ISBNs, else by title and author (never by a junk title), rank
+// what comes back (match.js), keep the possible matches for the review list (book_candidates), and build the
+// standard record from the sure ones. apply() writes a record into the catalogue: fields locked by an edit
+// are never touched, and every field says where it came from (field_sources).
+// Nothing here writes files; metadata.opf and the book files are the writer's job, once a book is settled.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const N = require('./names');
+const STD = require('./standard');
+const { rank, merge } = require('./match');
+const { createOpenLibrary } = require('./sources/openlibrary');
+const { createGoogleBooks } = require('./sources/google');
+const { createHardcover } = require('./sources/hardcover');
+
+const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
+const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
+
+function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir, logger = null, fetchImpl = (...a) => fetch(...a) }) {
+  const sources = {
+    hardcover: createHardcover({ lane, token: () => getSecret('hardcover_api_token') }),
+    openlibrary: createOpenLibrary({ lane, contact: () => getSetting('openlibrary_contact') || '' }),
+    google: createGoogleBooks({ lane, apiKey: () => getSecret('google_books_api_key') }),
+  };
+  const ORDER = ['hardcover', 'openlibrary', 'google'];
+
+  // The book as the catalogue has it.
+  function facts(bookId) {
+    const b = db.prepare('SELECT * FROM books WHERE id = ?').get(bookId);
+    if (!b) return null;
+    const authors = db.prepare(`SELECT p.name, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position`).all(bookId);
+    const isbns = [...new Set([b.isbn, ...db.prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn'").all(bookId).map(r => r.value)].filter(Boolean))];
+    const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(bookId);
+    return { ...b, authors, isbns, junkTitle: !!b.junk_title, series: series?.name || null, seriesIndex: series?.position || null, genres: parse(b.genres, []) };
+  }
+
+  // Ask every source. → { status: 'matched' | 'review' | 'none', bySource, sure, record, from }
+  async function lookup(bookId, { keepRaw = false } = {}) {
+    const book = facts(bookId);
+    if (!book) throw new Error('Book not found');
+    const bySource = {}, sure = [];
+    for (const name of ORDER) {
+      const src = sources[name], out = { candidates: [], error: null, asked: [] };
+      try {
+        let found = [];
+        for (const isbn of book.isbns.slice(0, 2)) {
+          out.asked.push(`ISBN ${isbn}`);
+          const c = await src.byIsbn(isbn);
+          if (c?.error) { out.error = c.error; break; }
+          if (c) { found.push(c); break; }
+        }
+        if (!found.length && !out.error && !book.junkTitle && book.title) {
+          const author = book.authors[0]?.name || '';
+          out.asked.push(`title "${book.title}"${author ? ` by ${author}` : ''}`);
+          found = await src.search({ title: book.title, author, limit: 5 });
+          if (found[0]?.error) { out.error = found[0].error; found = []; }
+        }
+        out.candidates = rank({ title: book.title, authors: book.authors, isbns: book.isbns, junkTitle: book.junkTitle }, found);
+        // A sure candidate from a search has no description yet: ask for the whole record.
+        if (out.candidates[0]?.sure) {
+          const best = out.candidates[0].description ? out.candidates[0] : { ...(await src.details(out.candidates[0])), match: out.candidates[0].match, sure: true };
+          out.candidates[0] = best; sure.push(best);
+        }
+        if (src.problems?.length) out.problems = src.problems.splice(0);
+      } catch (e) { out.error = e.message; }
+      if (!keepRaw) for (const c of out.candidates) delete c.raw;
+      bySource[name] = out;
+    }
+    const all = Object.values(bySource).flatMap(s => s.candidates);
+    // No source answered at all (offline, or none set up): nothing is known, so the book is not marked.
+    const reached = Object.values(bySource).some(s => !s.error);
+    const status = sure.length ? 'matched' : all.some(c => c.match.score >= 0.5) ? 'review' : reached ? 'none' : 'unavailable';
+    const { record, from } = merge(book, sure);
+    // Keep the possible matches for the review list (the best three per source).
+    db.transaction(() => {
+      db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(bookId);
+      const put = db.prepare('INSERT OR REPLACE INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, ?, ?, ?, ?)');
+      for (const [name, s] of Object.entries(bySource)) for (const c of s.candidates.slice(0, 3)) {
+        const { raw, ...data } = c;
+        put.run(bookId, name, c.sourceId || sha(c.title || ''), c.match.score, JSON.stringify(data));
+      }
+      if (status !== 'unavailable') db.prepare("UPDATE books SET looked_up_at = datetime('now'), metadata_status = CASE WHEN metadata_status IN ('edited', 'settled') THEN metadata_status ELSE ? END WHERE id = ?").run(status, bookId);
+    })();
+    logger?.info?.('books-lookup', `Looked up "${book.title}"`, { status, sure: sure.map(c => c.source) });
+    return { book: { id: book.id, title: book.title, isbns: book.isbns, junkTitle: book.junkTitle }, status, bySource, sure: sure.map(c => c.source), record, from };
+  }
+
+  // Save a cover from a source into <data>/book-covers (served by the cover route before the files' own).
+  async function saveCover(bookId, url) {
+    try {
+      const r = await fetchImpl(url, { headers: { 'User-Agent': 'Omnibus' }, signal: AbortSignal.timeout(30000) });
+      if (!r.ok) return null;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length < 2000) return null;   // Open Library's 1×1 "no cover" image and the like
+      const dir = path.join(dbDir, 'book-covers');
+      await fs.promises.mkdir(dir, { recursive: true });
+      const file = path.join(dir, `src-${bookId.replace(/[^\w-]/g, '')}-${sha(url)}.img`);
+      await fs.promises.writeFile(file, buf);
+      return file;
+    } catch { return null; }
+  }
+
+  // Write a record into the catalogue. by: 'lookup' (a sure match), 'review' (an admin's pick) or 'edit'.
+  // Locked fields are kept; an edit locks the fields it changes.
+  async function apply(bookId, record, from, { by = 'lookup', lockEdited = by === 'edit' } = {}) {
+    const old = db.prepare('SELECT * FROM books WHERE id = ?').get(bookId);
+    if (!old) throw new Error('Book not found');
+    const locked = new Set(parse(old.locked, [])), sources = parse(old.field_sources, {});
+    const can = k => by === 'edit' || !locked.has(k);
+    const src = k => (by === 'edit' ? 'edit' : from[k] || by);
+    const cols = {};
+    const col = (k, column, value) => { if (record[k] === undefined || !can(k)) return; cols[column] = value; sources[k] = src(k); if (lockEdited) locked.add(k); };
+    col('title', 'title', record.title); if (record.title !== undefined && can('title')) { cols.sort_title = STD.sortTitle(record.title); cols.junk_title = 0; }
+    col('subtitle', 'subtitle', record.subtitle || null);
+    col('description', 'description', record.description || null);
+    col('language', 'language', record.language || null);
+    col('publisher', 'publisher', record.publisher || null);
+    col('isbn', 'isbn', record.isbn || null);
+    col('pages', 'pages', record.pages || null);
+    col('firstPublished', 'first_published', record.firstPublished || null);
+    col('editionDate', 'edition_date', record.editionDate || null);
+    col('year', 'year', record.year || null);
+    col('genres', 'genres', JSON.stringify(record.genres || []));
+    col('tags', 'tags', JSON.stringify(record.tags || []));
+    col('kind', 'kind', record.kind || null);
+    col('audience', 'audience', record.audience || null);
+    col('line', 'line', record.line || null); if (record.line !== undefined && can('line')) cols.line_index = record.lineIndex || null;
+    if (record.coverUrl && can('cover')) { const file = await saveCover(bookId, record.coverUrl); if (file) { cols.cover_file = file; sources.cover = src('coverUrl'); if (lockEdited) locked.add('cover'); } }
+    const status = by === 'edit' ? 'edited' : 'settled';
+    db.transaction(() => {
+      const sets = Object.keys(cols).map(c => `${c} = @${c}`);
+      db.prepare(`UPDATE books SET ${[...sets, 'field_sources = @field_sources', 'locked = @locked', 'metadata_status = @status', "updated_at = datetime('now')"].join(', ')} WHERE id = @id`)
+        .run({ ...cols, field_sources: JSON.stringify(sources), locked: JSON.stringify([...locked]), status, id: bookId });
+      if (record.authors && can('authors')) {
+        db.prepare('DELETE FROM book_credits WHERE book_id = ?').run(bookId);
+        record.authors.forEach((a, i) => {
+          const pid = 'bp_' + sha(N.personKey(a.name));
+          db.prepare('INSERT INTO book_people (id, name, sort_name) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING').run(pid, a.name, N.sortName(a.name));
+          db.prepare('INSERT OR IGNORE INTO book_credits (book_id, person_id, role, position) VALUES (?, ?, ?, ?)').run(bookId, pid, a.role || 'author', i);
+        });
+        sources.authors = src('authors'); if (lockEdited) locked.add('authors');
+      }
+      if (record.series !== undefined && can('series')) {
+        db.prepare('DELETE FROM book_series_entries WHERE book_id = ?').run(bookId);
+        if (record.series) {
+          const sid = 'bs_' + sha(N.titleKey(record.series));
+          db.prepare('INSERT INTO book_series (id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING').run(sid, record.series);
+          const n = parseFloat(record.seriesIndex);
+          db.prepare('INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort) VALUES (?, ?, ?, ?)').run(bookId, sid, record.seriesIndex ?? null, Number.isFinite(n) ? n : null);
+        }
+        sources.series = src('series'); if (lockEdited) locked.add('series');
+      }
+      for (const [scheme, value] of Object.entries(record.identifiers || {})) if (value) db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)').run(bookId, scheme, String(value));
+      if (record.isbn) db.prepare("INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, 'isbn', ?)").run(bookId, record.isbn);
+      db.prepare('UPDATE books SET field_sources = ?, locked = ? WHERE id = ?').run(JSON.stringify(sources), JSON.stringify([...locked]), bookId);
+      db.exec(`DELETE FROM book_people WHERE id NOT IN (SELECT DISTINCT person_id FROM book_credits);
+        DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
+      if (by !== 'lookup') db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(bookId);
+    })();
+    logger?.info?.('books-lookup', `Metadata ${by === 'edit' ? 'edited' : 'applied'}: "${record.title || old.title}"`, { id: bookId, fields: Object.keys(sources).filter(k => sources[k] !== 'file') });
+    return facts(bookId);
+  }
+
+  return { lookup, apply, facts, sources };
+}
+
+module.exports = { createBookLookup };

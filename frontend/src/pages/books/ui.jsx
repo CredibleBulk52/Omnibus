@@ -1,19 +1,22 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import BkIcon from './icons';
 
 // Books side building blocks (2026-11-25): the Books shell has its own look (night reading room;
 // claude/BOOKS_DESIGN.md), so it does not use the comics banner, back button or spinner.
 
-export function BkTitle({ title, eyebrow, note, children }) {
+export function BkTitle({ title, eyebrow, note, icon, back, children }) {
   return (
-    <div className="bks-titlebar">
-      <div>
+    <header className="bks-titlebar">
+      <div className="bks-title-copy">
+        {back}
         {eyebrow && <p className="bks-eyebrow">{eyebrow}</p>}
         <h1 className="bks-title">{title}</h1>
         {note && <p className="bks-note">{note}</p>}
       </div>
-      {children && <div className="bks-titlebar-actions">{children}</div>}
-    </div>
+      {icon && <span className="bks-foil" aria-hidden="true"><BkIcon name={icon} size={38} /></span>}
+      {children}
+    </header>
   );
 }
 

@@ -37,9 +37,10 @@ async function parseOpf(xml) {
   out.title = text(md.title) || null;
   for (const c of md.creator || []) {
     const role = attr([c], 'role');
-    if (role && role !== 'aut') continue;
+    if (role && role !== 'aut' && role !== 'edt') continue;
     const names = splitPeople(text([c]));   // "Dodgson, Mark; Gann, David" in one creator: two people
-    names.forEach(name => out.authors.push({ name, sort: names.length === 1 ? attr([c], 'file-as') || null : null }));
+    // An editor keeps the role (standard.js reads "(Editor)").
+    names.forEach(name => out.authors.push({ name: role === 'edt' ? `${name} (Editor)` : name, sort: names.length === 1 ? attr([c], 'file-as') || null : null }));
   }
   out.description = md.description ? htmlToText(text(md.description)) || null : null;
   out.publisher = text(md.publisher) || null;
@@ -64,6 +65,19 @@ async function parseOpf(xml) {
       const pos = coll.$.id && metas.find(x => x.$ && x.$.refines === '#' + coll.$.id && x.$.property === 'group-position');
       out.seriesIndex = pos ? text([pos]) : null;
     }
+  }
+  // What Omnibus wrote (writer.js, 2026-11-26): the standard record's fields Calibre has no place for.
+  const om = metaByName;
+  out.subtitle = om('omnibus:subtitle') || null;
+  out.line = om('omnibus:line') || null; out.lineIndex = om('omnibus:line_index') || null;
+  out.firstPublished = Number(om('omnibus:first_published')) || null; out.pages = Number(om('omnibus:pages')) || null;
+  out.kind = om('omnibus:kind') || null; out.audience = om('omnibus:audience') || null;
+  try { out.tags = JSON.parse(om('omnibus:tags') || '[]'); } catch { out.tags = []; }
+  out.omnibus = !!om('omnibus:version');
+  for (const id of md.identifier || []) {
+    const scheme = String(attr([id], 'scheme') || '').toUpperCase(), v = text([id]);
+    const k = { GOOGLE: 'google', OPENLIBRARY: 'openlibrary_work', 'OPENLIBRARY-EDITION': 'openlibrary_edition', HARDCOVER: 'hardcover' }[scheme];
+    if (k && v) (out.identifiers = out.identifiers || {})[k] = v;
   }
   if (out.seriesIndex != null) out.seriesIndex = String(Number(out.seriesIndex)) === 'NaN' ? out.seriesIndex : String(Number(out.seriesIndex));
   // Cover: EPUB 3 manifest property, else <meta name="cover" content="<id>">, else the guide's cover reference.

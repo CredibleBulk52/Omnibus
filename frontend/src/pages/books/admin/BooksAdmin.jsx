@@ -1,0 +1,194 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
+import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
+import BackupsSection from '../../BackupsSection';
+import AiModelsSettings from '../../AiModelsSettings';
+import { BkTitle, BkLoading, BkError, BkEmpty } from '../ui';
+import { BookCover } from '../BookCard';
+import { getJson, sqlTime } from '../booksApi';
+import './booksAdmin.css';
+
+// Books admin pages (2026-11-26; design doc "Metadata standard"):
+//   /books/admin           Library: the books folder, scanning, metadata switches and the run over the library
+//   /books/admin/review    Metadata review: books no source matched for sure, with their candidates
+//   /books/settings        the shared settings (Connections, AI, People, Backups, System) in the Books look
+// A book's own metadata page (lookup lab, edit, write) is BookMetadata.jsx.
+
+const post = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const STATUS = { new: 'Not looked up', matched: 'Matched', settled: 'Settled', edited: 'Edited by hand', review: 'Waiting for review', none: 'No match found' };
+
+function Switch({ label, hint, checked, onChange }) {
+  return (
+    <label className="bka-switch">
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />
+      <span className="bka-switch-ui" aria-hidden="true" />
+      <span><strong>{label}</strong>{hint && <small>{hint}</small>}</span>
+    </label>
+  );
+}
+
+export function BooksLibraryAdmin() {
+  const [s, setS] = useState(null);
+  const [counts, setCounts] = useState(null);
+  const [scan, setScan] = useState(null);
+  const [job, setJob] = useState(null);
+  const [error, setError] = useState(null);
+  const [path, setPath] = useState('');
+  const [opts, setOpts] = useState({ lookup: true, write: true });
+  const load = useCallback(async () => {
+    try {
+      const [st, rv, sc, jb] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'), getJson('/api/admin/bookshelf/metadata/job')]);
+      setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setError(null);
+    } catch (e) { setError(e.message); }
+  }, []);
+  useEffect(() => { load(); document.title = 'Library · Books admin · Omnibus'; }, [load]);
+  // Poll while a scan or a run is going.
+  useEffect(() => {
+    if (!scan?.running && !job?.running) return undefined;
+    const t = setInterval(load, 1500);
+    return () => clearInterval(t);
+  }, [scan?.running, job?.running, load]);
+  const set = async (k, v) => { setS(x => ({ ...x, [k]: v })); try { await post('/api/admin/bookshelf/settings', { [k]: v }, 'PUT'); } catch (e) { setError(e.message); } };
+  const flag = (k, def) => (s?.[k] == null || s[k] === '' ? def : s[k] === '1' || s[k] === 'true');
+  const run = async limit => { try { await post('/api/admin/bookshelf/metadata/run', { ...opts, limit }); setTimeout(load, 300); } catch (e) { setError(e.message); } };
+
+  if (error && !s) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
+  if (!s) return <div className="bks-wrap"><BkLoading /></div>;
+  const total = Object.values(counts || {}).reduce((a, b) => a + b, 0);
+  return (
+    <div className="bks-wrap bka-page">
+      <BkTitle eyebrow="Library care" title="Library" icon="library" note="The books folder, scanning, and how metadata is looked up and written." />
+      {error && <p className="bka-error" role="alert">{error}</p>}
+      <div className="bka-grid">
+        <section className="bka-card">
+          <h2>Books folder</h2>
+          <label className="bka-field"><span>Folder inside the container</span>
+            <input value={path} onChange={e => setPath(e.target.value)} placeholder={s.root} />
+          </label>
+          <p className="bka-hint">Now reading <code>{s.root}</code>. Leave empty to use the BOOKS_PATH set for the container.</p>
+          <div className="bka-actions">
+            <button type="button" className="bks-btn" onClick={() => set('books_path', path.trim())} disabled={path.trim() === (s.books_path || '')}>Save folder</button>
+            <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={async () => { await post('/api/admin/bookshelf/scan'); load(); }}>{scan?.running ? 'Scanning…' : 'Scan now'}</button>
+          </div>
+          {scan?.run && <p className="bka-hint">Last scan {sqlTime(scan.run.finishedAt || scan.run.startedAt)}{scan.run.stats ? `: ${scan.run.stats.books} books, ${scan.run.stats.files} files` : ''}{scan.run.error ? ` — failed: ${scan.run.error}` : ''}. <Link to="/books/report">Scan report</Link></p>}
+        </section>
+
+        <section className="bka-card">
+          <h2>Metadata now</h2>
+          <ul className="bka-counts">
+            {Object.entries(STATUS).filter(([k]) => counts?.[k]).map(([k, label]) => (
+              <li key={k} className={`bka-count bka-count-${k}`}><strong>{counts[k]}</strong><span>{label}</span></li>
+            ))}
+          </ul>
+          <p className="bka-hint">{total} books. {counts?.review || counts?.none ? <Link to="/books/admin/review">Open the review list</Link> : 'Nothing waits for review.'}</p>
+          <p className="bka-hint">Sources: Open Library (no key){s.keys.hardcover ? ', Hardcover' : ''}{s.keys.google ? ', Google Books (your key)' : ', Google Books (no key, low quota)'}.
+            {!s.keys.hardcover && <> Hardcover is not set up: series come only from the files.</>} <Link to="/books/settings?group=connections">Keys and tests</Link></p>
+        </section>
+
+        <section className="bka-card bka-wide">
+          <h2>Writing metadata</h2>
+          <p className="bka-hint">A book is written once it is settled: a sure match, a pick from the review list, or an edit. Writing puts the standard record in metadata.opf beside the book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ' and inside the book file' : ''}. Each book's metadata page shows exactly what will change before you write it.</p>
+          <div className="bka-switches">
+            <Switch label="Look up new books after each scan" hint="Open Library, Hardcover and Google Books; sure matches are applied, the rest go to review." checked={flag('books_auto_lookup', false)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
+            <Switch label="Write settled books after each scan" hint="Also when a settled book's record changes." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
+            <Switch label="Write inside EPUB files" hint="Rewrites the EPUB's own metadata. Protected (DRM) files are skipped." checked={flag('books_embed_epub', true)} onChange={v => set('books_embed_epub', v ? '1' : '0')} />
+            <Switch label="Write inside PDF files" hint="Title, author, subject, keywords and ISBN. Encrypted PDFs are skipped." checked={flag('books_embed_pdf', true)} onChange={v => set('books_embed_pdf', v ? '1' : '0')} />
+            <Switch label="Delete old Calibre and Audiobookshelf files" hint="metadata.json and an old metadata.opf describing the book, once the new one is written and reads back. Cannot be undone." checked={flag('books_delete_old_sidecars', true)} onChange={v => set('books_delete_old_sidecars', v ? '1' : '0')} />
+          </div>
+        </section>
+
+        <section className="bka-card bka-wide">
+          <h2>Run over the library</h2>
+          <div className="bka-switches bka-inline">
+            <Switch label="Look up books not looked up yet" checked={opts.lookup} onChange={v => setOpts(o => ({ ...o, lookup: v }))} />
+            <Switch label="Write settled books that changed" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
+          </div>
+          <div className="bka-actions">
+            <button type="button" className="bks-btn" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(1)}>Try one book</button>
+            <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(0)}>Run on the whole library</button>
+            {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
+          </div>
+          {job && (
+            <div className="bka-job" role="status">
+              {job.running && <progress max={job.total || 1} value={job.done} />}
+              <p>{job.running ? `Working: ${job.current || '…'} (${job.done} of ${job.total})` : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}`}:
+                {' '}looked up {job.looked}, matched and applied {job.applied}, to review {job.review}, no match {job.none}{job.unavailable ? `, sources unreachable ${job.unavailable}` : ''}, written {job.written}{job.errors.length ? `, ${job.errors.length} problem${job.errors.length === 1 ? '' : 's'}` : ''}.</p>
+              {job.errors.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export function BooksReviewPage() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const load = useCallback(() => getJson('/api/admin/bookshelf/review').then(setData, e => setError(e.message)), []);
+  useEffect(() => { load(); document.title = 'Metadata review · Books admin · Omnibus'; }, [load]);
+  const pick = async (book, c) => {
+    setBusy(`${book.id}:${c.source}:${c.sourceId}`);
+    try { await post(`/api/admin/bookshelf/books/${book.id}/pick`, { source: c.source, sourceId: c.sourceId }); await load(); } catch (e) { setError(e.message); }
+    setBusy(null);
+  };
+  if (error && !data) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
+  if (!data) return <div className="bks-wrap"><BkLoading /></div>;
+  return (
+    <div className="bks-wrap bka-page">
+      <BkTitle eyebrow="Library care" title="Metadata review" icon="review" note="Books no source matched for sure. Pick the right edition, or open the book to search again or edit it." />
+      {error && <p className="bka-error" role="alert">{error}</p>}
+      {!data.books.length && <BkEmpty title="Nothing to review">Books appear here when a lookup finds possible matches but none it is sure of.</BkEmpty>}
+      <ol className="bka-review">
+        {data.books.map(b => (
+          <li key={b.id} className="bka-review-book">
+            <header>
+              <Link to={`/books/book/${b.id}/metadata`} className="bka-review-title">{b.title}</Link>
+              <span className="bks-muted">{b.authors.join(', ') || 'no author'} · {STATUS[b.metadata_status]}{b.junk_title ? ' · the title says nothing; search by ISBN or edit it' : ''}</span>
+            </header>
+            {b.candidates.length > 0 ? (
+              <ul className="bka-cands">
+                {b.candidates.map(c => (
+                  <li key={`${c.source}:${c.sourceId}`} className="bka-cand">
+                    <span className="bka-cand-cover">{c.coverUrl ? <img src={c.coverUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <BookCover book={{ id: 'x', title: c.title, hasCover: false, authors: c.authors }} />}</span>
+                    <span className="bka-cand-text">
+                      <strong>{c.title}{c.subtitle ? `: ${c.subtitle}` : ''}</strong>
+                      <span>{(c.authors || []).map(a => a.name).join(', ')}{c.firstPublished ? ` · ${String(c.firstPublished).slice(0, 4)}` : ''}{c.series?.[0] ? ` · ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : ''}</span>
+                      <span className="bka-src">{SOURCE[c.source]} · {Math.round((c.score ?? 0) * 100)}% {c.url && <a href={c.url} target="_blank" rel="noreferrer">view</a>}</span>
+                    </span>
+                    <button type="button" className="bks-btn" disabled={!!busy} onClick={() => pick(b, c)}>{busy === `${b.id}:${c.source}:${c.sourceId}` ? 'Applying…' : 'Use this'}</button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="bks-muted">No candidates. <Link to={`/books/book/${b.id}/metadata`}>Search or edit</Link></p>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup' };
+
+// The settings both sides share, in the Books look (user, 2026-11-26). The sections are the comics ones; only
+// their colours and type change (booksAdmin.css .bks-shared).
+export function BooksSettingsPage() {
+  const [open, toggle] = useOpenGroups([]);
+  useEffect(() => { document.title = 'Settings · Books · Omnibus'; }, []);
+  const group = (id, title, sub, children) => <AdminGroup id={id} title={title} sub={sub} open={open.has(id)} onToggle={toggle}>{children}</AdminGroup>;
+  return (
+    <div className="bks-wrap bka-page bks-shared">
+      <BkTitle eyebrow="Shared with Comics" title="Settings" icon="settings" note="One set of settings for the whole app: changes here are the same changes as in the Comics settings." />
+      <p className="bka-hint">Books folder, scanning and metadata are on the <Link to="/books/admin">Library</Link> page.</p>
+      <div className="admin-groups">
+        {group('connections', 'Connections', 'Book sources (Hardcover, Google Books, Open Library), comic sources and download services', <ConnectionsSection compact />)}
+        {group('ai', 'AI', 'Provider keys, model choices and usage', <AiModelsSettings compact />)}
+        {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}
+        {group('backups', 'Backups', 'Nightly database backups, a second copy, restore · API key encryption', <BackupsSection />)}
+        {group('system', 'System', 'Restart and live logs', <><RestartSection /><LogsSection /></>)}
+      </div>
+      <SettingsStyles />
+    </div>
+  );
+}

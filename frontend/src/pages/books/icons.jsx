@@ -13,6 +13,10 @@ const P = {
   menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
   close: <><path d="m6 6 12 12M18 6 6 18" /></>,
   search: <><circle cx="11" cy="11" r="6" /><path d="m20 20-4.3-4.3" /></>,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6" /></>,
+  review: <><path d="M5 4.5h10l4 4v11H5z" /><path d="m8.5 13 2.2 2.2 4.3-4.4" /></>,
+  edit: <><path d="M4 20h4l10.5-10.5-4-4L4 16z" /><path d="m13 7 4 4" /></>,
+  metadata: <><path d="M6 3.5h9l3 3v14H6z" /><path d="M9 9h6M9 12.5h6M9 16h4" /></>,
 };
 
 export default function BkIcon({ name, size = 20 }) {

@@ -56,8 +56,7 @@ export default function BookGroupPage({ kind }) {
   }
   return (
     <div className="bks-wrap">
-      {back}
-      <BkTitle eyebrow={kind === 'author' ? 'Author' : 'Series'} title={data.name} note={note} />
+      <BkTitle icon={kind === 'author' ? 'authors' : 'series'} back={back} title={data.name} note={note} />
       {body}
     </div>
   );

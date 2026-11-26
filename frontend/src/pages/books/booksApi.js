@@ -16,3 +16,11 @@ export function fileSize(n) {
 }
 // SQLite's datetime('now') ("2026-11-25 20:49:45", UTC) as a local date and time.
 export const sqlTime = s => (s ? new Date(String(s).replace(' ', 'T') + 'Z').toLocaleString() : '');
+
+// Entries are returned in numeric reading order, followed by unnumbered books.
+export function seriesJacket(series) {
+  const entries = series.entries || [];
+  return entries.find(book => book.hasCover && Number(book.position) === 1)
+    || entries.find(book => book.hasCover)
+    || { title: series.name, hasCover: false };
+}

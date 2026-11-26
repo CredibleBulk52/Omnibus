@@ -5,7 +5,7 @@ import { BookCover } from './BookCard';
 import { WoodShelf, SeriesShelf } from './shelves';
 import { BkLoading, BkError, BkEmpty } from './ui';
 import BkIcon from './icons';
-import { getJson } from './booksApi';
+import { getJson, seriesJacket } from './booksApi';
 
 // The Books home (2026-11-25; the night reading room chosen from three mockups): a lamp-lit band with the
 // newest covers, the newest books on a wood shelf, series to pick up (each on its own shelf), where to look
@@ -30,7 +30,6 @@ export default function BooksHomePage() {
     const t = setInterval(async () => { try { const s = await getJson('/api/bookshelf/summary'); if (!s.scanning) { setScanning(false); load(); } } catch {} }, 3000);
     return () => clearInterval(t);
   }, [scanning, load]);
-  const scan = async () => { try { await getJson('/api/admin/bookshelf/scan', { method: 'POST' }); setScanning(true); } catch (e) { setError(e.message); } };
 
   if (error) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
   if (!data) return <div className="bks-wrap"><BkLoading /></div>;
@@ -40,35 +39,44 @@ export default function BooksHomePage() {
       <BkEmpty title={scanning ? 'Reading the books folder…' : 'No books yet'}>
         {isAdmin() ? (summary.rootFound ? 'Scan the books folder to fill your shelves.' : `The books folder ${summary.root} is not there. Is it mounted?`) : 'An admin has not scanned the books folder yet.'}
       </BkEmpty>
-      {isAdmin() && summary.rootFound && <p style={{ textAlign: 'center' }}><button type="button" className="bks-btn bks-btn-primary" onClick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan books folder'}</button></p>}
+      {isAdmin() && summary.rootFound && <p className="bks-scan-link"><Link to="/books/report">Open scan report</Link></p>}
     </div>
   );
   // Series with the most books here first; authors likewise.
   const series = [...data.series].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 4);
   const authors = [...data.authors].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 16);
-  const fan = data.recent.filter(b => b.hasCover).slice(0, 5);
+  // Open with Pern when present. Other collections feature their largest series with jacket art.
+  const candidates = [...data.series].filter(s => s.entries?.some(b => b.hasCover))
+    .sort((a, b) => b.books - a.books || a.name.localeCompare(b.name));
+  const featured = candidates.find(s => s.name === 'Dragonriders of Pern') || candidates[0];
+  const jacket = featured ? seriesJacket(featured) : data.recent.find(book => book.hasCover);
   return (
     <>
-      <section className="bks-band">
-        <div className="bks-wrap bks-band-inner">
+      <div className="bks-wrap bks-frontispiece">
+        <section className="bks-band" aria-label="The reading room">
           <div className="bks-band-text">
-            <p className="bks-eyebrow">Your library</p>
-            <h1 className="bks-hero-title">{summary.books} books on the shelves</h1>
-            <p className="bks-note">
-              <Link to="/books/authors">{summary.authors} author{summary.authors === 1 ? '' : 's'}</Link> · <Link to="/books/series">{summary.series} series</Link>
+            <h1 className="bks-hero-title">The reading <em>room</em></h1>
+            <p className="bks-library-counts">
+              <Link to="/books/library">{summary.books} {summary.books === 1 ? 'book' : 'books'}</Link>
+              <Link to="/books/authors">{summary.authors} author{summary.authors === 1 ? '' : 's'}</Link>
+              <Link to="/books/series">{summary.series} series</Link>
             </p>
             <div className="bks-band-actions">
               <Link className="bks-btn bks-btn-primary" to="/books/library">Browse the library</Link>
-              {isAdmin() && <button type="button" className="bks-btn" onClick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan books folder'}</button>}
             </div>
           </div>
-          {fan.length > 2 && (
-            <div className={`bks-hero-fan bks-hero-fan-${fan.length}`} aria-hidden="true">
-              {fan.map(b => <BookCover key={b.id} book={b} />)}
-            </div>
+          {jacket && (
+            <Link to={featured ? `/books/series/${featured.id}` : `/books/book/${jacket.id}`} className="bks-feature">
+              <BookCover book={jacket} />
+              <div className="bks-feature-copy">
+                <span className="bks-feature-label">{featured ? 'Featured series' : 'Recently shelved'}</span>
+                <strong>{featured ? featured.name : jacket.title}</strong>
+                <span>{featured ? `${featured.books} ${featured.books === 1 ? 'book' : 'books'} in your library` : jacket.authors?.map(a => a.name).join(', ')}</span>
+              </div>
+            </Link>
           )}
-        </div>
-      </section>
+        </section>
+      </div>
       <div className="bks-wrap bks-home">
         <section aria-labelledby="bks-new">
           <div className="bks-row-head"><h2 id="bks-new" className="bks-h2">New on the shelves</h2><Link to="/books/library?sort=recent">All {summary.books} books</Link></div>

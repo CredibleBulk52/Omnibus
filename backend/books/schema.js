@@ -121,6 +121,8 @@ function initBooksSchema(db) {
     ['metadata_status', 'TEXT'],                       // null (not looked up) | matched | review | none | edited
     ['looked_up_at', 'TEXT'],
     ['junk_title', 'INTEGER'],                         // the title says nothing (admin, a file slug)
+    ['written_hash', 'TEXT'], ['written_at', 'TEXT'],  // the record last written to disk (writer.js); written again when it changes
+    ['cover_file', 'TEXT'],                            // a cover saved from a source (<data>/book-covers/src-…), shown first
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
 }
 module.exports = { initBooksSchema };

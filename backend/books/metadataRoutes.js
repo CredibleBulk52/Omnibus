@@ -1,0 +1,197 @@
+'use strict';
+// ─── Books: metadata admin routes and the automatic flow (2026-11-26; design doc "Metadata standard") ───
+//   GET  /api/admin/bookshelf/settings                  Books settings (+ whether the source keys are saved)
+//   PUT  /api/admin/bookshelf/settings                  books_path, openlibrary_contact, auto lookup / write
+//   POST /api/admin/bookshelf/books/:id/lookup          ask the sources (the metadata lab: raw answers included)
+//   POST /api/admin/bookshelf/books/:id/apply           { record, from } → a review pick (or a sure lookup)
+//   PUT  /api/admin/bookshelf/books/:id                 { fields } → an edit (those fields are locked)
+//   GET  /api/admin/bookshelf/books/:id/write-plan      what writing would do (files, old files to delete, the OPF)
+//   POST /api/admin/bookshelf/books/:id/write           write it
+//   GET  /api/admin/bookshelf/review                    books waiting for a pick, with their candidates
+//   POST /api/admin/bookshelf/metadata/run              { lookup, write, limit } the flow over the library
+//   GET  /api/admin/bookshelf/metadata/job               its progress;  POST …/job/stop
+// The flow (after each scan when switched on, or on demand): new books are looked up; a sure match is applied
+// and the book is then settled; settled and edited books are written when their record differs from what was
+// last written. Unsure books wait in the review list. Both switches start off (user, 2026-11-26: one book
+// first, then the library).
+const N = require('./names');
+const { createLookupLane } = require('./sources/lane');
+const { createBookLookup } = require('./lookup');
+const { createBookWriter, recordFor, recordHash } = require('./writer');
+const { merge } = require('./match');
+const { GENRES, GENRE_VERSION } = require('./genres');
+
+const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
+const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf'];
+const on = v => v === true || v === '1' || v === 'true';
+
+function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '' }) {
+  const lane = createLookupLane({ db, logger, version });
+  const L = createBookLookup({ db, lane, getSetting, dbDir, logger });
+  const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
+    cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
+  const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : code).json({ error: e.message });
+
+  app.get('/api/admin/bookshelf/settings', requireAdmin, (req, res) => {
+    const s = Object.fromEntries(SETTINGS.map(k => [k, getSetting(k)]));
+    res.json({ ...s, root: getRoot(), keys: { hardcover: !!getSetting('hardcover_api_token'), google: !!getSetting('google_books_api_key') } });
+  });
+  app.put('/api/admin/bookshelf/settings', requireAdmin, (req, res) => {
+    for (const k of SETTINGS) if (req.body && k in req.body) setSetting(k, req.body[k] == null ? '' : String(req.body[k]));
+    res.json({ ok: true });
+  });
+
+  // Connection tests for Settings › Connections (shared with comics): one live request each, not cached.
+  // A known edition: Leviathan Wakes (Orbit, 2011), ISBN 9780316129084.
+  const TEST_ISBN = '9780316129084';
+  const testers = {
+    openlibrary: async () => { const r = await lane.request('openlibrary', { url: `https://openlibrary.org/isbn/${TEST_ISBN}.json`, noCache: true, userAgentContact: getSetting('openlibrary_contact') || '' });
+      return r.status === 200 ? { ok: true, version: getSetting('openlibrary_contact') ? 'Connected · 3 requests a second' : 'Connected · 1 request a second (add a contact for 3)' } : { ok: false, error: `Open Library answered ${r.status}` }; },
+    hardcover: async () => {
+      const t = String(getSetting('hardcover_api_token') || '').trim();
+      if (!t) return { ok: false, error: 'No token saved' };
+      const r = await lane.request('hardcover', { url: 'https://api.hardcover.app/v1/graphql', method: 'POST', noCache: true, headers: { 'Content-Type': 'application/json', authorization: /^bearer\s/i.test(t) ? t : `Bearer ${t}` },
+        body: JSON.stringify({ query: 'query($i: String!) { editions(where: {isbn_13: {_eq: $i}}, limit: 1) { id title } }', variables: { i: TEST_ISBN } }) });
+      if (r.status === 401 || r.status === 403) return { ok: false, error: 'Hardcover refused the token (expired or wrong)' };
+      if (r.status !== 200 || r.body?.errors) return { ok: false, error: r.body?.errors?.[0]?.message || `Hardcover answered ${r.status}` };
+      return { ok: true, version: r.body?.data?.editions?.length ? 'Connected' : 'Connected (test book not found)' };
+    },
+    googlebooks: async () => {
+      const k = getSetting('google_books_api_key');
+      const q = new URLSearchParams({ q: `isbn:${TEST_ISBN}`, maxResults: '1' }); if (k) q.set('key', k);
+      const r = await lane.request('google', { url: `https://www.googleapis.com/books/v1/volumes?${q}`, key: 'test', noCache: true });
+      if (r.status !== 200) return { ok: false, error: r.body?.error?.message || `Google Books answered ${r.status}` };
+      return k ? { ok: true, version: 'Connected with your key' } : { ok: true, warning: 'Works without a key, at a low shared quota: add a key for regular use' };
+    },
+  };
+  for (const [name, fn] of Object.entries(testers)) {
+    app.get(`/api/settings/test/${name}`, requireAdmin, async (req, res) => { try { res.json(await fn()); } catch (e) { res.json({ ok: false, error: e.message }); } });
+  }
+
+  app.post('/api/admin/bookshelf/books/:id/lookup', requireAdmin, async (req, res) => {
+    try { res.json(await L.lookup(req.params.id, { keepRaw: true })); } catch (e) { fail(res, e); }
+  });
+  app.post('/api/admin/bookshelf/books/:id/apply', requireAdmin, async (req, res) => {
+    try {
+      const { record, from = {} } = req.body || {};
+      if (!record || typeof record !== 'object') return res.status(400).json({ error: 'record required' });
+      await L.apply(req.params.id, record, from, { by: req.body.by === 'lookup' ? 'lookup' : 'review' });
+      res.json({ ok: true, book: recordFor(db, req.params.id) });
+    } catch (e) { fail(res, e); }
+  });
+  // An edit: only the fields sent; they are locked so no lookup or scan replaces them.
+  const EDITABLE = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'line', 'lineIndex', 'firstPublished', 'year', 'editionDate', 'publisher', 'language', 'isbn',
+    'pages', 'description', 'genres', 'tags', 'kind', 'audience'];
+  app.get('/api/admin/bookshelf/genres', requireAdmin, (req, res) => res.json({ version: GENRE_VERSION, genres: GENRES.map(([name, kind]) => ({ name, kind })) }));
+  // A review pick: one candidate (from the last lookup) becomes the book's record, with its full details.
+  app.post('/api/admin/bookshelf/books/:id/pick', requireAdmin, async (req, res) => {
+    try {
+      const { source, sourceId } = req.body || {};
+      const row = db.prepare('SELECT data FROM book_candidates WHERE book_id = ? AND source = ? AND source_id = ?').get(req.params.id, source, String(sourceId));
+      if (!row) return res.status(404).json({ error: 'That candidate is no longer there; look the book up again' });
+      const cand = parse(row.data, null);
+      const full = await L.sources[source].details(cand).catch(() => cand);
+      const { record, from } = merge(L.facts(req.params.id), [{ ...full, match: cand.match, sure: true }]);
+      await L.apply(req.params.id, record, from, { by: 'review' });
+      res.json({ ok: true, book: recordFor(db, req.params.id) });
+    } catch (e) { fail(res, e); }
+  });
+  app.put('/api/admin/bookshelf/books/:id', requireAdmin, async (req, res) => {
+    try {
+      // Unlock: those fields may be set by lookups and scans again.
+      if (Array.isArray(req.body?.unlock) && req.body.unlock.length) {
+        const b = db.prepare('SELECT locked FROM books WHERE id = ?').get(req.params.id);
+        if (!b) return res.status(404).json({ error: 'Book not found' });
+        db.prepare('UPDATE books SET locked = ? WHERE id = ?').run(JSON.stringify(parse(b.locked, []).filter(k => !req.body.unlock.includes(k))), req.params.id);
+        if (!req.body.fields) return res.json({ ok: true, book: recordFor(db, req.params.id) });
+      }
+      const f = req.body?.fields || {};
+      const record = Object.fromEntries(Object.entries(f).filter(([k]) => EDITABLE.includes(k)));
+      if (record.title !== undefined && !String(record.title).trim()) return res.status(400).json({ error: 'A title is required' });
+      if (record.authors) record.authors = record.authors.filter(a => a?.name?.trim()).map(a => ({ name: a.name.trim(), role: a.role || 'author' }));
+      await L.apply(req.params.id, record, {}, { by: 'edit' });
+      res.json({ ok: true, book: recordFor(db, req.params.id) });
+    } catch (e) { fail(res, e); }
+  });
+  // The whole record as the writer sees it, with where each field came from and what is locked.
+  app.get('/api/admin/bookshelf/books/:id/record', requireAdmin, (req, res) => {
+    const r = recordFor(db, req.params.id);
+    if (!r) return res.status(404).json({ error: 'Book not found' });
+    const b = db.prepare('SELECT written_hash, written_at, looked_up_at, junk_title FROM books WHERE id = ?').get(req.params.id);
+    res.json({ ...r, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title });
+  });
+  app.get('/api/admin/bookshelf/books/:id/write-plan', requireAdmin, (req, res) => {
+    try { const p = W.plan(req.params.id); res.json({ ...p, record: undefined, written: db.prepare('SELECT written_hash, written_at FROM books WHERE id = ?').get(req.params.id) }); }
+    catch (e) { fail(res, e); }
+  });
+  app.post('/api/admin/bookshelf/books/:id/write', requireAdmin, async (req, res) => {
+    try { res.json(await W.write(req.params.id)); } catch (e) { fail(res, e, 400); }
+  });
+
+  app.get('/api/admin/bookshelf/review', requireAdmin, (req, res) => {
+    const books = db.prepare(`SELECT id, title, junk_title, metadata_status, looked_up_at FROM books WHERE metadata_status IN ('review', 'none') ORDER BY metadata_status, sort_title LIMIT 500`).all();
+    const cands = db.prepare('SELECT source, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC LIMIT 6');
+    const authors = db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position`);
+    const counts = Object.fromEntries(db.prepare('SELECT COALESCE(metadata_status, \'new\') AS s, COUNT(*) AS n FROM books GROUP BY 1').all().map(r => [r.s, r.n]));
+    res.json({ counts, books: books.map(b => ({ ...b, authors: authors.all(b.id).map(a => a.name), candidates: cands.all(b.id).map(c => ({ source: c.source, score: c.score, ...parse(c.data, {}) })) })) });
+  });
+
+  // ── The flow ─────────────────────────────────────────────────────
+  let job = null;
+  async function runFlow({ lookup = true, write = true, limit = 0, reason = 'manual' } = {}) {
+    if (job?.running) return job;
+    const needLookup = lookup ? db.prepare("SELECT id FROM books WHERE metadata_status IS NULL ORDER BY created_at").all().map(r => r.id) : [];
+    job = { running: true, reason, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, errors: [], current: null, stop: false };
+    const list = limit ? needLookup.slice(0, limit) : needLookup;
+    let unreachable = 0;
+    job.total = list.length;
+    try {
+      for (const id of list) {
+        if (job.stop) break;
+        job.current = db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title || id;
+        try {
+          const r = await L.lookup(id);
+          job.looked++;
+          if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); job.applied++; }
+          else job[r.status]++;
+          // No source reachable: stop rather than ask for every book (the books stay "not looked up").
+          if (r.status === 'unavailable' && ++unreachable >= 3) { job.errors.push('No metadata source could be reached; stopped. Check Settings › Connections.'); break; }
+          if (r.status !== 'unavailable') unreachable = 0;
+        } catch (e) { if (job.errors.length < 50) job.errors.push(`${job.current}: ${e.message}`); }
+        job.done++;
+      }
+      if (write && !job.stop) {
+        // Settled and edited books whose record differs from what was last written.
+        const due = db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
+          .filter(b => { const r = recordFor(db, b.id); return r && r.copies.length && recordHash(r) !== b.written_hash; });
+        job.total += due.length;
+        for (const b of limit ? due.slice(0, limit) : due) {
+          if (job.stop) break;
+          job.current = db.prepare('SELECT title FROM books WHERE id = ?').get(b.id)?.title || b.id;
+          try { const w = await W.write(b.id); job.written++; for (const e of w.errors) if (job.errors.length < 50) job.errors.push(`${job.current}: ${e}`); }
+          catch (e) { if (job.errors.length < 50) job.errors.push(`${job.current}: ${e.message}`); }
+          job.done++;
+        }
+      }
+    } finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); }
+    logger?.info?.('books-metadata', 'Metadata run finished', { reason, looked: job.looked, applied: job.applied, review: job.review, written: job.written, errors: job.errors.length });
+    return job;
+  }
+  app.post('/api/admin/bookshelf/metadata/run', requireAdmin, (req, res) => {
+    if (job?.running) return res.json({ job });
+    const { lookup = true, write = true, limit = 0 } = req.body || {};
+    runFlow({ lookup: !!lookup, write: !!write, limit: Math.max(0, Number(limit) || 0) }).catch(e => logger?.warn?.('books-metadata', 'Metadata run failed', e.message));
+    res.json({ started: true });
+  });
+  app.get('/api/admin/bookshelf/metadata/job', requireAdmin, (req, res) => res.json({ job }));
+  app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
+
+  // After a scan: the switched-on parts of the flow.
+  function afterScan() {
+    const lookup = on(getSetting('books_auto_lookup')), write = on(getSetting('books_auto_write'));
+    if (lookup || write) runFlow({ lookup, write, reason: 'scan' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
+  }
+  return { afterScan, runFlow, lookup: L, writer: W, lane };
+}
+
+module.exports = { registerMetadataRoutes, SETTINGS };

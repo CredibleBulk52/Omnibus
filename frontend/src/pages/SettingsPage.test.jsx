@@ -26,9 +26,9 @@ test('compact connections preserves fields, every service test, and excludes AI 
  await render(<ConnectionsSection compact />);
  expect([...host.querySelectorAll('.form-label')].map(e=>e.textContent)).toEqual(originalLabels);
  const tests=[...host.querySelectorAll('button')].filter(b=>b.textContent==='Test');
- expect(tests).toHaveLength(6);   // Comic Vine, Metron, Prowlarr, SABnzbd, two qBittorrent
+ expect(tests).toHaveLength(9);   // Comic Vine, Metron, Hardcover, Google Books, Open Library (books, 2026-11-26), Prowlarr, SABnzbd, two qBittorrent
  for(const b of tests) await act(async()=>b.click());
- for(const service of ['comicvine','metron','prowlarr','sabnzbd','qbittorrent?which=manga','qbittorrent?which=comic']) expect(fetch).toHaveBeenCalledWith('/api/settings/test/'+service);
+ for(const service of ['comicvine','metron','hardcover','googlebooks','openlibrary','prowlarr','sabnzbd','qbittorrent?which=manga','qbittorrent?which=comic']) expect(fetch).toHaveBeenCalledWith('/api/settings/test/'+service);
  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Save Changes').click());
  const save=fetch.mock.calls.find(([,o])=>o?.method==='POST');
  expect(JSON.parse(save[1].body)).toEqual({cv_api_key:'test-cv',prowlarr_url:'http://example.test'});

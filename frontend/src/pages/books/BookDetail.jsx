@@ -40,6 +40,8 @@ export default function BookDetail() {
               {book.authors.length > 0 && (
                 <p className="bks-detail-authors">by {book.authors.map((a, i) => <React.Fragment key={a.id}>{i > 0 && ', '}<Link to={`/books/author/${a.id}`}>{a.name}</Link></React.Fragment>)}</p>
               )}
+            </div>
+            <div className="bks-detail-meta">
               {book.genres.length > 0 && <div className="bks-chips">{book.genres.map(g => <span key={g} className="bks-chip">{g}</span>)}</div>}
               <div className="bks-formats" aria-label="Formats on hand">
                 {book.copies.map(c => <span key={c.id} className="bks-format"><strong>{c.format.toUpperCase()}</strong>{fileSize(c.size)}</span>)}
@@ -68,6 +70,9 @@ export default function BookDetail() {
             {s.id === firstSeries.id && shelf && <WoodShelf books={shelf} tags currentId={book.id} label={`${s.name}, in reading order`} />}
           </section>
         ))}
+        {isAdmin() && (
+          <p className="bks-admin-links"><Link className="bks-btn" to={`/books/book/${book.id}/metadata`}>Metadata: look up, edit, write</Link></p>
+        )}
         {isAdmin() && (
           <details className="bks-notes">
             <summary>Library details <span className="bks-muted">(admins)</span></summary>

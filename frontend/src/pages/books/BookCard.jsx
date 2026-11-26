@@ -12,6 +12,12 @@ export function clothFor(title) {
   return CLOTH[h % CLOTH.length];
 }
 
+// Identifier-author-year filenames make poor display titles on a small cover or shelf.
+function displayTitle(title) {
+  const catalogName = /^\d{8,13}-(?:[^\d\s-]+-){1,6}(?:19|20)\d{2}-(\S+)$/.exec(title);
+  return catalogName ? catalogName[1].replace(/[-_]+/g, ' ') : title;
+}
+
 // A book's cover, or the cloth stand-in when it has none (or the image fails).
 export function BookCover({ book, className = '' }) {
   const [failed, setFailed] = useState(false);
@@ -20,7 +26,7 @@ export function BookCover({ book, className = '' }) {
   const author = book.author || book.authors?.[0]?.name;
   return (
     <div className={`bks-cover bks-cover-none ${className}`} style={{ '--cloth-a': a, '--cloth-b': b }} aria-hidden="true">
-      <span className="bks-cn-title">{book.title}</span>
+      <span className="bks-cn-title">{displayTitle(book.title)}</span>
       {author && <span className="bks-cn-author">{author}</span>}
     </div>
   );
@@ -28,14 +34,21 @@ export function BookCover({ book, className = '' }) {
 
 // One book standing on a shelf: the cover, a brass tag for its place in a series, and its title and author
 // on hover or keyboard focus (the cover art usually shows them already).
-export function ShelfBook({ book, tag = null, current = false }) {
+export function ShelfBook({ book, tag = null, current = false, showTitle = false }) {
   const by = book.author || authorLine(book.authors);
-  return (
-    <Link to={`/books/book/${book.id}`} className={`bks-shelf-book${current ? ' is-current' : ''}`} aria-label={`${book.title}${by ? ` by ${by}` : ''}${tag ? `, book ${tag}` : ''}`}
-      aria-current={current ? 'page' : undefined}>
+  const title = showTitle ? displayTitle(book.title) : book.title;
+  const jacket = (
+    <>
       <BookCover book={book} />
       {tag != null && tag !== '' && <span className="bks-tag" aria-hidden="true">{tag}</span>}
-      <span className="bks-shelf-cap" aria-hidden="true"><strong>{book.title}</strong>{by && <span>{by}</span>}</span>
+      <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}</span>
+    </>
+  );
+  return (
+    <Link to={`/books/book/${book.id}`} className={`bks-shelf-book${current ? ' is-current' : ''}`} aria-label={`${title}${by ? ` by ${by}` : ''}${tag ? `, book ${tag}` : ''}`}
+      aria-current={current ? 'page' : undefined}>
+      {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
+      {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
     </Link>
   );
 }

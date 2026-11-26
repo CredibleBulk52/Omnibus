@@ -8,12 +8,24 @@ import BookDetail from './BookDetail';
 import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
 import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
+import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
+import BookMetadata from './admin/BookMetadata';
 import BkIcon from './icons';
+import OmnibusLogo from '../../components/OmnibusLogo';
 import './books.css';
 
 // The Books shell (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): its own sidebar, top bar and look
 // (night reading room). Loaded only when Books is opened. Shared with comics underneath: sign-in, the
 // server, the account. The Omnibus name goes back to the side picker.
+function BooksBrand({ mobile = false }) {
+  return (
+    <Link to="/start" className={`bks-brand${mobile ? ' bks-brand-mobile' : ''}`} aria-label="Omnibus Books — choose Comics or Books">
+      <OmnibusLogo size="sm" className="bks-brand-mark" />
+      <span className="bks-brand-name">Omnibus<small>Books</small></span>
+    </Link>
+  );
+}
+
 export default function BooksShell() {
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
@@ -50,6 +62,11 @@ export default function BooksShell() {
             <Route path="reading-orders" element={<ReadingOrdersPage />} />
             <Route path="shelves" element={<MyShelvesPage />} />
             <Route path="report" element={isAdmin() ? <BooksScanReport /> : <Navigate to="/books" replace />} />
+            {/* Admin (2026-11-26): Library, Metadata review, a book's metadata, and the shared settings in the Books look. */}
+            <Route path="admin" element={isAdmin() ? <BooksLibraryAdmin /> : <Navigate to="/books" replace />} />
+            <Route path="admin/review" element={isAdmin() ? <BooksReviewPage /> : <Navigate to="/books" replace />} />
+            <Route path="book/:id/metadata" element={isAdmin() ? <BookMetadata /> : <Navigate to="/books" replace />} />
+            <Route path="settings" element={isAdmin() ? <BooksSettingsPage /> : <Navigate to="/books" replace />} />
             <Route path="*" element={<Navigate to="/books" replace />} />
           </Routes>
         </main>
@@ -60,21 +77,21 @@ export default function BooksShell() {
 
 // Same groups as the comics sidebar (Browse, Must reads, My stuff), in Books' words.
 const GROUPS = [
-  ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library'], ['/books/authors', 'Authors', 'authors'], ['/books/series', 'Series', 'series']]],
+  ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library']]],
   ['Discover', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders']]],
   ['Yours', [['/books/shelves', 'My Shelves', 'shelves']]],
 ];
 
 function BooksSidebar({ onClose }) {
   const location = useLocation();
-  // A book, author or series page keeps its section lit.
-  const section = location.pathname.startsWith('/books/book/') ? '/books/library' : location.pathname.startsWith('/books/author/') ? '/books/authors'
-    : location.pathname.startsWith('/books/series/') ? '/books/series' : null;
-  const groups = isAdmin() ? [...GROUPS, ['Library care', [['/books/report', 'Scan report', 'report']]]] : GROUPS;
+  const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname);
+  // Admins: the Books library tools and the settings both sides share (like the comics sidebar's admin items).
+  const groups = isAdmin() ? [...GROUPS, ['Library care', [['/books/admin', 'Manage library', 'library', true], ['/books/admin/review', 'Metadata review', 'review'],
+    ['/books/report', 'Scan report', 'report'], ['/books/settings', 'Settings', 'settings']]]] : GROUPS;
   return (
     <aside className="bks-sidebar" aria-label="Books">
       <div className="bks-sidebar-top">
-        <Link to="/start" className="bks-brand" title="Choose Comics or Books"><span>Omnibus</span><small>Books</small></Link>
+        <BooksBrand />
         <button type="button" className="bks-iconbtn bks-sidebar-close" aria-label="Close menu" onClick={onClose}><BkIcon name="close" /></button>
       </div>
       <nav className="bks-side" aria-label="Side">
@@ -86,7 +103,7 @@ function BooksSidebar({ onClose }) {
           <div className="bks-sidegroup" key={label}>
             <p className="bks-sidegroup-label">{label}</p>
             {items.map(([to, text, icon, end]) => (
-              <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || section === to ? 'on' : '')}>
+              <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') ? 'on' : '')}>
                 <BkIcon name={icon} /><span>{text}</span>
               </NavLink>
             ))}
@@ -115,7 +132,7 @@ function BooksTopbar({ onMenu }) {
   return (
     <header className="bks-topbar">
       <button type="button" className="bks-iconbtn bks-menu-btn" aria-label="Open menu" onClick={onMenu}><BkIcon name="menu" /></button>
-      <Link to="/start" className="bks-brand bks-brand-mobile" title="Choose Comics or Books"><span>Omnibus</span></Link>
+      <BooksBrand mobile />
       <form className="bks-search" role="search" onSubmit={search}>
         <BkIcon name="search" size={18} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search books, authors, series" aria-label="Search books" />
@@ -127,7 +144,8 @@ function BooksTopbar({ onMenu }) {
             <div className="bks-menu" role="menu">
               <div className="bks-menu-who"><strong>{user.username}</strong><span>{user.role}</span></div>
               <Link role="menuitem" to="/" onClick={() => chooseSide('comics')}>Switch to Comics</Link>
-              {isAdmin() && <Link role="menuitem" to="/books/report">Books scan report</Link>}
+              {isAdmin() && <Link role="menuitem" to="/books/admin">Books library</Link>}
+              {isAdmin() && <Link role="menuitem" to="/books/settings">Settings</Link>}
               <button type="button" role="menuitem" className="bks-menu-out" onClick={() => doLogout(navigate)}>Sign out</button>
             </div>
           )}

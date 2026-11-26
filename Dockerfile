@@ -19,7 +19,8 @@ WORKDIR /app
 # sqlite for manual DB inspection/fixes (e.g. unsticking a pack from 'processing')
 # poppler-utils (pdfinfo, pdftotext, pdftoppm) for the Books side: a PDF's own title, the ISBN on its first
 # pages, and its first page as the cover (backend/books/pdf.js; without them PDFs are read by name only)
-RUN apk add --no-cache p7zip libarchive-tools libc6-compat wget ca-certificates sqlite poppler-utils
+# exiftool writes the standard book record into PDF files (backend/books/writer.js; 2026-11-26)
+RUN apk add --no-cache p7zip libarchive-tools libc6-compat wget ca-certificates sqlite poppler-utils exiftool
 
 # Download official unrar binary from RARLab — handles all RAR variants including
 # older files with non-UTF8 filenames that bsdtar cannot extract

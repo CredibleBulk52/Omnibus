@@ -681,6 +681,41 @@ export function ConnectionsSection({ compact = false } = {}) {
           </div>
         </div>
 
+        {/* Books metadata sources (2026-11-26; Books design doc, "Metadata standard"). Shared with the Books side's Settings. */}
+        <div className="settings-card">
+          <div className="settings-card-title">Hardcover (books) <InfoTip text="Hardcover gives the Books side series and positions, descriptions, genres and covers. Your API token is on hardcover.app under Settings, API access; it expires after a year." position="right" /></div>
+          {field('hardcover_api_token', 'API Token', 'password', 'hardcover.app → Settings → API access')}
+          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
+            <button className="adm-btn a-fs-13"
+              onClick={() => test('hardcover')} disabled={testing.hardcover}>
+              {testing.hardcover ? 'Testing…' : 'Test'}
+            </button>
+            <TestPill svc="hardcover" />
+          </div>
+        </div>
+        <div className="settings-card">
+          <div className="settings-card-title">Google Books (books) <InfoTip text="Google Books adds descriptions and covers for books other sources lack. It works without a key at a low shared quota; a free key from Google Cloud (Books API) raises it." position="right" /></div>
+          {field('google_books_api_key', 'API Key', 'password', 'console.cloud.google.com → APIs → Books API → credentials')}
+          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
+            <button className="adm-btn a-fs-13"
+              onClick={() => test('googlebooks')} disabled={testing.googlebooks}>
+              {testing.googlebooks ? 'Testing…' : 'Test'}
+            </button>
+            <TestPill svc="googlebooks" />
+          </div>
+        </div>
+        <div className="settings-card">
+          <div className="settings-card-title">Open Library (books) <InfoTip text="Open Library needs no key. With a contact address it allows 3 requests a second instead of 1; the address is sent with each request so they can reach you." position="right" /></div>
+          {field('openlibrary_contact', 'Contact (optional)', 'text', 'an email address; sent with each request')}
+          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
+            <button className="adm-btn a-fs-13"
+              onClick={() => test('openlibrary')} disabled={testing.openlibrary}>
+              {testing.openlibrary ? 'Testing…' : 'Test'}
+            </button>
+            <TestPill svc="openlibrary" />
+          </div>
+        </div>
+
         {/* Anthropic: key and models live on the AI Models tab */}
         {!compact && <div className="settings-card">
           <div className="settings-card-title">AI providers</div>

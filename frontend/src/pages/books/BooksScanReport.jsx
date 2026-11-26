@@ -12,7 +12,10 @@ const LEVELS = [['conflict', 'Sources disagree', 'The metadata files and the boo
 export default function BooksScanReport() {
   const [r, setR] = useState(null);
   const [error, setError] = useState(null);
-  const load = useCallback(() => getJson('/api/admin/bookshelf/scan').then(setR, e => setError(e.message)), []);
+  const load = useCallback(() => {
+    setError(null);
+    return getJson('/api/admin/bookshelf/scan').then(setR, e => setError(e.message));
+  }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!r?.running) return undefined; const t = setInterval(load, 3000); return () => clearInterval(t); }, [r?.running, load]);
   const scan = () => getJson('/api/admin/bookshelf/scan', { method: 'POST' }).then(load, e => setError(e.message));
@@ -29,10 +32,9 @@ export default function BooksScanReport() {
   return (
     <div className="bks-wrap">
       <div>
-        <BkBack to="/books" label="Books home" />
-        <BkTitle eyebrow="Admin" title="Books scan report" note="What the last scan of the books folder found. A scan never changes the folder." />
+        <BkTitle icon="report" back={<BkBack to="/books" label="Books home" />} title="Books scan report" note="Results from the latest scan of your books folder." />
         <div className="bks-adminbar">
-          <button className="bks-btn bks-btn-primary" onClick={scan} disabled={r.running}>{r.running ? 'Scanning…' : 'Scan again'}</button>
+          <button className="bks-btn bks-btn-primary" onClick={scan} disabled={r.running}>{r.running ? 'Scanning…' : 'Scan books folder'}</button>
           <span className="bks-muted">Folder {r.root}{r.rootFound ? '' : ' — not found (is it mounted?)'}</span>
         </div>
         {!r.run && <p className="bks-muted">No scan yet.</p>}

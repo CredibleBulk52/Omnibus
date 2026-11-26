@@ -1,84 +1,183 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BookCover } from './BookCard';
-import { Bookcase, SeriesShelf } from './shelves';
+import { BookCover, clothFor } from './BookCard';
+import { Bookcase } from './shelves';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
-import { getJson } from './booksApi';
+import { authorLine, getJson, seriesJacket } from './booksApi';
 
-// The library (2026-11-25): every book as a bookcase, authors with their covers fanned out, and one wood
-// shelf per series in reading order. /books/library, /books/authors and /books/series; ?q= and ?sort= in the address.
-const TABS = {
-  books: ['Library', 'Every book on the shelves'],
-  authors: ['Authors', 'Everyone on the shelves'],
-  series: ['Series', 'Each series on its own shelf, in reading order'],
-};
+const views = [
+  { key: 'books', path: '/books/library', label: 'Books' },
+  { key: 'series', path: '/books/series', label: 'Series' },
+  { key: 'authors', path: '/books/authors', label: 'Authors' },
+];
+const portraits = import.meta.glob('./assets/author-photos/*.{jpg,jpeg,png,webp}', {
+  eager: true, import: 'default',
+});
+const portraitById = new Map(Object.entries(portraits).map(([path, url]) => [
+  path.split('/').pop().replace(/\.[^.]+$/, ''), url,
+]));
+
+function matches(row, tab, needle) {
+  if (!needle) return true;
+  const fields = [row.name, row.title, row.series?.name, ...(row.authors || []).map(a => a.name)];
+  if (tab === 'series') fields.push(...(row.entries || []).map(book => book.title));
+  return fields.some(text => text?.toLocaleLowerCase().includes(needle));
+}
 
 export default function BooksLibrary({ tab = 'books' }) {
   const [params, setParams] = useSearchParams();
-  const sort = params.get('sort') || 'title';
-  const [q, setQ] = useState(params.get('q') || '');
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  useEffect(() => { setQ(params.get('q') || ''); }, [params]);
-  useEffect(() => { document.title = `${TABS[tab][0]} · Books · Omnibus`; }, [tab]);
+  const q = params.get('q') || '';
+  const sort = params.get('sort') || (tab === 'books' ? 'title' : 'name');
+  const endpoint = tab === 'books' ? `/api/bookshelf/books?sort=${encodeURIComponent(sort)}` : `/api/bookshelf/${tab}`;
+  const [response, setResponse] = useState(null);
+  const [totals, setTotals] = useState(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    getJson('/api/bookshelf/summary', { signal: controller.signal }).then(setTotals, () => {});
+    return () => controller.abort();
+  }, [retry]);
+  useEffect(() => {
+    let active = true;
+    getJson(endpoint).then(data => {
+      if (active) setResponse({ endpoint, data });
+    }, error => {
+      if (active) setResponse({ endpoint, error: error.message });
+    });
+    return () => { active = false; };
+  }, [endpoint, retry]);
+  const view = views.find(v => v.key === tab);
+  useEffect(() => { document.title = `${view.label} · Library · Omnibus`; }, [view]);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try { setData(await getJson(tab === 'books' ? `/api/bookshelf/books?sort=${encodeURIComponent(sort)}` : `/api/bookshelf/${tab}`)); }
-    catch (e) { setError(e.message); }
-  }, [tab, sort]);
-  useEffect(() => { setData(null); load(); }, [load]);
-  const setSort = v => { const p = new URLSearchParams(params); if (v === 'title') p.delete('sort'); else p.set('sort', v); setParams(p, { replace: true }); };
-
-  const needle = q.trim().toLowerCase();
+  const result = response?.endpoint === endpoint ? response : null;
+  const data = result?.data;
   const rows = useMemo(() => {
-    const list = data?.[tab] || [];
-    if (!needle) return list;
-    if (tab === 'books') return list.filter(b => b.title.toLowerCase().includes(needle) || b.authors.some(a => a.name.toLowerCase().includes(needle)) || (b.series?.name || '').toLowerCase().includes(needle));
-    return list.filter(x => x.name.toLowerCase().includes(needle) || (x.authors || []).some(a => a.name.toLowerCase().includes(needle))
-      || (x.entries || []).some(e => e.title.toLowerCase().includes(needle)));
-  }, [data, tab, needle]);
-  const total = (data?.[tab] || []).length;
-  const noun = tab === 'books' ? 'book' : tab === 'authors' ? 'author' : 'series';
-  const count = n => `${n} ${noun}${n === 1 || noun === 'series' ? '' : 's'}`;
+    const needle = q.trim().toLocaleLowerCase();
+    const list = (data?.[tab] || []).filter(row => matches(row, tab, needle));
+    if (tab === 'authors') list.sort((a, b) =>
+      (sort === 'count' ? b.books - a.books : 0) || authorSortName(a).localeCompare(authorSortName(b)));
+    return list;
+  }, [data, tab, q, sort]);
+  const total = data?.[tab]?.length || 0;
+  const label = tab === 'series' || total !== 1 ? tab : tab.slice(0, -1);
+  const viewSearch = q ? new URLSearchParams({ q }).toString() : '';
+  const update = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    setParams(next, { replace: true });
+  };
 
   return (
-    <div className="bks-wrap">
-      <BkTitle eyebrow="Browse" title={TABS[tab][0]} note={data ? (needle ? `${rows.length} of ${count(total)}` : count(total)) : TABS[tab][1]}>
+    <div className="bks-wrap bks-catalog">
+      <BkTitle title="Library" icon="library">
+        <nav aria-label="Library views" className="bks-view-switch">
+          {views.map(v => {
+            const count = v.key === tab && data ? total : totals?.[v.key];
+            return <Link key={v.key} to={{ pathname: v.path, search: v.key === tab ? params.toString() : viewSearch }} aria-current={v.key === tab ? 'page' : undefined}>
+              {v.label}{count != null && <span className="bks-tab-count">{count}</span>}
+            </Link>;
+          })}
+        </nav>
         <div className="bks-toolbar">
-          <input className="bks-find" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={`Find ${tab === 'books' ? 'books' : tab}…`} aria-label={`Find ${tab}`} />
-          {tab === 'books' && (
-            <select className="bks-sort" value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort">
-              <option value="title">Title</option><option value="author">Author</option><option value="recent">Recently added</option><option value="year">Year</option>
-            </select>
-          )}
+          <input className="bks-find" type="search" value={q} onChange={e => update('q', e.target.value)} placeholder={`Filter ${tab}…`} aria-label={`Filter ${tab}`} />
+          {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
+            {tab === 'books' ? <><option value="title">Title</option><option value="author">Author</option><option value="recent">Recently added</option><option value="year">Year</option></> :
+              <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
+          </select></label>}
         </div>
       </BkTitle>
-      {error && <BkError onRetry={load}>{error}</BkError>}
-      {!error && !data && <BkLoading />}
-      {data && rows.length === 0 && <BkEmpty title={needle ? 'Nothing matches' : 'Nothing here yet'}>{needle ? 'Try other words.' : 'Scan the books folder from the Books home.'}</BkEmpty>}
-      {data && rows.length > 0 && tab === 'books' && <Bookcase books={rows} label="Library" />}
-      {data && rows.length > 0 && tab === 'authors' && (
-        <div className="bks-author-grid">{rows.map(a => <AuthorCard key={a.id} author={a} />)}</div>
-      )}
-      {data && rows.length > 0 && tab === 'series' && (
-        <div className="bks-series-shelves">{rows.map(s => <SeriesShelf key={s.id} series={s} />)}</div>
-      )}
+      {data && q.trim() && <p className="bks-catalog-count" role="status">{rows.length} of {total} {label}</p>}
+      {result?.error && <BkError onRetry={() => { setResponse(null); setRetry(n => n + 1); }}>{result.error}</BkError>}
+      {!result && <BkLoading />}
+      {data && !rows.length && <BkEmpty title={q.trim() ? 'Nothing matches' : 'Nothing here yet'}>{q.trim() ? 'Try another search.' : 'Books appear here after a library scan.'}</BkEmpty>}
+      {rows.length > 0 && tab === 'books' && <Bookcase books={rows} label="Library" showTitles />}
+      {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
+      {rows.length > 0 && tab === 'authors' && <AuthorDirectory authors={rows} grouped={sort !== 'count'} />}
     </div>
   );
 }
 
-// An author: up to three of their covers fanned out, the name and how many books are here.
-export function AuthorCard({ author }) {
-  const covers = author.covers?.length ? author.covers : author.coverBook ? [author.coverBook] : [];
-  const initials = author.name.split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+function SeriesCatalog({ series, filtered }) {
+  const largest = series.reduce((best, item) => item.books > best.books ? item : best);
+  const spotlight = !filtered && series.length > 3 && largest.books >= 3;
   return (
-    <Link className="bks-author-card" to={`/books/author/${author.id}`}>
-      <span className={`bks-fan bks-fan-${covers.length}`} aria-hidden="true">
-        {covers.length ? covers.map(id => <BookCover key={id} book={{ id, title: author.name, hasCover: true }} />) : <span className="bks-monogram">{initials}</span>}
-      </span>
-      <strong>{author.name}</strong>
-      <span className="bks-muted">{author.books} book{author.books === 1 ? '' : 's'}</span>
+    <>
+      {spotlight && <SeriesSpotlight series={largest} />}
+      {spotlight && <h2 className="bks-series-index-heading">Series A–Z</h2>}
+      <ul className="bks-series-grid" aria-label="Series in the library">
+        {series.map(item => <li key={item.id}><SeriesCard series={item} /></li>)}
+      </ul>
+    </>
+  );
+}
+
+function SeriesSpotlight({ series }) {
+  const lead = seriesJacket(series);
+  const companions = (series.entries || []).filter(book => book.hasCover && book.id !== lead.id).slice(0, 2);
+  return (
+    <Link className="bks-series-spotlight" to={`/books/series/${series.id}`}>
+      <div className="bks-series-imprint">
+        <span className="bks-series-kicker">Largest series</span>
+        <h2>{series.name}</h2>
+        <span className="bks-series-holdings">{series.books} books in your library</span>
+        <span className="bks-series-open">Explore series <span aria-hidden="true">→</span></span>
+      </div>
+      <div className="bks-series-display" aria-hidden="true">
+        <div className="bks-series-display-books">
+          {companions.map((book, i) => <BookCover key={book.id} book={book} className={`bks-display-side side-${i + 1}`} />)}
+          <BookCover book={lead} className="bks-display-lead" />
+        </div>
+      </div>
     </Link>
   );
+}
+
+function SeriesCard({ series }) {
+  const lead = seriesJacket(series);
+  const authors = authorLine(series.authors);
+  return (
+    <Link className="bks-series-card" to={`/books/series/${series.id}`} title={series.name}>
+      <BookCover book={lead} />
+      <div className="bks-series-entry">
+        <strong>{series.name}</strong>
+        {authors && <span className="bks-series-contributors">{authors}</span>}
+        <span className="bks-series-entry-foot">{series.books} {series.books === 1 ? 'book' : 'books'}<span aria-hidden="true">↗</span></span>
+      </div>
+    </Link>
+  );
+}
+
+function authorSortName(author) {
+  return author.sort_name || author.name;
+}
+
+function AuthorDirectory({ authors, grouped }) {
+  if (!grouped) return <div className="bks-author-grid">{authors.map(author => <AuthorCard key={author.id} author={author} />)}</div>;
+  const groups = new Map();
+  for (const author of authors) {
+    const initial = authorSortName(author).trim().normalize('NFD').replace(/\p{M}/gu, '').toLocaleUpperCase()[0] || '#';
+    if (!groups.has(initial)) groups.set(initial, []);
+    groups.get(initial).push(author);
+  }
+  return <>
+    {groups.size > 1 && <nav className="bks-alphabet" aria-label="Jump to author initial">{[...groups.keys()].map(letter =>
+      <a key={letter} href={`#authors-${letter}`}>{letter}</a>)}</nav>}
+    {[...groups].map(([letter, list]) => <section key={letter} className="bks-letter-section" aria-labelledby={`authors-${letter}`}>
+      <h2 id={`authors-${letter}`}>{letter}</h2>
+      <div className="bks-author-grid">{list.map(author => <AuthorCard key={author.id} author={author} />)}</div>
+    </section>)}
+  </>;
+}
+
+function AuthorCard({ author }) {
+  const [cloth, shade] = clothFor(author.name);
+  const words = author.name.trim().split(/\s+/);
+  const initials = (words[0][0] + (words.length > 1 ? words.at(-1)[0] : '')).toLocaleUpperCase();
+  const photo = portraitById.get(String(author.id));
+  return <Link className="bks-author-card" to={`/books/author/${author.id}`}>
+    <span className="bks-bookplate" style={{ '--cloth-a': cloth, '--cloth-b': shade }} aria-hidden="true">
+      {initials}{photo && <img src={photo} alt="" loading="lazy" onError={e => { e.currentTarget.hidden = true; }} />}
+    </span>
+    <strong>{author.name}</strong><span className="bks-muted">{author.books} {author.books === 1 ? 'book' : 'books'}</span>
+  </Link>;
 }
