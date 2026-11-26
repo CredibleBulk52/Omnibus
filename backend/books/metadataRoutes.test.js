@@ -22,7 +22,8 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
   const app = express(); app.use(express.json());
   const admin = (req, res, next) => { req.user = { role: 'admin' }; next(); };
-  registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting: (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v), logger: null, requireAdmin: admin, getRoot: () => root });
+  const rescan = async () => { applyCatalog(db, await readLibrary(root), { root, runId: 2 }); return {}; };
+  registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting: (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v), logger: null, requireAdmin: admin, getRoot: () => root, rescan });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
   const call = async (u, method = 'GET', body) => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
 
@@ -51,4 +52,20 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
 
   const rv = (await call('/api/admin/bookshelf/review')).body;
   assert.deepEqual(rv.counts, { edited: 1 }); assert.deepEqual(rv.books, []);
+
+  // Reset: the bulk reset leaves edited books alone unless asked; a book's reset returns it to its files.
+  assert.equal((await call('/api/admin/bookshelf/metadata/reset', 'POST', {})).body.reset, 0);
+  const cover = path.join(data, 'book-covers', `src-${id}-x.img`); fs.mkdirSync(path.dirname(cover), { recursive: true }); fs.writeFileSync(cover, 'x');
+  db.prepare("UPDATE books SET cover_file = ?, looked_up_at = datetime('now') WHERE id = ?").run(cover, id);
+  db.prepare("INSERT INTO book_identifiers VALUES (?, 'hardcover', '99')").run(id);
+  db.prepare("INSERT INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, 'google', 'g', 0.9, '{}')").run(id);
+  const rs = await call(`/api/admin/bookshelf/books/${id}/reset`, 'POST');
+  assert.equal(rs.status, 200);
+  const after = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
+  assert.equal(after.metadata_status, null); assert.equal(after.cover_file, null); assert.equal(after.subtitle, 'A Tidewright Novel', 'read back from the metadata.opf the run wrote');
+  assert.deepEqual(JSON.parse(after.locked), []); assert.equal(JSON.parse(after.field_sources).subtitle, 'file');
+  assert.equal(fs.existsSync(cover), false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_identifiers WHERE book_id = ? AND scheme = 'hardcover'").get(id).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_candidates WHERE book_id = ?').get(id).n, 0);
+  assert.equal(db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(id)?.name, 'The Tidewright Cycle', 'from the written metadata.opf, now as a file value');
 });

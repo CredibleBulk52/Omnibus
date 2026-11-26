@@ -10,13 +10,22 @@ const path = require('path');
 const crypto = require('crypto');
 const N = require('./names');
 const STD = require('./standard');
-const { rank, merge } = require('./match');
+const { rank, merge, fill, corroborates } = require('./match');
+const { readZipEntry } = require('./sidecars');
 const { createOpenLibrary } = require('./sources/openlibrary');
 const { createGoogleBooks } = require('./sources/google');
 const { createHardcover } = require('./sources/hardcover');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
+let sharp = null; try { sharp = require('sharp'); } catch { /* no image library: source covers are not taken */ }
+
+// A cover from a source is taken only when it is a real cover and an improvement (fix after the first real run,
+// 2026-11-26: Google's 128 px thumbnails and an author's photo had replaced the books' own covers):
+// book-shaped (taller than wide, 1.2–1.9), at least MIN_COVER_H tall, and, when the files have a cover of
+// their own, at least a quarter taller than it. A PDF's first page is not a cover of its own.
+const MIN_COVER_H = 400;
+const coverShapeOk = ({ width, height }) => width > 0 && height >= MIN_COVER_H && height / width >= 1.2 && height / width <= 1.9;
 
 function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir, logger = null, fetchImpl = (...a) => fetch(...a) }) {
   const sources = {
@@ -34,6 +43,12 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     const isbns = [...new Set([b.isbn, ...db.prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn'").all(bookId).map(r => r.value)].filter(Boolean))];
     const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(bookId);
     return { ...b, authors, isbns, junkTitle: !!b.junk_title, series: series?.name || null, seriesIndex: series?.position || null, genres: parse(b.genres, []) };
+  }
+
+  // A candidate with its full details; what the search had stays when the details call has less (match.fill).
+  async function whole(src, cand) {
+    const full = cand.description ? cand : fill(cand, await src.details(cand));
+    return { ...full, match: cand.match, sure: true };
   }
 
   // Ask every source. → { status: 'matched' | 'review' | 'none', bySource, sure, record, from }
@@ -59,15 +74,23 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         }
         out.candidates = rank({ title: book.title, authors: book.authors, isbns: book.isbns, junkTitle: book.junkTitle }, found);
         // A sure candidate from a search has no description yet: ask for the whole record.
-        if (out.candidates[0]?.sure) {
-          const best = out.candidates[0].description ? out.candidates[0] : { ...(await src.details(out.candidates[0])), match: out.candidates[0].match, sure: true };
-          out.candidates[0] = best; sure.push(best);
-        }
+        if (out.candidates[0]?.sure) { out.candidates[0] = await whole(src, out.candidates[0]); sure.push(out.candidates[0]); }
         if (src.problems?.length) out.problems = src.problems.splice(0);
       } catch (e) { out.error = e.message; }
-      if (!keepRaw) for (const c of out.candidates) delete c.raw;
       bySource[name] = out;
     }
+    // A source with nothing sure of its own: its best candidate counts when it agrees with what is (match.corroborates).
+    for (const name of ORDER) {
+      const out = bySource[name], top = out.candidates[0];
+      if (out.error || !corroborates(book, top, out.candidates, sure)) continue;
+      try {
+        const agreed = sure.map(c => c.source);
+        out.candidates[0] = { ...(await whole(sources[name], top)), match: { ...top.match, agrees: agreed } };
+        sure.push(out.candidates[0]);
+        if (sources[name].problems?.length) out.problems = [...(out.problems || []), ...sources[name].problems.splice(0)];
+      } catch (e) { out.error = e.message; }
+    }
+    if (!keepRaw) for (const s of Object.values(bySource)) for (const c of s.candidates) delete c.raw;
     const all = Object.values(bySource).flatMap(s => s.candidates);
     // No source answered at all (offline, or none set up): nothing is known, so the book is not marked.
     const reached = Object.values(bySource).some(s => !s.error);
@@ -87,19 +110,39 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     return { book: { id: book.id, title: book.title, isbns: book.isbns, junkTitle: book.junkTitle }, status, bySource, sure: sure.map(c => c.source), record, from };
   }
 
-  // Save a cover from a source into <data>/book-covers (served by the cover route before the files' own).
-  async function saveCover(bookId, url) {
+  // The height of the cover the files have (cover.jpg or the EPUB's own image); null when there is none or it
+  // is a PDF's first page.
+  async function fileCoverHeight(bookId) {
+    const b = db.prepare('SELECT cover_copy_id FROM books WHERE id = ?').get(bookId);
+    const c = b?.cover_copy_id && db.prepare('SELECT path, cover_path, cover_entry FROM book_copies WHERE id = ?').get(b.cover_copy_id);
+    if (!c || (!c.cover_path && (!c.cover_entry || c.cover_entry.startsWith('pdf:')))) return null;
     try {
-      const r = await fetchImpl(url, { headers: { 'User-Agent': 'Omnibus' }, signal: AbortSignal.timeout(30000) });
-      if (!r.ok) return null;
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length < 2000) return null;   // Open Library's 1×1 "no cover" image and the like
-      const dir = path.join(dbDir, 'book-covers');
-      await fs.promises.mkdir(dir, { recursive: true });
-      const file = path.join(dir, `src-${bookId.replace(/[^\w-]/g, '')}-${sha(url)}.img`);
-      await fs.promises.writeFile(file, buf);
-      return file;
+      const input = c.cover_path ? await fs.promises.readFile(c.cover_path) : await readZipEntry(c.path, c.cover_entry);
+      return input ? (await sharp(input).metadata()).height || null : null;
     } catch { return null; }
+  }
+
+  // Save the first acceptable cover of a list ([{ url, source }], best first) into <data>/book-covers (served by
+  // the cover route before the files' own). → { file, source, width, height } or null (the cover stays as it is).
+  async function saveCover(bookId, list) {
+    if (!sharp || !list.length) return null;
+    const own = await fileCoverHeight(bookId);
+    for (const { url, source } of list) {
+      try {
+        const r = await fetchImpl(url, { headers: { 'User-Agent': 'Omnibus' }, signal: AbortSignal.timeout(30000) });
+        if (!r.ok) continue;
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (!buf.length) continue;          // (Open Library's 1×1 "no cover" image fails the size check below)
+        const meta = await sharp(buf).metadata();
+        if (!coverShapeOk(meta) || (own && meta.height < own * 1.25)) continue;
+        const dir = path.join(dbDir, 'book-covers');
+        await fs.promises.mkdir(dir, { recursive: true });
+        const file = path.join(dir, `src-${bookId.replace(/[^\w-]/g, '')}-${sha(url)}.img`);
+        await fs.promises.writeFile(file, buf);
+        return { file, source, width: meta.width, height: meta.height };
+      } catch { /* the next one */ }
+    }
+    return null;
   }
 
   // Write a record into the catalogue. by: 'lookup' (a sure match), 'review' (an admin's pick) or 'edit'.
@@ -127,7 +170,14 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     col('kind', 'kind', record.kind || null);
     col('audience', 'audience', record.audience || null);
     col('line', 'line', record.line || null); if (record.line !== undefined && can('line')) cols.line_index = record.lineIndex || null;
-    if (record.coverUrl && can('cover')) { const file = await saveCover(bookId, record.coverUrl); if (file) { cols.cover_file = file; sources.cover = src('coverUrl'); if (lockEdited) locked.add('cover'); } }
+    if ((record.coverUrls?.length || record.coverUrl) && can('cover')) {
+      const list = record.coverUrls?.length ? record.coverUrls : [{ url: record.coverUrl, source: from.coverUrl || by }];
+      const got = await saveCover(bookId, list);
+      if (got) {
+        if (old.cover_file && old.cover_file !== got.file && path.basename(old.cover_file).startsWith('src-')) fs.promises.rm(old.cover_file, { force: true }).catch(() => {});
+        cols.cover_file = got.file; sources.cover = by === 'edit' ? 'edit' : got.source; if (lockEdited) locked.add('cover');
+      }
+    }
     const status = by === 'edit' ? 'edited' : 'settled';
     db.transaction(() => {
       const sets = Object.keys(cols).map(c => `${c} = @${c}`);

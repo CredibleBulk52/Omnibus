@@ -35,6 +35,7 @@ export default function BookMetadata() {
   const [plan, setPlan] = useState(null);
   const [result, setResult] = useState(null);
   const [confirmWrite, setConfirmWrite] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/record`).then(r => { setRec(r); setError(null); }, e => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (rec) document.title = `Metadata · ${rec.title} · Omnibus`; }, [rec]);
@@ -45,6 +46,7 @@ export default function BookMetadata() {
   const pick = c => act(`pick:${c.source}:${c.sourceId}`, async () => { await post(`/api/admin/bookshelf/books/${id}/pick`, { source: c.source, sourceId: c.sourceId }); setLab(null); setPlan(null); await load(); });
   const unlock = k => act(`unlock:${k}`, async () => { await post(`/api/admin/bookshelf/books/${id}`, { unlock: [k] }, 'PUT'); await load(); });
   const preview = () => act('plan', async () => { setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); setResult(null); setConfirmWrite(false); });
+  const reset = () => act('reset', async () => { await post(`/api/admin/bookshelf/books/${id}/reset`); setConfirmReset(false); setLab(null); setPlan(null); setResult(null); setEditing(false); await load(); });
   const write = () => act('write', async () => { setResult(await post(`/api/admin/bookshelf/books/${id}/write`)); setConfirmWrite(false); await load(); setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); });
 
   if (error && !rec) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
@@ -60,10 +62,20 @@ export default function BookMetadata() {
         <div className="bka-card-head">
           <h2>Record</h2>
           <div className="bka-actions">
+            <button type="button" className="bks-btn" disabled={!!busy} onClick={() => setConfirmReset(c => !c)}>Reset</button>
             <button type="button" className="bks-btn" onClick={() => setEditing(e => !e)}>{editing ? 'Close editor' : 'Edit'}</button>
             <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={lookup}>{busy === 'lookup' ? 'Looking up…' : 'Look up'}</button>
           </div>
         </div>
+        {confirmReset && (
+          <div className="bka-confirm" role="alert">
+            <p>Return this book to what its files say? This clears what lookups found, your edits and locks, and a cover saved from a source; the book can then be looked up again. Files on disk are not changed{rec.written.at ? ' (this book was written, so its metadata.opf is read back)' : ''}.</p>
+            <div className="bka-actions">
+              <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={reset}>{busy === 'reset' ? 'Resetting…' : 'Yes, reset'}</button>
+              <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
         {editing ? <Editor rec={rec} onSaved={async () => { setEditing(false); setPlan(null); await load(); }} /> : (
           <table className="bka-record">
             <tbody>

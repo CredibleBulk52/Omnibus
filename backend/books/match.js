@@ -2,7 +2,9 @@
 // ─── Books: is this candidate the book? and one record from the sure ones (2026-11-26) ───
 // Design doc "Metadata standard", sections "Sources and who wins" and "Matching, review and editing".
 //   Sure: the candidate's edition has one of the book's ISBNs; or title and first author both match and no
-//         other candidate from that source is as close. A junk title ("admin", a slug) is sure only by ISBN.
+//         other book from that source is as close (other editions of the same book do not count); or it agrees
+//         with a book already sure from another source (corroborates()). A junk title is sure only by ISBN.
+//   (Fixes after the first real run, 2026-11-26: series tails in titles, thin Hardcover copies, agreement.)
 //   Everything else is a possible match for the review list.
 // merge() builds the standard record from the sure candidates, field by field in the agreed order, and
 // says where each field came from.
@@ -11,6 +13,16 @@ const STD = require('./standard');
 const { mapSubjects } = require('./genres');
 
 const words = s => new Set(N.titleKey(s).split(' ').filter(w => w.length > 1));
+// A series named inside the title ("Dark Agent: Time's Shadow Book 2", "Leviathan Wakes (The Expanse #1)",
+// "Dune, Book 1") is not part of the title. Only a series-looking tail (a number with Book / Vol. / Part / #)
+// is cut, so a real subtitle stays.
+function stripSeries(t) {
+  return String(t || '')
+    .replace(/\s*[([][^)\]]*(#\s*\d|\bbook\s+\d|\bvol(?:ume)?\.?\s*\d)[^)\]]*[)\]]\s*$/i, '')
+    .replace(/\s*(?::|,|\s[-\u2013\u2014])\s*[^:]{0,60}?\b(?:book|volume|vol\.?|part|no\.?)\s*\d+(?:\.\d+)?\s*$/i, '')
+    .replace(/\s*:\s*[^:]{0,60}#\s*\d+(?:\.\d+)?\s*$/, '')
+    .trim();
+}
 function titleScore(a, b) {
   const x = N.titleKey(a), y = N.titleKey(b);
   if (!x || !y) return 0;
@@ -34,19 +46,67 @@ function scoreCandidate(book, c) {
   const isbns = new Set(book.isbns || []);
   const candIsbns = [c.matchedIsbn, c.isbn13, STD.isbn13(c.isbn10), ...(c.isbns || [])].filter(Boolean);
   const byIsbn = candIsbns.some(i => isbns.has(i));
-  const t = book.junkTitle ? 0 : titleScore(book.title, [c.title, c.subtitle].filter(Boolean).join(': ')) || titleScore(book.title, c.title);
+  const own = stripSeries(book.title) || book.title;
+  const t = book.junkTitle ? 0 : Math.max(titleScore(own, [c.title, c.subtitle].filter(Boolean).join(': ')), titleScore(own, c.title), titleScore(own, stripSeries(c.title)));
   const a = authorScore(book.authors || [], c.authors || []);
   return { score: byIsbn ? 1 : +(0.6 * t + 0.4 * a).toFixed(3), byIsbn, title: t, author: a };
 }
 
+// Two candidates from one source that are the same book (other editions or copies): same title once a series
+// tail is cut, and an author in common.
+const mainKey = t => N.titleKey(stripSeries(t));
+function sameWork(a, b) {
+  if (!mainKey(a.title) || mainKey(a.title) !== mainKey(b.title)) return false;
+  const ka = new Set((a.authors || []).map(p => N.personKey(p.name)));
+  return !ka.size || !(b.authors || []).length || (b.authors || []).some(p => ka.has(N.personKey(p.name)));
+}
+// How complete a candidate's record is: a description, a cover and a series count; readers or editions break ties.
+const fullness = c => (c.description ? 2 : 0) + (c.coverUrl ? 1 : 0) + (c.series?.length ? 1 : 0);
+
 // Candidates from one source → each with its score and whether it is sure.
+// Equal scores: the fuller record first (Hardcover keeps thin copies made by imports beside the main record).
+// The lead a sure candidate needs is over the next candidate that is a different book, not over another
+// edition of the same one.
 function rank(book, candidates) {
-  const scored = candidates.filter(c => c && !c.error).map(c => ({ ...c, match: scoreCandidate(book, c) })).sort((a, b) => b.match.score - a.match.score);
+  const scored = candidates.filter(c => c && !c.error).map(c => ({ ...c, match: scoreCandidate(book, c) }))
+    .sort((a, b) => (b.match.score - a.match.score) || (fullness(b) - fullness(a)) || ((b.popularity || 0) - (a.popularity || 0)));
   scored.forEach((c, i) => {
-    const next = scored[i + 1]?.match.score ?? 0;
+    const next = scored.slice(i + 1).find(o => !sameWork(o, c))?.match.score ?? 0;
     c.sure = c.match.byIsbn || (!book.junkTitle && c.match.title >= 0.85 && c.match.author === 1 && i === 0 && c.match.score - next >= 0.1);
   });
   return scored;
+}
+
+// A source with no sure candidate of its own: its best one is taken as sure when it agrees with a book already
+// sure from another source: title and author exactly the same, a score of at least 0.9, no other book from that
+// source as close, and an ISBN in common or (when both give a year) no year that contradicts the other.
+// A junk title never gets this (sure only by ISBN).
+function corroborates(book, cand, others, sure) {
+  if (book.junkTitle || !cand || cand.sure || !sure.length) return false;
+  const m = cand.match;
+  if (!(m.title === 1 && m.author === 1 && m.score >= 0.9)) return false;
+  if (others.some(o => o !== cand && o.match.title === 1 && o.match.author === 1 && !sameWork(o, cand))) return false;
+  const isbnsOf = c => [c.matchedIsbn, c.isbn13, STD.isbn13(c.isbn10), ...(c.isbns || [])].filter(Boolean);
+  const known = new Set([...(book.isbns || []), ...sure.flatMap(isbnsOf)]);
+  const mine = isbnsOf(cand);
+  if (mine.some(i => known.has(i))) return true;
+  const firstYears = sure.map(c => STD.validYear(c.firstPublished)).filter(Boolean);
+  const fp = firstYears.length ? Math.min(...firstYears) : null;
+  const cy = STD.validYear(cand.firstPublished), ey = STD.validYear(cand.editionDate);
+  if (fp && cy && Math.abs(cy - fp) > 2) return false;    // two first-publication years far apart
+  if (fp && ey && ey < fp - 1) return false;              // an edition before the book was first published
+  return true;
+}
+
+// A search candidate filled with what its details call found; nothing the search had is lost to an empty answer.
+function fill(base, extra) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra || {})) {
+    if (v == null || v === '' || (Array.isArray(v) && !v.length)) continue;
+    if (k === 'identifiers' || k === 'raw') { out[k] = { ...(base[k] || {}), ...v }; continue; }
+    out[k] = v;
+  }
+  return out;
 }
 
 // Field order (design doc): first source that has the field wins; the files' own value is the last resort.
@@ -83,11 +143,19 @@ function merge(file, sure) {
     set('language', STD.language(ed.language), ed.source); set('isbn', STD.isbn13(ed.matchedIsbn || ed.isbn13 || ed.isbn10), ed.source);
     if (!rec.firstPublished) set('year', STD.validYear(ed.editionDate), ed.source);
   }
+  // No first publication from any source: the earliest edition date any sure source gives, as the year.
+  if (!rec.firstPublished && !rec.year) {
+    const dated = sure.map(c => ({ y: STD.validYear(c.editionDate), s: c.source })).filter(x => x.y).sort((a, b) => a.y - b.y)[0];
+    if (dated) set('year', dated.y, dated.s);
+  }
   // A description worth showing: the first in order with at least a couple of sentences.
   const desc = firstWith(sure, ORDER.description, c => (STD.cleanDescription(c.description) || '').length >= 120) || firstWith(sure, ORDER.description, c => c.description);
   if (desc) set('description', STD.cleanDescription(desc.description), desc.source);
-  const cov = firstWith(sure, ORDER.cover, c => c.coverUrl);
-  if (cov) set('coverUrl', cov.coverUrl, cov.source);
+  // Covers: every sure source's, in order (each may offer a larger size first); apply() keeps the first that is
+  // a real cover, large enough, and better than the files' own.
+  const covers = [];
+  for (const s of ORDER.cover) for (const c of sure.filter(x => x.source === s)) for (const url of [...(c.coverUrls || []), c.coverUrl]) if (url && !covers.some(x => x.url === url)) covers.push({ url, source: s });
+  if (covers.length) { set('coverUrl', covers[0].url, covers[0].source); rec.coverUrls = covers; }
   // Genres and tags from every sure source's subjects together; the files' subjects count too.
   const subjects = [...sure.flatMap(c => c.subjects || []), ...(file.genres || [])];
   const g = mapSubjects(subjects);
@@ -103,4 +171,4 @@ function merge(file, sure) {
   return { record: rec, from };
 }
 
-module.exports = { titleScore, authorScore, scoreCandidate, rank, merge, ORDER };
+module.exports = { titleScore, authorScore, scoreCandidate, rank, merge, ORDER, stripSeries, sameWork, corroborates, fill };

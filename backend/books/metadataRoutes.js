@@ -18,14 +18,16 @@ const N = require('./names');
 const { createLookupLane } = require('./sources/lane');
 const { createBookLookup } = require('./lookup');
 const { createBookWriter, recordFor, recordHash } = require('./writer');
-const { merge } = require('./match');
+const { merge, fill } = require('./match');
+const fs = require('fs');
+const path = require('path');
 const { GENRES, GENRE_VERSION } = require('./genres');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf'];
 const on = v => v === true || v === '1' || v === 'true';
 
-function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '' }) {
+function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null }) {
   const lane = createLookupLane({ db, logger, version });
   const L = createBookLookup({ db, lane, getSetting, dbDir, logger });
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
@@ -90,7 +92,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       const row = db.prepare('SELECT data FROM book_candidates WHERE book_id = ? AND source = ? AND source_id = ?').get(req.params.id, source, String(sourceId));
       if (!row) return res.status(404).json({ error: 'That candidate is no longer there; look the book up again' });
       const cand = parse(row.data, null);
-      const full = await L.sources[source].details(cand).catch(() => cand);
+      const full = fill(cand, await L.sources[source].details(cand).catch(() => null));
       const { record, from } = merge(L.facts(req.params.id), [{ ...full, match: cand.match, sure: true }]);
       await L.apply(req.params.id, record, from, { by: 'review' });
       res.json({ ok: true, book: recordFor(db, req.params.id) });
@@ -185,6 +187,44 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   });
   app.get('/api/admin/bookshelf/metadata/job', requireAdmin, (req, res) => res.json({ job }));
   app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
+
+  // ── Reset: a book back to what its files say, as if never looked up ──
+  // Clears the lookup's fields, sources, locks (edits too), saved candidates, identifiers and the cover saved from
+  // a source, then re-reads the files (a scan, without the automatic flow). Files already written are not changed.
+  const coverDir = path.resolve(dbDir, 'book-covers');
+  function resetBook(id) {
+    const b = db.prepare('SELECT id, cover_file FROM books WHERE id = ?').get(id);
+    if (!b) throw new Error('Book not found');
+    if (b.cover_file && path.dirname(path.resolve(b.cover_file)) === coverDir && path.basename(b.cover_file).startsWith('src-')) {
+      try { fs.rmSync(b.cover_file, { force: true }); } catch { /* left for later */ }
+    }
+    db.transaction(() => {
+      db.prepare("UPDATE books SET field_sources = '{}', locked = '[]', metadata_status = NULL, looked_up_at = NULL, cover_file = NULL, edition_date = NULL, updated_at = datetime('now') WHERE id = ?").run(id);
+      db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(id);
+      db.prepare('DELETE FROM book_identifiers WHERE book_id = ?').run(id);   // the scan puts the files' own back
+    })();
+  }
+  async function reread() { if (rescan) { const r = await rescan(); if (r?.error) throw new Error(`Reset done, but the scan failed: ${r.error}`); } }
+  app.post('/api/admin/bookshelf/books/:id/reset', requireAdmin, async (req, res) => {
+    if (job?.running) return res.status(409).json({ error: 'A metadata run is going; stop it first' });
+    try {
+      resetBook(req.params.id); await reread();
+      logger?.info?.('books-metadata', 'Metadata reset to the files', { id: req.params.id });
+      res.json({ ok: true, book: recordFor(db, req.params.id) });
+    } catch (e) { fail(res, e); }
+  });
+  // Every book a lookup has touched; edited books only when asked (includeEdited).
+  app.post('/api/admin/bookshelf/metadata/reset', requireAdmin, async (req, res) => {
+    if (job?.running) return res.status(409).json({ error: 'A metadata run is going; stop it first' });
+    try {
+      const withEdits = !!req.body?.includeEdited;
+      const ids = db.prepare(`SELECT id FROM books WHERE (metadata_status IS NOT NULL OR looked_up_at IS NOT NULL OR cover_file IS NOT NULL) ${withEdits ? '' : "AND COALESCE(metadata_status, '') <> 'edited'"}`).all().map(r => r.id);
+      for (const id of ids) resetBook(id);
+      await reread();
+      logger?.info?.('books-metadata', 'Metadata reset to the files', { books: ids.length, includeEdited: withEdits });
+      res.json({ ok: true, reset: ids.length });
+    } catch (e) { fail(res, e); }
+  });
 
   // After a scan: the switched-on parts of the flow.
   function afterScan() {

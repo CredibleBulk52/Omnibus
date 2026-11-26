@@ -31,6 +31,14 @@ function coverOf(links = {}) {
   const u = links.extraLarge || links.large || links.medium || links.small || links.thumbnail || links.smallThumbnail;
   return u ? u.replace(/^http:/, 'https:').replace(/&edge=curl/, '') : null;
 }
+// Search answers carry only a 128 px thumbnail. When the volume has a cover at all, the same picture is asked
+// for at 800 px wide first (books/content … fife=w800); apply() checks the size of what comes back.
+function coversOf(id, links = {}) {
+  const best = coverOf(links);
+  if (!best) return [];
+  const big = `https://books.google.com/books/content?id=${encodeURIComponent(id)}&printsec=frontcover&img=1&zoom=1&fife=w800`;
+  return [...new Set([big, best])];
+}
 
 function fromGoogle(item) {
   const v = item.volumeInfo || {};
@@ -43,8 +51,8 @@ function fromGoogle(item) {
     identifiers: { google: item.id },
     // "Fiction / Science Fiction / Space Opera" → each part is a subject.
     description: v.description || null, subjects: [...new Set((v.categories || []).flatMap(c => c.split(/\s*\/\s*/)))].slice(0, 20),
-    coverUrl: coverOf(v.imageLinks), raw: { volume: item },
+    coverUrl: coverOf(v.imageLinks), coverUrls: coversOf(item.id, v.imageLinks), popularity: Number(v.ratingsCount) || 0, raw: { volume: item },
   };
 }
 
-module.exports = { createGoogleBooks, fromGoogle, coverOf };
+module.exports = { createGoogleBooks, fromGoogle, coverOf, coversOf };

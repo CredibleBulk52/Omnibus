@@ -53,7 +53,8 @@ function createHardcover({ lane, token = () => '' }) {
     if (!id) return candidate;
     const r = await ask('book', `query($id: Int!) { books(where: {id: {_eq: $id}}) { ${BOOK_FULL} } }`, `query($id: Int!) { books(where: {id: {_eq: $id}}) { ${BOOK_SMALL} } }`, { id });
     const b = r.data?.books?.[0];
-    return b ? { ...fromHardcover(b, null), matchedIsbn: candidate.matchedIsbn || null, isbns: candidate.isbns } : candidate;
+    // lookup.js fills the search candidate with this (match.fill), so what the search had is kept.
+    return b ? fromHardcover(b, null) : candidate;
   }
   return { byIsbn, search, details, problems };
 }
@@ -66,10 +67,11 @@ function peopleOf(b) {
   const list = parseJson(b.cached_contributors) || b.contributions || [];
   return list.map(c => ({ name: c.author?.name || c.name, role: ROLE(c.contribution) })).filter(p => p.name);
 }
-// cached_tags: { Genre: [{ tag }], Mood: […], Tag: […] } → genre and tag words.
+// cached_tags: { Genre: [{ tag }], Mood: […], Tag: […] } → the Genre group only. "Tag" holds what readers type
+// for themselves ("kindle-import", "owned", "to-read"), which says nothing about the book.
 function tagsOf(b) {
   const t = parseJson(b.cached_tags) || {};
-  return [...new Set([...(t.Genre || t.genre || []), ...(t.Tag || t.tag || [])].map(x => x.tag || x).filter(x => typeof x === 'string'))].slice(0, 20);
+  return [...new Set((t.Genre || t.genre || []).map(x => x.tag || x).filter(x => typeof x === 'string'))].slice(0, 20);
 }
 
 function fromHardcover(b, edition) {
@@ -93,7 +95,8 @@ function fromSearchHit(d) {
     series: fs?.series?.name ? [{ name: fs.series.name, position: fs.position == null ? null : String(fs.position) }] : (d.series_names || []).map(name => ({ name, position: null })),
     firstPublished: d.release_year || null, publisher: null, editionDate: null, pages: d.pages || null, language: null,
     isbn13: (d.isbns || []).find(x => /^97[89]\d{10}$/.test(x)) || null, isbn10: null, matchedIsbn: null, isbns: (d.isbns || []).slice(0, 50),
-    identifiers: { hardcover: String(d.id) }, description: d.description || null, subjects: (d.genres || []).slice(0, 20), coverUrl: d.image?.url || null, raw: { search: d },
+    identifiers: { hardcover: String(d.id) }, description: d.description || null, subjects: (d.genres || []).slice(0, 20), coverUrl: d.image?.url || null,
+    popularity: Number(d.users_count ?? d.users_read_count ?? d.ratings_count) || 0, raw: { search: d },
   };
 }
 

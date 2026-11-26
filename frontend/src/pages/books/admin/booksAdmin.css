@@ -40,6 +40,11 @@
 .bka-count-settled strong, .bka-count-edited strong { color: #9CCB98; }
 .bka-count-review strong { color: var(--bk-accent); }
 .bka-count-none strong { color: var(--bk-danger); }
+/* Reset (2026-11-26): a confirm box in the Record card, and the "start over" block on Manage library. */
+.bka-confirm { margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bk-line); border-left: 3px solid var(--bk-danger); background: var(--bk-bg); font-size: 14px; }
+.bka-confirm p { margin: 0 0 10px; line-height: 1.5; }
+.bka-reset { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--bk-line); }
+.bka-reset .bka-hint { margin-top: 0; }
 .bka-job { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--bk-bg); border: 1px solid var(--bk-line); font-size: 14px; }
 .bka-job p { margin: 0; }
 .bka-job progress { width: 100%; height: 8px; margin-bottom: 8px; accent-color: var(--bk-accent); }

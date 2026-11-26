@@ -35,7 +35,7 @@ function createOpenLibrary({ lane, contact = () => '' }) {
   // Up to `limit` works for a title and author → light candidates (no description until one is chosen).
   async function search({ title, author, limit = 5 }) {
     const q = new URLSearchParams({ title: title || '', ...(author ? { author } : {}), limit: String(limit),
-      fields: 'key,title,subtitle,author_name,first_publish_year,cover_i,isbn,edition_key,subject,publisher,language,number_of_pages_median' });
+      fields: 'key,title,subtitle,author_name,first_publish_year,cover_i,isbn,edition_key,subject,publisher,language,number_of_pages_median,edition_count' });
     const r = await get(`/search.json?${q}`);
     if (r.status !== 200) return [];
     return (r.body?.docs || []).map(d => fromSearchDoc(d));
@@ -80,7 +80,7 @@ function fromSearchDoc(d) {
     publisher: d.publisher?.[0] || null, editionDate: null, pages: d.number_of_pages_median || null, language: d.language?.[0] || null,
     isbn13: (d.isbn || []).find(x => /^97[89]\d{10}$/.test(x)) || null, isbn10: null, matchedIsbn: null, isbns: (d.isbn || []).slice(0, 50),
     identifiers: { openlibrary_work: idOf(d.key), openlibrary_edition: d.edition_key?.[0] || null, asin: null },
-    description: null, subjects: (d.subject || []).slice(0, 20), coverUrl: d.cover_i ? COVER(d.cover_i) : null, raw: { search: d },
+    description: null, subjects: (d.subject || []).slice(0, 20), coverUrl: d.cover_i ? COVER(d.cover_i) : null, popularity: Number(d.edition_count) || 0, raw: { search: d },
   };
 }
 

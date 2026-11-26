@@ -36,6 +36,8 @@ export function BooksLibraryAdmin() {
   const [error, setError] = useState(null);
   const [path, setPath] = useState('');
   const [opts, setOpts] = useState({ lookup: true, write: true });
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetNote, setResetNote] = useState(null);
   const load = useCallback(async () => {
     try {
       const [st, rv, sc, jb] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'), getJson('/api/admin/bookshelf/metadata/job')]);
@@ -51,6 +53,10 @@ export function BooksLibraryAdmin() {
   }, [scan?.running, job?.running, load]);
   const set = async (k, v) => { setS(x => ({ ...x, [k]: v })); try { await post('/api/admin/bookshelf/settings', { [k]: v }, 'PUT'); } catch (e) { setError(e.message); } };
   const flag = (k, def) => (s?.[k] == null || s[k] === '' ? def : s[k] === '1' || s[k] === 'true');
+  const resetAll = async () => {
+    try { const r = await post('/api/admin/bookshelf/metadata/reset', {}); setResetNote(`Reset ${r.reset} book${r.reset === 1 ? '' : 's'} to their files.`); setConfirmReset(false); load(); }
+    catch (e) { setError(e.message); }
+  };
   const run = async limit => { try { await post('/api/admin/bookshelf/metadata/run', { ...opts, limit }); setTimeout(load, 300); } catch (e) { setError(e.message); } };
 
   if (error && !s) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
@@ -109,6 +115,23 @@ export function BooksLibraryAdmin() {
             <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(0)}>Run on the whole library</button>
             {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
           </div>
+          {(() => {
+            const looked = ['settled', 'matched', 'review', 'none'].reduce((n, k) => n + (counts?.[k] || 0), 0);
+            return (
+              <div className="bka-reset">
+                <p className="bka-hint">Start over: {looked} book{looked === 1 ? '' : 's'} looked up so far{counts?.edited ? `; ${counts.edited} edited by hand are kept` : ''}. Resetting returns them to their files so they can be looked up again. Files on disk are not changed.</p>
+                {!confirmReset ? (
+                  <button type="button" className="bks-btn" disabled={job?.running || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
+                ) : (
+                  <div className="bka-actions">
+                    <button type="button" className="bks-btn bks-btn-primary" onClick={resetAll}>Yes, reset {looked} book{looked === 1 ? '' : 's'}</button>
+                    <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
+                  </div>
+                )}
+                {resetNote && <p className="bka-hint" role="status">{resetNote}</p>}
+              </div>
+            );
+          })()}
           {job && (
             <div className="bka-job" role="status">
               {job.running && <progress max={job.total || 1} value={job.done} />}
