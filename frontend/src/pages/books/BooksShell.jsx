@@ -7,41 +7,98 @@ import BooksLibrary from './BooksHome';
 import BookDetail from './BookDetail';
 import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
+import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
+import BkIcon from './icons';
 import './books.css';
 
-// The Books shell (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): its own header, navigation and look
+// The Books shell (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): its own sidebar, top bar and look
 // (night reading room). Loaded only when Books is opened. Shared with comics underneath: sign-in, the
 // server, the account. The Omnibus name goes back to the side picker.
 export default function BooksShell() {
   const location = useLocation();
+  const [navOpen, setNavOpen] = useState(false);
   useEffect(() => {
     document.body.dataset.side = 'books';
     return () => { delete document.body.dataset.side; };
   }, []);
   useEffect(() => { chooseSide('books'); loadBooksFonts(); }, []);
+  useEffect(() => { setNavOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    const onKey = e => { if (e.key === 'Escape') setNavOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [navOpen]);
   // Omnibus opened straight at the Books home in a new tab: the picker first.
   if (!chosenSide() && location.pathname.replace(/\/$/, '') === '/books') return <Navigate to="/start" replace />;
   return (
-    <div className="bks-shell">
-      <BooksHeader />
-      <main className="bks-main">
-        <Routes>
-          <Route index element={<BooksHomePage />} />
-          <Route path="library" element={<BooksLibrary tab="books" />} />
-          <Route path="authors" element={<BooksLibrary tab="authors" />} />
-          <Route path="series" element={<BooksLibrary tab="series" />} />
-          <Route path="book/:id" element={<BookDetail />} />
-          <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
-          <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
-          <Route path="report" element={isAdmin() ? <BooksScanReport /> : <Navigate to="/books" replace />} />
-          <Route path="*" element={<Navigate to="/books" replace />} />
-        </Routes>
-      </main>
+    <div className={`bks-shell${navOpen ? ' is-nav-open' : ''}`}>
+      <BooksSidebar onClose={() => setNavOpen(false)} />
+      {navOpen && <button type="button" className="bks-scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
+      <div className="bks-body">
+        <BooksTopbar onMenu={() => setNavOpen(true)} />
+        <main className="bks-main" id="bks-main">
+          <Routes>
+            <Route index element={<BooksHomePage />} />
+            <Route path="library" element={<BooksLibrary tab="books" />} />
+            <Route path="authors" element={<BooksLibrary tab="authors" />} />
+            <Route path="series" element={<BooksLibrary tab="series" />} />
+            <Route path="book/:id" element={<BookDetail />} />
+            <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
+            <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
+            <Route path="top-shelf" element={<TopShelfPage />} />
+            <Route path="reading-orders" element={<ReadingOrdersPage />} />
+            <Route path="shelves" element={<MyShelvesPage />} />
+            <Route path="report" element={isAdmin() ? <BooksScanReport /> : <Navigate to="/books" replace />} />
+            <Route path="*" element={<Navigate to="/books" replace />} />
+          </Routes>
+        </main>
+      </div>
     </div>
   );
 }
 
-function BooksHeader() {
+// Same groups as the comics sidebar (Browse, Must reads, My stuff), in Books' words.
+const GROUPS = [
+  ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library'], ['/books/authors', 'Authors', 'authors'], ['/books/series', 'Series', 'series']]],
+  ['Discover', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders']]],
+  ['Yours', [['/books/shelves', 'My Shelves', 'shelves']]],
+];
+
+function BooksSidebar({ onClose }) {
+  const location = useLocation();
+  // A book, author or series page keeps its section lit.
+  const section = location.pathname.startsWith('/books/book/') ? '/books/library' : location.pathname.startsWith('/books/author/') ? '/books/authors'
+    : location.pathname.startsWith('/books/series/') ? '/books/series' : null;
+  const groups = isAdmin() ? [...GROUPS, ['Library care', [['/books/report', 'Scan report', 'report']]]] : GROUPS;
+  return (
+    <aside className="bks-sidebar" aria-label="Books">
+      <div className="bks-sidebar-top">
+        <Link to="/start" className="bks-brand" title="Choose Comics or Books"><span>Omnibus</span><small>Books</small></Link>
+        <button type="button" className="bks-iconbtn bks-sidebar-close" aria-label="Close menu" onClick={onClose}><BkIcon name="close" /></button>
+      </div>
+      <nav className="bks-side" aria-label="Side">
+        <Link to="/" onClick={() => chooseSide('comics')}>Comics</Link>
+        <span aria-current="page">Books</span>
+      </nav>
+      <nav className="bks-sidenav" aria-label="Books sections">
+        {groups.map(([label, items]) => (
+          <div className="bks-sidegroup" key={label}>
+            <p className="bks-sidegroup-label">{label}</p>
+            {items.map(([to, text, icon, end]) => (
+              <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || section === to ? 'on' : '')}>
+                <BkIcon name={icon} /><span>{text}</span>
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <div className="bks-sidebar-foot" aria-hidden="true" />
+    </aside>
+  );
+}
+
+function BooksTopbar({ onMenu }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [q, setQ] = useState('');
@@ -55,19 +112,13 @@ function BooksHeader() {
     return () => document.removeEventListener('click', close);
   }, [menu]);
   const search = e => { e.preventDefault(); navigate(`/books/library${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`); };
-  const nav = [['/books', 'Home', true], ['/books/library', 'Library'], ['/books/authors', 'Authors'], ['/books/series', 'Series']];
   return (
-    <header className="bks-header">
-      <Link to="/start" className="bks-brand" title="Choose Comics or Books">Omnibus</Link>
-      <nav className="bks-side" aria-label="Side">
-        <Link to="/" onClick={() => chooseSide('comics')}>Comics</Link>
-        <span aria-current="page">Books</span>
-      </nav>
-      <nav className="bks-nav" aria-label="Books">
-        {nav.map(([to, label, end]) => <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive ? 'on' : '')}>{label}</NavLink>)}
-      </nav>
+    <header className="bks-topbar">
+      <button type="button" className="bks-iconbtn bks-menu-btn" aria-label="Open menu" onClick={onMenu}><BkIcon name="menu" /></button>
+      <Link to="/start" className="bks-brand bks-brand-mobile" title="Choose Comics or Books"><span>Omnibus</span></Link>
       <form className="bks-search" role="search" onSubmit={search}>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search the library" aria-label="Search books" />
+        <BkIcon name="search" size={18} />
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search books, authors, series" aria-label="Search books" />
       </form>
       {user && (
         <div className="bks-account" onClick={e => e.stopPropagation()}>

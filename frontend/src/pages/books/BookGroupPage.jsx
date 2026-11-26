@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { BkTitle, BkBack, BkLoading, BkError } from './ui';
-import BookCard from './BookCard';
+import { Bookcase, WoodShelf } from './shelves';
 import { getJson } from './booksApi';
 
-// An author's books (grouped by series, then the rest) or a series in order (phase 1a, 2026-11-25).
+// A series in reading order on a bookcase, or an author's books: one shelf per series, then the rest
+// (2026-11-25 visual pass).
 export default function BookGroupPage({ kind }) {
   const { id } = useParams();
   const [data, setData] = useState(null);
@@ -16,34 +17,47 @@ export default function BookGroupPage({ kind }) {
   if (!data) return <div className="bks-wrap"><BkLoading /></div>;
 
   let body;
+  let note = `${data.books.length} book${data.books.length === 1 ? '' : 's'} here`;
   if (kind === 'series') {
-    body = <div className="bks-grid">{data.books.map(b => <BookCard key={b.id} book={b} showSeries={false} position={b.position} />)}</div>;
+    const who = [...new Map(data.books.flatMap(b => b.authors).map(a => [a.id, a])).values()];
+    if (who.length) note = <>by {who.map((a, i) => <React.Fragment key={a.id}>{i > 0 && ', '}<Link to={`/books/author/${a.id}`}>{a.name}</Link></React.Fragment>)} · {note}, in reading order</>;
+    body = <Bookcase books={data.books} tags label={`${data.name}, in reading order`} />;
   } else {
     const groups = new Map();
-    for (const b of data.books) { const k = b.series?.name || ''; (groups.get(k) || groups.set(k, []).get(k)).push(b); }
-    const named = [...groups.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    for (const b of data.books) { const k = b.series?.id || ''; (groups.get(k) || groups.set(k, []).get(k)).push(b); }
+    const named = [...groups.keys()].filter(Boolean).sort((a, b) => groups.get(a)[0].series.name.localeCompare(groups.get(b)[0].series.name));
     const num = p => { const n = parseFloat(p); return Number.isFinite(n) ? n : 1e9; };
     body = (
-      <>
-        {named.map(name => (
-          <section key={name} className="bks-section">
-            <h2 className="bks-h2">{name}</h2>
-            <div className="bks-grid">{groups.get(name).sort((a, b) => num(a.series.position) - num(b.series.position)).map(b => <BookCard key={b.id} book={b} showSeries={false} position={b.series.position} />)}</div>
-          </section>
-        ))}
+      <div className="bks-stack">
+        {named.length > 0 && (
+          <div className="bks-series-shelves">
+            {named.map(sid => {
+              const books = groups.get(sid).sort((a, b) => num(a.series.position) - num(b.series.position));
+              return (
+                <section key={sid} className="bks-series-shelf" aria-label={books[0].series.name}>
+                  <header className="bks-series-head">
+                    <Link to={`/books/series/${sid}`} className="bks-plate">{books[0].series.name}</Link>
+                    <span className="bks-muted">{books.length} book{books.length === 1 ? '' : 's'} here</span>
+                  </header>
+                  <WoodShelf books={books} tags label={`${books[0].series.name}, in reading order`} />
+                </section>
+              );
+            })}
+          </div>
+        )}
         {groups.has('') && (
-          <section className="bks-section">
-            {named.length > 0 && <h2 className="bks-h2">Other books</h2>}
-            <div className="bks-grid">{groups.get('').map(b => <BookCard key={b.id} book={b} showSeries={false} />)}</div>
+          <section aria-label="Other books">
+            {named.length > 0 && <h2 className="bks-h2 bks-stack-head">Standalones and other books</h2>}
+            <Bookcase books={groups.get('')} label={`${data.name}: other books`} />
           </section>
         )}
-      </>
+      </div>
     );
   }
   return (
     <div className="bks-wrap">
       {back}
-      <BkTitle eyebrow={kind === 'author' ? 'Author' : 'Series'} title={data.name} note={`${data.books.length} book${data.books.length === 1 ? '' : 's'} here`} />
+      <BkTitle eyebrow={kind === 'author' ? 'Author' : 'Series'} title={data.name} note={note} />
       {body}
     </div>
   );

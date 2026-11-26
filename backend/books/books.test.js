@@ -188,6 +188,8 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.equal(book.copies[0].folder, path.join('CalibreLibrary', 'Adrian Tchaikovsky', 'Children of Memory (10)'));
   const outlander = (await get('/api/bookshelf/series')).body.series.find(s => s.name === 'Outlander');
   assert.deepEqual((await get(`/api/bookshelf/series/${outlander.id}`)).body.books.map(b => [b.position, b.title]), [['1', 'Outlander'], ['12', 'A Fugitive Green']]);
+  assert.deepEqual(outlander.entries.map(e => [e.position, e.title]), [['1', 'Outlander'], ['12', 'A Fugitive Green']]);
+  assert.ok(Array.isArray((await get('/api/bookshelf/authors')).body.authors[0].covers));
   const weir = (await get('/api/bookshelf/authors')).body.authors.find(a => a.name === 'Andy Weir');
   assert.equal((await get(`/api/bookshelf/authors/${weir.id}`)).body.books.length, 2);
   // Covers: cover.jpg beside the book (200×300 → kept small), and an EPUB's own cover.

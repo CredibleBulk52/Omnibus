@@ -1,25 +1,41 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { coverUrl, seriesLabel, authorLine } from './booksApi';
+import { coverUrl, authorLine } from './booksApi';
 
-// A book's cover, or a plain lettered stand-in when it has none (or the image fails).
+// Cloth bindings for books with no cover art (2026-11-25 visual pass): one colour per title, so the same
+// book always looks the same, with a gilt frame, the title and the author. Used everywhere a cover is shown.
+const CLOTH = [['#7A3030', '#3A1515'], ['#29476A', '#101E30'], ['#2F5A44', '#12281C'], ['#80602A', '#3A2A0E'], ['#54397A', '#221532'],
+  ['#2C5C60', '#11292B'], ['#4A4F57', '#1C1E22'], ['#6B3A52', '#2C1421']];
+export function clothFor(title) {
+  let h = 0;
+  for (const ch of String(title || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return CLOTH[h % CLOTH.length];
+}
+
+// A book's cover, or the cloth stand-in when it has none (or the image fails).
 export function BookCover({ book, className = '' }) {
   const [failed, setFailed] = useState(false);
   if (book.hasCover && !failed) return <img className={`bks-cover ${className}`} src={coverUrl(book.id)} alt="" loading="lazy" onError={() => setFailed(true)} />;
-  return <div className={`bks-cover bks-cover-none ${className}`} aria-hidden="true"><span>{book.title}</span></div>;
+  const [a, b] = clothFor(book.title);
+  const author = book.author || book.authors?.[0]?.name;
+  return (
+    <div className={`bks-cover bks-cover-none ${className}`} style={{ '--cloth-a': a, '--cloth-b': b }} aria-hidden="true">
+      <span className="bks-cn-title">{book.title}</span>
+      {author && <span className="bks-cn-author">{author}</span>}
+    </div>
+  );
 }
 
-// One book on a grid: cover, title, author, series position. position: show "#n" as a badge (series pages).
-export default function BookCard({ book, showSeries = true, position = null }) {
+// One book standing on a shelf: the cover, a brass tag for its place in a series, and its title and author
+// on hover or keyboard focus (the cover art usually shows them already).
+export function ShelfBook({ book, tag = null, current = false }) {
+  const by = book.author || authorLine(book.authors);
   return (
-    <Link className="bks-card" to={`/books/book/${book.id}`} title={`${book.title}${book.authors?.length ? ' — ' + authorLine(book.authors) : ''}`}>
-      <div className="bks-card-art">
-        <BookCover book={book} />
-        {position != null && position !== '' && <span className="bks-pos">#{position}</span>}
-      </div>
-      <strong className="bks-card-title">{book.title}</strong>
-      {book.authors?.length > 0 && <span className="bks-card-sub">{authorLine(book.authors)}</span>}
-      {showSeries && book.series && <span className="bks-card-sub bks-card-series">{seriesLabel(book.series)}</span>}
+    <Link to={`/books/book/${book.id}`} className={`bks-shelf-book${current ? ' is-current' : ''}`} aria-label={`${book.title}${by ? ` by ${by}` : ''}${tag ? `, book ${tag}` : ''}`}
+      aria-current={current ? 'page' : undefined}>
+      <BookCover book={book} />
+      {tag != null && tag !== '' && <span className="bks-tag" aria-hidden="true">{tag}</span>}
+      <span className="bks-shelf-cap" aria-hidden="true"><strong>{book.title}</strong>{by && <span>{by}</span>}</span>
     </Link>
   );
 }

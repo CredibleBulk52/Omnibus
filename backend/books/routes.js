@@ -30,7 +30,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?`);
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
   const card = b => ({ id: b.id, title: b.title, year: b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
-    formats: formatsOf.all(b.id).map(r => r.format), hasCover: !!b.cover_copy_id });
+    formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), hasCover: !!b.cover_copy_id });
 
   app.get('/api/bookshelf/summary', requireAuth, (req, res) => {
     const n = sql => db.prepare(sql).get().n;
@@ -69,9 +69,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   });
 
   app.get('/api/bookshelf/authors', requireAuth, (req, res) => {
-    res.json({ authors: db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(*) AS books, (SELECT c2.book_id FROM book_credits c2 JOIN books b2 ON b2.id = c2.book_id
-        WHERE c2.person_id = p.id AND b2.cover_copy_id IS NOT NULL LIMIT 1) AS coverBook
-      FROM book_people p JOIN book_credits c ON c.person_id = p.id GROUP BY p.id ORDER BY COALESCE(p.sort_name, p.name) COLLATE NOCASE`).all() });
+    // covers: up to three of the author's books with covers (the Authors page fans them out).
+    const coversOf = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND b.cover_copy_id IS NOT NULL
+      ORDER BY b.year IS NULL, b.year, b.sort_title LIMIT 3`);
+    res.json({ authors: db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(*) AS books
+      FROM book_people p JOIN book_credits c ON c.person_id = p.id GROUP BY p.id ORDER BY COALESCE(p.sort_name, p.name) COLLATE NOCASE`).all()
+      .map(a => { const covers = coversOf.all(a.id).map(r => r.id); return { ...a, coverBook: covers[0] || null, covers }; }) });
   });
   app.get('/api/bookshelf/authors/:id', requireAuth, (req, res) => {
     const p = db.prepare('SELECT id, name, sort_name FROM book_people WHERE id = ?').get(req.params.id);
@@ -80,14 +83,19 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     res.json({ ...p, books });
   });
 
+  const entriesOf = db.prepare(`SELECT b.id, b.title, b.cover_copy_id, e.position, (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id
+      WHERE c.book_id = b.id AND c.role = 'author' ORDER BY c.position LIMIT 1) AS author
+    FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`);
   app.get('/api/bookshelf/series', requireAuth, (req, res) => {
     res.json({ series: db.prepare(`SELECT s.id, s.name, COUNT(*) AS books FROM book_series s JOIN book_series_entries e ON e.series_id = s.id
       GROUP BY s.id ORDER BY s.name COLLATE NOCASE`).all().map(s => {
-        // The first three books with covers, in series order (the Books home shows them side by side).
-        const covers = db.prepare(`SELECT b.id FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? AND b.cover_copy_id IS NOT NULL ORDER BY e.sort IS NULL, e.sort LIMIT 3`).all(s.id).map(r => r.id);
+        // entries: every book in series order, for the series shelves (one wood shelf per series).
+        // covers: the first three with covers (kept for older callers).
+        const entries = entriesOf.all(s.id).map(e => ({ id: e.id, title: e.title, position: e.position, hasCover: !!e.cover_copy_id, author: e.author || null }));
+        const covers = entries.filter(e => e.hasCover).slice(0, 3).map(e => e.id);
         const authors = db.prepare(`SELECT DISTINCT p.id, p.name FROM book_series_entries e JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0
           JOIN book_people p ON p.id = c.person_id WHERE e.series_id = ? LIMIT 3`).all(s.id);
-        return { id: s.id, name: s.name, books: s.books, coverBook: covers[0] || null, covers, authors };
+        return { id: s.id, name: s.name, books: s.books, coverBook: covers[0] || null, covers, entries, authors };
       }) });
   });
   app.get('/api/bookshelf/series/:id', requireAuth, (req, res) => {

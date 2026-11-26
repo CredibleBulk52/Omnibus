@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAdmin } from '../../App';
 import { BookCover } from './BookCard';
+import { WoodShelf, SeriesShelf } from './shelves';
 import { BkLoading, BkError, BkEmpty } from './ui';
-import { getJson, coverUrl } from './booksApi';
+import BkIcon from './icons';
+import { getJson } from './booksApi';
 
-// The Books home (2026-11-25; the night reading room chosen from three mockups): the newest books on a wood
-// shelf, series to pick up, authors. "Tonight's book" (what you are reading) arrives with the reader.
+// The Books home (2026-11-25; the night reading room chosen from three mockups): a lamp-lit band with the
+// newest covers, the newest books on a wood shelf, series to pick up (each on its own shelf), where to look
+// next, and authors. "Tonight's book" (what you are reading) arrives with the reader.
 export default function BooksHomePage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -16,7 +19,7 @@ export default function BooksHomePage() {
     try {
       const [summary, recent, series, authors] = await Promise.all([getJson('/api/bookshelf/summary'), getJson('/api/bookshelf/books?sort=recent'),
         getJson('/api/bookshelf/series'), getJson('/api/bookshelf/authors')]);
-      setData({ summary, recent: recent.books.slice(0, 12), series: series.series, authors: authors.authors });
+      setData({ summary, recent: recent.books.slice(0, 16), series: series.series, authors: authors.authors });
       setScanning(summary.scanning);
     } catch (e) { setError(e.message); }
   }, []);
@@ -41,57 +44,53 @@ export default function BooksHomePage() {
     </div>
   );
   // Series with the most books here first; authors likewise.
-  const series = [...data.series].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 8);
-  const authors = [...data.authors].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 12);
+  const series = [...data.series].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 4);
+  const authors = [...data.authors].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 16);
+  const fan = data.recent.filter(b => b.hasCover).slice(0, 5);
   return (
     <>
       <section className="bks-band">
         <div className="bks-wrap bks-band-inner">
-          <div>
+          <div className="bks-band-text">
             <p className="bks-eyebrow">Your library</p>
             <h1 className="bks-hero-title">{summary.books} books on the shelves</h1>
-            <p className="bks-note">{summary.authors} authors · {summary.series} series</p>
+            <p className="bks-note">
+              <Link to="/books/authors">{summary.authors} author{summary.authors === 1 ? '' : 's'}</Link> · <Link to="/books/series">{summary.series} series</Link>
+            </p>
+            <div className="bks-band-actions">
+              <Link className="bks-btn bks-btn-primary" to="/books/library">Browse the library</Link>
+              {isAdmin() && <button type="button" className="bks-btn" onClick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan books folder'}</button>}
+            </div>
           </div>
-          <div className="bks-band-actions">
-            <Link className="bks-btn bks-btn-primary" to="/books/library">Browse the library</Link>
-            {isAdmin() && <button type="button" className="bks-btn" onClick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan books folder'}</button>}
-          </div>
+          {fan.length > 2 && (
+            <div className={`bks-hero-fan bks-hero-fan-${fan.length}`} aria-hidden="true">
+              {fan.map(b => <BookCover key={b.id} book={b} />)}
+            </div>
+          )}
         </div>
       </section>
       <div className="bks-wrap bks-home">
         <section aria-labelledby="bks-new">
           <div className="bks-row-head"><h2 id="bks-new" className="bks-h2">New on the shelves</h2><Link to="/books/library?sort=recent">All {summary.books} books</Link></div>
-          <div className="bks-woodcase">
-            <div className="bks-shelf-row">
-              {data.recent.map(b => (
-                <Link key={b.id} to={`/books/book/${b.id}`} className="bks-shelf-book" title={`${b.title}${b.authors.length ? ' — ' + b.authors.map(a => a.name).join(', ') : ''}`}>
-                  <BookCover book={b} />
-                </Link>
-              ))}
-            </div>
-            <div className="bks-board" aria-hidden="true" />
-          </div>
+          <WoodShelf books={data.recent} label="New on the shelves" />
         </section>
         {series.length > 0 && (
           <section aria-labelledby="bks-series">
-            <div className="bks-row-head"><h2 id="bks-series" className="bks-h2">Series to pick up</h2><Link to="/books/series">All series</Link></div>
-            <div className="bks-series-grid">
-              {series.map(s => (
-                <Link key={s.id} to={`/books/series/${s.id}`} className="bks-series-card">
-                  <span className="bks-series-covers" aria-hidden="true">
-                    {(s.covers || []).map(id => <img key={id} src={coverUrl(id)} alt="" loading="lazy" />)}
-                    {!(s.covers || []).length && <span className="bks-cover bks-cover-none"><span>{s.name}</span></span>}
-                  </span>
-                  <strong>{s.name}</strong>
-                  <span className="bks-muted">{s.authors?.map(a => a.name).join(', ')}{s.authors?.length ? ' · ' : ''}{s.books} book{s.books === 1 ? '' : 's'}</span>
-                </Link>
-              ))}
-            </div>
+            <div className="bks-row-head"><h2 id="bks-series" className="bks-h2">Series to pick up</h2><Link to="/books/series">All {summary.series} series</Link></div>
+            <div className="bks-series-shelves">{series.map(s => <SeriesShelf key={s.id} series={s} compact />)}</div>
           </section>
         )}
+        <section aria-labelledby="bks-discover">
+          <div className="bks-row-head"><h2 id="bks-discover" className="bks-h2">Find your next book</h2></div>
+          <div className="bks-discover">
+            <DiscoverCard to="/books/top-shelf" icon="top" title="Top Shelf" text="Award winners, essentials and picks for this library." />
+            <DiscoverCard to="/books/reading-orders" icon="orders" title="Reading Orders" text="Series in order, and the big shared universes." />
+            <DiscoverCard to="/books/shelves" icon="shelves" title="My Shelves" text="Shelves you make and share, and shelves that fill themselves." />
+          </div>
+        </section>
         {authors.length > 0 && (
           <section aria-labelledby="bks-authors">
-            <div className="bks-row-head"><h2 id="bks-authors" className="bks-h2">Authors</h2><Link to="/books/authors">All authors</Link></div>
+            <div className="bks-row-head"><h2 id="bks-authors" className="bks-h2">Authors</h2><Link to="/books/authors">All {summary.authors} authors</Link></div>
             <div className="bks-chiprow">
               {authors.map(a => <Link key={a.id} to={`/books/author/${a.id}`} className="bks-author-chip">{a.name}<span>{a.books}</span></Link>)}
             </div>
@@ -99,5 +98,15 @@ export default function BooksHomePage() {
         )}
       </div>
     </>
+  );
+}
+
+function DiscoverCard({ to, icon, title, text }) {
+  return (
+    <Link to={to} className="bks-discover-card">
+      <span className="bks-discover-icon"><BkIcon name={icon} size={24} /></span>
+      <strong>{title}</strong>
+      <span>{text}</span>
+    </Link>
   );
 }
