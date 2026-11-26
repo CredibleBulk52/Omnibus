@@ -596,3 +596,13 @@ body[data-side="books"] { background: #121417; }
   .bks-spinner { animation: none; }
   .bks-shelf-book, .bks-sidebar, .bks-discover-card { transition: none; }
 }
+
+/* The AI activity feed and the cost ⓘ (components/AiInfo.jsx, shared with comics; 2026-11-26) in the Books look.
+   The popover is drawn on <body>, outside .bks-shell, so it is reached through body[data-side="books"]. */
+.bks-topbar .aii-activity-btn { margin-left: auto; height: 32px; padding: 0 12px; border-radius: 16px; font: 600 11px/1 var(--bk-sans); letter-spacing: .08em;
+  color: var(--bk-soft); background: transparent; border: 1px solid var(--bk-line-strong); }
+.bks-topbar .aii-activity-btn:hover, .bks-topbar .aii-activity-btn[aria-expanded="true"] { color: var(--bk-on-accent); background: var(--bk-accent); border-color: var(--bk-accent); }
+.bks-topbar .aii-activity-btn + .bks-account { margin-left: 0; }
+body[data-side="books"] .aii-pop { --om-base: #1A1D21; --om-text: #E8E3D8; --td-yellow: #E0B46A;
+  border: 1px solid #3A3F46; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.5); font-family: 'Inter', system-ui, sans-serif; }
+body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-yellow: #E0B46A; }

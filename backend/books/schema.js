@@ -107,6 +107,32 @@ function initBooksSchema(db) {
       found_at   TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (book_id, source, source_id)
     );
+    -- The book enricher (2026-11-26, enricher.js): every answer the AI gave about a book, what was applied
+    -- (with the book as it was before, for Undo) and what was only suggested (shown on Metadata review).
+    CREATE TABLE IF NOT EXISTS book_ai_answers (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id    TEXT NOT NULL,
+      run_id     TEXT,                               -- the enricher run (Undo by run)
+      job_id     TEXT,                               -- ai_calls.job_id (cost details)
+      kind       TEXT NOT NULL,                      -- enrich | genres
+      reason     TEXT,                               -- import | backlog | manual
+      model      TEXT,
+      asked_at   TEXT DEFAULT (datetime('now')),
+      answer     TEXT,                               -- JSON: the AI's answer as parsed
+      applied    TEXT,                               -- JSON [field]
+      suggestion TEXT,                               -- JSON: likely answers not applied
+      snapshot   TEXT,                               -- JSON: the book before (Undo)
+      status     TEXT,                               -- applied | suggested | nothing | failed | undone | accepted | dismissed
+      cost       REAL,
+      error      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS book_ai_answers_book ON book_ai_answers(book_id);
+    CREATE INDEX IF NOT EXISTS book_ai_answers_run ON book_ai_answers(run_id);
+    -- Duplicate groups an admin said are not duplicates (Library care › Duplicate copies).
+    CREATE TABLE IF NOT EXISTS book_duplicate_dismissed (
+      key        TEXT PRIMARY KEY,                   -- the group's key (sorted book ids)
+      at         TEXT DEFAULT (datetime('now'))
+    );
   `);
   // Columns added after the first tables (2026-11-26). ADD COLUMN fails when it exists; that is fine.
   const cols = new Set(db.prepare('PRAGMA table_info(books)').all().map(c => c.name));
@@ -123,6 +149,8 @@ function initBooksSchema(db) {
     ['junk_title', 'INTEGER'],                         // the title says nothing (admin, a file slug)
     ['written_hash', 'TEXT'], ['written_at', 'TEXT'],  // the record last written to disk (writer.js); written again when it changes
     ['cover_file', 'TEXT'],                            // a cover saved from a source (<data>/book-covers/src-…), shown first
+    ['ai_enriched_at', 'TEXT'],                        // the book enricher has looked at it (once per book on its own)
+    ['genre_version', 'TEXT'],                         // genres.js GENRE_VERSION the AI last tagged it with
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
 }
 module.exports = { initBooksSchema };

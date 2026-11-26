@@ -7,10 +7,13 @@ import AiModelsSettings from '../../AiModelsSettings';
 import { BkTitle, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
+import { AiInfo } from '../../../components/AiInfo';
+import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
-//   /books/admin           Library: the books folder, scanning, metadata switches and the run over the library
+//   /books/admin           Library: groups like the comics Library page (2026-11-26): books folder & scanning, metadata
+//                          checks with the book enricher (AI), writing, genres, books without details, duplicate copies
 //   /books/admin/review    Metadata review: books no source matched for sure, with their candidates
 //   /books/settings        the shared settings (Connections, AI, People, Backups, System) in the Books look
 // A book's own metadata page (lookup lab, edit, write) is BookMetadata.jsx.
@@ -38,6 +41,8 @@ export function BooksLibraryAdmin() {
   const [opts, setOpts] = useState({ lookup: true, write: true });
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetNote, setResetNote] = useState(null);
+  // Groups like the comics Library page (2026-11-26): Metadata checks open first.
+  const [open, toggle] = useOpenGroups(['metadata']);
   const load = useCallback(async () => {
     try {
       const [st, rv, sc, jb] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'), getJson('/api/admin/bookshelf/metadata/job')]);
@@ -62,86 +67,96 @@ export function BooksLibraryAdmin() {
   if (error && !s) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
   if (!s) return <div className="bks-wrap"><BkLoading /></div>;
   const total = Object.values(counts || {}).reduce((a, b) => a + b, 0);
+  const looked = ['settled', 'matched', 'review', 'none'].reduce((n, k) => n + (counts?.[k] || 0), 0);
+  const group = (id, title, sub, children, status = null) => (
+    <AdminGroup id={id} title={title} sub={sub} open={open.has(id)} onToggle={toggle} actions={status && <span className="bka-group-status">{status}</span>}>{children}</AdminGroup>
+  );
   return (
-    <div className="bks-wrap bka-page">
-      <BkTitle eyebrow="Library care" title="Library" icon="library" note="The books folder, scanning, and how metadata is looked up and written." />
+    <div className="bks-wrap bka-page bks-shared bka-library">
+      <BkTitle eyebrow="Library care" title="Library" icon="library" note="The books folder, metadata checks and the book enricher, genres, gaps and duplicates." />
       {error && <p className="bka-error" role="alert">{error}</p>}
-      <div className="bka-grid">
-        <section className="bka-card">
-          <h2>Books folder</h2>
-          <label className="bka-field"><span>Folder inside the container</span>
-            <input value={path} onChange={e => setPath(e.target.value)} placeholder={s.root} />
-          </label>
-          <p className="bka-hint">Now reading <code>{s.root}</code>. Leave empty to use the BOOKS_PATH set for the container.</p>
-          <div className="bka-actions">
-            <button type="button" className="bks-btn" onClick={() => set('books_path', path.trim())} disabled={path.trim() === (s.books_path || '')}>Save folder</button>
-            <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={async () => { await post('/api/admin/bookshelf/scan'); load(); }}>{scan?.running ? 'Scanning…' : 'Scan now'}</button>
-          </div>
-          {scan?.run && <p className="bka-hint">Last scan {sqlTime(scan.run.finishedAt || scan.run.startedAt)}{scan.run.stats ? `: ${scan.run.stats.books} books, ${scan.run.stats.files} files` : ''}{scan.run.error ? ` — failed: ${scan.run.error}` : ''}. <Link to="/books/report">Scan report</Link></p>}
-        </section>
-
-        <section className="bka-card">
-          <h2>Metadata now</h2>
-          <ul className="bka-counts">
-            {Object.entries(STATUS).filter(([k]) => counts?.[k]).map(([k, label]) => (
-              <li key={k} className={`bka-count bka-count-${k}`}><strong>{counts[k]}</strong><span>{label}</span></li>
-            ))}
-          </ul>
-          <p className="bka-hint">{total} books. {counts?.review || counts?.none ? <Link to="/books/admin/review">Open the review list</Link> : 'Nothing waits for review.'}</p>
-          <p className="bka-hint">Sources: Open Library (no key){s.keys.hardcover ? ', Hardcover' : ''}{s.keys.google ? ', Google Books (your key)' : ', Google Books (no key, low quota)'}.
-            {!s.keys.hardcover && <> Hardcover is not set up: series come only from the files.</>} <Link to="/books/settings?group=connections">Keys and tests</Link></p>
-        </section>
-
-        <section className="bka-card bka-wide">
-          <h2>Writing metadata</h2>
-          <p className="bka-hint">A book is written once it is settled: a sure match, a pick from the review list, or an edit. Writing puts the standard record in metadata.opf beside the book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ' and inside the book file' : ''}. Each book's metadata page shows exactly what will change before you write it.</p>
-          <div className="bka-switches">
-            <Switch label="Look up new books after each scan" hint="Open Library, Hardcover and Google Books; sure matches are applied, the rest go to review." checked={flag('books_auto_lookup', false)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
-            <Switch label="Write settled books after each scan" hint="Also when a settled book's record changes." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
-            <Switch label="Write inside EPUB files" hint="Rewrites the EPUB's own metadata. Protected (DRM) files are skipped." checked={flag('books_embed_epub', true)} onChange={v => set('books_embed_epub', v ? '1' : '0')} />
-            <Switch label="Write inside PDF files" hint="Title, author, subject, keywords and ISBN. Encrypted PDFs are skipped." checked={flag('books_embed_pdf', true)} onChange={v => set('books_embed_pdf', v ? '1' : '0')} />
-            <Switch label="Delete old Calibre and Audiobookshelf files" hint="metadata.json and an old metadata.opf describing the book, once the new one is written and reads back. Cannot be undone." checked={flag('books_delete_old_sidecars', true)} onChange={v => set('books_delete_old_sidecars', v ? '1' : '0')} />
-          </div>
-        </section>
-
-        <section className="bka-card bka-wide">
-          <h2>Run over the library</h2>
-          <div className="bka-switches bka-inline">
-            <Switch label="Look up books not looked up yet" checked={opts.lookup} onChange={v => setOpts(o => ({ ...o, lookup: v }))} />
-            <Switch label="Write settled books that changed" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
-          </div>
-          <div className="bka-actions">
-            <button type="button" className="bks-btn" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(1)}>Try one book</button>
-            <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(0)}>Run on the whole library</button>
-            {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
-          </div>
-          {(() => {
-            const looked = ['settled', 'matched', 'review', 'none'].reduce((n, k) => n + (counts?.[k] || 0), 0);
-            return (
-              <div className="bka-reset">
-                <p className="bka-hint">Start over: {looked} book{looked === 1 ? '' : 's'} looked up so far{counts?.edited ? `; ${counts.edited} edited by hand are kept` : ''}. Resetting returns them to their files so they can be looked up again. Files on disk are not changed.</p>
-                {!confirmReset ? (
-                  <button type="button" className="bks-btn" disabled={job?.running || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
-                ) : (
-                  <div className="bka-actions">
-                    <button type="button" className="bks-btn bks-btn-primary" onClick={resetAll}>Yes, reset {looked} book{looked === 1 ? '' : 's'}</button>
-                    <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
-                  </div>
-                )}
-                {resetNote && <p className="bka-hint" role="status">{resetNote}</p>}
-              </div>
-            );
-          })()}
-          {job && (
-            <div className="bka-job" role="status">
-              {job.running && <progress max={job.total || 1} value={job.done} />}
-              <p>{job.running ? `Working: ${job.current || '…'} (${job.done} of ${job.total})` : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}`}:
-                {' '}looked up {job.looked}, matched and applied {job.applied}, to review {job.review}, no match {job.none}{job.unavailable ? `, sources unreachable ${job.unavailable}` : ''}, written {job.written}{job.errors.length ? `, ${job.errors.length} problem${job.errors.length === 1 ? '' : 's'}` : ''}.</p>
-              {job.errors.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
+      <div className="admin-groups">
+        {group('folder', 'Books folder & scanning', 'Where the books are, scanning, and the scan report', (
+          <div className="bka-group-body">
+            <label className="bka-field"><span>Folder inside the container</span>
+              <input value={path} onChange={e => setPath(e.target.value)} placeholder={s.root} />
+            </label>
+            <p className="bka-hint">Now reading <code>{s.root}</code>. Leave empty to use the BOOKS_PATH set for the container.</p>
+            <div className="bka-actions">
+              <button type="button" className="bks-btn" onClick={() => set('books_path', path.trim())} disabled={path.trim() === (s.books_path || '')}>Save folder</button>
+              <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={async () => { await post('/api/admin/bookshelf/scan'); load(); }}>{scan?.running ? 'Scanning…' : 'Scan now'}</button>
             </div>
-          )}
-        </section>
+            {scan?.run && <p className="bka-hint">Last scan {sqlTime(scan.run.finishedAt || scan.run.startedAt)}{scan.run.stats ? `: ${scan.run.stats.books} books, ${scan.run.stats.files} files` : ''}{scan.run.error ? ` — failed: ${scan.run.error}` : ''}. <Link to="/books/report">Scan report</Link></p>}
+          </div>
+        ), scan?.running ? 'Scanning…' : `${total.toLocaleString()} books`)}
+
+        {group('metadata', 'Metadata checks', 'Lookups, the book enricher (AI), books waiting for review, and starting over', (
+          <div className="bka-group-body">
+            <ul className="bka-counts">
+              {Object.entries(STATUS).filter(([k]) => counts?.[k]).map(([k, label]) => (
+                <li key={k} className={`bka-count bka-count-${k}`}><strong>{counts[k]}</strong><span>{label}</span></li>
+              ))}
+            </ul>
+            <p className="bka-hint">{total} books. {counts?.review || counts?.none ? <Link to="/books/admin/review">Open the review list</Link> : 'Nothing waits for review.'}{' '}
+              Sources: Open Library (no key){s.keys.hardcover ? ', Hardcover' : ''}{s.keys.google ? ', Google Books (your key)' : ', Google Books (no key, low quota)'}.
+              {!s.keys.hardcover && <> Hardcover is not set up: series come only from the files.</>} <Link to="/books/settings?group=connections">Keys and tests</Link></p>
+
+            <h3 className="bka-sub">Look up and write over the library</h3>
+            <div className="bka-switches bka-inline">
+              <Switch label="Look up books not looked up yet" checked={opts.lookup} onChange={v => setOpts(o => ({ ...o, lookup: v }))} />
+              <Switch label="Write settled books that changed" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
+            </div>
+            <div className="bka-actions">
+              <button type="button" className="bks-btn" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(1)}>Try one book</button>
+              <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(0)}>Run on the whole library</button>
+              {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
+            </div>
+            {job && (
+              <div className="bka-job" role="status">
+                {job.running && <progress max={job.total || 1} value={job.done} />}
+                <p>{job.running ? `Working: ${job.current || '…'} (${job.done} of ${job.total})` : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}`}:
+                  {' '}looked up {job.looked}, matched and applied {job.applied}, to review {job.review}, no match {job.none}{job.unavailable ? `, sources unreachable ${job.unavailable}` : ''}{job.enriched ? `, enriched ${job.enriched.applied} (suggested ${job.enriched.suggested})` : ''}, written {job.written}{job.errors.length ? `, ${job.errors.length} problem${job.errors.length === 1 ? '' : 's'}` : ''}.</p>
+                {job.errors.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
+              </div>
+            )}
+
+            <h3 className="bka-sub">The book enricher (AI)</h3>
+            <EnricherPanel onChanged={load} />
+
+            <h3 className="bka-sub">Start over</h3>
+            <div className="bka-reset">
+              <p className="bka-hint">{looked} book{looked === 1 ? '' : 's'} looked up so far{counts?.edited ? `; ${counts.edited} edited by hand are kept` : ''}. Resetting returns them to their files so they can be looked up again. Files on disk are not changed.</p>
+              {!confirmReset ? (
+                <button type="button" className="bks-btn" disabled={job?.running || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
+              ) : (
+                <div className="bka-actions">
+                  <button type="button" className="bks-btn bks-btn-primary" onClick={resetAll}>Yes, reset {looked} book{looked === 1 ? '' : 's'}</button>
+                  <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
+                </div>
+              )}
+              {resetNote && <p className="bka-hint" role="status">{resetNote}</p>}
+            </div>
+          </div>
+        ), counts?.review ? `${counts.review} to review` : null)}
+
+        {group('writing', 'Writing metadata', 'metadata.opf beside each book, and inside EPUB and PDF files', (
+          <div className="bka-group-body">
+            <p className="bka-hint">A book is written once it is settled: a sure match, a pick from the review list, or an edit. Writing puts the standard record in metadata.opf beside the book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ' and inside the book file' : ''}. Each book's metadata page shows exactly what will change before you write it.</p>
+            <div className="bka-switches">
+              <Switch label="Look up new books after each scan" hint="Open Library, Hardcover and Google Books; sure matches are applied, the rest go to review." checked={flag('books_auto_lookup', false)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
+              <Switch label="Write settled books after each scan" hint="Also when a settled book's record changes." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
+              <Switch label="Write inside EPUB files" hint="Rewrites the EPUB's own metadata. Protected (DRM) files are skipped." checked={flag('books_embed_epub', true)} onChange={v => set('books_embed_epub', v ? '1' : '0')} />
+              <Switch label="Write inside PDF files" hint="Title, author, subject, keywords and ISBN. Encrypted PDFs are skipped." checked={flag('books_embed_pdf', true)} onChange={v => set('books_embed_pdf', v ? '1' : '0')} />
+              <Switch label="Delete old Calibre and Audiobookshelf files" hint="metadata.json and an old metadata.opf describing the book, once the new one is written and reads back. Cannot be undone." checked={flag('books_delete_old_sidecars', true)} onChange={v => set('books_delete_old_sidecars', v ? '1' : '0')} />
+            </div>
+          </div>
+        ))}
+
+        {group('genres', 'Genres', 'The genre list, and retagging books with it (AI)', <div className="bka-group-body"><GenresPanel /></div>)}
+        {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>)}
+        {group('duplicates', 'Duplicate copies', 'The same book under more than one record', <div className="bka-group-body"><DuplicatesPanel /></div>)}
       </div>
+      <SettingsStyles />
     </div>
   );
 }
@@ -157,13 +172,49 @@ export function BooksReviewPage() {
     try { await post(`/api/admin/bookshelf/books/${book.id}/pick`, { source: c.source, sourceId: c.sourceId }); await load(); } catch (e) { setError(e.message); }
     setBusy(null);
   };
+  // A suggestion from the book enricher: accept one part (the record it picked, the title it read, a series) or dismiss it.
+  const answer = async (a, part, what) => {
+    setBusy(`ai:${a.id}:${part || 'all'}`);
+    try { await post(`/api/admin/bookshelf/ai/answers/${a.id}/${what}`, part ? { part } : {}); await load(); } catch (e) { setError(e.message); }
+    setBusy(null);
+  };
   if (error && !data) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
   if (!data) return <div className="bks-wrap"><BkLoading /></div>;
+  const sugs = data.ai || [];
+  const part = (a, key, text) => (
+    <li key={key} className="bka-sug-part">
+      <span>{text}</span>
+      <span className="bka-actions">
+        <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => answer(a, key, 'accept')}>{busy === `ai:${a.id}:${key}` ? 'Applying…' : 'Accept'}</button>
+        <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => answer(a, key, 'dismiss')}>Dismiss</button>
+      </span>
+    </li>
+  );
   return (
     <div className="bks-wrap bka-page">
-      <BkTitle eyebrow="Library care" title="Metadata review" icon="review" note="Books no source matched for sure. Pick the right edition, or open the book to search again or edit it." />
+      <BkTitle eyebrow="Library care" title="Metadata review" icon="review" note="Books no source matched for sure, and the Book Enricher's suggestions. Pick the right edition, or open the book to search again or edit it." />
       {error && <p className="bka-error" role="alert">{error}</p>}
-      {!data.books.length && <BkEmpty title="Nothing to review">Books appear here when a lookup finds possible matches but none it is sure of.</BkEmpty>}
+      {sugs.length > 0 && (
+        <section className="bka-sugs">
+          <h2 className="bka-sub">Suggestions from the Book Enricher</h2>
+          <ol className="bka-review">
+            {sugs.map(a => (
+              <li key={a.id} className="bka-review-book">
+                <header>
+                  <Link to={`/books/book/${a.bookId}/metadata`} className="bka-review-title">{a.title}</Link>
+                  <span className="bks-muted">{a.authors.join(', ') || 'no author'} · {a.model || 'AI'} · {sqlTime(a.at)}<AiInfo job={a.jobId} /></span>
+                </header>
+                <ul className="bka-sug-parts">
+                  {a.suggestion?.pick && part(a, 'pick', `Probably the ${SOURCE[a.suggestion.pick.source] || a.suggestion.pick.source} record "${a.suggestion.pick.title}"${a.suggestion.pick.authors?.length ? ` by ${a.suggestion.pick.authors.join(', ')}` : ''}${a.suggestion.pick.reason ? `: ${a.suggestion.pick.reason}` : ''}`)}
+                  {a.suggestion?.identity && part(a, 'identity', `Title from its pages: "${a.suggestion.identity.title}${a.suggestion.identity.subtitle ? `: ${a.suggestion.identity.subtitle}` : ''}"${a.suggestion.identity.authors?.length ? ` by ${a.suggestion.identity.authors.join(', ')}` : ''}`)}
+                  {a.suggestion?.series && part(a, 'series', `Series: ${a.suggestion.series.name}${a.suggestion.series.position ? ` #${a.suggestion.series.position}` : ''} (no source names it)`)}
+                </ul>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {!data.books.length && !sugs.length && <BkEmpty title="Nothing to review">Books appear here when a lookup finds possible matches but none it is sure of.</BkEmpty>}
       <ol className="bka-review">
         {data.books.map(b => (
           <li key={b.id} className="bka-review-book">
@@ -192,7 +243,7 @@ export function BooksReviewPage() {
     </div>
   );
 }
-export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup' };
+export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup', assistant: 'Assistant' };
 
 // The settings both sides share, in the Books look (user, 2026-11-26). The sections are the comics ones; only
 // their colours and type change (booksAdmin.css .bks-shared).

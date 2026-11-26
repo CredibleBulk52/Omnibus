@@ -153,7 +153,9 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
 
   // Write a record into the catalogue. by: 'lookup' (a sure match), 'review' (an admin's pick) or 'edit'.
   // Locked fields are kept; an edit locks the fields it changes.
-  async function apply(bookId, record, from, { by = 'lookup', lockEdited = by === 'edit' } = {}) {
+  // by 'assistant' (the book enricher): fields the AI gave are marked 'assistant'; keepStatus leaves the
+  // book's status as it is (genres or a description added to a book not yet settled).
+  async function apply(bookId, record, from, { by = 'lookup', lockEdited = by === 'edit', keepStatus = false } = {}) {
     const old = db.prepare('SELECT * FROM books WHERE id = ?').get(bookId);
     if (!old) throw new Error('Book not found');
     const locked = new Set(parse(old.locked, [])), sources = parse(old.field_sources, {});
@@ -184,7 +186,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         cols.cover_file = got.file; sources.cover = by === 'edit' ? 'edit' : got.source; if (lockEdited) locked.add('cover');
       }
     }
-    const status = by === 'edit' ? 'edited' : 'settled';
+    const status = keepStatus ? old.metadata_status : by === 'edit' ? 'edited' : 'settled';
     db.transaction(() => {
       const sets = Object.keys(cols).map(c => `${c} = @${c}`);
       db.prepare(`UPDATE books SET ${[...sets, 'field_sources = @field_sources', 'locked = @locked', 'metadata_status = @status', "updated_at = datetime('now')"].join(', ')} WHERE id = @id`)
@@ -213,7 +215,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       db.prepare('UPDATE books SET field_sources = ?, locked = ? WHERE id = ?').run(JSON.stringify(sources), JSON.stringify([...locked]), bookId);
       db.exec(`DELETE FROM book_people WHERE id NOT IN (SELECT DISTINCT person_id FROM book_credits);
         DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
-      if (by !== 'lookup') db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(bookId);
+      if (by !== 'lookup' && !keepStatus) db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(bookId);
     })();
     logger?.info?.('books-lookup', `Metadata ${by === 'edit' ? 'edited' : 'applied'}: "${record.title || old.title}"`, { id: bookId, fields: Object.keys(sources).filter(k => sources[k] !== 'file') });
     return facts(bookId);

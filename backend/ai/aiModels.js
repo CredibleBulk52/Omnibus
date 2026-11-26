@@ -31,6 +31,10 @@ const TASKS = Object.freeze([
   // Crossover Check (2026-11-22, crossovers.js): turns Web Search's notes about one new issue into a list of
   // stories and their issues; Omnibus keeps a link only when a source page names both issues. Haiku: the pilot.
   { id: 'crossover_check', tier: 'quick', fallback: [HAIKU, LUNA], label: 'Crossover Check', where: 'Reads Web Search\'s notes about a new issue and lists any story that continues in another series (Crossover links). Omnibus keeps a link only when a source page names both issues.' },
+  // Book Enricher (2026-11-26, books/enricher.js): the Books side's enricher. Picks the right record when the book
+  // sources disagree, identifies a book from its first pages, sorts genres, checks series and writes a missing
+  // description. One call per book (~3k tokens in); Haiku first like the comic Enricher.
+  { id: 'book_enricher', tier: 'quick', fallback: [HAIKU, LUNA], label: 'Book Enricher', where: 'Books: picks the right record when the book sources disagree, identifies books from their first pages, sorts genres, checks series and writes missing descriptions. Runs once on each new book; the backlog and genre retags run when an admin starts them.' },
   { id: 'quick_answer', tier: 'quick', fallback: [LUNA, HAIKU], label: 'Quick Answers', where: 'Comic Book Guy\'s first stop for every question: answers it, points to a saved reading order, or passes it on (new reading orders, deep answers and recaps).', needs: ['tools'] },
   { id: 'topshelf', tier: 'generation', fallback: [OPUS, SOL], label: 'Top Shelf – Run Generator', where: 'Generates Top Shelf runs (uses web search).', needs: ['web_search'] },
   { id: 'timeline', tier: 'generation', fallback: [SONNET, SOL], label: 'Timeline – Crossover Event Generator', where: 'Generates event reading orders (reads guide pages; searches only when Omnibus finds none).', needs: ['web_search'] },

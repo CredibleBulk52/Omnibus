@@ -12,6 +12,7 @@ const { createBookScanner } = require('./scanner');
 const { readZipEntry } = require('./sidecars');
 const { firstPageImage } = require('./pdf');
 const { registerMetadataRoutes } = require('./metadataRoutes');
+const { registerCareRoutes } = require('./careRoutes');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -29,7 +30,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // Settings › Connections, which encrypts them.
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   let version = ''; try { version = require('../package.json').version; } catch {}
-  const metadata = registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version, rescan: () => scanner.scan() });
+  // The AI (optional deps, 2026-11-26): the shared AI client and helpers from server.js, for the book enricher.
+  const { ai = null, aiReady = () => false, callCost, estimateCost, modelFor, modelName } = deps;
+  const metadata = registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version, rescan: () => scanner.scan(),
+    ai, aiReady, callCost, estimateCost, modelFor, modelName });
+  // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
+  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 

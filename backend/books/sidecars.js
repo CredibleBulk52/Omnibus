@@ -169,4 +169,35 @@ async function readZipEntry(file, name) {
 async function readSidecarOpf(file) { return parseOpf(await fs.promises.readFile(file, 'utf8')); }
 async function readSidecarJson(file) { return fromMetadataJson(JSON.parse(await fs.promises.readFile(file, 'utf8'))); }
 
-module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText };
+// The text of an EPUB's first documents in reading order (the book enricher: title page, copyright page,
+// the opening), up to maxChars. Documents of a few words (cover, contents) are passed over.
+async function epubText(file, { maxChars = 8000, maxDocs = 12 } = {}) {
+  const zip = await openZip(file);
+  try {
+    const entries = await listEntries(zip);
+    const container = entries.get('META-INF/container.xml');
+    if (!container) return '';
+    const c = await xml2js.parseStringPromise((await readEntry(zip, container, MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] });
+    const opfPath = c?.container?.rootfiles?.[0]?.rootfile?.[0]?.$?.['full-path'];
+    if (!opfPath || !entries.get(opfPath)) return '';
+    const pkg = (await xml2js.parseStringPromise((await readEntry(zip, entries.get(opfPath), MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] })).package || {};
+    const items = new Map(((pkg.manifest || [])[0]?.item || []).map(i => i.$ || {}).map(i => [i.id, i]));
+    const order = ((pkg.spine || [])[0]?.itemref || []).map(r => r.$?.idref).filter(Boolean);
+    let out = '';
+    for (const id of order.slice(0, 40)) {
+      if (out.length >= maxChars || maxDocs-- <= 0) break;
+      const item = items.get(id);
+      const name = item?.href && resolveIn(opfPath, decodeURIComponent(item.href));
+      const e = name && entries.get(name);
+      if (!e || e.uncompressedSize > MAX_XML) continue;
+      const html = (await readEntry(zip, e, MAX_XML)).toString('utf8').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
+      const t = htmlToText(html.replace(/<\/(h\d|div|li|tr)>/gi, '\n')).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#?\w+;/g, ' ')
+        .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+      if (t.length < 40) { maxDocs++; continue; }
+      out += (out ? '\n\n' : '') + t;
+    }
+    return out.slice(0, maxChars);
+  } catch { return ''; } finally { zip.close(); }
+}
+
+module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText, epubText };

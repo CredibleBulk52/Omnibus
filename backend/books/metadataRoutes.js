@@ -22,16 +22,21 @@ const { merge, fill } = require('./match');
 const fs = require('fs');
 const path = require('path');
 const { GENRES, GENRE_VERSION } = require('./genres');
+const { createBookEnricher } = require('./enricher');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
-const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf'];
+const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich'];
 const on = v => v === true || v === '1' || v === 'true';
 
-function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null }) {
+function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, ai = null, aiReady = () => false,
+  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m }) {
   const lane = createLookupLane({ db, logger, version });
   const L = createBookLookup({ db, lane, getSetting, dbDir, logger });
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
     cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
+  // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
+  const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
+    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger });
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : code).json({ error: e.message });
 
   app.get('/api/admin/bookshelf/settings', requireAdmin, (req, res) => {
@@ -135,12 +140,14 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     const cands = db.prepare('SELECT source, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC LIMIT 6');
     const authors = db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position`);
     const counts = Object.fromEntries(db.prepare('SELECT COALESCE(metadata_status, \'new\') AS s, COUNT(*) AS n FROM books GROUP BY 1').all().map(r => [r.s, r.n]));
-    res.json({ counts, books: books.map(b => ({ ...b, authors: authors.all(b.id).map(a => a.name), candidates: cands.all(b.id).map(c => ({ source: c.source, score: c.score, ...parse(c.data, {}) })) })) });
+    // The book enricher's suggestions (likely answers it did not apply) wait here too.
+    const ai = enricher.suggestions().map(a => ({ ...a, authors: authors.all(a.bookId).map(x => x.name) }));
+    res.json({ counts, ai, books: books.map(b => ({ ...b, authors: authors.all(b.id).map(a => a.name), candidates: cands.all(b.id).map(c => ({ source: c.source, score: c.score, ...parse(c.data, {}) })) })) });
   });
 
   // ── The flow ─────────────────────────────────────────────────────
   let job = null;
-  async function runFlow({ lookup = true, write = true, limit = 0, reason = 'manual' } = {}) {
+  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual' } = {}) {
     if (job?.running) return job;
     const needLookup = lookup ? db.prepare("SELECT id FROM books WHERE metadata_status IS NULL ORDER BY created_at").all().map(r => r.id) : [];
     job = { running: true, reason, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, errors: [], current: null, stop: false };
@@ -161,6 +168,15 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
           if (r.status !== 'unavailable') unreachable = 0;
         } catch (e) { if (job.errors.length < 50) job.errors.push(`${job.current}: ${e.message}`); }
         job.done++;
+      }
+      // New imports: the book enricher, once each (like the comic enricher on a new series).
+      if (enrich && !job.stop && enricher.ready() && !enricher.busy()) {
+        const ids = enricher.newImports();
+        if (ids.length) {
+          job.current = `Book enricher: ${ids.length} new book${ids.length === 1 ? '' : 's'}`;
+          try { const e = await enricher.run(ids, { reason: 'import' }); job.enriched = { applied: e.applied, suggested: e.suggested, failed: e.failed, cost: e.cost }; }
+          catch (e) { job.errors.push(`Book enricher: ${e.message}`); }
+        }
       }
       if (write && !job.stop) {
         // Settled and edited books whose record differs from what was last written.
@@ -229,9 +245,14 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // After a scan: the switched-on parts of the flow.
   function afterScan() {
     const lookup = on(getSetting('books_auto_lookup')), write = on(getSetting('books_auto_write'));
-    if (lookup || write) runFlow({ lookup, write, reason: 'scan' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
+    // The enricher is on unless switched off (like the comic enricher); the first scan only marks where "new" starts.
+    const autoEnrich = getSetting('books_auto_enrich') !== '0';
+    const first = !getSetting('books_enricher_since');
+    if (first) { try { enricher.newImports(); } catch (e) { logger?.warn?.('books-enricher', 'Could not mark where new books start', e.message); } }
+    const enrich = autoEnrich && !first && enricher.ready();
+    if (lookup || write || enrich) runFlow({ lookup, write, enrich, reason: 'scan' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, lookup: L, writer: W, lane };
+  return { afterScan, runFlow, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

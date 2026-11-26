@@ -53,4 +53,12 @@ async function firstPageImage(file) {
   return buf && buf.length ? buf : null;
 }
 
-module.exports = { readPdf, firstPageImage, available };
+// The text of the first pages (the book enricher reads it to identify a book or describe it); '' without poppler.
+async function pdfText(file, { pages = 8, maxChars = 8000 } = {}) {
+  const t = await available();
+  if (!t.text) return '';
+  const text = await run('pdftotext', ['-f', '1', '-l', String(pages), '-q', '-enc', 'UTF-8', file, '-']);
+  return String(text || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxChars);
+}
+
+module.exports = { readPdf, firstPageImage, available, pdfText };

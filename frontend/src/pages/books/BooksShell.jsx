@@ -11,6 +11,7 @@ import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BookMetadata from './admin/BookMetadata';
 import BkIcon from './icons';
+import { AiActivity } from '../../components/AiInfo';
 import OmnibusLogo from '../../components/OmnibusLogo';
 import './books.css';
 
@@ -137,6 +138,8 @@ function BooksTopbar({ onMenu }) {
         <BkIcon name="search" size={18} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search books, authors, series" aria-label="Search books" />
       </form>
+      {/* The AI activity feed (shared with comics; admins only, Appearance switch). */}
+      <AiActivity />
       {user && (
         <div className="bks-account" onClick={e => e.stopPropagation()}>
           <button type="button" className="bks-avatar" aria-haspopup="menu" aria-expanded={menu} aria-label={`Account: ${user.username}`} onClick={() => setMenu(m => !m)}>{user.username[0].toUpperCase()}</button>

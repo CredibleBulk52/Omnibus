@@ -1058,7 +1058,8 @@ const AI_ROUTES = ['/api/assistant/chat', '/api/events/generate', '/api/events/g
   '/api/events/notes/refresh-all', '/api/canon/generate', '/api/editor/runs/categories/check', '/api/admin/genres/retag',
   '/api/series/:id/enrich', '/api/series/:id/create-json', '/api/monitor/mass-json', '/api/monitor/series/:id/create-series-json',
   '/api/monitor/series/:id/discover-annuals', '/api/monitor/series/:id/link-annual', '/api/monitor/series-json-refresh/run', '/api/admin/recaps',
-  '/api/grouping/ai/ask', '/api/admin/crossovers/run'];
+  '/api/grouping/ai/ask', '/api/admin/crossovers/run',
+  '/api/admin/bookshelf/enricher/run', '/api/admin/bookshelf/books/:id/enrich', '/api/admin/bookshelf/genres/retag'];
 app.use(AI_ROUTES, (req, res, next) => (req.method === 'POST' ? aiInfo.track(req, res, next) : next()));
 // Express step that makes the rest of a request one AI run (Usage & results, System log).
 const aiRunStep = labelOf => (req, res, next) => {
@@ -6321,7 +6322,12 @@ const { resolveCanonRun, canonResolveResults } = require('./topShelf').registerT
 require('./canonGenerator').registerCanonGenerator({ ai, aiInfo, aiRunStep, app, db, filterRunsByCategory: (...a) => filterRunsByCategory(...a), forGptPrompt, getAnthropicKey, logger, modelCatalog, requireAdmin, setAiJobOutcome });
 
 // ─── Books side (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md): catalogue, folder scan, Books pages' routes ───
-require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, sharp: require('sharp') });
+require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, sharp: require('sharp'),
+  // The book enricher (books/enricher.js, task 'book_enricher'): the shared AI client, so its calls show in Usage and the AI activity feed.
+  ai, aiReady: () => { try { return hasAiProvider(aiModels.providerOfModel(aiRouting.modelFor('book_enricher'))); } catch { return false; } },
+  callCost: x => { const u = x?.usage || {}; try { return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0; } catch { return 0; } },
+  estimateCost: (model, usage) => { try { return modelCatalog.estimateCost(model, usage) || 0; } catch { return 0; } },
+  modelFor: id => aiRouting.modelFor(id), modelName: m => aiPrices.displayName(m) });
 
 // ─── STATIC + CATCH-ALL — MUST BE LAST — NO NEW ROUTES BELOW THIS LINE ───
 // Safe to cache those for 1 year — the hash changes when content changes.

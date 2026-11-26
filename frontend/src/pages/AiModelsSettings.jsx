@@ -87,7 +87,9 @@ export default function AiModelsSettings({ compact = false, children }) {
   const USER_FACING = new Set(['quick_answer', 'reading_list', 'long_answer']);
   // Lookups (Web Search, Summary Writer, Page Reader): one group, each with its own key-based default.
   const RECAP = new Set(['web_lookup', 'recap_web', 'recap_reader']);
-  const groupOf = t => (RECAP.has(t.id) ? 'recap' : USER_FACING.has(t.id) ? 'user' : 'bg');
+  // The Books side's tasks (2026-11-26): their own group, so the Books Settings page shows where they are.
+  const groupOf = t => (RECAP.has(t.id) ? 'recap' : USER_FACING.has(t.id) ? 'user' : t.id.startsWith('book_') ? 'books' : 'bg');
+  const BOOKS_GROUP = { title: 'Books', note: 'The Book Enricher: picks records, identifies books from their first pages, sorts genres, checks series and writes missing descriptions (once per new book; the backlog when an admin starts it).' };
   const GROUPS = {
     quick: { user: { title: 'Reader-facing · First stop', note: 'Takes every question: answers it, points to a saved reading order, or passes it on.' },
       bg: { title: 'Background tasks', note: 'Behind-the-scenes checks; readers never see these directly.' } },
@@ -99,14 +101,14 @@ export default function AiModelsSettings({ compact = false, children }) {
   const tierBlock = tier => (
     <div className={compact ? `settings-card ai-tier ai-tier-${tier}` : 'settings-card'} key={tier}>
       {compact ? <h3 className="ai-tier-title">{tier === 'quick' ? 'Quick Tasks' : 'Generator Tasks'}</h3> : <div className="settings-card-title">{tier === 'quick' ? 'Quick tasks' : 'Generator tasks'}</div>}
-      {['user', 'recap', 'bg'].map(grp => {
-        const user = grp !== 'bg';
+      {['user', 'recap', 'bg', 'books'].map(grp => {
+        const user = grp !== 'bg' && grp !== 'books';
         const list = data.tasks.filter(t => t.tier === tier && groupOf(t) === grp);
         if (!list.length) return null;
-        const g = grp === 'recap' ? RECAP_GROUP : GROUPS[tier][grp];
+        const g = grp === 'recap' ? RECAP_GROUP : grp === 'books' ? BOOKS_GROUP : GROUPS[tier][grp];
         return (
       <div key={grp} className={compact ? 'ai-task-subgroup' : undefined} style={compact ? undefined : { marginTop: grp === 'user' ? 4 : 18, paddingTop: grp === 'user' ? 0 : 12, borderTop: grp === 'user' ? 'none' : '1px solid var(--border, rgba(127,127,127,0.25))' }}>
-        {compact ? <div className="ai-subgroup-heading"><h4>{{ user: 'Reader-facing', recap: 'Lookups', bg: 'Admin Tools' }[grp]}</h4><details className="ai-heading-help"><summary aria-label={`About ${tier === 'quick' ? 'Quick Tasks' : 'Generator Tasks'} ${{ user: 'Reader-facing', recap: 'Lookups', bg: 'Admin Tools' }[grp]}`}>i</summary><p>{g.note}</p></details></div> : <><div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{g.title}</div><p className="form-hint" style={{ marginTop: 2, marginBottom: 10 }}>{g.note}</p></>}
+        {compact ? <div className="ai-subgroup-heading"><h4>{{ user: 'Reader-facing', recap: 'Lookups', bg: 'Admin Tools', books: 'Books' }[grp]}</h4><details className="ai-heading-help"><summary aria-label={`About ${tier === 'quick' ? 'Quick Tasks' : 'Generator Tasks'} ${{ user: 'Reader-facing', recap: 'Lookups', bg: 'Admin Tools', books: 'Books' }[grp]}`}>i</summary><p>{g.note}</p></details></div> : <><div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{g.title}</div><p className="form-hint" style={{ marginTop: 2, marginBottom: 10 }}>{g.note}</p></>}
       {list.map(t => {
         // Each task's recommended model is picked by which provider keys are saved (t.default, t.default_reason).
         const followsOpenAI = !draft.tasks[t.id] && isOpenAI(t.default);

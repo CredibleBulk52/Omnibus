@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { BkTitle, BkBack, BkLoading, BkError } from '../ui';
 import { getJson, sqlTime } from '../booksApi';
 import { SOURCE } from './BooksAdmin';
+import { AiInfo, fmtCost } from '../../../components/AiInfo';
 import './booksAdmin.css';
 
 // One book's metadata (admins; /books/book/:id/metadata; 2026-11-26, design doc "Metadata standard"):
@@ -108,6 +109,8 @@ export default function BookMetadata() {
           </table>
         )}
       </section>
+
+      <BookAi id={id} onChanged={async () => { setPlan(null); await load(); }} />
 
       {lab && <Lab lab={lab} rec={rec} busy={busy} onApply={applyLab} onPick={pick} />}
 
@@ -280,3 +283,51 @@ function Editor({ rec, onSaved }) {
     </form>
   );
 }
+
+// The Book Enricher for this book (2026-11-26): what the book still lacks, "Ask the AI", and its answers with
+// Undo (applied) or Accept / Dismiss (suggested). The same steps as a run, for one book.
+const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', genres: 'genres', series: 'a series', description: 'a description' };
+const ANSWER_STATUS = { applied: 'Applied', suggested: 'Suggested', nothing: 'Nothing to add', failed: 'Failed', undone: 'Undone', accepted: 'Accepted', dismissed: 'Dismissed' };
+const FIELD_TEXT = { lookup: 'lookup match', pick: 'picked record', identity: 'title from its pages', genres: 'genres', kind: 'kind', audience: 'audience', series: 'series', description: 'description' };
+function BookAi({ id, onChanged }) {
+  const [d, setD] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState('');
+  const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/ai`).then(setD, e => setError(e.message)), [id]);
+  useEffect(() => { load(); }, [load]);
+  const act = async (name, fn) => { setBusy(name); setError(''); try { await fn(); await onChanged?.(); } catch (e) { setError(e.message); } setBusy(''); load(); };
+  const send = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  if (!d) return null;
+  const missing = Object.entries(d.needs || {}).filter(([, v]) => v).map(([k]) => NEED_TEXT[k]).filter(Boolean);
+  return (
+    <section className="bka-card bka-bookai">
+      <div className="bka-card-head">
+        <h2>Book Enricher</h2>
+        <div className="bka-actions">
+          <button type="button" className="bks-btn" disabled={!!busy || !d.ready} title={d.ready ? `Asks ${d.model}` : 'No AI key for this model (Settings › AI)'}
+            onClick={() => act('ask', () => send(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/enrich`))}>{busy === 'ask' ? 'Asking…' : 'Ask the AI'}</button>
+        </div>
+      </div>
+      <p className="bka-hint">{missing.length ? `Still missing: ${missing.join(', ')}.` : 'Nothing missing that the AI fills.'} Model: {d.model || 'none'}.
+        {!d.ready && <> No AI key for it: <Link to="/books/settings?group=ai">Settings › AI</Link>.</>}</p>
+      {d.answers.length > 0 && (
+        <ul className="bka-answers">
+          {d.answers.map(a => (
+            <li key={a.id}>
+              <span className="bka-answer-head">{sqlTime(a.at)} · {a.kind === 'genres' ? 'genres retag' : a.reason} · <strong>{ANSWER_STATUS[a.status] || a.status}</strong>
+                {a.applied?.length ? `: ${a.applied.map(f => FIELD_TEXT[f] || f).join(', ')}` : ''}{a.cost ? ` · ${fmtCost(a.cost)}` : ''}{a.error ? ` · ${a.error}` : ''}<AiInfo job={a.jobId} /></span>
+              {a.undoable && <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`undo:${a.id}`, () => send(`/api/admin/bookshelf/ai/answers/${a.id}/undo`))}>Undo</button>}
+              {a.status === 'suggested' && a.suggestion && Object.entries(a.suggestion).map(([part, v]) => (
+                <span key={part} className="bka-sug-inline">
+                  {part === 'pick' ? `Probably the ${SOURCE[v.source] || v.source} record "${v.title}"` : part === 'identity' ? `Title from its pages: "${v.title}"` : `Series: ${v.name}${v.position ? ` #${v.position}` : ''}`}
+                  <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`acc:${a.id}`, () => send(`/api/admin/bookshelf/ai/answers/${a.id}/accept`, { part }))}>Accept</button>
+                  <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`dis:${a.id}`, () => send(`/api/admin/bookshelf/ai/answers/${a.id}/dismiss`, { part }))}>Dismiss</button>
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="bka-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+

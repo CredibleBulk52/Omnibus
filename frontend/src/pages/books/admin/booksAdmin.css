@@ -132,3 +132,40 @@
 .bks-shared .adm-btn { font-family: var(--bk-sans); border-radius: 8px; }
 .bks-shared .adm-btn-primary { background: var(--bk-accent); border-color: var(--bk-accent); color: var(--bk-on-accent); }
 .bks-shared .settings-section { padding: 26px 0; }
+
+/* ── Library care groups and the book enricher (2026-11-26) ───────── */
+.bka-library .bka-group-body { padding: 4px 2px 8px; }
+.bka-group-status { font-size: 12.5px; color: var(--bk-soft); white-space: nowrap; }
+.bka-sub { margin: 22px 0 8px; font: 600 16px/1.3 var(--bk-serif); color: var(--bk-head); }
+.bka-group-body > .bka-sub:first-child, .bka-sugs > .bka-sub:first-child { margin-top: 4px; }
+.bka-warn { margin: 10px 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--bk-line-strong); border-left: 3px solid var(--bk-accent); font-size: 14px; color: var(--bk-text); }
+.bka-small { min-height: 0; padding: 4px 10px; font-size: 12.5px; }
+.bka-linkbtn { background: none; border: 0; padding: 0; color: var(--bk-accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.bka-enricher .bka-switch { margin: 12px 0 4px; }
+.bka-runs, .bka-answers, .bka-booklist, .bka-sug-parts { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.bka-runs li, .bka-answers li, .bka-sug-part { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px;
+  border: 1px solid var(--bk-line); border-radius: 8px; background: var(--bk-bg); }
+.bka-answer-head { flex: 1 1 320px; min-width: 0; }
+.bka-sug-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; color: var(--bk-soft); }
+.bka-genre-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; margin: 10px 0; }
+.bka-genre-list h4 { margin: 0 0 6px; font: 600 12px/1 var(--bk-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--bk-accent); }
+.bka-genre-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+.bka-genre-list span { color: var(--bk-muted); }
+.bka-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.bka-chip { display: inline-flex; gap: 8px; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--bk-line-strong);
+  background: transparent; color: var(--bk-text); font: 500 13px/1 var(--bk-sans); cursor: pointer; }
+.bka-chip strong { color: var(--bk-accent); }
+.bka-chip.is-on { background: var(--bk-accent); border-color: var(--bk-accent); color: var(--bk-on-accent); }
+.bka-chip.is-on strong { color: inherit; }
+.bka-chip:disabled { opacity: .45; cursor: default; }
+.bka-booklist { max-height: 420px; overflow-y: auto; gap: 4px; }
+.bka-booklist li { padding: 4px 2px; border-bottom: 1px solid var(--bk-line); }
+.bka-dupe-groups { margin: 10px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; }
+.bka-dupe-groups > li > header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+.bka-dupe-groups ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bka-copies { margin-top: 4px !important; padding-left: 12px !important; }
+.bka-copies code { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--bk-soft); word-break: break-all; }
+.bka-fmt { display: inline-block; min-width: 38px; font: 600 11px/1.6 var(--bk-sans); text-transform: uppercase; letter-spacing: .08em; color: var(--bk-accent); }
+.bka-sugs { margin-bottom: 26px; }
+.bka-bookai .aii-btn, .bka-runs .aii-btn, .bka-job .aii-btn, .bka-review .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-yellow: #E0B46A; }
+.bka-library .bka-reset { margin-top: 0; padding-top: 0; border-top: 0; }
