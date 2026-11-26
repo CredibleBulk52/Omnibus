@@ -151,6 +151,7 @@ function initBooksSchema(db) {
     ['cover_file', 'TEXT'],                            // a cover saved from a source (<data>/book-covers/src-…), shown first
     ['ai_enriched_at', 'TEXT'],                        // the book enricher has looked at it (once per book on its own)
     ['genre_version', 'TEXT'],                         // genres.js GENRE_VERSION the AI last tagged it with
+    ['ai_version', 'INTEGER'],                         // enricher.js REVIEW_VERSION of its last review (older: backlog again, on a click)
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
 }
 module.exports = { initBooksSchema };

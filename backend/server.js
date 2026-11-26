@@ -6327,7 +6327,9 @@ require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logge
   ai, aiReady: () => { try { return hasAiProvider(aiModels.providerOfModel(aiRouting.modelFor('book_enricher'))); } catch { return false; } },
   callCost: x => { const u = x?.usage || {}; try { return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0; } catch { return 0; } },
   estimateCost: (model, usage) => { try { return modelCatalog.estimateCost(model, usage) || 0; } catch { return 0; } },
-  modelFor: id => aiRouting.modelFor(id), modelName: m => aiPrices.displayName(m) });
+  modelFor: id => aiRouting.modelFor(id), modelName: m => aiPrices.displayName(m),
+  // Web Search (task web_lookup; Gemini by default) for the gaps the book sources leave. webLookup is created further down.
+  webLookup: { lookup: (...a) => webLookup.lookup(...a) } });
 
 // ─── STATIC + CATCH-ALL — MUST BE LAST — NO NEW ROUTES BELOW THIS LINE ───
 // Safe to cache those for 1 year — the hash changes when content changes.

@@ -31,9 +31,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   let version = ''; try { version = require('../package.json').version; } catch {}
   // The AI (optional deps, 2026-11-26): the shared AI client and helpers from server.js, for the book enricher.
-  const { ai = null, aiReady = () => false, callCost, estimateCost, modelFor, modelName } = deps;
+  const { ai = null, aiReady = () => false, callCost, estimateCost, modelFor, modelName, webLookup = null } = deps;
   const metadata = registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version, rescan: () => scanner.scan(),
-    ai, aiReady, callCost, estimateCost, modelFor, modelName });
+    ai, aiReady, callCost, estimateCost, modelFor, modelName, webLookup });
   // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
   registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger });
   const coverDir = path.join(dbDir, 'book-covers');

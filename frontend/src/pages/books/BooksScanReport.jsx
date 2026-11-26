@@ -32,7 +32,7 @@ export default function BooksScanReport() {
   return (
     <div className="bks-wrap">
       <div>
-        <BkTitle icon="report" back={<BkBack to="/books" label="Books home" />} title="Books scan report" note="Results from the latest scan of your books folder." />
+        <BkTitle icon="report" back={<BkBack to="/books/admin?group=folder" label="Manage library" />} title="Books scan report" note="Results from the latest scan of your books folder." />
         <div className="bks-adminbar">
           <button className="bks-btn bks-btn-primary" onClick={scan} disabled={r.running}>{r.running ? 'Scanning…' : 'Scan books folder'}</button>
           <span className="bks-muted">Folder {r.root}{r.rootFound ? '' : ' — not found (is it mounted?)'}</span>

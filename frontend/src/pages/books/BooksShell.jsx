@@ -76,19 +76,27 @@ export default function BooksShell() {
   );
 }
 
-// Same groups as the comics sidebar (Browse, Must reads, My stuff), in Books' words.
+// Kept tight (user, 2026-11-26: "we're starting to proliferate tabs"): Browse; one Shelves group (Top Shelf, Reading
+// Orders and the reader's own shelves were two groups); for admins one Library care group of two. Metadata review
+// and the scan report open from Manage library (its badge counts what waits for review).
 const GROUPS = [
   ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library']]],
-  ['Discover', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders']]],
-  ['Yours', [['/books/shelves', 'My Shelves', 'shelves']]],
+  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders'], ['/books/shelves', 'My Shelves', 'shelves']]],
 ];
 
 function BooksSidebar({ onClose }) {
   const location = useLocation();
-  const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname);
+  const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname) && !/\/metadata$/.test(location.pathname);
+  // Manage library stays lit on its own pages: review, the scan report, a book's metadata.
+  const careSection = /^\/books\/(?:admin|report)(?:\/|$)|^\/books\/book\/[^/]+\/metadata$/.test(location.pathname);
+  const admin = isAdmin();
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!admin) return;
+    fetch('/api/admin/bookshelf/attention').then(r => (r.ok ? r.json() : null)).then(d => setWaiting(d?.total || 0)).catch(() => {});
+  }, [admin, location.pathname]);
   // Admins: the Books library tools and the settings both sides share (like the comics sidebar's admin items).
-  const groups = isAdmin() ? [...GROUPS, ['Library care', [['/books/admin', 'Manage library', 'library', true], ['/books/admin/review', 'Metadata review', 'review'],
-    ['/books/report', 'Scan report', 'report'], ['/books/settings', 'Settings', 'settings']]]] : GROUPS;
+  const groups = admin ? [...GROUPS, ['Library care', [['/books/admin', 'Manage library', 'library', false, waiting], ['/books/settings', 'Settings', 'settings']]]] : GROUPS;
   return (
     <aside className="bks-sidebar" aria-label="Books">
       <div className="bks-sidebar-top">
@@ -103,9 +111,10 @@ function BooksSidebar({ onClose }) {
         {groups.map(([label, items]) => (
           <div className="bks-sidegroup" key={label}>
             <p className="bks-sidegroup-label">{label}</p>
-            {items.map(([to, text, icon, end]) => (
-              <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') ? 'on' : '')}>
+            {items.map(([to, text, icon, end, badge]) => (
+              <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') || (careSection && to === '/books/admin') ? 'on' : '')}>
                 <BkIcon name={icon} /><span>{text}</span>
+                {badge > 0 && <span className="bks-badge" title={`${badge} waiting on Metadata review`}>{badge > 99 ? '99+' : badge}</span>}
               </NavLink>
             ))}
           </div>

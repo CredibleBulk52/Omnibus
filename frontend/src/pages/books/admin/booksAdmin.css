@@ -169,3 +169,11 @@
 .bka-sugs { margin-bottom: 26px; }
 .bka-bookai .aii-btn, .bka-runs .aii-btn, .bka-job .aii-btn, .bka-review .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-yellow: #E0B46A; }
 .bka-library .bka-reset { margin-top: 0; padding-top: 0; border-top: 0; }
+/* The enricher's review log (Metadata page, 2026-11-26) */
+.bka-log { list-style: none; margin: 6px 0 0; padding: 0; flex-basis: 100%; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--bk-soft); }
+.bka-log strong { color: var(--bk-text); font-weight: 600; }
+.bka-log-rejected, .bka-log-locked { color: var(--bk-muted); text-decoration: none; opacity: .8; }
+.bka-web { flex-basis: 100%; font-size: 13px; color: var(--bk-soft); }
+.bka-web p { margin: 6px 0; line-height: 1.5; }
+.bka-web ul { margin: 0; padding-left: 18px; }
+.bka-answers .bka-log li { display: block; padding: 1px 0; border: 0; background: none; }

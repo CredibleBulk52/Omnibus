@@ -4,7 +4,7 @@ import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
 import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
 import BackupsSection from '../../BackupsSection';
 import AiModelsSettings from '../../AiModelsSettings';
-import { BkTitle, BkLoading, BkError, BkEmpty } from '../ui';
+import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
@@ -18,6 +18,9 @@ import './booksAdmin.css';
 //   /books/settings        the shared settings (Connections, AI, People, Backups, System) in the Books look
 // A book's own metadata page (lookup lab, edit, write) is BookMetadata.jsx.
 
+const CHANGE_TEXT = { title: 'Title', subtitle: 'Subtitle', authors: 'Authors', series: 'Series', seriesIndex: 'Series number', firstPublished: 'First published', year: 'Year',
+  publisher: 'Publisher', language: 'Language', pages: 'Pages', isbn: 'ISBN' };
+const showVal = v => (Array.isArray(v) ? v.join(', ') : v == null || v === '' ? '—' : String(v));
 const post = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 const STATUS = { new: 'Not looked up', matched: 'Matched', settled: 'Settled', edited: 'Edited by hand', review: 'Waiting for review', none: 'No match found' };
 
@@ -192,7 +195,7 @@ export function BooksReviewPage() {
   );
   return (
     <div className="bks-wrap bka-page">
-      <BkTitle eyebrow="Library care" title="Metadata review" icon="review" note="Books no source matched for sure, and the Book Enricher's suggestions. Pick the right edition, or open the book to search again or edit it." />
+      <BkTitle back={<BkBack to="/books/admin" label="Manage library" />} eyebrow="Library care" title="Metadata review" icon="review" note="Books no source matched for sure, and the Book Enricher's suggestions. Pick the right edition, or open the book to search again or edit it." />
       {error && <p className="bka-error" role="alert">{error}</p>}
       {sugs.length > 0 && (
         <section className="bka-sugs">
@@ -207,7 +210,7 @@ export function BooksReviewPage() {
                 <ul className="bka-sug-parts">
                   {a.suggestion?.pick && part(a, 'pick', `Probably the ${SOURCE[a.suggestion.pick.source] || a.suggestion.pick.source} record "${a.suggestion.pick.title}"${a.suggestion.pick.authors?.length ? ` by ${a.suggestion.pick.authors.join(', ')}` : ''}${a.suggestion.pick.reason ? `: ${a.suggestion.pick.reason}` : ''}`)}
                   {a.suggestion?.identity && part(a, 'identity', `Title from its pages: "${a.suggestion.identity.title}${a.suggestion.identity.subtitle ? `: ${a.suggestion.identity.subtitle}` : ''}"${a.suggestion.identity.authors?.length ? ` by ${a.suggestion.identity.authors.join(', ')}` : ''}`)}
-                  {a.suggestion?.series && part(a, 'series', `Series: ${a.suggestion.series.name}${a.suggestion.series.position ? ` #${a.suggestion.series.position}` : ''} (no source names it)`)}
+                  {Object.entries(a.suggestion?.changes || {}).map(([f, v]) => part(a, `change:${f}`, `${CHANGE_TEXT[f] || f}: ${showVal(v.was)} → ${showVal(v.value)}${v.evidence?.length ? ` (backed by ${v.evidence.join(', ')})` : ''}${v.reason ? `: ${v.reason}` : ''}`))}
                 </ul>
               </li>
             ))}
@@ -243,7 +246,7 @@ export function BooksReviewPage() {
     </div>
   );
 }
-export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup', assistant: 'Assistant' };
+export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup', assistant: 'Assistant', web: 'Web' };
 
 // The settings both sides share, in the Books look (user, 2026-11-26). The sections are the comics ones; only
 // their colours and type change (booksAdmin.css .bks-shared).

@@ -286,9 +286,12 @@ function Editor({ rec, onSaved }) {
 
 // The Book Enricher for this book (2026-11-26): what the book still lacks, "Ask the AI", and its answers with
 // Undo (applied) or Accept / Dismiss (suggested). The same steps as a run, for one book.
-const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', genres: 'genres', series: 'a series', description: 'a description' };
+const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', genres: 'genres', series: 'a series', description: 'a description', cover: 'a cover', firstPublished: 'the first-published year' };
 const ANSWER_STATUS = { applied: 'Applied', suggested: 'Suggested', nothing: 'Nothing to add', failed: 'Failed', undone: 'Undone', accepted: 'Accepted', dismissed: 'Dismissed' };
-const FIELD_TEXT = { lookup: 'lookup match', pick: 'picked record', identity: 'title from its pages', genres: 'genres', kind: 'kind', audience: 'audience', series: 'series', description: 'description' };
+const FIELD_TEXT = { lookup: 'lookup match', pick: 'picked record', identity: 'title from its pages', genres: 'genres', kind: 'kind', audience: 'audience', series: 'series', seriesIndex: 'series number',
+  description: 'description', cover: 'cover', firstPublished: 'first published', year: 'year', publisher: 'publisher', language: 'language', pages: 'pages', isbn: 'ISBN', title: 'title', subtitle: 'subtitle', authors: 'authors' };
+const showVal = v => (Array.isArray(v) ? v.join(', ') : v == null || v === '' ? '—' : String(v));
+const LOG_SHOWN = new Set(['filled', 'corrected', 'suggested', 'rejected', 'tidied', 'written from the pages', 'filled from the web', 'found on the web', 'locked']);
 function BookAi({ id, onChanged }) {
   const [d, setD] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState('');
   const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/ai`).then(setD, e => setError(e.message)), [id]);
@@ -303,7 +306,7 @@ function BookAi({ id, onChanged }) {
         <h2>Book Enricher</h2>
         <div className="bka-actions">
           <button type="button" className="bks-btn" disabled={!!busy || !d.ready} title={d.ready ? `Asks ${d.model}` : 'No AI key for this model (Settings › AI)'}
-            onClick={() => act('ask', () => send(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/enrich`))}>{busy === 'ask' ? 'Asking…' : 'Ask the AI'}</button>
+            onClick={() => act('ask', () => send(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/enrich`))}>{busy === 'ask' ? 'Reviewing…' : 'Review with the AI'}</button>
         </div>
       </div>
       <p className="bka-hint">{missing.length ? `Still missing: ${missing.join(', ')}.` : 'Nothing missing that the AI fills.'} Model: {d.model || 'none'}.
@@ -315,13 +318,29 @@ function BookAi({ id, onChanged }) {
               <span className="bka-answer-head">{sqlTime(a.at)} · {a.kind === 'genres' ? 'genres retag' : a.reason} · <strong>{ANSWER_STATUS[a.status] || a.status}</strong>
                 {a.applied?.length ? `: ${a.applied.map(f => FIELD_TEXT[f] || f).join(', ')}` : ''}{a.cost ? ` · ${fmtCost(a.cost)}` : ''}{a.error ? ` · ${a.error}` : ''}<AiInfo job={a.jobId} /></span>
               {a.undoable && <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`undo:${a.id}`, () => send(`/api/admin/bookshelf/ai/answers/${a.id}/undo`))}>Undo</button>}
-              {a.status === 'suggested' && a.suggestion && Object.entries(a.suggestion).map(([part, v]) => (
+              {a.log?.some(l => LOG_SHOWN.has(l.status)) && (
+                <ul className="bka-log">
+                  {a.log.filter(l => LOG_SHOWN.has(l.status)).map((l, i) => (
+                    <li key={i} className={`bka-log-${String(l.status).split(' ')[0]}`}>
+                      <strong>{FIELD_TEXT[l.field] || l.field}</strong> {l.status}
+                      {l.value != null && l.field !== 'description' ? `: ${l.was != null ? `${showVal(l.was)} → ` : ''}${showVal(l.value)}` : ''}
+                      {l.evidence?.length ? ` (${l.evidence.join(', ')})` : ''}{l.why ? ` — ${l.why}` : l.reason && l.status !== 'filled' && l.status !== 'corrected' ? ` — ${l.reason}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {a.status === 'suggested' && a.suggestion && [
+                ...(a.suggestion.pick ? [['pick', `Probably the ${SOURCE[a.suggestion.pick.source] || a.suggestion.pick.source} record "${a.suggestion.pick.title}"`]] : []),
+                ...(a.suggestion.identity ? [['identity', `Title from its pages: "${a.suggestion.identity.title}"`]] : []),
+                ...Object.entries(a.suggestion.changes || {}).map(([f, v]) => [`change:${f}`, `${FIELD_TEXT[f] || f}: ${showVal(v.was)} → ${showVal(v.value)} (${(v.evidence || []).join(', ')})`]),
+              ].map(([part, text]) => (
                 <span key={part} className="bka-sug-inline">
-                  {part === 'pick' ? `Probably the ${SOURCE[v.source] || v.source} record "${v.title}"` : part === 'identity' ? `Title from its pages: "${v.title}"` : `Series: ${v.name}${v.position ? ` #${v.position}` : ''}`}
+                  {text}
                   <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`acc:${a.id}`, () => send(`/api/admin/bookshelf/ai/answers/${a.id}/accept`, { part }))}>Accept</button>
                   <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`dis:${a.id}`, () => send(`/api/admin/bookshelf/ai/answers/${a.id}/dismiss`, { part }))}>Dismiss</button>
                 </span>
               ))}
+              {a.web?.notes && <details className="bka-web"><summary>What the web search found</summary><p>{a.web.notes}</p>{a.web.sources?.length > 0 && <ul>{a.web.sources.map(x => <li key={x.url}><a href={x.url} target="_blank" rel="noreferrer">{x.url}</a></li>)}</ul>}</details>}
             </li>
           ))}
         </ul>

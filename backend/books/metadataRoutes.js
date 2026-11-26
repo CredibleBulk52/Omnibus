@@ -25,18 +25,18 @@ const { GENRES, GENRE_VERSION } = require('./genres');
 const { createBookEnricher } = require('./enricher');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
-const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich'];
+const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web'];
 const on = v => v === true || v === '1' || v === 'true';
 
 function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, ai = null, aiReady = () => false,
-  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m }) {
+  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null }) {
   const lane = createLookupLane({ db, logger, version });
   const L = createBookLookup({ db, lane, getSetting, dbDir, logger });
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
     cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
-    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger });
+    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup });
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : code).json({ error: e.message });
 
   app.get('/api/admin/bookshelf/settings', requireAdmin, (req, res) => {

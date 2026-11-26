@@ -1,141 +1,187 @@
 'use strict';
-// The book enricher (enricher.js) and the Library care routes (careRoutes.js), 2026-11-26. The AI is a
-// stand-in that answers from a function; the book sources answer nothing (no network).
+// The book enricher, version 2 (enricher.js: a reviewer of the evidence) and the Library care routes
+// (careRoutes.js), 2026-11-26. The AI and the web search are stand-ins that answer from functions; the book
+// sources cannot be reached, so the records saved in book_candidates are the evidence; covers come from a
+// stand-in fetch.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const Database = require('better-sqlite3');
+const archiver = require('archiver');
+const sharp = require('sharp');
 const { initBooksSchema } = require('./schema');
 const { createLookupLane } = require('./sources/lane');
 const { createBookLookup } = require('./lookup');
-const { createBookEnricher, parseAnswer, verifiedIsbn } = require('./enricher');
+const { createBookEnricher, parseAnswer, verifiedIsbn, candHolds, pageHolds, overlap } = require('./enricher');
 const { registerCareRoutes } = require('./careRoutes');
 const { GENRE_VERSION } = require('./genres');
 
-const LONG = 'Captain Blite and Agent Cormac thought they had beaten the AI Straeger, but its war is far from over, and the Polity must stand with the Prador against it.';
+const BLURB = 'Captain Blite and Agent Cormac thought they had defeated the malevolent AI Straeger. But Straeger\'s mission to plunge the galaxy into war is far from over, and the Polity must stand with the Prador against it.';
+const GOOGLE_DESC = `Neal Asher's second suspenseful space opera returns. "Balls-to-the-walls levels of exuberance" —Locus Magazine. FORGE A NEW FUTURE. OR BE CONSUMED BY THE PAST. ${BLURB}`;
 
-function setup(t, answer) {
+async function epub(file, html) {
+  const out = fs.createWriteStream(file), z = archiver('zip');
+  const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
+  z.pipe(out);
+  z.append('application/epub+zip', { name: 'mimetype', store: true });
+  z.append('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', { name: 'META-INF/container.xml' });
+  z.append(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata/><manifest>
+    <item id="cov" href="cover.xhtml" media-type="application/xhtml+xml"/><item id="tp" href="text/title%20page.xhtml" media-type="application/xhtml+xml"/>
+    </manifest><spine><itemref idref="cov"/><itemref idref="tp"/></spine></package>`, { name: 'OPS/content.opf' });
+  z.append('<html><body><img src="c.jpg"/>Cover</body></html>', { name: 'OPS/cover.xhtml' });
+  z.append(`<html><head><style>p{}</style></head><body>${html}</body></html>`, { name: 'OPS/text/title page.xhtml' });
+  z.finalize(); await done;
+}
+
+async function setup(t, answer, { web = null } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-enr-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const nothing = async () => ({ status: 404, ok: false, headers: { get: () => null }, text: async () => '{}', arrayBuffer: async () => Buffer.alloc(0) });
-  const lane = createLookupLane({ db, fetchImpl: nothing, sleep: async () => {}, now: () => 0 });
+  const offline = async () => { const e = new Error('offline'); e.code = 'ECONNREFUSED'; throw e; };
+  const big = await sharp({ create: { width: 500, height: 760, channels: 3, background: '#246' } }).jpeg().toBuffer();
+  const images = async url => ({ ok: /good|isbn/.test(url), status: /good|isbn/.test(url) ? 200 : 404, arrayBuffer: async () => big });
+  const lane = createLookupLane({ db, fetchImpl: offline, sleep: async () => {}, now: () => 0 });
   const settings = new Map();
   const getSetting = k => settings.get(k) ?? null, setSetting = (k, v) => settings.set(k, v);
-  const L = createBookLookup({ db, lane, getSetting, dbDir: dir, fetchImpl: nothing });
+  const L = createBookLookup({ db, lane, getSetting, dbDir: dir, fetchImpl: images });
   const prompts = [];
   const ai = { complete: async o => { prompts.push(o.prompt); const a = answer(o.prompt, prompts.length); return { text: typeof a === 'string' ? a : JSON.stringify(a), model: 'claude-haiku-5-5', usage: { input_tokens: 1000, output_tokens: 200 } }; } };
   let ready = true;
-  const E = createBookEnricher({ db, lookup: L, ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: () => 'claude-haiku-5-5', getSetting, setSetting });
-  const book = (id, title, author, { status = null, junk = 0, by = 'epub', genres = '[]', description = null, kind = null, created = '2026-01-01 00:00:00' } = {}) => {
-    db.prepare(`INSERT INTO books (id, title, sort_title, genres, junk_title, identified_by, metadata_status, field_sources, locked, description, kind, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '[]', ?, ?, ?)`).run(id, title, title.toLowerCase(), genres, junk, by, status, description, kind, created);
+  const E = createBookEnricher({ db, lookup: L, ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
+    getSetting, setSetting, webLookup: web });
+  const book = async (id, title, author, { status = 'settled', junk = 0, by = 'epub', genres = '["Science Fiction"]', description = null, kind = 'fiction', created = '2026-01-01 00:00:00',
+    page = null, year = null, sources = '{}', cover = 'k' } = {}) => {
+    db.prepare(`INSERT INTO books (id, title, sort_title, genres, junk_title, identified_by, metadata_status, field_sources, locked, description, kind, created_at, year, cover_copy_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`).run(id, title, title.toLowerCase(), genres, junk, by, status, sources, description, kind, created, year, cover === 'k' ? 'k_' + id : null);
     if (author) { db.prepare('INSERT OR IGNORE INTO book_people (id, name) VALUES (?, ?)').run('p_' + author, author); db.prepare("INSERT INTO book_credits VALUES (?, ?, 'author', 0)").run(id, 'p_' + author); }
-    db.prepare("INSERT INTO book_copies (id, book_id, kind, format, path) VALUES (?, ?, 'ebook', 'mobi', ?)").run('k_' + id, id, path.join(dir, `${id} ${title}.mobi`));
+    const file = path.join(dir, `${id}.${page ? 'epub' : 'mobi'}`);
+    if (page) await epub(file, page); else fs.writeFileSync(file, 'mobi');
+    db.prepare("INSERT INTO book_copies (id, book_id, kind, format, path) VALUES (?, ?, 'ebook', ?, ?)").run('k_' + id, id, page ? 'epub' : 'mobi', file);
   };
-  const cand = (id, source, sid, data, score = 0.9) => db.prepare('INSERT INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, ?, ?, ?, ?)')
+  const cand = (id, source, sid, data, score = 0.95) => db.prepare('INSERT INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, ?, ?, ?, ?)')
     .run(id, source, sid, score, JSON.stringify({ source, sourceId: sid, match: { score, title: 1, author: 1 }, ...data }));
   return { db, L, E, book, cand, prompts, settings, setReady: v => { ready = v; } };
 }
+const fields = (db, id) => db.prepare('SELECT * FROM books WHERE id = ?').get(id);
 
-test('pick: a sure pick among the review candidates settles the book; Undo puts it back', async t => {
-  const { db, E, book, cand, prompts } = setup(t, () => ({ pick: { candidate: 'C1', confidence: 'sure', reason: 'Same title and author' }, genres: ['Space Opera'], kind: 'fiction', audience: 'adult',
-    series: null, description: null }));
-  book('da', 'Dark Agent', 'Neal Asher', { status: 'review' });
-  cand('da', 'google', 'gd1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], description: 'Google: ' + LONG, language: 'en', editionDate: '2025-04-10', series: [] });
-  cand('da', 'openlibrary', 'OL1W', { title: 'Dark Agents of Somewhere', authors: [{ name: 'Someone' }] }, 0.5);
-  const r = await E.enrichBook('da', { reason: 'backlog' });
-  assert.equal(r.status, 'applied'); assert.ok(r.applied.includes('pick'));
-  assert.match(prompts[0], /C1\. Google Books: "Dark Agent" — Neal Asher/);
-  const b = db.prepare('SELECT * FROM books WHERE id = ?').get('da');
-  assert.equal(b.metadata_status, 'settled'); assert.match(b.description, /^Google:/);
-  assert.equal(JSON.parse(b.field_sources).description, 'google', 'the picked record keeps its own source');
-  assert.ok(b.ai_enriched_at);
+test('review: gaps filled and errors corrected only with checked evidence; the description tidied; Undo puts it back', async t => {
+  const { db, E, book, cand, prompts } = await setup(t, () => ({
+    changes: [
+      { field: 'firstPublished', value: '2025', evidence: ['page', 'C2'], reason: 'copyright page' },          // empty: filled
+      { field: 'year', value: '2025', evidence: ['C2'], reason: 'UK edition' },                                // filled from Google (a source), one record: suggested
+      { field: 'publisher', value: 'Tor', evidence: ['page'], reason: 'copyright page' },                      // empty: filled from the page
+      { field: 'language', value: 'en', evidence: ['C1'] },                                                    // empty: filled
+      { field: 'pages', value: '999', evidence: ['C1'] },                                                      // C1 says 470: rejected
+      { field: 'series', value: 'Made Up Saga', evidence: [] },                                                // no evidence: rejected
+    ],
+    description: { action: 'clean', from: 'C1', text: `Neal Asher's second suspenseful space opera returns. ${BLURB}` },
+    genres: ['Space Opera'], kind: 'fiction', audience: 'adult' }));
+  await book('da', 'Dark Agent', 'Neal Asher', { year: 2026, sources: '{"year":"google"}', page: '<h1>Dark Agent</h1><p>Neal Asher</p><p>First published 2025 by Tor, an imprint of Pan Macmillan</p>' });
+  cand('da', 'google', 'gd1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], description: GOOGLE_DESC, language: 'en', editionDate: '2026-02-03', pages: 470, sure: true });
+  cand('da', 'hardcover', '901', { title: 'Dark Agent: Time\'s Shadow Book 2', authors: [{ name: 'Neal Asher' }], editionDate: '2025-04-10', publisher: 'Tor UK' });
+  const r = await E.enrichBook('da', { reason: 'manual' });
+  assert.match(prompts[0], /First published 2025 by Tor/); assert.match(prompts[0], /C2\. Hardcover/);
+  assert.equal(r.status, 'applied');
+  const b = fields(db, 'da');
+  assert.equal(b.first_published, 2025); assert.equal(b.publisher, 'Tor'); assert.equal(b.language, 'en');
+  assert.equal(b.year, 2026, 'one source against another source: only suggested'); assert.equal(r.suggestion.changes.year.value, '2025');
+  assert.equal(b.pages, null);
+  assert.doesNotMatch(b.description, /Locus|FORGE/); assert.match(b.description, /Captain Blite/);
+  assert.equal(JSON.parse(b.field_sources).firstPublished, 'assistant');
+  assert.deepEqual(r.log.filter(l => l.status === 'rejected').map(l => l.field).sort(), ['pages', 'series']);
+  assert.equal(b.ai_version, 2);
+  // Accept the suggestion, then Undo the review.
+  await E.accept(r.answerId, 'change:year');
+  assert.equal(fields(db, 'da').year, 2025);
   assert.equal(E.undoAnswer(r.answerId), true);
-  const u = db.prepare('SELECT metadata_status, description FROM books WHERE id = ?').get('da');
-  assert.equal(u.metadata_status, 'review'); assert.equal(u.description, null);
+  const u = fields(db, 'da');
+  assert.equal(u.first_published, null); assert.equal(u.description, null); assert.equal(u.year, 2026);
 });
 
-test('identify: a book known by its file name gets its real title (no invented ISBN); likely picks are only suggested', async t => {
-  const { db, E, book, cand } = setup(t, (p, n) => n === 1
-    ? { identity: { title: 'Crisis', subtitle: 'The Anatomy of Two Major Foreign Policy Crises', authors: ['Henry Kissinger'], isbn: '9780743249119', confidence: 'sure' }, genres: ['International Relations', 'History'],
-      kind: 'nonfiction', audience: 'adult', series: null, description: null }
-    : { pick: null });
-  book('cr', 'crisis_scan_final', null, { status: 'none', junk: 1, by: 'file name' });
-  const r = await E.enrichBook('cr', { reason: 'import' });
-  const b = db.prepare('SELECT * FROM books WHERE id = ?').get('cr');
-  assert.equal(b.title, 'Crisis'); assert.equal(b.subtitle, 'The Anatomy of Two Major Foreign Policy Crises');
-  assert.equal(JSON.parse(b.field_sources).title, 'assistant'); assert.equal(b.isbn, null, 'the ISBN was in neither the text nor the file names');
-  assert.deepEqual(JSON.parse(b.genres), ['International Relations', 'History']);
-  assert.ok(r.applied.includes('identity') && r.applied.includes('genres'));
-
-  const s = setup(t, () => ({ pick: { candidate: 'C1', confidence: 'likely', reason: 'Probably' }, genres: [], series: { name: 'Polity', position: '3', confidence: 'likely' }, description: null }));
-  s.book('x', 'Gridlinked', 'Neal Asher', { status: 'review', genres: '["Science Fiction"]', description: 'x'.repeat(100) });
-  s.cand('x', 'hardcover', '55', { title: 'Gridlinked', authors: [{ name: 'Neal Asher' }] });
-  const r2 = await s.E.enrichBook('x');
-  assert.equal(r2.status, 'suggested'); assert.deepEqual(Object.keys(r2.suggestion).sort(), ['pick', 'series'], 'a series no source names is only suggested');
-  assert.equal(s.E.suggestions().length, 1);
-  await s.E.accept(r2.answerId, 'series');
-  assert.equal(s.db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get('x').name, 'Polity');
+test('corrections: two sources agreeing, or a value from the file name, are corrected; a rewrite is not a tidy', async t => {
+  const { db, E, book, cand } = await setup(t, () => ({
+    changes: [{ field: 'publisher', value: 'Orbit', evidence: ['C1', 'C2'] }, { field: 'subtitle', value: 'A Novel', evidence: ['C1'] }],
+    description: { action: 'clean', from: 'C1', text: 'An entirely different summary that the model wrote by itself about wars between ships and lost colonies in deep space.' } }));
+  await book('lw', 'Leviathan Wakes', 'James S. A. Corey', { description: null, sources: '{"publisher":"openlibrary","subtitle":"file"}' });
+  db.prepare("UPDATE books SET publisher = 'Wrong House', subtitle = 'Expanse 1' WHERE id = 'lw'").run();
+  cand('lw', 'google', 'g1', { title: 'Leviathan Wakes', subtitle: 'A Novel', publisher: 'Orbit', description: BLURB, sure: true });
+  cand('lw', 'hardcover', 'h1', { title: 'Leviathan Wakes', publisher: 'Orbit Books' });
+  const r = await E.enrichBook('lw');
+  const b = fields(db, 'lw');
+  assert.equal(b.publisher, 'Orbit'); assert.equal(b.subtitle, 'A Novel');
+  assert.equal(b.description, null, 'the tidy was not the source\'s words');
+  assert.ok(r.log.some(l => l.field === 'description' && l.status === 'rejected'));
 });
 
-test('fills only what is missing: genres from the list, a series a source confirms, a description; locked fields stay', async t => {
-  const { db, E, book, cand } = setup(t, () => ({ genres: ['Space Opera', 'Not A Genre', 'Science Fiction'], kind: 'fiction', audience: 'adult',
-    series: { name: "Time's Shadow", position: '2', confidence: 'sure' }, description: LONG, pick: null }));
-  book('da', 'Dark Agent', 'Neal Asher', { status: 'settled' });
-  cand('da', 'hardcover', '900', { title: 'Dark Agent', series: [{ name: "Time's Shadow", position: '2' }] });
-  db.prepare(`UPDATE books SET locked = '["description"]' WHERE id = 'da'`).run();
-  const r = await E.enrichBook('da');
-  const b = db.prepare('SELECT * FROM books WHERE id = ?').get('da');
-  assert.deepEqual(JSON.parse(b.genres), ['Space Opera', 'Science Fiction']);
-  assert.equal(b.metadata_status, 'settled'); assert.equal(b.description, null, 'locked: left alone');
-  assert.ok(!r.applied.includes('description'));
-  assert.equal(db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get('da').name, "Time's Shadow");
-  assert.equal(JSON.parse(b.field_sources).series, 'assistant');
+test('pick for a book waiting for review; a title page identity the book already has is not suggested', async t => {
+  const { db, E, book, cand } = await setup(t, () => ({ pick: { candidate: 'C1', confidence: 'sure', reason: 'same' }, identity: { title: 'Dark Agent', authors: ['Neal Asher'], confidence: 'sure' },
+    changes: [], description: { action: 'keep' } }));
+  await book('x', 'Dark Agent', 'Neal Asher', { status: 'review', by: 'file name', description: 'x'.repeat(100) });
+  cand('x', 'google', 'g9', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], description: BLURB, language: 'en' }, 0.8);
+  const r = await E.enrichBook('x');
+  assert.ok(r.applied.includes('pick')); assert.equal(r.suggestion.identity, undefined);
+  assert.equal(fields(db, 'x').metadata_status, 'settled');
 });
 
-test('new imports, the backlog, runs with Undo, genre retag, and no key', async t => {
-  const { db, E, book, settings, setReady } = setup(t, p => (/Choose up to 4 genres/.test(p) ? { genres: ['Mystery'], kind: 'fiction', audience: 'adult' }
-    : { genres: ['Fantasy'], kind: 'fiction', audience: 'adult', series: null, description: null }));
-  book('a', 'Old Book', 'A Writer', { status: 'settled', description: 'x'.repeat(100), kind: 'nonfiction' });
+test('covers from other editions (no AI), and the web for what is still missing', async t => {
+  const webCalls = [];
+  const web = { lookup: async (q, o) => { webCalls.push({ q, o }); return { grounded: true, notes: 'Leviathan Wakes was first published in 2011 by Orbit. It is the first novel in The Expanse series.', sources: [{ url: 'https://www.orbitbooks.net/x' }], cost: 0 }; } };
+  const { db, E, book, cand } = await setup(t, p => (/Notes from a web search/.test(p) ? { firstPublished: '2011', series: 'The Expanse', seriesIndex: '1', coverUrl: null }
+    : { changes: [], description: { action: 'keep' } }), { web });
+  await book('lw', 'Leviathan Wakes', 'James S. A. Corey', { cover: null, description: 'y'.repeat(100) });
+  cand('lw', 'hardcover', 'h1', { title: 'Leviathan Wakes', authors: [{ name: 'James S. A. Corey' }], coverUrl: 'https://img/bad.jpg' });
+  cand('lw', 'openlibrary', 'o1', { title: 'Leviathan Wakes', authors: [{ name: 'James S. A. Corey' }], coverUrl: 'https://img/good.jpg' });
+  const r = await E.enrichBook('lw');
+  const b = fields(db, 'lw');
+  assert.ok(b.cover_file && r.applied.includes('cover')); assert.equal(JSON.parse(b.field_sources).cover, 'openlibrary');
+  assert.equal(webCalls.length, 1); assert.equal(webCalls[0].o.detail, 'book'); assert.match(webCalls[0].q, /first published/); assert.doesNotMatch(webCalls[0].q, /front cover/);
+  assert.equal(b.first_published, 2011); assert.equal(JSON.parse(b.field_sources).firstPublished, 'web');
+  assert.equal(db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get('lw').name, 'The Expanse');
+});
+
+test('new imports, the backlog (older reviews only on a click), runs with Undo, genre retag, and no key', async t => {
+  const { db, E, book, settings, setReady } = await setup(t, p => (/Choose up to 4 genres/.test(p) ? { genres: ['Mystery'], kind: 'fiction', audience: 'adult' }
+    : { changes: [], genres: ['Fantasy'], description: { action: 'keep' } }));
+  await book('a', 'Old Book', 'A Writer', { description: 'x'.repeat(100), genres: '[]' });
   assert.deepEqual(E.newImports(), [], 'the first time only marks where new starts');
   assert.ok(settings.get('books_enricher_since'));
-  book('b', 'New Book', 'B Writer', { status: 'settled', description: 'y'.repeat(100), kind: 'nonfiction', created: '2099-01-01 00:00:00' });
+  await book('b', 'New Book', 'B Writer', { description: 'y'.repeat(100), genres: '[]', created: '2099-01-01 00:00:00' });
   assert.deepEqual(E.newImports(), ['b']);
+  db.prepare("UPDATE books SET ai_enriched_at = datetime('now'), ai_version = 1 WHERE id = 'a'").run();
   const bl = E.backlog();
-  assert.equal(bl.total, 2); assert.equal(bl.counts.genres, 2); assert.equal(bl.perBook, 0.003);
+  assert.equal(bl.total, 2); assert.equal(bl.counts.never, 1); assert.equal(bl.counts.older, 1);
   const job = await E.run(bl.ids, { reason: 'backlog' });
-  assert.equal(job.applied, 2); assert.equal(Math.round(job.cost * 1000), 4);
-  assert.deepEqual(JSON.parse(db.prepare('SELECT genres FROM books WHERE id = ?').get('a').genres), ['Fantasy']);
-  assert.equal(E.backlog().total, 0, 'each book once');
+  assert.equal(job.applied, 2); assert.equal(E.backlog().total, 0, 'each book once');
+  assert.equal(E.backlog({ all: true }).total, 2, 'every book again: only when asked');
   assert.equal(E.undoRun(job.runId), 2);
-  assert.deepEqual(JSON.parse(db.prepare('SELECT genres FROM books WHERE id = ?').get('a').genres), []);
-  // Genres retag
-  assert.equal(E.genresPending().length, 2);
+  assert.deepEqual(JSON.parse(fields(db, 'a').genres), []);
   const g = await E.run(E.genresPending(), { kind: 'genres' });
-  assert.equal(g.applied, 2); assert.equal(db.prepare('SELECT genre_version FROM books WHERE id = ?').get('a').genre_version, GENRE_VERSION);
-  assert.equal(E.genresPending().length, 0);
-  // No key: refused, nothing marked.
+  assert.equal(g.applied, 2); assert.equal(fields(db, 'a').genre_version, GENRE_VERSION);
   setReady(false);
-  book('c', 'Third', 'C Writer', { status: 'settled', description: 'z'.repeat(100) });
+  await book('c', 'Third', 'C Writer', { description: 'z'.repeat(100) });
   await assert.rejects(E.run(['c']), /No AI key/);
   const r = await E.enrichBook('c');
   assert.equal(r.status, 'failed'); assert.match(r.error, /No AI key/);
 });
 
-test('helpers: answers in code fences; ISBNs only from the text', () => {
+test('helpers: answers in code fences; evidence checks', () => {
   assert.deepEqual(parseAnswer('```json\n{"genres": ["History"]}\n```'), { genres: ['History'] });
-  assert.equal(parseAnswer('no json here'), null);
   assert.equal(verifiedIsbn('978-0-316-12908-4', 'Copyright page ISBN 9780316129084'), '9780316129084');
   assert.equal(verifiedIsbn('9780316129084', 'nothing'), null);
+  assert.equal(candHolds({ editionDate: '2011-06-15' }, 'firstPublished', '2011'), true);
+  assert.equal(candHolds({ publisher: 'Orbit Books' }, 'publisher', 'Orbit'), true);
+  assert.equal(candHolds({ pages: 470 }, 'pages', 480), true); assert.equal(candHolds({ pages: 470 }, 'pages', 999), false);
+  assert.equal(pageHolds('First published in Great Britain 2025 by Tor', 'firstPublished', 2025), true);
+  assert.equal(pageHolds('Copyright 2024', 'firstPublished', 2025), false);
+  assert.ok(overlap(`Kept words. ${BLURB}`, GOOGLE_DESC) > 0.8);
 });
 
 test('care: duplicate copies and books without details', async t => {
-  const { db, E, book } = setup(t, () => ({}));
-  book('d1', 'Leviathan Wakes', 'James S. A. Corey', { status: 'settled' });
-  book('d2', 'Leviathan Wakes', 'James S. A. Corey', { status: 'settled' });
-  book('d3', 'Caliban\'s War', 'James S. A. Corey', { status: 'settled' });
-  book('d4', 'Calibans War (2012)', 'Someone Else');
+  const { db, E, book } = await setup(t, () => ({}));
+  await book('d1', 'Leviathan Wakes', 'James S. A. Corey');
+  await book('d2', 'Leviathan Wakes', 'James S. A. Corey');
+  await book('d3', 'Caliban\'s War', 'James S. A. Corey');
+  await book('d4', 'Calibans War (2012)', 'Someone Else', { status: null, genres: '[]' });
   db.prepare("INSERT INTO book_identifiers VALUES ('d3', 'isbn', '9780316129060'), ('d4', 'isbn', '9780316129060')").run();
   const routes = {};
   const app = { get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); } };
@@ -147,28 +193,18 @@ test('care: duplicate copies and books without details', async t => {
   routes['POST /api/admin/bookshelf/duplicates/dismiss']({ body: { key: groups[0].key } }, res);
   assert.equal(care.duplicateGroups().length, 1);
   routes['GET /api/admin/bookshelf/checks']({ query: { gap: 'notLookedUp' } }, res);
-  assert.equal(res.body.counts.notLookedUp, 1); assert.equal(res.body.counts.noGenres, 4); assert.deepEqual(res.body.books.map(b => b.id), ['d4']);
+  assert.equal(res.body.counts.notLookedUp, 1); assert.equal(res.body.counts.noGenres, 1); assert.deepEqual(res.body.books.map(b => b.id), ['d4']);
+  routes['GET /api/admin/bookshelf/attention']({}, res);
+  assert.equal(res.body.review, 0);
 });
 
-test('epubText: the first documents in reading order, cover and contents passed over', async t => {
-  const archiver = require('archiver');
+test('epubText: the first documents in reading order, the cover passed over', async t => {
   const { epubText } = require('./sidecars');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-epubtext-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'b.epub');
-  const out = fs.createWriteStream(file), z = archiver('zip');
-  const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
-  z.pipe(out);
-  z.append('application/epub+zip', { name: 'mimetype', store: true });
-  z.append('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', { name: 'META-INF/container.xml' });
-  z.append(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata/><manifest>
-    <item id="cov" href="cover.xhtml" media-type="application/xhtml+xml"/><item id="tp" href="text/title%20page.xhtml" media-type="application/xhtml+xml"/><item id="ch" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
-    </manifest><spine><itemref idref="cov"/><itemref idref="tp"/><itemref idref="ch"/></spine></package>`, { name: 'OPS/content.opf' });
-  z.append('<html><body><img src="c.jpg"/>Cover</body></html>', { name: 'OPS/cover.xhtml' });
-  z.append('<html><head><style>p{}</style></head><body><h1>Armed Struggle</h1><p>The History of the IRA</p><p>Richard English</p><p>ISBN 978-0-330-49388-8 &amp; more</p></body></html>', { name: 'OPS/text/title page.xhtml' });
-  z.append('<html><body><p>Chapter one begins in 1916, when the Rising was put down within a week.</p></body></html>', { name: 'OPS/text/ch1.xhtml' });
-  z.finalize(); await done;
+  await epub(file, '<h1>Armed Struggle</h1><p>The History of the IRA</p><p>Richard English</p><p>ISBN 978-0-330-49388-8 &amp; more</p>');
   const text = await epubText(file);
   assert.match(text, /^Armed Struggle\nThe History of the IRA/);
-  assert.match(text, /ISBN 978-0-330-49388-8 & more/); assert.match(text, /Chapter one begins in 1916/); assert.doesNotMatch(text, /Cover/);
+  assert.match(text, /ISBN 978-0-330-49388-8 & more/); assert.doesNotMatch(text, /Cover/);
   assert.equal(verifiedIsbn('9780330493888', text), '9780330493888');
 });

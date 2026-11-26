@@ -1,18 +1,25 @@
 'use strict';
-// ─── Books: the book enricher (AI; 2026-11-26) ───
-// Like the comic enricher (series.json): it runs on its own ONCE for each newly imported book (after the
-// lookups), and over the existing library only when an admin starts it (Library care › Metadata checks).
-// One AI call per book (two when it first has to identify the book), task 'book_enricher' (Settings › AI).
-// What it may do (user, 2026-11-26: all five):
-//   1. pick   – choose among the records the sources returned (Metadata review) or say none fits
-//   2. identify – read the book's first pages (EPUB/PDF) when its title says nothing or came from the file name;
-//                 the normal lookup then runs again with what it found
-//   3. genres – sort the book into the genre list when the sources gave none (and the Genres retag)
-//   4. series – a series the sources did not give; applied only when a source record names the same series
-//   5. description – a short, spoiler-free description when no source has one
-// Sure answers are applied with the source 'assistant' and can be undone (the book as it was is kept);
-// likely ones are only suggested (Metadata review). It never writes an ISBN the book's own text or file
-// names do not contain. Every call goes through the shared AI client, so it shows in the AI activity feed.
+// ─── Books: the book enricher — a reviewer of the evidence (AI; 2026-11-26, version 2) ───
+// Like the comic enricher (series.json) it runs on its own ONCE for each newly imported book, and over the
+// library only when an admin starts it; books are reviewed again only on a click (user, 2026-11-26).
+// Version 2 (user, after the first test: "fix the metadata that gets pulled: fill gaps, check for errors like
+// the wrong year, add to what is sparse; covers it can search for"). Per book:
+//   1. Evidence: the sources are asked again (answers are cached 30 days), every record they return (other
+//      editions too), and the book's own first pages (the title and copyright pages of an EPUB or PDF).
+//   2. Covers, no AI: when the book has none, the covers of the other editions, Open Library by ISBN, Google's
+//      large image — each must pass the cover checks (lookup.js).
+//   3. The AI reviews the record field by field against that evidence: fills gaps, corrects errors, tidies the
+//      description (publisher's text kept; review quotes and shouted taglines dropped), sorts genres, and picks
+//      a record for books waiting for review. It must name its evidence for every value, and Omnibus checks it:
+//      a value is used only when the named record (or the book's own pages) really holds it. Nothing from
+//      memory is applied, except genres and a description written from the book's own pages.
+//        fill an empty field: one piece of checked evidence
+//        correct a filled field: the book's own pages, or two sources agreeing (one is enough when the value
+//          came from the file name or an earlier AI answer); otherwise it waits on Metadata review
+//   4. Web search for what is still missing (first published, series, cover), with the Web Search model
+//      (Gemini by default: free up to a monthly allowance). Values must appear in what the pages said; only
+//      empty fields are filled.
+// Every change is applied with the source 'assistant' and can be undone (the book as it was is kept).
 const crypto = require('crypto');
 const path = require('path');
 const N = require('./names');
@@ -23,11 +30,16 @@ const { epubText } = require('./sidecars');
 const { pdfText } = require('./pdf');
 
 const TASK = 'book_enricher';
+const REVIEW_VERSION = 2;      // books reviewed by an older version are backlog again (on a click only)
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const GENRE_NAMES = new Set(GENRES.map(g => g[0]));
 const KINDS = new Set(['fiction', 'nonfiction']), AUDIENCES = new Set(['adult', 'young adult', 'children']);
 const CONF = new Set(['sure', 'likely', 'none', 'unsure']);
+const SRC = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books' };
+// Fields the AI may fill or correct (book record names).
+const FIELDS = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'firstPublished', 'year', 'publisher', 'language', 'pages', 'isbn'];
+const WEAK = new Set(['file', 'assistant', undefined, null, '']);   // where a value came from when one source may correct it
 
 // The first JSON object in a reply (models sometimes wrap it in a code fence or a sentence).
 function parseAnswer(text) {
@@ -43,36 +55,97 @@ function verifiedIsbn(isbn, haystack) {
   if (!i) return null;
   return STD.isbnsInText(haystack).map(x => STD.isbn13(x)).includes(i) ? i : null;
 }
+const words = s => N.titleKey(s).split(' ').filter(w => w.length > 2);
+// How much of a tidied description is the source's own words (a tidy keeps them; a rewrite does not).
+function overlap(cleaned, source) {
+  const src = new Set(words(source)), w = words(cleaned);
+  return w.length ? w.filter(x => src.has(x)).length / w.length : 0;
+}
 
-const SYSTEM = 'You keep the records of a home book library accurate. Work only from the material given and from well-established knowledge of published books. '
-  + 'Never invent an ISBN, a date, a series or a publisher. When you are not sure, say so with the confidence values. Reply with one JSON object and nothing else.';
+// The value a field has, comparable across records.
+function norm(field, v) {
+  if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
+  switch (field) {
+    case 'firstPublished': case 'year': return STD.validYear(v);
+    case 'isbn': return STD.isbn13(v);
+    case 'language': return STD.language(v);
+    case 'pages': { const n = Number(v); return n > 0 ? Math.round(n) : null; }
+    case 'seriesIndex': return STD.position(v);
+    case 'authors': return [...new Set((Array.isArray(v) ? v : [v]).map(a => N.personKey(a?.name || a)).filter(Boolean))].sort().join('|') || null;
+    case 'series': return N.titleKey(STD.seriesName(v)) || null;
+    case 'publisher': return N.titleKey(String(v).replace(/\b(publishers?|publishing|books|press|ltd|limited|inc|llc|group|uk|usa)\b/gi, '')) || null;
+    default: return N.titleKey(v) || null;
+  }
+}
+// What a source record says for a field.
+function candValue(c, field) {
+  switch (field) {
+    case 'title': return c.title; case 'subtitle': return c.subtitle;
+    case 'authors': return (c.authors || []).filter(a => !a.role || a.role === 'author').map(a => a.name);
+    case 'series': return c.series?.[0]?.name; case 'seriesIndex': return c.series?.[0]?.position;
+    case 'firstPublished': return [c.firstPublished, c.editionDate];   // an edition's date can show the first year
+    case 'year': return c.editionDate;
+    case 'publisher': return c.publisher; case 'language': return c.language; case 'pages': return c.pages;
+    case 'isbn': return [c.matchedIsbn, c.isbn13, c.isbn10, ...(c.isbns || [])];
+    default: return null;
+  }
+}
+function candHolds(c, field, value) {
+  const want = norm(field, value);
+  if (want == null) return false;
+  const got = candValue(c, field);
+  const list = (field === 'firstPublished' || field === 'isbn') ? got.filter(Boolean) : [got];
+  return list.some(g => {
+    const n = norm(field, g);
+    if (n == null) return false;
+    if (field === 'pages') return Math.abs(n - want) <= Math.max(5, want * 0.05);
+    if (field === 'publisher') return n === want || n.includes(want) || want.includes(n);
+    return n === want;
+  });
+}
+// Whether the book's own pages (or file names) hold a value.
+function pageHolds(text, field, value) {
+  if (!text) return false;
+  const T = String(text);
+  switch (field) {
+    case 'firstPublished': case 'year': { const y = STD.validYear(value); return !!y && new RegExp(`\\b${y}\\b`).test(T); }
+    case 'isbn': return !!verifiedIsbn(value, T);
+    case 'authors': { const names = Array.isArray(value) ? value : [value]; const k = N.titleKey(T); return names.length > 0 && names.every(n => { const last = N.personKey(n).split(' ').pop(); return last && k.includes(last); }); }
+    case 'language': case 'pages': case 'seriesIndex': return false;
+    default: { const v = N.titleKey(value); return !!v && N.titleKey(T).includes(v); }
+  }
+}
+
+const SYSTEM = 'You review the records of a home book library. You are given the record as it stands, the records the book sources returned for it, '
+  + 'and text from the first pages of the book\'s own file. Find gaps and errors and fix them ONLY from that material: every value you give must be in one of '
+  + 'the source records (name it as C1, C2…) or in the book\'s own pages (name it "page"). Do not use memory for facts. Reply with one JSON object and nothing else.';
 
 function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m,
-  getSetting = () => null, setSetting = () => {}, logger = null }) {
+  getSetting = () => null, setSetting = () => {}, logger = null, webLookup = null }) {
 
-  // ── What a book still lacks ──────────────────────────────────────
   const row = id => db.prepare(`SELECT b.*, (SELECT COUNT(*) FROM book_candidates c WHERE c.book_id = b.id) AS cand_count,
     (SELECT COUNT(*) FROM book_series_entries e WHERE e.book_id = b.id) AS series_count FROM books b WHERE b.id = ?`).get(id);
+  // Gaps, for the backlog counts and the Metadata page (the review itself looks at every field).
   function needsOf(b) {
-    const genres = parse(b.genres, []);
+    if (!b) return {};
     return {
       lookup: !b.metadata_status,
       pick: ['review', 'none'].includes(b.metadata_status) && b.cand_count > 0,
-      identify: !!b.junk_title || b.identified_by === 'file name' || (b.metadata_status === 'none' && !b.cand_count),
-      genres: !genres.length,
-      series: !b.series_count && !b.line && b.kind !== 'nonfiction',
+      identify: !!b.junk_title || b.identified_by === 'file name',
+      genres: !parse(b.genres, []).length,
       description: !String(b.description || '').trim(),
+      cover: !b.cover_copy_id && !b.cover_file,
+      firstPublished: !b.first_published,
+      series: !b.series_count && !b.line && b.kind === 'fiction',
     };
   }
-  const anyNeed = n => n.pick || n.identify || n.genres || n.series || n.description;
 
   // ── The book as it is, for Undo ──────────────────────────────────
   const COLS = ['title', 'subtitle', 'sort_title', 'description', 'language', 'year', 'publisher', 'isbn', 'pages', 'first_published', 'edition_date', 'genres', 'tags',
     'kind', 'audience', 'line', 'line_index', 'junk_title', 'field_sources', 'locked', 'metadata_status', 'cover_file', 'genre_version'];
   function snapshot(id) {
-    const b = db.prepare(`SELECT ${COLS.join(', ')} FROM books WHERE id = ?`).get(id);
     return {
-      book: b,
+      book: db.prepare(`SELECT ${COLS.join(', ')} FROM books WHERE id = ?`).get(id),
       credits: db.prepare('SELECT c.person_id, c.role, c.position, p.name, p.sort_name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position').all(id),
       series: db.prepare('SELECT e.series_id, e.position, e.sort, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').all(id),
       identifiers: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ?').all(id),
@@ -98,7 +171,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     })();
   }
 
-  // ── What the AI is shown ─────────────────────────────────────────
+  // ── Evidence ─────────────────────────────────────────────────────
   const copiesOf = id => db.prepare('SELECT path, format FROM book_copies WHERE book_id = ? ORDER BY format').all(id);
   async function bookText(id) {
     for (const c of copiesOf(id)) {
@@ -109,77 +182,143 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     return '';
   }
-  const candidatesOf = id => db.prepare('SELECT source, source_id, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC LIMIT 8').all(id)
-    .map(r => ({ ...parse(r.data, {}), source: r.source, sourceId: r.source_id, score: r.score }));
-  const SRC = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books' };
-  const candLine = (c, i) => [`C${i + 1}. ${SRC[c.source] || c.source}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
-    (c.authors || []).map(a => a.name).join(', ') || null, STD.validYear(c.firstPublished) || STD.validYear(c.editionDate) || null, c.publisher || null,
-    c.series?.length ? `series ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : null,
-    c.isbn13 ? `ISBN ${c.isbn13}` : null, c.description ? `"${clip(c.description, 220)}"` : null].filter(Boolean).join(' — ');
+  const savedCandidates = id => db.prepare('SELECT source, source_id, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC LIMIT 12').all(id)
+    .map(r => ({ ...parse(r.data, {}), source: r.source, sourceId: r.source_id }));
+  // The records worth showing: same book (sure, or title and author agree), best first, at most 4 per source.
+  // For a book waiting for review (loose): every possible match, so the AI can pick one.
+  function evidenceOf(list, { loose = false } = {}) {
+    const ok = list.filter(c => c && (c.sure || (loose ? (c.match?.score || 0) >= 0.5 : (c.match?.title >= 0.85 && c.match?.author >= 0.8))));
+    const out = [], per = {};
+    for (const c of ok.sort((a, b) => (b.sure ? 1 : 0) - (a.sure ? 1 : 0) || (b.match?.score || 0) - (a.match?.score || 0))) {
+      per[c.source] = (per[c.source] || 0) + 1;
+      if (per[c.source] <= 4 && out.length < 10) out.push(c);
+    }
+    return out;
+  }
+  const candLine = (c, i) => [`C${i + 1}. ${SRC[c.source] || c.source}${c.sure ? ' (matched)' : ''}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
+    (c.authors || []).map(a => a.name).join(', ') || null, c.firstPublished ? `first published ${String(c.firstPublished).slice(0, 10)}` : null,
+    c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
+    c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : null,
+    c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
   const genreList = () => ['fiction', 'nonfiction'].map(k => `${k}: ${GENRES.filter(g => g[1] === k).map(g => g[0]).join(', ')}`).join('\n');
 
-  function bookBlock(id, b) {
+  function recordBlock(id, b) {
     const f = L.facts(id) || {};
+    const s = parse(b.field_sources, {});
+    const at = k => (s[k] ? ` [from ${s[k] === 'file' ? 'the files' : SRC[s[k]] || s[k]}]` : '');
     const files = copiesOf(id).map(c => `${path.basename(path.dirname(c.path))}/${path.basename(c.path)}`);
     return [
-      `Title: ${b.title || '?'}${b.junk_title ? ' (this title is a file name or placeholder, not the real title)' : ''}`,
-      b.subtitle ? `Subtitle: ${b.subtitle}` : null,
-      `Authors: ${(f.authors || []).map(a => a.name).join('; ') || 'unknown'}`,
-      f.series ? `Series: ${f.series}${f.seriesIndex ? ` #${f.seriesIndex}` : ''}` : null,
-      f.isbns?.length ? `ISBNs: ${f.isbns.join(', ')}` : null,
-      b.first_published || b.year ? `Year: ${b.first_published || b.year}` : null,
-      b.publisher ? `Publisher: ${b.publisher}` : null,
-      b.language ? `Language: ${b.language}` : null,
-      `Files: ${files.join(' · ') || '—'}`,
-      `Genres now: ${parse(b.genres, []).join(', ') || 'none'}`,
-      b.description ? `Description now: "${clip(b.description, 400)}"` : 'Description now: none',
-    ].filter(Boolean).join('\n');
+      `title: ${b.title || '—'}${b.junk_title ? ' (a file name or placeholder, not the real title)' : ''}${at('title')}`,
+      `subtitle: ${b.subtitle || '—'}${at('subtitle')}`,
+      `authors: ${(f.authors || []).map(a => a.name + (a.role && a.role !== 'author' ? ` (${a.role})` : '')).join('; ') || '—'}${at('authors')}`,
+      `series: ${f.series || '—'}${f.series && f.seriesIndex ? ` #${f.seriesIndex}` : ''}${at('series')}`,
+      `firstPublished: ${b.first_published || '—'}${at('firstPublished')}`, `year (this edition): ${b.year || '—'}${at('year')}`,
+      `publisher: ${b.publisher || '—'}${at('publisher')}`, `language: ${b.language || '—'}${at('language')}`, `pages: ${b.pages || '—'}${at('pages')}`,
+      `isbn: ${b.isbn || '—'}${at('isbn')}`, `genres: ${parse(b.genres, []).join(', ') || '—'}`, `kind: ${b.kind || '—'}`, `audience: ${b.audience || '—'}`,
+      `description: ${b.description ? `"${clip(b.description, 1200)}"` : '—'}${at('description')}`,
+      `files: ${files.join(' · ') || '—'}`,
+    ].join('\n');
   }
 
-  function enrichPrompt(id, b, need, cands, text) {
-    const parts = [`A book in the library:\n${bookBlock(id, b)}`];
-    if (need.pick && cands.length) parts.push(`Records the book sources returned for it (Hardcover, Open Library, Google Books):\n${cands.map(candLine).join('\n')}`);
-    if (text) parts.push(`Text from the first pages of the book's own file (front matter first; it may be cut off):\n<<<\n${text}\n>>>`);
-    parts.push(`The genre list (use these names only, at most 4, most specific first):\n${genreList()}`);
-    const ask = [];
-    if (need.pick) ask.push('"pick": which record (C1, C2…) is this same book (the same work; any edition will do), or null if none is. confidence "sure" only when title and author clearly agree and nothing contradicts it; "likely" when probable; "none" when no record fits. Give a short reason.');
-    if (need.identify) ask.push('"identity": the book\'s real title, subtitle and authors as printed in the text above (title page, copyright page) or, failing that, the file names. "isbn": only an ISBN printed in the text, else null. confidence "sure" only when the text names them plainly.');
-    if (need.genres) ask.push('"genres": up to 4 names from the genre list; "kind": "fiction" or "nonfiction"; "audience": "adult", "young adult" or "children".');
-    if (need.series) ask.push('"series": the story series this book belongs to and its number (e.g. {"name":"The Expanse","position":"3"}), only when you know it; a publisher\'s line (like "Very Short Introductions") is not a series. null when it stands alone or you do not know.');
-    if (need.description) ask.push('"description": 2 to 4 plain sentences on what the book is about (its premise or subject), no spoilers beyond the opening, no praise or marketing words, not starting with "This book". Only when the text above or your knowledge of this exact book makes clear what it is about; else null.');
-    parts.push(`Answer these:\n- ${ask.join('\n- ')}`);
-    parts.push('Reply with JSON of this shape (use null for anything not asked or not known):\n'
-      + '{"pick": {"candidate": "C1" | null, "confidence": "sure" | "likely" | "none", "reason": "…"} | null,\n'
-      + ' "identity": {"title": "…", "subtitle": null, "authors": ["…"], "isbn": null, "confidence": "sure" | "likely" | "unsure"} | null,\n'
-      + ' "genres": ["…"], "kind": "fiction" | "nonfiction" | null, "audience": "adult" | "young adult" | "children" | null,\n'
-      + ' "series": {"name": "…", "position": "…", "confidence": "sure" | "likely" | "unsure"} | null,\n'
-      + ' "description": "…" | null}');
+  function reviewPrompt(id, b, cands, text, { pick }) {
+    const parts = [`The record as it stands:\n${recordBlock(id, b)}`];
+    parts.push(cands.length ? `Records the book sources returned (the same book; other editions too):\n${cands.map(candLine).join('\n')}` : 'The book sources returned no records for it.');
+    if (text) parts.push(`Text from the first pages of the book's own file (title page, copyright page, opening; may be cut off):\n<<<\n${text}\n>>>`);
+    parts.push(`The genre list (names only from this list, at most 4, most specific first):\n${genreList()}`);
+    const ask = [
+      '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
+        + 'Prefer the book\'s own pages (copyright page) for its edition; for firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series. Leave out fields that are right.',
+      '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" text and links. '
+        + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
+      '"genres", "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children") for the book.',
+    ];
+    if (pick) ask.unshift('"pick": which record (C1, C2…) is this same book, or null if none is. confidence "sure" only when title and author clearly agree and nothing contradicts it; "likely" when probable.');
+    if (b.junk_title || b.identified_by === 'file name') ask.push('"identity": the real title, subtitle and authors as printed on the title page above, confidence "sure" only when printed plainly; null when the record is already right.');
+    parts.push(`Answer:\n- ${ask.join('\n- ')}`);
+    parts.push('Reply with JSON:\n{"pick": {"candidate": "C1", "confidence": "sure|likely|none", "reason": "…"} | null,\n'
+      + ' "identity": {"title": "…", "subtitle": null, "authors": ["…"], "confidence": "sure|likely|unsure"} | null,\n'
+      + ' "changes": [{"field": "firstPublished", "value": "2025", "evidence": ["page", "C3"], "reason": "…"}],\n'
+      + ' "description": {"action": "keep|clean|write", "from": "C1|current|page", "text": "…"},\n'
+      + ' "genres": ["…"], "kind": "fiction|nonfiction", "audience": "adult|young adult|children"}');
     return parts.join('\n\n');
   }
 
-  // Only well-formed parts of an answer are used.
   function clean(a) {
     if (!a || typeof a !== 'object') return null;
-    const s = v => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const s = v => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
     const conf = v => (CONF.has(v) ? v : 'unsure');
-    const out = {};
+    const out = { changes: [] };
     if (a.pick && typeof a.pick === 'object') out.pick = { candidate: s(a.pick.candidate), confidence: conf(a.pick.confidence), reason: clip(a.pick.reason, 300) };
     if (a.identity && typeof a.identity === 'object' && s(a.identity.title)) {
-      out.identity = { title: s(a.identity.title), subtitle: s(a.identity.subtitle), authors: (Array.isArray(a.identity.authors) ? a.identity.authors : []).map(s).filter(Boolean).slice(0, 6),
-        isbn: s(a.identity.isbn), confidence: conf(a.identity.confidence) };
+      out.identity = { title: s(a.identity.title), subtitle: s(a.identity.subtitle), authors: (Array.isArray(a.identity.authors) ? a.identity.authors : []).map(s).filter(Boolean).slice(0, 6), confidence: conf(a.identity.confidence) };
+    }
+    for (const c of Array.isArray(a.changes) ? a.changes : []) {
+      if (!c || !FIELDS.includes(c.field)) continue;
+      const value = c.field === 'authors' ? (Array.isArray(c.value) ? c.value : [c.value]).map(s).filter(Boolean) : s(c.value);
+      if (!value || (Array.isArray(value) && !value.length)) continue;
+      out.changes.push({ field: c.field, value, evidence: (Array.isArray(c.evidence) ? c.evidence : [c.evidence]).map(s).filter(Boolean).slice(0, 6), reason: clip(c.reason, 240) });
+    }
+    if (a.description && typeof a.description === 'object') {
+      const act = ['keep', 'clean', 'write'].includes(a.description.action) ? a.description.action : 'keep';
+      out.description = { action: act, from: s(a.description.from), text: s(a.description.text) };
     }
     out.genres = [...new Set((Array.isArray(a.genres) ? a.genres : []).map(s).filter(g => g && GENRE_NAMES.has(g)))].slice(0, 4);
     out.kind = KINDS.has(a.kind) ? a.kind : null;
     out.audience = AUDIENCES.has(a.audience) ? a.audience : null;
-    if (a.series && typeof a.series === 'object' && s(a.series.name)) out.series = { name: s(a.series.name), position: STD.position(a.series.position), confidence: conf(a.series.confidence) };
-    const d = s(a.description);
-    out.description = d && d.length >= 80 ? d.slice(0, 1500) : null;
     return out;
   }
 
-  async function askAi(prompt, jobId, maxTokens = 1500) {
-    const r = await ai.complete({ task: TASK, system: SYSTEM, prompt, maxTokens, thinking: 'off', source: 'books', jobId, timeout: 90000 });
-    return { answer: clean(parseAnswer(r.text)), model: r.model, cost: callCost(r) || 0, raw: r.text };
+  async function askAi(prompt, jobId, maxTokens = 2500) {
+    const r = await ai.complete({ task: TASK, system: SYSTEM, prompt, maxTokens, thinking: 'off', source: 'books', jobId, timeout: 120000 });
+    return { answer: clean(parseAnswer(r.text)), model: r.model, cost: callCost(r) || 0 };
+  }
+
+  // The record's current value of a field (book record names).
+  function current(id, field) {
+    const b = row(id), f = L.facts(id) || {};
+    return { title: b.title, subtitle: b.subtitle, authors: (f.authors || []).map(a => a.name), series: f.series, seriesIndex: f.seriesIndex, firstPublished: b.first_published,
+      year: b.year, publisher: b.publisher, language: b.language, pages: b.pages, isbn: b.isbn }[field];
+  }
+  const COL = { firstPublished: 'firstPublished', year: 'year', seriesIndex: 'series', authors: 'authors' };
+
+  // ── Covers, no AI: other editions, Open Library by ISBN, Google's large image ──
+  function coverList(b, cands) {
+    const list = [];
+    const add = (url, source) => { if (url && !list.some(x => x.url === url)) list.push({ url, source }); };
+    for (const c of cands) { for (const u of c.coverUrls || []) add(u, c.source); add(c.coverUrl, c.source); }
+    const isbns = [...new Set([b.isbn, ...db.prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn'").all(b.id).map(r => r.value),
+      ...cands.flatMap(c => [c.matchedIsbn, c.isbn13])].filter(Boolean))].slice(0, 4);
+    for (const i of isbns) add(`https://covers.openlibrary.org/b/isbn/${i}-L.jpg?default=false`, 'openlibrary');
+    return list.slice(0, 12);
+  }
+
+  // ── Web search for what is still missing ─────────────────────────
+  const webOn = () => { const v = getSetting('books_enricher_web'); if (v === '1') return true; if (v === '0') return false; return /^gemini:/.test(modelFor('web_lookup') || ''); };
+  async function webFill(id, jobId, gaps) {
+    const b = row(id), f = L.facts(id) || {};
+    const who = (f.authors || []).map(a => a.name).join(', ');
+    const asks = [gaps.firstPublished && 'the year it was first published (any edition or country)', gaps.series && 'whether it belongs to a series of novels, and its number in that series',
+      gaps.cover && 'the web address (URL) of an image of its front cover on the publisher\'s or a library catalogue page'].filter(Boolean);
+    const q = `the book "${b.title}${b.subtitle ? `: ${b.subtitle}` : ''}"${who ? ` by ${who}` : ''}${b.publisher ? ` (${b.publisher})` : ''}: ${asks.join('; ')}.`;
+    const w = await webLookup.lookup(q, { detail: 'book', source: 'books', jobId, maxSources: 6 });
+    let cost = w.cost || 0;
+    if (!w.grounded || !w.notes) return { cost, found: {}, notes: null };
+    const prompt = [`Notes from a web search about the book "${b.title}"${who ? ` by ${who}` : ''}:\n<<<\n${w.notes}\n>>>`,
+      `Sources: ${w.sources.map(s => s.url).join(' · ') || '—'}`,
+      'From these notes only, give: {"firstPublished": "YYYY" | null, "series": "name" | null, "seriesIndex": "n" | null, "coverUrl": "https://…jpg|png|webp" | null}. '
+        + 'null for anything the notes do not state plainly. A publisher\'s line is not a series. Reply with that JSON only.'].join('\n\n');
+    const r = await ai.complete({ task: TASK, prompt, maxTokens: 400, thinking: 'off', source: 'books', jobId, timeout: 60000 });
+    cost += callCost(r) || 0;
+    const a = parseAnswer(r.text) || {};
+    const notes = `${w.notes}\n${w.sources.map(s => s.url).join('\n')}`;
+    const found = {};
+    const y = STD.validYear(a.firstPublished);
+    if (gaps.firstPublished && y && new RegExp(`\\b${y}\\b`).test(w.notes)) found.firstPublished = y;
+    if (gaps.series && typeof a.series === 'string' && a.series.trim() && N.titleKey(w.notes).includes(N.titleKey(a.series)) && !STD.isPublisherLine(a.series)) {
+      found.series = STD.seriesName(a.series); found.seriesIndex = STD.position(a.seriesIndex);
+    }
+    if (gaps.cover && typeof a.coverUrl === 'string' && /^https:\/\/\S+\.(jpe?g|png|webp)(\?\S*)?$/i.test(a.coverUrl) && notes.includes(a.coverUrl)) found.coverUrl = a.coverUrl;
+    return { cost, found, notes: clip(w.notes, 400), sources: w.sources.slice(0, 4) };
   }
 
   // ── One book ──────────────────────────────────────────────────────
@@ -187,81 +326,120 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   async function enrichBook(id, { reason = 'manual', runId = null } = {}) {
     if (!row(id)) throw new Error('Book not found');
     const snap = snapshot(id);
-    const applied = [], suggestion = {};
-    let cost = 0, model = null, answer = null, error = null;
+    const applied = [], suggestion = {}, log = [];   // log: every proposed change and what became of it
+    let cost = 0, model = null, answer = null, error = null, web = null;
     const jobId = crypto.randomUUID();
     const markAs = f => { if (!applied.includes(f)) applied.push(f); };
     try {
-      // The sources first, when the book was never looked up.
-      if (!row(id).metadata_status) {
-        const r = await L.lookup(id);
-        if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); markAs('lookup'); }
-      }
+      // 1. Evidence: ask the sources again (cached answers); a book not settled yet takes a sure match.
+      let lk = null;
+      try {
+        lk = await L.lookup(id);
+        if (lk.status === 'matched' && !['settled', 'edited'].includes(snap.book.metadata_status)) { await L.apply(id, lk.record, lk.from, { by: 'lookup' }); markAs('lookup'); }
+      } catch (e) { log.push({ field: 'lookup', status: 'skipped', reason: e.message }); }
       let b = row(id);
-      const need = needsOf(b);
-      if (!anyNeed(need)) return finish(applied.length ? 'applied' : 'nothing');
-      if (!aiReady()) throw new Error('No AI key for the Book Enricher\'s model (Settings › AI)');
-      const text = need.identify || need.description ? await bookText(id) : '';
+      const loose = ['review', 'none'].includes(b.metadata_status);
+      const cands = evidenceOf(lk && lk.status !== 'unavailable' ? Object.values(lk.bySource).flatMap(s => s.candidates || []) : savedCandidates(id), { loose });
+      const text = await bookText(id);
       const fileNames = copiesOf(id).map(c => path.basename(c.path)).join(' ');
-      let cands = need.pick ? candidatesOf(id) : [];
-      const q = await askAi(enrichPrompt(id, b, need, cands, text), jobId);
+
+      // 2. A cover from other editions, when the book has none.
+      if (needsOf(b).cover && !parse(b.locked, []).includes('cover')) {
+        await L.apply(id, { coverUrls: coverList(b, cands) }, {}, { by: 'assistant', keepStatus: true });
+        if (row(id).cover_file) markAs('cover');
+      }
+      if (!aiReady()) throw new Error('No AI key for the Book Enricher\'s model (Settings › AI)');
+
+      // 3. The review.
+      const pick = ['review', 'none'].includes(b.metadata_status) && cands.length > 0;
+      const q = await askAi(reviewPrompt(id, b, cands, text, { pick }), jobId);
       answer = q.answer; model = q.model; cost += q.cost;
       if (!answer) throw new Error('The AI\'s reply could not be read');
+      const label = l => cands[Number(String(l).replace(/\D/g, '')) - 1] || null;
 
-      // 2. Identify: a sure identity replaces the title the files gave, then the sources are asked again.
-      if (need.identify && answer.identity) {
-        const idn = answer.identity;
-        const isbn = verifiedIsbn(idn.isbn, `${text} ${fileNames}`);
-        if (idn.confidence === 'sure') {
-          await L.apply(id, { title: idn.title, ...(idn.subtitle ? { subtitle: idn.subtitle } : {}), ...(idn.authors.length ? { authors: idn.authors.map(name => ({ name, role: 'author' })) } : {}),
-            ...(isbn ? { isbn } : {}) }, {}, { by: 'assistant', keepStatus: true });
-          markAs('identity');
-          const r = await L.lookup(id);
-          if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); markAs('lookup'); }
-          else if (r.status === 'review') {
-            // One more question: which of the new records is it.
-            b = row(id); cands = candidatesOf(id);
-            if (cands.length) {
-              const q2 = await askAi(enrichPrompt(id, b, { pick: true }, cands, ''), jobId, 600);
-              cost += q2.cost;
-              if (q2.answer?.pick) answer.pick = q2.answer.pick;
-            }
-          }
-        } else if (idn.confidence === 'likely') suggestion.identity = { ...idn, isbn };
-      }
-
-      // 1. Pick a record.
-      if (answer.pick?.candidate) {
-        const c = cands[Number(String(answer.pick.candidate).replace(/\D/g, '')) - 1];
+      // A record for a book waiting for review.
+      if (pick && answer.pick?.candidate) {
+        const c = label(answer.pick.candidate);
         if (c && answer.pick.confidence === 'sure') {
           const full = fill(c, await L.sources[c.source]?.details(c).catch(() => null));
           const { record, from } = merge(L.facts(id), [{ ...full, match: c.match || {}, sure: true }]);
           await L.apply(id, record, from, { by: 'assistant' });
           markAs('pick');
-        } else if (c && answer.pick.confidence === 'likely') {
-          suggestion.pick = { source: c.source, sourceId: c.sourceId, title: c.title, authors: (c.authors || []).map(a => a.name), reason: answer.pick.reason };
-        }
+        } else if (c && answer.pick.confidence === 'likely') suggestion.pick = { source: c.source, sourceId: c.sourceId, title: c.title, authors: (c.authors || []).map(a => a.name), reason: answer.pick.reason };
+      }
+      // A book known only by a file name: its title page.
+      b = row(id);
+      if (answer.identity && (b.junk_title || b.identified_by === 'file name')) {
+        const idn = answer.identity;
+        const same = N.titleKey(idn.title) === N.titleKey(b.title) && (!idn.subtitle || N.titleKey(idn.subtitle) === N.titleKey(b.subtitle));
+        if (!same && idn.confidence === 'sure' && pageHolds(`${text} ${fileNames}`, 'title', idn.title)) {
+          await L.apply(id, { title: idn.title, ...(idn.subtitle ? { subtitle: idn.subtitle } : {}), ...(idn.authors.length && pageHolds(text, 'authors', idn.authors) ? { authors: idn.authors.map(name => ({ name, role: 'author' })) } : {}) },
+            {}, { by: 'assistant', keepStatus: true });
+          markAs('identity');
+          // Ask the sources again with the real title.
+          try { const r = await L.lookup(id); if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); markAs('lookup'); } } catch { /* keep the identity */ }
+        } else if (!same && idn.confidence !== 'unsure') suggestion.identity = idn;
       }
 
-      // 3–5: only what is still missing after the pick.
+      // Field by field: fill and correct, only with checked evidence.
       b = row(id);
-      const now = needsOf(b);
-      const fill2 = {};
-      // Fields locked by an edit are never touched (apply() skips them too; here they are not reported).
-      const locked = new Set(parse(b.locked, []));
-      const open = f => !locked.has(f);
-      if (now.genres && answer.genres.length && open('genres')) { fill2.genres = answer.genres; markAs('genres'); }
-      if (!b.kind && answer.kind && open('kind')) { fill2.kind = answer.kind; markAs('kind'); }
-      if (!b.audience && answer.audience && open('audience')) { fill2.audience = answer.audience; markAs('audience'); }
-      if (now.series && answer.series && open('series')) {
-        // A series only when a source record names it too (the AI alone is not enough).
-        const key = N.titleKey(STD.seriesName(answer.series.name));
-        const seen = candidatesOf(id).flatMap(c => c.series || []).find(s => N.titleKey(STD.seriesName(s.name)) === key);
-        if (seen && answer.series.confidence !== 'unsure') { fill2.series = STD.seriesName(seen.name); fill2.seriesIndex = STD.position(seen.position) || answer.series.position || null; markAs('series'); }
-        else if (answer.series.confidence !== 'unsure') suggestion.series = answer.series;
+      const locked = new Set(parse(b.locked, [])), srcOf = parse(b.field_sources, {});
+      const rec = {};
+      for (const ch of answer.changes) {
+        const field = ch.field, col = COL[field] || field;
+        if (locked.has(col) || (field === 'seriesIndex' && locked.has('series'))) { log.push({ ...ch, status: 'locked' }); continue; }
+        if (field === 'series' && STD.isPublisherLine(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a series' }); continue; }
+        const now = current(id, field);
+        if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
+        const onPage = ch.evidence.some(e => /^page$/i.test(e)) && pageHolds(field === 'isbn' ? `${text} ${fileNames}` : text, field, ch.value);
+        const backers = new Set(ch.evidence.map(label).filter(c => c && candHolds(c, field, ch.value)).map(c => c.source));
+        const empty = norm(field, now) == null;
+        const ok = empty ? (onPage || backers.size >= 1) : (onPage || backers.size >= 2 || (backers.size >= 1 && WEAK.has(srcOf[col])));
+        if (!onPage && !backers.size) { log.push({ ...ch, status: 'rejected', why: 'no record or page holds it' }); continue; }
+        if (!ok) { (suggestion.changes = suggestion.changes || {})[field] = { value: ch.value, evidence: ch.evidence, reason: ch.reason, was: now ?? null }; log.push({ ...ch, status: 'suggested' }); continue; }
+        if (field === 'authors') rec.authors = ch.value.map(name => ({ name, role: 'author' }));
+        else if (field === 'series') rec.series = STD.seriesName(ch.value);
+        else if (field === 'seriesIndex') rec.seriesIndex = STD.position(ch.value);
+        else if (field === 'firstPublished' || field === 'year' || field === 'pages') rec[field] = norm(field, ch.value);
+        else if (field === 'isbn') rec.isbn = STD.isbn13(ch.value);
+        else if (field === 'language') rec.language = STD.language(ch.value);
+        else rec[field] = String(ch.value);
+        log.push({ ...ch, was: now ?? null, status: empty ? 'filled' : 'corrected' });
+        markAs(field);
       }
-      if (now.description && answer.description && open('description')) { fill2.description = answer.description; markAs('description'); }
-      if (Object.keys(fill2).length) await L.apply(id, fill2, {}, { by: 'assistant', keepStatus: true });
+      if (rec.seriesIndex && !rec.series) rec.series = L.facts(id)?.series || undefined;
+      if (rec.series && rec.seriesIndex === undefined) rec.seriesIndex = L.facts(id)?.seriesIndex ?? null;
+      if (rec.series === undefined) delete rec.series;
+
+      // The description: tidied from a record (or the current one), or written from the pages when there is none anywhere.
+      const d = answer.description;
+      if (d && d.text && d.text.length >= 80 && d.action !== 'keep' && !locked.has('description')) {
+        const fromC = d.from && /^c\d+$/i.test(d.from) ? label(d.from) : null;
+        const source = fromC?.description || (/^current$/i.test(d.from || '') ? b.description : null);
+        if (d.action === 'clean' && source && overlap(d.text, source) >= 0.8 && N.titleKey(d.text) !== N.titleKey(b.description)) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
+        else if (d.action === 'write' && !b.description && !cands.some(c => c.description) && text.length > 400) { rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: 'written from the pages' }); }
+        else log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
+      }
+      if (!parse(b.genres, []).length && answer.genres.length && !locked.has('genres')) { rec.genres = answer.genres; markAs('genres'); }
+      if (!b.kind && answer.kind && !locked.has('kind')) { rec.kind = answer.kind; markAs('kind'); }
+      if (!b.audience && answer.audience && !locked.has('audience')) { rec.audience = answer.audience; markAs('audience'); }
+      if (Object.keys(rec).length) await L.apply(id, rec, {}, { by: 'assistant', keepStatus: true });
+
+      // 4. The web, for what is still missing.
+      b = row(id);
+      const gaps = needsOf(b);
+      const want = { firstPublished: gaps.firstPublished && !locked.has('firstPublished'), series: gaps.series && !locked.has('series'), cover: gaps.cover && !locked.has('cover') };
+      if (webLookup && webOn() && (want.firstPublished || want.series || want.cover)) {
+        try {
+          web = await webFill(id, jobId, want);
+          cost += web.cost;
+          const wf = web.found, wrec = {};
+          if (wf.firstPublished) { wrec.firstPublished = wf.firstPublished; markAs('firstPublished'); log.push({ field: 'firstPublished', value: wf.firstPublished, status: 'filled from the web' }); }
+          if (wf.series) { wrec.series = wf.series; wrec.seriesIndex = wf.seriesIndex; markAs('series'); log.push({ field: 'series', value: `${wf.series}${wf.seriesIndex ? ` #${wf.seriesIndex}` : ''}`, status: 'filled from the web' }); }
+          if (Object.keys(wrec).length) await L.apply(id, wrec, Object.fromEntries(Object.keys(wrec).map(k => [k, 'web'])), { by: 'assistant', keepStatus: true });
+          if (wf.coverUrl) { await L.apply(id, { coverUrls: [{ url: wf.coverUrl, source: 'web' }] }, {}, { by: 'assistant', keepStatus: true }); if (row(id).cover_file) { markAs('cover'); log.push({ field: 'cover', status: 'found on the web' }); } }
+        } catch (e) { log.push({ field: 'web', status: 'skipped', reason: e.message }); }
+      }
       return finish(applied.length ? 'applied' : Object.keys(suggestion).length ? 'suggested' : 'nothing');
     } catch (e) {
       error = e.message;
@@ -270,12 +448,13 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
 
     function finish(status) {
-      db.prepare("UPDATE books SET ai_enriched_at = datetime('now') WHERE id = ?").run(id);
+      db.prepare("UPDATE books SET ai_enriched_at = datetime('now'), ai_version = ? WHERE id = ?").run(status === 'failed' ? null : REVIEW_VERSION, id);
+      const stored = answer ? { ...answer, log, ...(web ? { web: { notes: web.notes, sources: web.sources } } : {}) } : (log.length ? { log } : null);
       const info = db.prepare(`INSERT INTO book_ai_answers (book_id, run_id, job_id, kind, reason, model, answer, applied, suggestion, snapshot, status, cost, error)
-        VALUES (?, ?, ?, 'enrich', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, reason, model, answer ? JSON.stringify(answer) : null, JSON.stringify(status === 'failed' ? [] : applied),
+        VALUES (?, ?, ?, 'enrich', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, reason, model, stored ? JSON.stringify(stored) : null, JSON.stringify(status === 'failed' ? [] : applied),
         Object.keys(suggestion).length ? JSON.stringify(suggestion) : null, status === 'applied' ? JSON.stringify(snap) : null, status, cost || null, error);
-      if (status !== 'nothing' || cost) logger?.info?.('books-enricher', `Book enricher: "${snap.book?.title}" ${status}`, { id, applied, suggested: Object.keys(suggestion), error: error || undefined });
-      return { status, applied: status === 'failed' ? [] : applied, suggestion, cost, answerId: Number(info.lastInsertRowid), jobId, error };
+      logger?.info?.('books-enricher', `Book enricher: "${snap.book?.title}" ${status}`, { id, applied, suggested: Object.keys(suggestion), error: error || undefined });
+      return { status, applied: status === 'failed' ? [] : applied, suggestion, cost, answerId: Number(info.lastInsertRowid), jobId, error, log };
     }
   }
 
@@ -288,12 +467,12 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const tags = parse(b.tags, []);
     try {
       if (!aiReady()) throw new Error('No AI key for the Book Enricher\'s model (Settings › AI)');
-      const prompt = [`A book in the library:\n${bookBlock(id, b)}${tags.length ? `\nSubjects from the sources: ${tags.slice(0, 15).join(', ')}` : ''}`,
+      const prompt = [`A book in the library:\n${recordBlock(id, b)}${tags.length ? `\nSubjects from the sources: ${tags.slice(0, 15).join(', ')}` : ''}`,
         `The genre list:\n${genreList()}`,
         'Choose up to 4 genres from the list for this book, most specific first, and say whether it is fiction or nonfiction and who it is for.',
         'Reply with JSON: {"genres": ["…"], "kind": "fiction" | "nonfiction", "audience": "adult" | "young adult" | "children"}'].join('\n\n');
-      const q = await askAi(prompt, jobId, 400);
-      answer = q.answer; model = q.model; cost = q.cost;
+      const r = await ai.complete({ task: TASK, prompt, maxTokens: 400, thinking: 'off', source: 'books', jobId, timeout: 60000 });
+      answer = clean(parseAnswer(r.text)); model = r.model; cost = callCost(r) || 0;
       if (!answer) throw new Error('The AI\'s reply could not be read');
       if (answer.genres.length) {
         await L.apply(id, { genres: answer.genres, ...(answer.kind ? { kind: answer.kind } : {}), ...(answer.audience && !b.audience ? { audience: answer.audience } : {}) }, {}, { by: 'assistant', keepStatus: true });
@@ -302,8 +481,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       db.prepare('UPDATE books SET genre_version = ? WHERE id = ?').run(GENRE_VERSION, id);
     } catch (e) { error = e.message; status = 'failed'; }
     const info = db.prepare(`INSERT INTO book_ai_answers (book_id, run_id, job_id, kind, reason, model, answer, applied, snapshot, status, cost, error)
-      VALUES (?, ?, ?, 'genres', 'backlog', ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, model, answer ? JSON.stringify(answer) : null, JSON.stringify(status === 'applied' ? ['genres'] : []),
-      status === 'applied' ? JSON.stringify(snap) : null, status, cost || null, error);
+      VALUES (?, ?, ?, 'genres', 'backlog', ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, model, answer ? JSON.stringify({ genres: answer.genres, kind: answer.kind, audience: answer.audience }) : null,
+      JSON.stringify(status === 'applied' ? ['genres'] : []), status === 'applied' ? JSON.stringify(snap) : null, status, cost || null, error);
     return { status, applied: status === 'applied' ? ['genres'] : [], cost, answerId: Number(info.lastInsertRowid), jobId, error };
   }
 
@@ -327,7 +506,6 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
           job.cost += r.cost || 0;
           if (r.error && job.errors.length < 50) job.errors.push(`${job.current}: ${r.error}`);
           if (!job.aiRunId && r.cost) job.aiRunId = aiRunOf(r.jobId);
-          // Three failures in a row with nothing done (no key, provider down): stop rather than fail every book.
           if (job.failed >= 3 && !job.applied && !job.suggested && !job.nothing) { job.errors.push('Stopped after 3 failures in a row.'); break; }
         } catch (e) { job.failed++; if (job.errors.length < 50) job.errors.push(`${job.current}: ${e.message}`); }
         job.done++;
@@ -343,32 +521,26 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   }
   const stop = () => { if (job) job.stop = true; return job; };
 
-  // ── The backlog: books never looked at by the enricher, by what they lack ──
+  // ── The backlog: never reviewed, or reviewed by an older version (both only on a click) ──
   function perBook(kind = 'enrich') {
-    const r = db.prepare("SELECT AVG(cost) AS c, COUNT(*) AS n FROM (SELECT cost FROM book_ai_answers WHERE kind = ? AND cost > 0 ORDER BY id DESC LIMIT 50)").get(kind);
+    const r = db.prepare("SELECT AVG(cost) AS c, COUNT(*) AS n FROM (SELECT cost FROM book_ai_answers WHERE kind = ? AND cost > 0 AND (kind = 'genres' OR answer LIKE '%\"log\"%') ORDER BY id DESC LIMIT 50)").get(kind);
     if (r?.n >= 10) return r.c;
     const model = modelFor(TASK);
-    return model ? estimateCost(model, kind === 'genres' ? { input_tokens: 900, output_tokens: 60 } : { input_tokens: 3200, output_tokens: 450 }) || 0 : 0;
+    return model ? estimateCost(model, kind === 'genres' ? { input_tokens: 900, output_tokens: 60 } : { input_tokens: 5000, output_tokens: 700 }) || 0 : 0;
   }
-  function backlog() {
-    const ids = db.prepare('SELECT id FROM books WHERE ai_enriched_at IS NULL ORDER BY sort_title').all().map(r => r.id);
-    const counts = { notLookedUp: 0, pick: 0, identify: 0, genres: 0, series: 0, description: 0 };
-    const todo = [];
+  function backlog({ all = false } = {}) {
+    const ids = db.prepare(`SELECT id FROM books WHERE ${all ? '1' : 'ai_enriched_at IS NULL OR COALESCE(ai_version, 1) < ?'} ORDER BY sort_title`).all(...(all ? [] : [REVIEW_VERSION])).map(r => r.id);
+    const counts = { never: 0, older: 0, pick: 0, identify: 0, genres: 0, description: 0, cover: 0, firstPublished: 0 };
     for (const id of ids) {
-      const n = needsOf(row(id));
-      if (n.lookup) counts.notLookedUp++;
-      if (n.pick) counts.pick++;
-      if (n.identify) counts.identify++;
-      if (n.genres) counts.genres++;
-      if (n.series) counts.series++;
-      if (n.description) counts.description++;
-      if (n.lookup || anyNeed(n)) todo.push(id);
+      const b = row(id), n = needsOf(b);
+      if (!b.ai_enriched_at) counts.never++; else counts.older++;
+      for (const k of ['pick', 'identify', 'genres', 'description', 'cover', 'firstPublished']) if (n[k]) counts[k]++;
     }
-    return { ids: todo, total: todo.length, counts, perBook: perBook('enrich') };
+    return { ids, total: ids.length, counts, perBook: perBook('enrich'), reviewed: db.prepare('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?').get(REVIEW_VERSION).n };
   }
   const genresPending = () => db.prepare('SELECT id FROM books WHERE genre_version IS NULL OR genre_version <> ? ORDER BY sort_title').all(GENRE_VERSION).map(r => r.id);
 
-  // New imports (on its own, once): books added since the enricher first saw the library.
+  // New imports (on their own, once): books added since the enricher first saw the library.
   function sinceMark() {
     let since = getSetting('books_enricher_since');
     if (!since) { since = db.prepare("SELECT datetime('now') AS t").get().t; setSetting('books_enricher_since', since); return null; }
@@ -398,37 +570,49 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     logger?.info?.('books-enricher', 'Book enricher run undone', { run: runId, books: n });
     return n;
   }
-  // A suggestion taken by an admin (Metadata review): the same steps as a sure answer.
+  // A suggestion taken by an admin (Metadata review): part = pick | identity | change:<field>.
   async function accept(answerId, part) {
     const a = db.prepare('SELECT * FROM book_ai_answers WHERE id = ?').get(answerId);
     if (!a) throw new Error('Answer not found');
     const sug = parse(a.suggestion, {});
     const snap = snapshot(a.book_id);
     if (part === 'pick' && sug.pick) {
-      const c = candidatesOf(a.book_id).find(x => x.source === sug.pick.source && String(x.sourceId) === String(sug.pick.sourceId));
+      const c = savedCandidates(a.book_id).find(x => x.source === sug.pick.source && String(x.sourceId) === String(sug.pick.sourceId));
       if (!c) throw new Error('That record is no longer there; look the book up again');
       const full = fill(c, await L.sources[c.source]?.details(c).catch(() => null));
       const { record, from } = merge(L.facts(a.book_id), [{ ...full, match: c.match || {}, sure: true }]);
       await L.apply(a.book_id, record, from, { by: 'assistant' });
+      delete sug.pick;
     } else if (part === 'identity' && sug.identity) {
       const i = sug.identity;
-      await L.apply(a.book_id, { title: i.title, ...(i.subtitle ? { subtitle: i.subtitle } : {}), ...(i.authors?.length ? { authors: i.authors.map(name => ({ name, role: 'author' })) } : {}), ...(i.isbn ? { isbn: i.isbn } : {}) },
+      await L.apply(a.book_id, { title: i.title, ...(i.subtitle ? { subtitle: i.subtitle } : {}), ...(i.authors?.length ? { authors: i.authors.map(name => ({ name, role: 'author' })) } : {}) },
         {}, { by: 'assistant', keepStatus: true });
-    } else if (part === 'series' && sug.series) {
-      await L.apply(a.book_id, { series: STD.seriesName(sug.series.name), seriesIndex: sug.series.position || null }, {}, { by: 'assistant', keepStatus: true });
+      delete sug.identity;
+    } else if (part.startsWith('change:') && sug.changes?.[part.slice(7)]) {
+      const field = part.slice(7), v = sug.changes[field].value;
+      const rec = field === 'authors' ? { authors: (Array.isArray(v) ? v : [v]).map(name => ({ name, role: 'author' })) }
+        : field === 'series' ? { series: STD.seriesName(v), seriesIndex: L.facts(a.book_id)?.seriesIndex ?? null }
+        : field === 'seriesIndex' ? { series: L.facts(a.book_id)?.series, seriesIndex: STD.position(v) }
+        : { [field]: ['firstPublished', 'year', 'pages'].includes(field) ? norm(field, v) : field === 'isbn' ? STD.isbn13(v) : field === 'language' ? STD.language(v) : String(v) };
+      await L.apply(a.book_id, rec, {}, { by: 'assistant', keepStatus: true });
+      delete sug.changes[field];
+      if (!Object.keys(sug.changes).length) delete sug.changes;
     } else throw new Error('Nothing to accept');
-    delete sug[part];
     db.prepare(`INSERT INTO book_ai_answers (book_id, run_id, job_id, kind, reason, model, answer, applied, snapshot, status) VALUES (?, ?, ?, 'enrich', 'accepted', ?, ?, ?, ?, 'accepted')`)
-      .run(a.book_id, a.run_id, a.job_id, a.model, a.answer, JSON.stringify([part]), JSON.stringify(snap));
-    db.prepare('UPDATE book_ai_answers SET suggestion = ?, status = ? WHERE id = ?').run(Object.keys(sug).length ? JSON.stringify(sug) : null, Object.keys(sug).length ? a.status : 'accepted', answerId);
+      .run(a.book_id, a.run_id, a.job_id, a.model, null, JSON.stringify([part.replace(/^change:/, '')]), JSON.stringify(snap));
+    const left = Object.keys(sug).length;
+    db.prepare('UPDATE book_ai_answers SET suggestion = ?, status = ? WHERE id = ?').run(left ? JSON.stringify(sug) : null, left ? a.status : 'accepted', answerId);
     return true;
   }
   function dismiss(answerId, part) {
     const a = db.prepare('SELECT suggestion, status FROM book_ai_answers WHERE id = ?').get(answerId);
     if (!a) throw new Error('Answer not found');
     const sug = parse(a.suggestion, {});
-    if (part) delete sug[part]; else for (const k of Object.keys(sug)) delete sug[k];
-    db.prepare('UPDATE book_ai_answers SET suggestion = ?, status = ? WHERE id = ?').run(Object.keys(sug).length ? JSON.stringify(sug) : null, Object.keys(sug).length ? a.status : 'dismissed', answerId);
+    if (!part) for (const k of Object.keys(sug)) delete sug[k];
+    else if (part.startsWith('change:')) { if (sug.changes) delete sug.changes[part.slice(7)]; if (sug.changes && !Object.keys(sug.changes).length) delete sug.changes; }
+    else delete sug[part];
+    const left = Object.keys(sug).length;
+    db.prepare('UPDATE book_ai_answers SET suggestion = ?, status = ? WHERE id = ?').run(left ? JSON.stringify(sug) : null, left ? a.status : 'dismissed', answerId);
   }
   // The latest answers about a book (Metadata page) and the suggestions waiting (Metadata review).
   function answersOf(bookId, limit = 5) {
@@ -437,8 +621,12 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   function suggestions() {
     return db.prepare("SELECT a.*, b.title FROM book_ai_answers a JOIN books b ON b.id = a.book_id WHERE a.suggestion IS NOT NULL AND a.status = 'suggested' ORDER BY a.id DESC LIMIT 300").all().map(viewOf);
   }
-  const viewOf = a => ({ id: a.id, bookId: a.book_id, title: a.title, runId: a.run_id, jobId: a.job_id, kind: a.kind, reason: a.reason, model: a.model ? modelName(a.model) : null, at: a.asked_at,
-    status: a.status, applied: parse(a.applied, []), suggestion: parse(a.suggestion, null), answer: parse(a.answer, null), cost: a.cost, error: a.error, undoable: !!a.snapshot && ['applied', 'accepted'].includes(a.status) });
+  const viewOf = a => {
+    const ans = parse(a.answer, null);
+    return { id: a.id, bookId: a.book_id, title: a.title, runId: a.run_id, jobId: a.job_id, kind: a.kind, reason: a.reason, model: a.model ? modelName(a.model) : null, at: a.asked_at,
+      status: a.status, applied: parse(a.applied, []), suggestion: parse(a.suggestion, null), log: ans?.log || [], web: ans?.web || null, cost: a.cost, error: a.error,
+      undoable: !!a.snapshot && ['applied', 'accepted'].includes(a.status) };
+  };
   function runs(limit = 8) {
     return db.prepare(`SELECT run_id, MIN(asked_at) AS at, COUNT(*) AS books, SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) AS applied, SUM(CASE WHEN status = 'suggested' THEN 1 ELSE 0 END) AS suggested,
       SUM(CASE WHEN status = 'undone' THEN 1 ELSE 0 END) AS undone, SUM(COALESCE(cost, 0)) AS cost, MAX(kind) AS kind, MAX(reason) AS reason, MAX(job_id) AS job_id
@@ -447,7 +635,9 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   }
 
   return { enrichBook, retagBook, run, stop, job: () => job, busy, backlog, genresPending, newImports, undoAnswer, undoRun, accept, dismiss, answersOf, suggestions, runs, perBook,
-    ready: () => !!aiReady(), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; }, needsOf: id => needsOf(row(id)) };
+    ready: () => !!aiReady(), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; }, needsOf: id => needsOf(row(id)),
+    web: () => ({ on: webOn(), available: !!webLookup, model: modelFor('web_lookup') ? modelName(modelFor('web_lookup')) : null, gemini: /^gemini:/.test(modelFor('web_lookup') || ''), setting: getSetting('books_enricher_web') }),
+    version: REVIEW_VERSION };
 }
 
-module.exports = { createBookEnricher, parseAnswer, verifiedIsbn, TASK };
+module.exports = { createBookEnricher, parseAnswer, verifiedIsbn, candHolds, pageHolds, overlap, TASK, REVIEW_VERSION };

@@ -606,3 +606,6 @@ body[data-side="books"] { background: #121417; }
 body[data-side="books"] .aii-pop { --om-base: #1A1D21; --om-text: #E8E3D8; --td-yellow: #E0B46A;
   border: 1px solid #3A3F46; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.5); font-family: 'Inter', system-ui, sans-serif; }
 body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-yellow: #E0B46A; }
+/* Sidebar badge (Manage library: what waits on Metadata review), 2026-11-26 */
+.bks-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bk-accent); color: var(--bk-on-accent);
+  font: 700 11px/20px var(--bk-sans); text-align: center; }

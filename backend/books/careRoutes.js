@@ -28,19 +28,27 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null }) 
   const brief = b => ({ id: b.id, title: b.title, authors: authorsOf.all(b.id).map(a => a.name), status: b.metadata_status || null });
   const userOf = req => req.user?.sub || req.user?.id || null;
 
+  // What waits for an admin (the sidebar's Manage library badge): books in review and the enricher's suggestions.
+  app.get('/api/admin/bookshelf/attention', requireAdmin, (req, res) => {
+    const review = db.prepare("SELECT COUNT(*) AS n FROM books WHERE metadata_status = 'review'").get().n;
+    const suggestions = db.prepare("SELECT COUNT(*) AS n FROM book_ai_answers WHERE suggestion IS NOT NULL AND status = 'suggested'").get().n;
+    res.json({ review, suggestions, total: review + suggestions });
+  });
+
   // ── The book enricher ─────────────────────────────────────────────
   app.get('/api/admin/bookshelf/enricher', requireAdmin, (req, res) => {
     const b = enricher.backlog();
-    res.json({ ready: enricher.ready(), model: enricher.model(), auto: db.prepare("SELECT value FROM settings WHERE key = 'books_auto_enrich'").get()?.value !== '0',
-      job: enricher.job(), backlog: { total: b.total, counts: b.counts, perBook: b.perBook }, runs: enricher.runs(), suggestions: enricher.suggestions().length });
+    res.json({ ready: enricher.ready(), model: enricher.model(), version: enricher.version, web: enricher.web(),
+      auto: db.prepare("SELECT value FROM settings WHERE key = 'books_auto_enrich'").get()?.value !== '0',
+      job: enricher.job(), backlog: { total: b.total, counts: b.counts, perBook: b.perBook, reviewed: b.reviewed }, runs: enricher.runs(), suggestions: enricher.suggestions().length });
   });
-  // The backlog (books the enricher has not looked at): limit 0 = all of it.
+  // The backlog (never reviewed, or by an older version): limit 0 = all of it. all: review every book again (a click only).
   app.post('/api/admin/bookshelf/enricher/run', requireAdmin, (req, res) => {
     try {
       if (enricher.busy()) return res.status(409).json({ error: 'The book enricher is already running' });
       if (!enricher.ready()) return res.status(400).json({ error: 'No AI key for the Book Enricher\'s model (Settings › AI)' });
       const limit = Math.max(0, Number(req.body?.limit) || 0);
-      const ids = enricher.backlog().ids;
+      const ids = enricher.backlog({ all: !!req.body?.all }).ids;
       const list = limit ? ids.slice(0, limit) : ids;
       if (!list.length) return res.json({ started: false, job: enricher.job() });
       enricher.run(list, { reason: 'backlog', userId: userOf(req) }).catch(e => logger?.warn?.('books-enricher', 'Backlog run failed', e.message));

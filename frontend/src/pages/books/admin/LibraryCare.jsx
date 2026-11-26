@@ -51,32 +51,50 @@ function NoKey({ ready }) {
 export function EnricherPanel({ onChanged }) {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/enricher', useCallback(x => x?.job?.running, []));
   const [confirmUndo, setConfirmUndo] = useState(null);
+  const [confirmAll, setConfirmAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const act = async fn => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); load(); onChanged?.(); };
+  const setFlag = (k, v) => act(() => getJson('/api/admin/bookshelf/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [k]: v }) }));
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const c = d.backlog.counts, running = d.job?.running;
-  const parts = [[c.pick, 'waiting for review'], [c.identify, 'known only by a file name'], [c.notLookedUp, 'not looked up yet'], [c.genres, 'without genres'],
-    [c.description, 'without a description'], [c.series, 'fiction without a series']].filter(([n]) => n);
+  const parts = [[c.never, 'never reviewed'], [c.older, 'reviewed by the earlier version']].filter(([n]) => n);
+  const gaps = [[c.pick, 'waiting for review'], [c.identify, 'known only by a file name'], [c.description, 'no description'], [c.cover, 'no cover'], [c.firstPublished, 'no first-published year'], [c.genres, 'no genres']].filter(([n]) => n);
   return (
     <div className="bka-enricher">
-      <p className="bka-hint">The Book Enricher reads what the sources returned and the book's own first pages, then picks the right record, identifies books
-        from their title pages, sorts genres, checks series and writes missing descriptions. Sure answers are applied (marked <em>Assistant</em>, and can be undone);
-        likely ones wait on <Link to="/books/admin/review">Metadata review</Link>. Model: <strong>{d.model || 'none'}</strong> (<Link to="/books/settings?group=ai">Settings › AI</Link>).</p>
+      <p className="bka-hint">The Book Enricher reviews each book's record against the evidence: every record the sources return (other editions too) and the book's own
+        title and copyright pages. It fills gaps, corrects errors such as the wrong year, tidies descriptions (the publisher's text kept, review quotes and taglines dropped),
+        finds covers from other editions, and sorts genres. Every value must be backed by a record or the book's pages; corrections need the pages or two sources.
+        Changes are marked <em>Assistant</em> and can be undone; anything less certain waits on <Link to="/books/admin/review">Metadata review</Link>.
+        Model: <strong>{d.model || 'none'}</strong> (<Link to="/books/settings?group=ai">Settings › AI</Link>).</p>
       <NoKey ready={d.ready} />
-      <label className="bka-switch">
-        <input type="checkbox" checked={d.auto} onChange={e => act(() => getJson('/api/admin/bookshelf/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ books_auto_enrich: e.target.checked ? '1' : '0' }) }))} />
-        <span className="bka-switch-ui" aria-hidden="true" />
-        <span><strong>Use the AI once on each new book</strong><small>Like the comic enricher: after a scan finds new books (and their lookups), each is enriched once. Books already in the library are the backlog below.</small></span>
-      </label>
+      <div className="bka-switches">
+        <label className="bka-switch">
+          <input type="checkbox" checked={d.auto} onChange={e => setFlag('books_auto_enrich', e.target.checked ? '1' : '0')} />
+          <span className="bka-switch-ui" aria-hidden="true" />
+          <span><strong>Review each new book once</strong><small>Like the comic enricher: after a scan finds new books, each is reviewed once on its own. Books already in the library are reviewed only when you start it below.</small></span>
+        </label>
+        <label className="bka-switch">
+          <input type="checkbox" checked={!!d.web?.on} disabled={!d.web?.available} onChange={e => setFlag('books_enricher_web', e.target.checked ? '1' : '0')} />
+          <span className="bka-switch-ui" aria-hidden="true" />
+          <span><strong>Search the web for what is still missing</strong><small>First published, series and covers the sources and pages left empty; only empty fields are filled, and only with what the pages said.
+            Web Search model: {d.web?.model || 'none'}{d.web?.gemini ? ' (Google Search: free up to a monthly allowance)' : ' (a paid search; Gemini is free up to a monthly allowance)'}.</small></span>
+        </label>
+      </div>
       <h3 className="bka-sub">The backlog</h3>
       {d.backlog.total ? (
-        <p className="bka-hint"><strong>{plural(d.backlog.total, 'book')}</strong> the enricher has not looked at yet{parts.length ? `: ${parts.map(([n, w]) => `${n.toLocaleString()} ${w}`).join(', ')}` : ''}.
-          {' '}All of them: {estimate(d.backlog.total, d.backlog.perBook)}{d.backlog.perBook ? ` (≈ ${fmtCost(d.backlog.perBook)} a book)` : ''}.</p>
-      ) : <p className="bka-hint">Every book has been looked at by the enricher.</p>}
+        <p className="bka-hint"><strong>{plural(d.backlog.total, 'book')}</strong> to review{parts.length ? ` (${parts.map(([n, w]) => `${n.toLocaleString()} ${w}`).join(', ')})` : ''}{gaps.length ? `; among them ${gaps.map(([n, w]) => `${n.toLocaleString()} ${w}`).join(', ')}` : ''}.
+          {' '}All of them: {estimate(d.backlog.total, d.backlog.perBook)}{d.backlog.perBook ? ` (≈ ${fmtCost(d.backlog.perBook)} a book, web searches not counted)` : ''}.</p>
+      ) : <p className="bka-hint">Every book has been reviewed ({plural(d.backlog.reviewed || 0, 'book')}).</p>}
       <div className="bka-actions">
         <button type="button" className="bks-btn" disabled={busy || running || !d.ready || !d.backlog.total} onClick={() => act(() => post('/api/admin/bookshelf/enricher/run', { limit: 5 }))}>Try 5 books</button>
         <button type="button" className="bks-btn bks-btn-primary" disabled={busy || running || !d.ready || !d.backlog.total} onClick={() => act(() => post('/api/admin/bookshelf/enricher/run', { limit: 0 }))}>Run on the backlog</button>
         {running && <button type="button" className="bks-btn" onClick={() => act(() => post('/api/admin/bookshelf/enricher/stop'))}>Stop</button>}
+        {!running && d.backlog.reviewed > 0 && (confirmAll ? (
+          <>
+            <button type="button" className="bks-btn bks-btn-primary" disabled={busy || !d.ready} onClick={() => act(async () => { await post('/api/admin/bookshelf/enricher/run', { all: true }); setConfirmAll(false); })}>Yes, review every book again</button>
+            <button type="button" className="bks-btn" onClick={() => setConfirmAll(false)}>Cancel</button>
+          </>
+        ) : <button type="button" className="bks-btn" disabled={busy || !d.ready} onClick={() => setConfirmAll(true)}>Review every book again…</button>)}
       </div>
       {d.job && d.job.kind === 'enrich' && <JobLine job={d.job} />}
       {d.suggestions > 0 && <p className="bka-hint"><Link to="/books/admin/review">{plural(d.suggestions, 'suggestion')}</Link> from the enricher wait for you.</p>}
