@@ -80,6 +80,47 @@ function initBooksSchema(db) {
       message TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS book_scan_notes_run ON book_scan_notes(run_id);
+    -- The standard record (2026-11-26; design doc "Metadata standard"): every identifier a book has.
+    CREATE TABLE IF NOT EXISTS book_identifiers (
+      book_id TEXT NOT NULL,
+      scheme  TEXT NOT NULL,                          -- isbn | asin | openlibrary_work | openlibrary_edition | hardcover | google | calibre_uuid
+      value   TEXT NOT NULL,
+      PRIMARY KEY (book_id, scheme, value)
+    );
+    CREATE INDEX IF NOT EXISTS book_identifiers_value ON book_identifiers(scheme, value);
+    -- Answers from Open Library, Hardcover and Google Books, kept so the same question is not asked twice.
+    CREATE TABLE IF NOT EXISTS book_lookup_cache (
+      source     TEXT NOT NULL,
+      query      TEXT NOT NULL,
+      status     INTEGER,
+      body       TEXT,
+      fetched_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (source, query)
+    );
+    -- Possible matches waiting for an admin (Metadata review).
+    CREATE TABLE IF NOT EXISTS book_candidates (
+      book_id    TEXT NOT NULL,
+      source     TEXT NOT NULL,
+      source_id  TEXT NOT NULL,
+      score      REAL,
+      data       TEXT,                              -- JSON: the candidate in the standard shape
+      found_at   TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (book_id, source, source_id)
+    );
   `);
+  // Columns added after the first tables (2026-11-26). ADD COLUMN fails when it exists; that is fine.
+  const cols = new Set(db.prepare('PRAGMA table_info(books)').all().map(c => c.name));
+  for (const [name, type] of [
+    ['first_published', 'INTEGER'],   // the work's first year (year = this edition's)
+    ['edition_date', 'TEXT'], ['pages', 'INTEGER'],
+    ['line', 'TEXT'], ['line_index', 'TEXT'],          // publisher's line: Very Short Introductions #87
+    ['kind', 'TEXT'], ['audience', 'TEXT'],            // fiction | nonfiction; adult | young adult | children
+    ['tags', 'TEXT'],                                  // JSON: free subjects
+    ['field_sources', 'TEXT'],                         // JSON { field: 'file' | 'openlibrary' | 'hardcover' | 'google' | 'edit' }
+    ['locked', 'TEXT'],                                // JSON [field]: edited by hand, never replaced
+    ['metadata_status', 'TEXT'],                       // null (not looked up) | matched | review | none | edited
+    ['looked_up_at', 'TEXT'],
+    ['junk_title', 'INTEGER'],                         // the title says nothing (admin, a file slug)
+  ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
 }
 module.exports = { initBooksSchema };

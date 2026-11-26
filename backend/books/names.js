@@ -54,6 +54,9 @@ function sortName(name) {
 // Read a file name. → { title, author, year, position } (any may be null)
 function parseFileName(fileName) {
   let s = tidy(stripExt(fileName));
+  // "Microsoft Word - final.docx.pdf": a word processor's export; what follows the dash is a document name, not an author.
+  const wp = /^microsoft (word|powerpoint|excel)\s*-\s*/i.exec(s);
+  if (wp) return { title: stripExt(s.slice(wp[0].length)).trim() || null, author: null, year: null, position: null };
   let year = null, position = null, author = null;
   const y = /\s*\((\d{4})\)\s*$/.exec(s);
   if (y) { year = Number(y[1]); s = s.slice(0, y.index).trim(); }

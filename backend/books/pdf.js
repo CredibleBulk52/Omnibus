@@ -1,0 +1,56 @@
+'use strict';
+// ─── Books: what a PDF says about itself (2026-11-26; Books design doc, "Metadata standard") ───
+// PDFs carry little: a Title/Author in their info (often a word processor's leftovers, "Microsoft Word -
+// draft.docx", or the uploader's name) and, on the first pages, a copyright page with the ISBN. In D:\Books on
+// 2026-11-26: 37 PDFs, none with a cover, 13 known only by their file name. Read with poppler's tools
+// (pdfinfo, pdftotext, pdftoppm; the Docker image installs poppler-utils). Without them this returns nothing
+// and the scan carries on as before.
+const { execFile } = require('child_process');
+const { isbnsInText, isJunkTitle } = require('./standard');
+
+const TIMEOUT = 20000;
+const run = (cmd, args, opts = {}) => new Promise(resolve => {
+  execFile(cmd, args, { timeout: TIMEOUT, maxBuffer: 8 * 1024 * 1024, encoding: opts.encoding || 'utf8', windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
+});
+let tools = null;   // { info, text, image } once checked
+async function available() {
+  if (tools) return tools;
+  // A tool is there when running it does not fail with "not found" (pdfinfo -v exits non-zero on some versions).
+  const has = c => new Promise(r => execFile(c, ['-v'], { timeout: 5000, windowsHide: true }, e => r(!e || e.code !== 'ENOENT')));
+  tools = { info: await has('pdfinfo'), text: await has('pdftotext'), image: await has('pdftoppm') };
+  return tools;
+}
+
+// "Microsoft Word - Chapter 1.docx", "untitled", a file name: not a title.
+const NOT_TITLE = /^(microsoft (word|powerpoint)|untitled|document|presentation|slide|chapter \d+)\b|\.(docx?|pdf|indd|tex|rtf|odt)$/i;
+
+// → { title, authors, isbns, pages } (each may be empty). Reads the info and the first 8 pages' text.
+async function readPdf(file) {
+  const t = await available();
+  const out = { title: null, authors: [], isbns: [], pages: null };
+  if (t.info) {
+    const info = await run('pdfinfo', [file]);
+    if (info) {
+      const field = k => (new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(info) || [])[1]?.trim() || null;
+      const title = field('Title'), author = field('Author'), pages = Number(field('Pages'));
+      if (title && !NOT_TITLE.test(title) && !isJunkTitle(title) && title.length > 2) out.title = title;
+      if (author && !/^(admin|user|owner|unknown|\w+@\w+)/i.test(author) && /\s/.test(author)) out.authors = [author];
+      if (pages > 0) out.pages = pages;
+    }
+  }
+  if (t.text) {
+    const text = await run('pdftotext', ['-f', '1', '-l', '8', '-q', '-enc', 'UTF-8', file, '-']);
+    if (text) out.isbns = isbnsInText(text).slice(0, 5);
+  }
+  return out;
+}
+
+// The first page as an image Buffer (JPEG), for a PDF's cover; null when it cannot be drawn.
+async function firstPageImage(file) {
+  const t = await available();
+  if (!t.image) return null;
+  const buf = await run('pdftoppm', ['-f', '1', '-l', '1', '-singlefile', '-jpeg', '-scale-to-y', '900', '-scale-to-x', '-1', file], { encoding: 'buffer' });
+  return buf && buf.length ? buf : null;
+}
+
+module.exports = { readPdf, firstPageImage, available };

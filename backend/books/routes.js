@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { initBooksSchema } = require('./schema');
 const { createBookScanner } = require('./scanner');
 const { readZipEntry } = require('./sidecars');
+const { firstPageImage } = require('./pdf');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -25,11 +26,13 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 
-  const authorsOf = db.prepare(`SELECT p.id, p.name, p.sort_name AS sortName FROM book_credits c JOIN book_people p ON p.id = c.person_id
-    WHERE c.book_id = ? AND c.role = 'author' ORDER BY c.position`);
+  // Authors, or editors when a book has no author (collections, handbooks); role says which.
+  const authorsOf = db.prepare(`SELECT p.id, p.name, p.sort_name AS sortName, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id
+    WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`);
   const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?`);
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
-  const card = b => ({ id: b.id, title: b.title, year: b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
+  const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
+    line: b.line ? { name: b.line, number: b.line_index || null } : null,
     formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), hasCover: !!b.cover_copy_id });
 
   app.get('/api/bookshelf/summary', requireAuth, (req, res) => {
@@ -65,7 +68,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
       isbn: b.isbn, asin: b.asin, genres: json(b.genres), authors: authorsOf.all(b.id), series, copies, hasCover: !!b.cover_copy_id,
-      identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined });
+      identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
+      // The standard record's other fields (2026-11-26).
+      line: b.line ? { name: b.line, number: b.line_index || null } : null, firstPublished: b.first_published || null, pages: b.pages || null,
+      identifiers: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme').all(b.id),
+      metadataStatus: b.metadata_status || null, junkTitle: !!b.junk_title });
   });
 
   app.get('/api/bookshelf/authors', requireAuth, (req, res) => {
@@ -117,7 +124,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       const key = crypto.createHash('sha1').update(`${source}|${c.cover_entry || ''}|${c.mtime || ''}`).digest('hex').slice(0, 16);
       const file = path.join(coverDir, `${req.params.id.replace(/[^\w-]/g, '')}-${key}.jpg`);
       if (!fs.existsSync(file)) {
-        const input = c.cover_path ? await fs.promises.readFile(c.cover_path) : await readZipEntry(c.path, c.cover_entry);
+        // cover.jpg beside the file, the EPUB's cover image, or a PDF's first page ("pdf:1", drawn by poppler).
+        const input = c.cover_path ? await fs.promises.readFile(c.cover_path) : c.cover_entry === 'pdf:1' ? await firstPageImage(c.path) : await readZipEntry(c.path, c.cover_entry);
+        if (!input) return res.status(404).end();
         const out = await sharp(input).rotate().resize({ height: 720, withoutEnlargement: true }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
         await fs.promises.mkdir(coverDir, { recursive: true });
         await fs.promises.writeFile(file, out);

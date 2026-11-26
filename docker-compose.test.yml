@@ -1,7 +1,9 @@
 # Test instance for work in progress (the books side, claude/BOOKS_DESIGN.md, and shared-core steps).
 # Its own container, image, port and data folder, so the live Omnibus is never touched.
-# Run it with .\deploy-test.ps1 (reads .env.test). Comics, books and audiobooks are mounted read-only:
-# the test server can read the real files but cannot change them.
+# Run it with .\deploy-test.ps1 (reads .env.test). Comics and audiobooks are mounted read-only: the test
+# server can read the real files but cannot change them. Books use a copy in _test-data\books-library
+# (robocopy D:\Books there; 2026-11-26), writable, so metadata edits and metadata.opf writes can be tried
+# without touching D:\Books. Copy it again to start over.
 name: omnibus-test
 services:
   omnibus:
@@ -17,7 +19,7 @@ services:
       - ./_test-data/backups:/backups
       - ./_test-data/logs:/logs
       - "${COMICS_HOST_PATH}:/comics:ro"
-      - "${BOOKS_HOST_PATH}:/books:ro"
+      - ./_test-data/books-library:/books
       - "${AUDIOBOOKS_HOST_PATH}:/audiobooks:ro"
     restart: "no"
     stop_grace_period: 150s

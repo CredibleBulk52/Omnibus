@@ -213,3 +213,68 @@ test('a missing books folder is reported, not thrown', async () => {
   assert.match(r.error, /is not there/);
   assert.match(db.prepare('SELECT error FROM book_scan_runs').get().error, /is not there/);
 });
+
+// ─── The standard record in the scan (2026-11-26; design doc "Metadata standard") ───
+// A small PDF with an info title/author and one line of text (poppler reads it like a real one).
+function pdfBytes(text, info = {}) {
+  const stream = `BT /F1 12 Tf 20 350 Td (${text}) Tj ET`;
+  const objs = [null, '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< ${info.title ? `/Title (${info.title}) ` : ''}${info.author ? `/Author (${info.author})` : ''} >>`];
+  let out = '%PDF-1.4\n'; const offs = [];
+  for (let i = 1; i < objs.length; i++) { offs[i] = out.length; out += `${i} 0 obj\n${objs[i]}\nendobj\n`; }
+  const x = out.length;
+  out += `xref\n0 ${objs.length}\n0000000000 65535 f \n${offs.slice(1).map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return out;
+}
+
+test('standard record: titles tidied, publisher lines apart, PDFs read, edits and lookups survive rescans, ids follow the files', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'books-std-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const vsi = [['Kant', 'Roger Scruton'], ['Humanism', 'Stephen Law'], ['Nationalism', 'Steven Grosby'], ['Peace', 'Oliver Richmond']];
+  for (const [i, [name, who]] of vsi.entries()) {
+    await epub(path.join(root, `VSI/${name}/${name} - ${who}.epub`), { title: `${name}: A Very Short Introduction (Very Short Introductions)`, author: who, series: 'Very Short Introductions', index: 100 + i });
+  }
+  await epub(path.join(root, 'James S. A. Corey/Leviathan Wakes/Leviathan Wakes - James S. A. Corey.epub'), { title: 'Leviathan Wakes (The Expanse Book 1)', author: 'James S. A. Corey', series: 'The Expanse', index: '1.0' });
+  const pdfTools = await require('./pdf').available();
+  await fs.promises.mkdir(path.join(root, 'Papers'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Papers/Microsoft Word - final.pdf'), pdfBytes('Copyright 1999. ISBN 0-306-40615-2', { title: 'Microsoft Word - final.docx', author: 'admin' }));
+  fs.writeFileSync(path.join(root, 'Papers/dokumen.pub the-globalization-of-world-politics-9780192898142.pdf'), pdfBytes('Chapter one'));
+
+  const db = new Database(':memory:'); initBooksSchema(db);
+  applyCatalog(db, await readLibrary(root), { root, runId: 1 });
+  const row = title => db.prepare('SELECT * FROM books WHERE title = ?').get(title);
+  // Titles: subtitle apart; series tail gone; the series position as a plain number.
+  const kant = row('Kant');
+  assert.equal(kant.subtitle, 'A Very Short Introduction');
+  // Very Short Introductions is a publisher line (four books, four different authors), not a series.
+  assert.equal(kant.line, 'Very Short Introductions'); assert.equal(kant.line_index, '100');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_series WHERE name = 'Very Short Introductions'").get().n, 0);
+  const lw = row('Leviathan Wakes');
+  assert.ok(lw, 'the title loses "(The Expanse Book 1)"');
+  assert.deepEqual(db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(lw.id), { name: 'The Expanse', position: '1' });
+  // The file-name slug is junk but its ISBN is kept.
+  const slug = db.prepare("SELECT * FROM books WHERE title LIKE 'dokumen.pub%'").get();
+  assert.equal(slug.junk_title, 1); assert.equal(slug.isbn, '9780192898142');
+  assert.ok(db.prepare("SELECT 1 FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn' AND value = '9780192898142'").get(slug.id));
+  if (pdfTools.text && pdfTools.info) {
+    // The word processor's title and "admin" are ignored; the ISBN on the page is read.
+    const word = db.prepare("SELECT * FROM books WHERE isbn = '9780306406157'").get();
+    assert.ok(word, 'ISBN from the PDF text');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_credits WHERE book_id = ?').get(word.id).n, 0);
+    assert.equal(db.prepare('SELECT cover_entry FROM book_copies WHERE book_id = ?').get(word.id).cover_entry, pdfTools.image ? 'pdf:1' : null);
+  } else t.diagnostic('poppler-utils not installed: PDF text checks skipped');
+  // Every field the scan set is marked as coming from the files.
+  assert.equal(JSON.parse(lw.field_sources).title, 'file');
+
+  // An edit (locked) and a lookup are kept by the next scan; the book keeps its id when its file's title changes.
+  db.prepare(`UPDATE books SET title = 'Leviathan Wakes (edited)', description = 'From a lookup', locked = '["title"]',
+    field_sources = json_set(field_sources, '$.title', 'edit', '$.description', 'hardcover') WHERE id = ?`).run(lw.id);
+  const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf"><dc:title>Leviathan Wakes, Revised</dc:title><dc:creator opf:role="aut">James S. A. Corey</dc:creator><dc:description>From the file</dc:description></metadata></package>`;
+  fs.writeFileSync(path.join(root, 'James S. A. Corey/Leviathan Wakes/metadata.opf'), opf);
+  applyCatalog(db, await readLibrary(root), { root, runId: 2 });
+  const again = db.prepare('SELECT * FROM books WHERE id = ?').get(lw.id);
+  assert.ok(again, 'same id although the files now say another title');
+  assert.equal(again.title, 'Leviathan Wakes (edited)'); assert.equal(again.description, 'From a lookup');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM books').get().n, 7);
+});

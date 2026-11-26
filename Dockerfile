@@ -17,7 +17,9 @@ WORKDIR /app
 # p7zip for ZIP/CBZ, libarchive-tools (bsdtar) for general archives, libc6-compat for sharp
 # wget + ca-certificates needed to download unrar binary
 # sqlite for manual DB inspection/fixes (e.g. unsticking a pack from 'processing')
-RUN apk add --no-cache p7zip libarchive-tools libc6-compat wget ca-certificates sqlite
+# poppler-utils (pdfinfo, pdftotext, pdftoppm) for the Books side: a PDF's own title, the ISBN on its first
+# pages, and its first page as the cover (backend/books/pdf.js; without them PDFs are read by name only)
+RUN apk add --no-cache p7zip libarchive-tools libc6-compat wget ca-certificates sqlite poppler-utils
 
 # Download official unrar binary from RARLab — handles all RAR variants including
 # older files with non-UTF8 filenames that bsdtar cannot extract

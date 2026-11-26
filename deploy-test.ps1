@@ -10,7 +10,8 @@
   The test server:
     - listens on its own port (PORT in .env.test, 9811 by default): http://localhost:9811
     - keeps its data in .\_test-data (git-ignored), never in the live database
-    - sees comics, books and audiobooks read-only
+    - sees comics and audiobooks read-only, and a writable COPY of the books (.\_test-data\books-library;
+      make or refresh it with: robocopy D:\Books .\_test-data\books-library /MIR)
     - has no API keys and no download clients (backend/tools/sanitizeTestDb.js removes them from the copy)
 #>
 param(
@@ -53,6 +54,8 @@ if (-not (Test-Path '.env.test')) {
 foreach ($name in 'COMICS_HOST_PATH', 'BOOKS_HOST_PATH', 'AUDIOBOOKS_HOST_PATH', 'JWT_SECRET', 'OMNIBUS_SECRET') {
   if (-not (EnvValue '.env.test' $name)) { Bad "Set $name in .env.test first."; exit 1 }
 }
+# The books folder is a copy, so test edits and metadata.opf writes never reach D:\Books (2026-11-26).
+if (-not (Test-Path '_test-data\books-library')) { Bad "Make the test copy of the books first: robocopy D:\Books .\_test-data\books-library /MIR"; exit 1 }
 $Port = EnvValue '.env.test' 'PORT'; if (-not $Port) { $Port = '9811' }
 if ($Port -eq '9810') { Bad "PORT 9810 is the live server's port. Use another one (9811) in .env.test."; exit 1 }
 # The test server must not share the live secret: with it, it could read the API keys in a copied database.

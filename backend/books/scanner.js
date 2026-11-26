@@ -4,7 +4,11 @@
 // For each book file the evidence is read in this order and the first source that has a field wins
 // (claude/BOOKS_DESIGN.md "Reading files and identifying books"):
 //   1. metadata.opf beside it (Calibre)      2. metadata.json beside it (Audiobookshelf)
-//   3. the EPUB's own package metadata       4. the file and folder names
+//   3. the EPUB's own package metadata       4. a PDF's own info and the ISBN on its first pages (pdf.js)
+//   5. the file and folder names
+// What they say is then put into the standard record shape (standard.js; design doc "Metadata standard").
+// Rescans keep what a lookup or an edit set: a field whose source is not the files, or that is locked, is not
+// replaced, and a book keeps its id when its title changes (its files say which book it is).
 // A sidecar is trusted for a file only when the folder holds one book, or when the sidecar's title matches
 // the file (14 folders in D:\Books hold several books and share one metadata.json).
 // Files in one folder whose names give the same title are copies of one book (an EPUB and a PDF of it).
@@ -14,6 +18,8 @@ const path = require('path');
 const crypto = require('crypto');
 const N = require('./names');
 const S = require('./sidecars');
+const STD = require('./standard');
+const PDF = require('./pdf');
 
 const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
 // A book with no author is keyed by its folder too, so two unrelated "Untitled" PDFs stay apart.
@@ -44,6 +50,7 @@ async function walk(root, onFolder) {
 
 // One scan. → { stats, books:Map, notes:[] } (the catalogue is written by applyCatalog).
 async function readLibrary(root, { logger = null } = {}) {
+  const pdfTools = await PDF.available();
   const notes = [];
   const note = (p, level, message) => notes.push({ path: p ? path.relative(root, p) || '.' : null, level, message });
   const stats = { files: 0, formats: {}, skipped: 0, audioFiles: 0, folders: 0, multiBookFolders: 0, identifiedBy: {}, unreadable: 0 };
@@ -99,18 +106,28 @@ async function readLibrary(root, { logger = null } = {}) {
       const nameAuthor = nameAuthors[0] || null;
       const fromNames = { title: nameTitle, authors: nameAuthors.map(name => ({ name, sort: null })), year: named.year, subjects: [] };
       if (named.position && !calibreFolder && N.titleKey(folderName) !== N.titleKey(nameAuthor)) { fromNames.series = N.tidy(folderName); fromNames.seriesIndex = named.position; }
+      // An ISBN in the file name ("dokumen.pub …-9780192898142").
+      fromNames.isbn = STD.isbnsInText(groupFiles.join(' '))[0] || null;
+      // A PDF: its own title and author when they read like one, and the ISBN from its first pages.
+      let pdf = null;
+      const pdfFile = groupFiles.find(f => N.extOf(f) === 'pdf');
+      if (pdfFile) {
+        try { pdf = await PDF.readPdf(path.join(dir, pdfFile)); } catch { pdf = null; }
+        if (pdf && (pdf.title || pdf.isbns.length)) sources.push(['pdf', { title: pdf.title, authors: pdf.authors.map(name => ({ name, sort: null })), isbn: pdf.isbns[0] || null, subjects: [] }]);
+      }
       sources.push(['file name', fromNames]);
 
       const pick = k => { for (const [, s] of sources) { const v = s[k]; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) return v; } return null; };
       const titleFrom = sources.find(([, s]) => s.title)?.[0] || 'file name';
       const title = pick('title') || N.stripExt(groupFiles[0]);
       const authors = (pick('authors') || []).filter(a => !N.NOT_AUTHOR.test(a.name));
-      const fields = {
+      const raw = {
         title, subtitle: pick('subtitle'), description: pick('description'), language: pick('language'), year: pick('year'),
         publisher: pick('publisher'), isbn: pick('isbn'), asin: pick('asin'), genres: [...new Set(pick('subjects') || [])].slice(0, 12),
         authors, series: pick('series'), seriesIndex: pick('series') ? (sources.find(([, s]) => s.series)?.[1].seriesIndex ?? null) : null,
-        identifiedBy: titleFrom, notes: [],
+        identifiedBy: titleFrom, notes: [], pages: pdf?.pages || null,
       };
+      const fields = STD.standardize(raw);
       // Disagreements worth a look.
       const titles = sources.filter(([n, s]) => n !== 'file name' && s.title).map(([n, s]) => [n, s.title]);
       for (let i = 1; i < titles.length; i++) if (!N.sameTitle(titles[0][1], titles[i][1])) fields.notes.push(`${titles[0][0]} says "${titles[0][1]}" but ${titles[i][0]} says "${titles[i][1]}"`);
@@ -118,6 +135,7 @@ async function readLibrary(root, { logger = null } = {}) {
       // first probe of D:\\Books): not noted; the first source's ISBN is kept.
       if (!authors.length) fields.notes.push('no author found');
       if (titleFrom === 'file name') fields.notes.push('identified from the file name only');
+      if (fields.junkTitle) fields.notes.push(`the title "${raw.title}" says nothing about the book`);
       for (const n of fields.notes) note(path.join(dir, groupFiles[0]), /says/.test(n) ? 'conflict' : 'warning', n);
       stats.identifiedBy[titleFrom] = (stats.identifiedBy[titleFrom] || 0) + 1;
 
@@ -132,7 +150,9 @@ async function readLibrary(root, { logger = null } = {}) {
         stats.files++; stats.formats[ext] = (stats.formats[ext] || 0) + 1;
         book.copies.push({ id: copyIdFor(p), format: ext, path: p, size: st?.size ?? null, mtime: st ? Math.round(st.mtimeMs) : null,
           calibreId: (single && opf?.calibreId) || (epub?.calibreId) || calibreFolder?.calibreId || null, calibreUuid: (single && opf?.uuid) || epub?.uuid || null,
-          identifiedBy: titleFrom, coverPath: single && folderCover ? path.join(dir, folderCover) : null, coverEntry: ext === 'epub' && f === epubFile ? epub?.coverEntry || null : null });
+          identifiedBy: titleFrom, coverPath: single && folderCover ? path.join(dir, folderCover) : null,
+          // A PDF's cover is its first page, drawn when first asked for (routes.js).
+          coverEntry: ext === 'epub' && f === epubFile ? epub?.coverEntry || null : ext === 'pdf' && pdfTools.image ? 'pdf:1' : null });
       }
     }
     for (const [name, side, used] of [['metadata.opf', opf, usedOpf], ['metadata.json', json, usedJson]]) {
@@ -148,19 +168,55 @@ async function readLibrary(root, { logger = null } = {}) {
   logger?.info?.('books', `Scanned ${root}: ${stats.files} book files, ${stats.books} books`);
   return { stats, books, notes };
 }
-const RANK = { 'metadata.opf': 0, 'metadata.json': 1, epub: 2, 'file name': 3 };
+const RANK = { 'metadata.opf': 0, 'metadata.json': 1, epub: 2, pdf: 3, 'file name': 4 };
 const rank = s => RANK[s] ?? 9;
+
+// Publisher lines (Very Short Introductions, Stanford Studies in …): a label on many unrelated books, not a
+// story read in order. Decided over the whole scan: a known line name, or several books by mostly different
+// first authors (standard.js isPublisherLine). Those books get line + line number instead of a series.
+function splitLines(books) {
+  const bySeries = new Map();
+  for (const b of books.values()) if (b.fields.series) {
+    const k = N.titleKey(b.fields.series), e = bySeries.get(k) || { books: 0, authors: new Set() };
+    e.books++; if (b.fields.authors[0]) e.authors.add(N.personKey(b.fields.authors[0].name)); bySeries.set(k, e);
+  }
+  for (const b of books.values()) {
+    const f = b.fields, e = f.series && bySeries.get(N.titleKey(f.series));
+    if (e && STD.isPublisherLine(f.series, { books: e.books, firstAuthors: e.authors.size })) { f.line = f.series; f.lineIndex = f.seriesIndex; f.series = null; f.seriesIndex = null; }
+  }
+}
+
+// Fields a scan may set. A field whose source is a lookup or an edit, or that is locked, keeps its value.
+const FILE_FIELDS = ['title', 'subtitle', 'description', 'language', 'year', 'publisher', 'isbn', 'asin', 'genres', 'authors', 'series', 'line', 'pages'];
+const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 
 // Write a scan into the catalogue: upsert what was found, drop copies whose files are gone and books left
 // with no copy. → stats with people and series counts added.
 function applyCatalog(db, { stats, books, notes }, { root, runId }) {
   const now = new Date().toISOString();
+  splitLines(books);
+  // A book keeps the id it already has when one of its files is in the catalogue, so a title changed by a
+  // lookup or an edit (and written to metadata.opf) does not make it a new book.
+  const known = db.prepare('SELECT book_id FROM book_copies WHERE id = ?');
+  for (const [id, b] of [...books.entries()]) {
+    const had = b.copies.map(c => known.get(c.id)?.book_id).find(Boolean);
+    if (!had || had === id) continue;
+    books.delete(id);
+    const other = books.get(had);
+    if (other) other.copies.push(...b.copies);
+    else books.set(had, { ...b, id: had });
+  }
   const up = {
-    book: db.prepare(`INSERT INTO books (id, title, subtitle, sort_title, description, language, year, publisher, isbn, asin, genres, identified_by, notes, cover_copy_id, updated_at)
-      VALUES (@id, @title, @subtitle, @sort_title, @description, @language, @year, @publisher, @isbn, @asin, @genres, @identified_by, @notes, @cover_copy_id, @now)
+    book: db.prepare(`INSERT INTO books (id, title, subtitle, sort_title, description, language, year, publisher, isbn, asin, genres, identified_by, notes, cover_copy_id,
+        pages, line, line_index, junk_title, field_sources, updated_at)
+      VALUES (@id, @title, @subtitle, @sort_title, @description, @language, @year, @publisher, @isbn, @asin, @genres, @identified_by, @notes, @cover_copy_id,
+        @pages, @line, @line_index, @junk_title, @field_sources, @now)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, subtitle=excluded.subtitle, sort_title=excluded.sort_title, description=excluded.description,
         language=excluded.language, year=excluded.year, publisher=excluded.publisher, isbn=excluded.isbn, asin=excluded.asin, genres=excluded.genres,
-        identified_by=excluded.identified_by, notes=excluded.notes, cover_copy_id=excluded.cover_copy_id, updated_at=excluded.updated_at`),
+        identified_by=excluded.identified_by, notes=excluded.notes, cover_copy_id=excluded.cover_copy_id, pages=excluded.pages, line=excluded.line,
+        line_index=excluded.line_index, junk_title=excluded.junk_title, field_sources=excluded.field_sources, updated_at=excluded.updated_at`),
+    existing: db.prepare('SELECT * FROM books WHERE id = ?'),
+    ident: db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)'),
     copy: db.prepare(`INSERT INTO book_copies (id, book_id, kind, format, path, size, mtime, calibre_id, calibre_uuid, identified_by, cover_path, cover_entry, seen_at)
       VALUES (@id, @book_id, 'ebook', @format, @path, @size, @mtime, @calibre_id, @calibre_uuid, @identified_by, @cover_path, @cover_entry, @now)
       ON CONFLICT(id) DO UPDATE SET book_id=excluded.book_id, format=excluded.format, path=excluded.path, size=excluded.size, mtime=excluded.mtime,
@@ -173,18 +229,33 @@ function applyCatalog(db, { stats, books, notes }, { root, runId }) {
   db.transaction(() => {
     for (const b of books.values()) {
       const f = b.fields;
-      const cover = b.copies.find(c => c.coverPath) || b.copies.find(c => c.coverEntry) || null;
-      up.book.run({ id: b.id, title: f.title, subtitle: f.subtitle || null, sort_title: N.titleKey(f.title), description: f.description || null, language: f.language || null,
-        year: f.year || null, publisher: f.publisher || null, isbn: f.isbn || null, asin: f.asin || null, genres: JSON.stringify(f.genres || []),
-        identified_by: f.identifiedBy, notes: JSON.stringify(f.notes || []), cover_copy_id: cover?.id || null, now });
+      const cover = b.copies.find(c => c.coverPath) || b.copies.find(c => c.coverEntry && !c.coverEntry.startsWith('pdf:')) || b.copies.find(c => c.coverEntry) || null;
+      const old = up.existing.get(b.id);
+      const locked = new Set(parse(old?.locked, [])), sources = parse(old?.field_sources, {});
+      // Owned elsewhere: locked, or set by a lookup or an edit. The scan leaves it as it is.
+      const keep = k => !!old && (locked.has(k) || (sources[k] && sources[k] !== 'file'));
+      const v = (k, scanned, col = k) => (keep(k) ? old[col] : scanned);
+      for (const k of FILE_FIELDS) if (!keep(k)) sources[k] = 'file';
+      const title = v('title', f.title);
+      up.book.run({ id: b.id, title, subtitle: v('subtitle', f.subtitle || null), sort_title: STD.sortTitle(title), description: v('description', f.description || null),
+        language: v('language', f.language || null), year: v('year', f.year || null), publisher: v('publisher', f.publisher || null), isbn: v('isbn', f.isbn || null),
+        asin: v('asin', f.asin || null), genres: v('genres', JSON.stringify(f.genres || [])), identified_by: f.identifiedBy, notes: JSON.stringify(f.notes || []),
+        cover_copy_id: cover?.id || null, pages: v('pages', f.pages || null), line: v('line', f.line || null), line_index: keep('line') ? old.line_index : (f.lineIndex ?? null),
+        junk_title: keep('title') ? (old.junk_title || 0) : (f.junkTitle ? 1 : 0), field_sources: JSON.stringify(sources), now });
+      if (f.isbn) up.ident.run(b.id, 'isbn', f.isbn);
+      if (f.asin) up.ident.run(b.id, 'asin', f.asin);
+      for (const c of b.copies) if (c.calibreUuid) up.ident.run(b.id, 'calibre_uuid', c.calibreUuid);
       for (const c of b.copies) up.copy.run({ id: c.id, book_id: b.id, format: c.format, path: c.path, size: c.size, mtime: c.mtime, calibre_id: c.calibreId,
         calibre_uuid: c.calibreUuid, identified_by: c.identifiedBy, cover_path: c.coverPath, cover_entry: c.coverEntry, now });
-      db.prepare('DELETE FROM book_credits WHERE book_id = ?').run(b.id);
-      f.authors.forEach((a, i) => {
-        const pid = personIdFor(a.name);
-        up.person.run(pid, a.name, a.sort || N.sortName(a.name));
-        db.prepare('INSERT OR IGNORE INTO book_credits (book_id, person_id, role, position) VALUES (?, ?, ?, ?)').run(b.id, pid, 'author', i);
-      });
+      if (!keep('authors')) {
+        db.prepare('DELETE FROM book_credits WHERE book_id = ?').run(b.id);
+        f.authors.forEach((a, i) => {
+          const pid = personIdFor(a.name);
+          up.person.run(pid, a.name, a.sort || N.sortName(a.name));
+          db.prepare('INSERT OR IGNORE INTO book_credits (book_id, person_id, role, position) VALUES (?, ?, ?, ?)').run(b.id, pid, a.role || 'author', i);
+        });
+      }
+      if (keep('series')) continue;
       db.prepare('DELETE FROM book_series_entries WHERE book_id = ?').run(b.id);
       if (f.series) {
         const sid = seriesIdFor(f.series);
@@ -201,7 +272,9 @@ function applyCatalog(db, { stats, books, notes }, { root, runId }) {
       DELETE FROM book_credits WHERE book_id NOT IN (SELECT id FROM books);
       DELETE FROM book_series_entries WHERE book_id NOT IN (SELECT id FROM books);
       DELETE FROM book_people WHERE id NOT IN (SELECT DISTINCT person_id FROM book_credits);
-      DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
+      DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);
+      DELETE FROM book_identifiers WHERE book_id NOT IN (SELECT id FROM books);
+      DELETE FROM book_candidates WHERE book_id NOT IN (SELECT id FROM books);`);
     const addNote = db.prepare('INSERT INTO book_scan_notes (run_id, path, level, message) VALUES (?, ?, ?, ?)');
     for (const n of notes) addNote.run(runId, n.path, n.level, n.message);
   })();
