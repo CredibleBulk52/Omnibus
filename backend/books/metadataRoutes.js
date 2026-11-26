@@ -206,7 +206,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
 
   // ── Reset: a book back to what its files say, as if never looked up ──
   // Clears the lookup's fields, sources, locks (edits too), saved candidates, identifiers and the cover saved from
-  // a source, then re-reads the files (a scan, without the automatic flow). Files already written are not changed.
+  // a source, and the enricher's review mark (the book is backlog again), then re-reads the files (a scan, without
+  // the automatic flow). Files already written are not changed.
   const coverDir = path.resolve(dbDir, 'book-covers');
   function resetBook(id) {
     const b = db.prepare('SELECT id, cover_file FROM books WHERE id = ?').get(id);
@@ -215,7 +216,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       try { fs.rmSync(b.cover_file, { force: true }); } catch { /* left for later */ }
     }
     db.transaction(() => {
-      db.prepare("UPDATE books SET field_sources = '{}', locked = '[]', metadata_status = NULL, looked_up_at = NULL, cover_file = NULL, edition_date = NULL, updated_at = datetime('now') WHERE id = ?").run(id);
+      db.prepare("UPDATE books SET field_sources = '{}', locked = '[]', metadata_status = NULL, looked_up_at = NULL, cover_file = NULL, edition_date = NULL, ai_enriched_at = NULL, ai_version = NULL, updated_at = datetime('now') WHERE id = ?").run(id);
       db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(id);
       db.prepare('DELETE FROM book_identifiers WHERE book_id = ?').run(id);   // the scan puts the files' own back
     })();
@@ -234,7 +235,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     if (job?.running) return res.status(409).json({ error: 'A metadata run is going; stop it first' });
     try {
       const withEdits = !!req.body?.includeEdited;
-      const ids = db.prepare(`SELECT id FROM books WHERE (metadata_status IS NOT NULL OR looked_up_at IS NOT NULL OR cover_file IS NOT NULL) ${withEdits ? '' : "AND COALESCE(metadata_status, '') <> 'edited'"}`).all().map(r => r.id);
+      const ids = db.prepare(`SELECT id FROM books WHERE (metadata_status IS NOT NULL OR looked_up_at IS NOT NULL OR cover_file IS NOT NULL OR ai_enriched_at IS NOT NULL) ${withEdits ? '' : "AND COALESCE(metadata_status, '') <> 'edited'"}`).all().map(r => r.id);
       for (const id of ids) resetBook(id);
       await reread();
       logger?.info?.('books-metadata', 'Metadata reset to the files', { books: ids.length, includeEdited: withEdits });

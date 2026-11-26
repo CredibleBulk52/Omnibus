@@ -288,10 +288,10 @@ function Editor({ rec, onSaved }) {
 // Undo (applied) or Accept / Dismiss (suggested). The same steps as a run, for one book.
 const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', genres: 'genres', series: 'a series', description: 'a description', cover: 'a cover', firstPublished: 'the first-published year' };
 const ANSWER_STATUS = { applied: 'Applied', suggested: 'Suggested', nothing: 'Nothing to add', failed: 'Failed', undone: 'Undone', accepted: 'Accepted', dismissed: 'Dismissed' };
-const FIELD_TEXT = { lookup: 'lookup match', pick: 'picked record', identity: 'title from its pages', genres: 'genres', kind: 'kind', audience: 'audience', series: 'series', seriesIndex: 'series number',
+const FIELD_TEXT = { refresh: 'refreshed from the sources', lookup: 'lookup', pick: 'picked record', identity: 'title from its pages', genres: 'genres', kind: 'kind', audience: 'audience', series: 'series', seriesIndex: 'series number',
   description: 'description', cover: 'cover', firstPublished: 'first published', year: 'year', publisher: 'publisher', language: 'language', pages: 'pages', isbn: 'ISBN', title: 'title', subtitle: 'subtitle', authors: 'authors' };
 const showVal = v => (Array.isArray(v) ? v.join(', ') : v == null || v === '' ? '—' : String(v));
-const LOG_SHOWN = new Set(['filled', 'corrected', 'suggested', 'rejected', 'tidied', 'written from the pages', 'filled from the web', 'found on the web', 'locked']);
+const LOG_SHOWN = new Set(['filled', 'corrected', 'suggested', 'rejected', 'tidied', 'written from the pages', 'filled from the web', 'found on the web', 'locked', 'refreshed']);
 function BookAi({ id, onChanged }) {
   const [d, setD] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState('');
   const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/ai`).then(setD, e => setError(e.message)), [id]);

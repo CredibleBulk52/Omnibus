@@ -39,7 +39,8 @@ const CONF = new Set(['sure', 'likely', 'none', 'unsure']);
 const SRC = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books' };
 // Fields the AI may fill or correct (book record names).
 const FIELDS = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'firstPublished', 'year', 'publisher', 'language', 'pages', 'isbn'];
-const WEAK = new Set(['file', 'assistant', undefined, null, '']);   // where a value came from when one source may correct it
+const WEAK = new Set(['file', 'assistant', undefined, null, '']);
+const EDITION = new Set(['isbn', 'publisher', 'pages', 'year']);   // facts of one edition, not of the work   // where a value came from when one source may correct it
 
 // The first JSON object in a reply (models sometimes wrap it in a code fence or a sentence).
 function parseAnswer(text) {
@@ -123,6 +124,8 @@ const SYSTEM = 'You review the records of a home book library. You are given the
 function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m,
   getSetting = () => null, setSetting = () => {}, logger = null, webLookup = null }) {
 
+  // A title only the file name gave, which no source has confirmed since.
+  const unidentified = b => !!b.junk_title || (b.identified_by === 'file name' && [undefined, 'file'].includes(parse(b.field_sources, {}).title));
   const row = id => db.prepare(`SELECT b.*, (SELECT COUNT(*) FROM book_candidates c WHERE c.book_id = b.id) AS cand_count,
     (SELECT COUNT(*) FROM book_series_entries e WHERE e.book_id = b.id) AS series_count FROM books b WHERE b.id = ?`).get(id);
   // Gaps, for the backlog counts and the Metadata page (the review itself looks at every field).
@@ -131,7 +134,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     return {
       lookup: !b.metadata_status,
       pick: ['review', 'none'].includes(b.metadata_status) && b.cand_count > 0,
-      identify: !!b.junk_title || b.identified_by === 'file name',
+      identify: unidentified(b),
       genres: !parse(b.genres, []).length,
       description: !String(b.description || '').trim(),
       cover: !b.cover_copy_id && !b.cover_file,
@@ -195,7 +198,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     return out;
   }
-  const candLine = (c, i) => [`C${i + 1}. ${SRC[c.source] || c.source}${c.sure ? ' (matched)' : ''}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
+  const candLine = (c, i, isOwn = () => false) => [`C${i + 1}. ${SRC[c.source] || c.source}${c.sure ? ' (matched)' : ''}${isOwn(c) ? ' (same ISBN: this file\'s edition)' : ''}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
     (c.authors || []).map(a => a.name).join(', ') || null, c.firstPublished ? `first published ${String(c.firstPublished).slice(0, 10)}` : null,
     c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
     c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : null,
@@ -220,20 +223,21 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     ].join('\n');
   }
 
-  function reviewPrompt(id, b, cands, text, { pick }) {
+  function reviewPrompt(id, b, cands, text, { pick, isOwn = () => false }) {
     const parts = [`The record as it stands:\n${recordBlock(id, b)}`];
-    parts.push(cands.length ? `Records the book sources returned (the same book; other editions too):\n${cands.map(candLine).join('\n')}` : 'The book sources returned no records for it.');
+    parts.push(cands.length ? `Records the book sources returned (the same book; other editions too):\n${cands.map((c, i) => candLine(c, i, isOwn)).join('\n')}` : 'The book sources returned no records for it.');
     if (text) parts.push(`Text from the first pages of the book's own file (title page, copyright page, opening; may be cut off):\n<<<\n${text}\n>>>`);
     parts.push(`The genre list (names only from this list, at most 4, most specific first):\n${genreList()}`);
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
-        + 'Prefer the book\'s own pages (copyright page) for its edition; for firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series. Leave out fields that are right.',
+        + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition. '
+        + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
       '"genres", "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children") for the book.',
     ];
     if (pick) ask.unshift('"pick": which record (C1, C2…) is this same book, or null if none is. confidence "sure" only when title and author clearly agree and nothing contradicts it; "likely" when probable.');
-    if (b.junk_title || b.identified_by === 'file name') ask.push('"identity": the real title, subtitle and authors as printed on the title page above, confidence "sure" only when printed plainly; null when the record is already right.');
+    if (unidentified(b)) ask.push('"identity": the real title, subtitle and authors as printed on the title page above, confidence "sure" only when printed plainly; null when the record is already right.');
     parts.push(`Answer:\n- ${ask.join('\n- ')}`);
     parts.push('Reply with JSON:\n{"pick": {"candidate": "C1", "confidence": "sure|likely|none", "reason": "…"} | null,\n'
       + ' "identity": {"title": "…", "subtitle": null, "authors": ["…"], "confidence": "sure|likely|unsure"} | null,\n'
@@ -336,12 +340,28 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       try {
         lk = await L.lookup(id);
         if (lk.status === 'matched' && !['settled', 'edited'].includes(snap.book.metadata_status)) { await L.apply(id, lk.record, lk.from, { by: 'lookup' }); markAs('lookup'); }
+        else if (lk.status === 'matched') {
+          // A settled book: the fresh lookup refreshes only the fields a lookup (or the files) gave; what the AI,
+          // the web or an admin set stays, and locked fields are never touched.
+          const src = parse(snap.book.field_sources, {});
+          const keyOf = k => ({ seriesIndex: 'series', lineIndex: 'line', coverUrl: 'cover', coverUrls: 'cover' }[k] || k);
+          const refresh = Object.fromEntries(Object.entries(lk.record).filter(([k]) => k === 'identifiers' || !['assistant', 'web', 'edit', 'review'].includes(src[keyOf(k)])));
+          if (refresh.coverUrl && snap.book.cover_file) { delete refresh.coverUrl; delete refresh.coverUrls; }
+          const before = JSON.stringify(snapshot(id));
+          await L.apply(id, refresh, lk.from, { by: 'lookup', keepStatus: true });
+          if (JSON.stringify(snapshot(id)) !== before) { markAs('refresh'); log.push({ field: 'lookup', status: 'refreshed', reason: 'fields a lookup gave, from the fresh lookup' }); }
+        }
       } catch (e) { log.push({ field: 'lookup', status: 'skipped', reason: e.message }); }
       let b = row(id);
       const loose = ['review', 'none'].includes(b.metadata_status);
       const cands = evidenceOf(lk && lk.status !== 'unavailable' ? Object.values(lk.bySource).flatMap(s => s.candidates || []) : savedCandidates(id), { loose });
       const text = await bookText(id);
       const fileNames = copiesOf(id).map(c => path.basename(c.path)).join(' ');
+      // The book's own ISBNs: printed in it or in its file names, or one a lookup took from the files (not one an
+      // earlier review borrowed). A record is this file's edition only when it carries one of them.
+      const srcIsbn = parse(b.field_sources, {}).isbn;
+      const own = new Set([...STD.isbnsInText(`${text} ${fileNames}`).map(STD.isbn13), ...(b.isbn && !['assistant', 'web'].includes(srcIsbn) ? [STD.isbn13(b.isbn)] : [])].filter(Boolean));
+      const ownEdition = c => [...own].some(i => candHolds(c, 'isbn', i));
 
       // 2. A cover from other editions, when the book has none.
       if (needsOf(b).cover && !parse(b.locked, []).includes('cover')) {
@@ -352,7 +372,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
 
       // 3. The review.
       const pick = ['review', 'none'].includes(b.metadata_status) && cands.length > 0;
-      const q = await askAi(reviewPrompt(id, b, cands, text, { pick }), jobId);
+      const q = await askAi(reviewPrompt(id, b, cands, text, { pick, isOwn: ownEdition }), jobId);
       answer = q.answer; model = q.model; cost += q.cost;
       if (!answer) throw new Error('The AI\'s reply could not be read');
       const label = l => cands[Number(String(l).replace(/\D/g, '')) - 1] || null;
@@ -369,7 +389,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       }
       // A book known only by a file name: its title page.
       b = row(id);
-      if (answer.identity && (b.junk_title || b.identified_by === 'file name')) {
+      if (answer.identity && unidentified(b)) {
         const idn = answer.identity;
         const same = N.titleKey(idn.title) === N.titleKey(b.title) && (!idn.subtitle || N.titleKey(idn.subtitle) === N.titleKey(b.subtitle));
         if (!same && idn.confidence === 'sure' && pageHolds(`${text} ${fileNames}`, 'title', idn.title)) {
@@ -385,6 +405,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       b = row(id);
       const locked = new Set(parse(b.locked, [])), srcOf = parse(b.field_sources, {});
       const rec = {};
+      let editionFrom = null;
       for (const ch of answer.changes) {
         const field = ch.field, col = COL[field] || field;
         if (locked.has(col) || (field === 'seriesIndex' && locked.has('series'))) { log.push({ ...ch, status: 'locked' }); continue; }
@@ -392,7 +413,16 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const now = current(id, field);
         if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
         const onPage = ch.evidence.some(e => /^page$/i.test(e)) && pageHolds(field === 'isbn' ? `${text} ${fileNames}` : text, field, ch.value);
-        const backers = new Set(ch.evidence.map(label).filter(c => c && candHolds(c, field, ch.value)).map(c => c.source));
+        // Edition facts (2026-11-26, after Dark Agent got a US ISBN, a New Zealand publisher and a third edition's page
+        // count): only from the book's own pages, or from the record of the book's own edition (its ISBN), and all
+        // from that one record. An ISBN is never taken from a record.
+        const edition = EDITION.has(field);
+        if (field === 'isbn' && !onPage) { log.push({ ...ch, status: 'rejected', why: 'an ISBN only from the book\'s own pages or file name' }); continue; }
+        const usable = c => c && candHolds(c, field, ch.value) && (!edition || (ownEdition(c) && (!editionFrom || editionFrom === c)));
+        const backing = ch.evidence.map(label).filter(usable);
+        const backers = new Set(backing.map(c => c.source));
+        if (edition && !onPage && !backing.length) { log.push({ ...ch, status: 'rejected', why: 'another edition\'s, not this file\'s' }); continue; }
+        if (edition && !onPage) editionFrom = backing[0];
         const empty = norm(field, now) == null;
         const ok = empty ? (onPage || backers.size >= 1) : (onPage || backers.size >= 2 || (backers.size >= 1 && WEAK.has(srcOf[col])));
         if (!onPage && !backers.size) { log.push({ ...ch, status: 'rejected', why: 'no record or page holds it' }); continue; }

@@ -170,7 +170,7 @@ async function readSidecarOpf(file) { return parseOpf(await fs.promises.readFile
 async function readSidecarJson(file) { return fromMetadataJson(JSON.parse(await fs.promises.readFile(file, 'utf8'))); }
 
 // The text of an EPUB's first documents in reading order (the book enricher: title page, copyright page,
-// the opening), up to maxChars. Documents of a few words (cover, contents) are passed over.
+// the opening), up to maxChars. Documents with next to no text (a cover image) are passed over.
 async function epubText(file, { maxChars = 8000, maxDocs = 12 } = {}) {
   const zip = await openZip(file);
   try {
@@ -193,7 +193,7 @@ async function epubText(file, { maxChars = 8000, maxDocs = 12 } = {}) {
       const html = (await readEntry(zip, e, MAX_XML)).toString('utf8').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
       const t = htmlToText(html.replace(/<\/(h\d|div|li|tr)>/gi, '\n')).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#?\w+;/g, ' ')
         .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
-      if (t.length < 40) { maxDocs++; continue; }
+      if (t.length < 15) { maxDocs++; continue; }   // a cover image page; a title page is short but kept
       out += (out ? '\n\n' : '') + t;
     }
     return out.slice(0, maxChars);

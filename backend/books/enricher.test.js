@@ -33,7 +33,7 @@ async function epub(file, html) {
   z.finalize(); await done;
 }
 
-async function setup(t, answer, { web = null } = {}) {
+async function setup(t, answer, { web = null, wrap = L => L } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-enr-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -47,7 +47,7 @@ async function setup(t, answer, { web = null } = {}) {
   const prompts = [];
   const ai = { complete: async o => { prompts.push(o.prompt); const a = answer(o.prompt, prompts.length); return { text: typeof a === 'string' ? a : JSON.stringify(a), model: 'claude-haiku-5-5', usage: { input_tokens: 1000, output_tokens: 200 } }; } };
   let ready = true;
-  const E = createBookEnricher({ db, lookup: L, ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
+  const E = createBookEnricher({ db, lookup: wrap(L), ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
     getSetting, setSetting, webLookup: web });
   const book = async (id, title, author, { status = 'settled', junk = 0, by = 'epub', genres = '["Science Fiction"]', description = null, kind = 'fiction', created = '2026-01-01 00:00:00',
     page = null, year = null, sources = '{}', cover = 'k' } = {}) => {
@@ -64,51 +64,66 @@ async function setup(t, answer, { web = null } = {}) {
 }
 const fields = (db, id) => db.prepare('SELECT * FROM books WHERE id = ?').get(id);
 
-test('review: gaps filled and errors corrected only with checked evidence; the description tidied; Undo puts it back', async t => {
+test('review: gaps filled, errors corrected, only with checked evidence; edition facts only from this file\'s edition; the description tidied; Undo', async t => {
   const { db, E, book, cand, prompts } = await setup(t, () => ({
     changes: [
       { field: 'firstPublished', value: '2025', evidence: ['page', 'C2'], reason: 'copyright page' },          // empty: filled
-      { field: 'year', value: '2025', evidence: ['C2'], reason: 'UK edition' },                                // filled from Google (a source), one record: suggested
+      { field: 'year', value: '2026', evidence: ['C1'], reason: 'US edition' },                                // another edition's: rejected
+      { field: 'isbn', value: '9781645061007', evidence: ['C1'] },                                             // an ISBN from a record: rejected
       { field: 'publisher', value: 'Tor', evidence: ['page'], reason: 'copyright page' },                      // empty: filled from the page
-      { field: 'language', value: 'en', evidence: ['C1'] },                                                    // empty: filled
-      { field: 'pages', value: '999', evidence: ['C1'] },                                                      // C1 says 470: rejected
+      { field: 'language', value: 'en', evidence: ['C1'] },                                                    // work fact: filled
+      { field: 'subtitle', value: 'Time\'s Shadow Book Two', evidence: ['C2'] },                               // filled by Google before, one record: suggested
       { field: 'series', value: 'Made Up Saga', evidence: [] },                                                // no evidence: rejected
     ],
     description: { action: 'clean', from: 'C1', text: `Neal Asher's second suspenseful space opera returns. ${BLURB}` },
     genres: ['Space Opera'], kind: 'fiction', audience: 'adult' }));
-  await book('da', 'Dark Agent', 'Neal Asher', { year: 2026, sources: '{"year":"google"}', page: '<h1>Dark Agent</h1><p>Neal Asher</p><p>First published 2025 by Tor, an imprint of Pan Macmillan</p>' });
-  cand('da', 'google', 'gd1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], description: GOOGLE_DESC, language: 'en', editionDate: '2026-02-03', pages: 470, sure: true });
-  cand('da', 'hardcover', '901', { title: 'Dark Agent: Time\'s Shadow Book 2', authors: [{ name: 'Neal Asher' }], editionDate: '2025-04-10', publisher: 'Tor UK' });
+  await book('da', 'Dark Agent', 'Neal Asher', { sources: '{"subtitle":"google"}', page: '<h1>Dark Agent</h1><p>Neal Asher</p><p>First published 2025 by Tor, an imprint of Pan Macmillan</p>' });
+  db.prepare("UPDATE books SET subtitle = 'A Novel' WHERE id = 'da'").run();
+  cand('da', 'google', 'gd1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], description: GOOGLE_DESC, language: 'en', editionDate: '2026-02-03', pages: 470, isbn13: '9781645061007', publisher: 'Simon and Schuster', sure: true });
+  cand('da', 'hardcover', '901', { title: 'Dark Agent', subtitle: 'Time\'s Shadow Book Two', authors: [{ name: 'Neal Asher' }], editionDate: '2025-04-10', publisher: 'Tor UK' });
   const r = await E.enrichBook('da', { reason: 'manual' });
-  assert.match(prompts[0], /First published 2025 by Tor/); assert.match(prompts[0], /C2\. Hardcover/);
+  assert.match(prompts[0], /First published 2025 by Tor/); assert.match(prompts[0], /C2\. Hardcover/); assert.doesNotMatch(prompts[0], /\(same ISBN: this file/, 'no record is this file\'s edition');
   assert.equal(r.status, 'applied');
   const b = fields(db, 'da');
   assert.equal(b.first_published, 2025); assert.equal(b.publisher, 'Tor'); assert.equal(b.language, 'en');
-  assert.equal(b.year, 2026, 'one source against another source: only suggested'); assert.equal(r.suggestion.changes.year.value, '2025');
-  assert.equal(b.pages, null);
+  assert.equal(b.year, null); assert.equal(b.isbn, null);
+  const why = Object.fromEntries(r.log.filter(l => l.status === 'rejected').map(l => [l.field, l.why]));
+  assert.match(why.year, /another edition/); assert.match(why.isbn, /only from the book's own pages/); assert.match(why.series, /no record/);
+  assert.equal(r.suggestion.changes.subtitle.value, 'Time\'s Shadow Book Two');
   assert.doesNotMatch(b.description, /Locus|FORGE/); assert.match(b.description, /Captain Blite/);
-  assert.equal(JSON.parse(b.field_sources).firstPublished, 'assistant');
-  assert.deepEqual(r.log.filter(l => l.status === 'rejected').map(l => l.field).sort(), ['pages', 'series']);
-  assert.equal(b.ai_version, 2);
-  // Accept the suggestion, then Undo the review.
-  await E.accept(r.answerId, 'change:year');
-  assert.equal(fields(db, 'da').year, 2025);
+  assert.equal(JSON.parse(b.field_sources).firstPublished, 'assistant'); assert.equal(b.ai_version, 2);
+  await E.accept(r.answerId, 'change:subtitle');
+  assert.equal(fields(db, 'da').subtitle, 'Time\'s Shadow Book Two');
   assert.equal(E.undoAnswer(r.answerId), true);
   const u = fields(db, 'da');
-  assert.equal(u.first_published, null); assert.equal(u.description, null); assert.equal(u.year, 2026);
+  assert.equal(u.first_published, null); assert.equal(u.description, null); assert.equal(u.subtitle, 'A Novel');
 });
 
-test('corrections: two sources agreeing, or a value from the file name, are corrected; a rewrite is not a tidy', async t => {
+test('edition facts from the record with the book\'s own ISBN, all from that one record', async t => {
+  const { db, E, book, cand, prompts } = await setup(t, () => ({ changes: [
+    { field: 'publisher', value: 'Tor', evidence: ['C1'] }, { field: 'pages', value: '610', evidence: ['C2'] }, { field: 'pages', value: '480', evidence: ['C1'] }],
+    description: { action: 'keep' } }));
+  await book('ag', 'Dark Agent', 'Neal Asher', { page: '<p>Dark Agent</p><p>ISBN 978-1-0350-3791-9</p>' });
+  cand('ag', 'hardcover', 'h1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], isbn13: '9781035037919', publisher: 'Tor', pages: 480 }, 0.97);
+  cand('ag', 'google', 'g1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], isbn13: '9781645061007', publisher: 'Simon and Schuster', pages: 610 });
+  const r = await E.enrichBook('ag');
+  assert.match(prompts[0], /C1\. Hardcover \(same ISBN: this file's edition\)/);
+  const b = fields(db, 'ag');
+  assert.equal(b.publisher, 'Tor'); assert.equal(b.pages, 480);
+  assert.ok(r.log.some(l => l.field === 'pages' && l.value === '610' && l.status === 'rejected'));
+});
+
+test('corrections: two sources agreeing, or a value from the file name; a rewrite is not a tidy', async t => {
   const { db, E, book, cand } = await setup(t, () => ({
-    changes: [{ field: 'publisher', value: 'Orbit', evidence: ['C1', 'C2'] }, { field: 'subtitle', value: 'A Novel', evidence: ['C1'] }],
+    changes: [{ field: 'firstPublished', value: '2011', evidence: ['C1', 'C2'] }, { field: 'subtitle', value: 'A Novel', evidence: ['C1'] }],
     description: { action: 'clean', from: 'C1', text: 'An entirely different summary that the model wrote by itself about wars between ships and lost colonies in deep space.' } }));
-  await book('lw', 'Leviathan Wakes', 'James S. A. Corey', { description: null, sources: '{"publisher":"openlibrary","subtitle":"file"}' });
-  db.prepare("UPDATE books SET publisher = 'Wrong House', subtitle = 'Expanse 1' WHERE id = 'lw'").run();
-  cand('lw', 'google', 'g1', { title: 'Leviathan Wakes', subtitle: 'A Novel', publisher: 'Orbit', description: BLURB, sure: true });
-  cand('lw', 'hardcover', 'h1', { title: 'Leviathan Wakes', publisher: 'Orbit Books' });
+  await book('lw', 'Leviathan Wakes', 'James S. A. Corey', { description: null, sources: '{"firstPublished":"openlibrary","subtitle":"file"}' });
+  db.prepare("UPDATE books SET first_published = 2010, subtitle = 'Expanse 1' WHERE id = 'lw'").run();
+  cand('lw', 'google', 'g1', { title: 'Leviathan Wakes', subtitle: 'A Novel', editionDate: '2011-06-15', description: BLURB, sure: true });
+  cand('lw', 'hardcover', 'h1', { title: 'Leviathan Wakes', firstPublished: 2011 });
   const r = await E.enrichBook('lw');
   const b = fields(db, 'lw');
-  assert.equal(b.publisher, 'Orbit'); assert.equal(b.subtitle, 'A Novel');
+  assert.equal(b.first_published, 2011); assert.equal(b.subtitle, 'A Novel');
   assert.equal(b.description, null, 'the tidy was not the source\'s words');
   assert.ok(r.log.some(l => l.field === 'description' && l.status === 'rejected'));
 });
@@ -208,3 +223,19 @@ test('epubText: the first documents in reading order, the cover passed over', as
   assert.match(text, /ISBN 978-0-330-49388-8 & more/); assert.doesNotMatch(text, /Cover/);
   assert.equal(verifiedIsbn('9780330493888', text), '9780330493888');
 });
+
+test('a settled book: the fresh lookup refreshes what a lookup gave (old tags go), never what the AI or an admin set; the file-name hint clears', async t => {
+  const fresh = { status: 'matched', bySource: {}, record: { tags: [], genres: ['Space Opera', 'Science Fiction'], description: 'Source text that is new.', language: 'en' },
+    from: { tags: 'hardcover+google', genres: 'hardcover+google', description: 'google', language: 'google' } };
+  const { db, E, book } = await setup(t, () => ({ changes: [], description: { action: 'keep' } }), { wrap: L => ({ ...L, lookup: async () => fresh }) });
+  await book('da', 'Dark Agent', 'Neal Asher', { by: 'file name', description: 'Written by an earlier review.', genres: '["Adventure"]',
+    sources: '{"title":"hardcover","tags":"hardcover","genres":"hardcover","description":"assistant"}' });
+  db.prepare(`UPDATE books SET tags = '["kindle-import"]' WHERE id = 'da'`).run();
+  assert.equal(E.needsOf('da').identify, false, 'a source has confirmed the title');
+  const r = await E.enrichBook('da');
+  const b = fields(db, 'da');
+  assert.deepEqual(JSON.parse(b.tags), []); assert.deepEqual(JSON.parse(b.genres), ['Space Opera', 'Science Fiction']); assert.equal(b.language, 'en');
+  assert.equal(b.description, 'Written by an earlier review.', 'the AI\'s description stays');
+  assert.equal(b.metadata_status, 'settled'); assert.ok(r.applied.includes('refresh'));
+});
+

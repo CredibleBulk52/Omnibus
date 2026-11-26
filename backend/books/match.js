@@ -145,10 +145,12 @@ function merge(file, sure) {
   }
   // Language belongs to the text more than the edition: any sure source's, when the edition gave none.
   if (!rec.language) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
-  // No first publication from any source: the earliest edition date any sure source gives, as the year.
-  if (!rec.firstPublished && !rec.year) {
+  // No first publication from any source: the earliest edition any sure source lists stands in as the first
+  // published year (an upper bound, usually right). The year of this file's edition is not guessed (2026-11-26:
+  // edition facts only from the book's own pages or the edition with its ISBN).
+  if (!rec.firstPublished) {
     const dated = sure.flatMap(c => [STD.validYear(c.editionDate), ...(c.editionYears || [])].filter(Boolean).map(y => ({ y, s: c.source }))).sort((a, b) => a.y - b.y)[0];
-    if (dated) set('year', dated.y, dated.s);
+    if (dated) set('firstPublished', dated.y, dated.s);
   }
   // A description worth showing: the first in order with at least a couple of sentences.
   const desc = firstWith(sure, ORDER.description, c => (STD.cleanDescription(c.description) || '').length >= 120) || firstWith(sure, ORDER.description, c => c.description);

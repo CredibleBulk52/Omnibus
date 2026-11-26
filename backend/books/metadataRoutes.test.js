@@ -56,13 +56,13 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   // Reset: the bulk reset leaves edited books alone unless asked; a book's reset returns it to its files.
   assert.equal((await call('/api/admin/bookshelf/metadata/reset', 'POST', {})).body.reset, 0);
   const cover = path.join(data, 'book-covers', `src-${id}-x.img`); fs.mkdirSync(path.dirname(cover), { recursive: true }); fs.writeFileSync(cover, 'x');
-  db.prepare("UPDATE books SET cover_file = ?, looked_up_at = datetime('now') WHERE id = ?").run(cover, id);
+  db.prepare("UPDATE books SET cover_file = ?, looked_up_at = datetime('now'), ai_enriched_at = datetime('now'), ai_version = 2 WHERE id = ?").run(cover, id);
   db.prepare("INSERT INTO book_identifiers VALUES (?, 'hardcover', '99')").run(id);
   db.prepare("INSERT INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, 'google', 'g', 0.9, '{}')").run(id);
   const rs = await call(`/api/admin/bookshelf/books/${id}/reset`, 'POST');
   assert.equal(rs.status, 200);
   const after = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
-  assert.equal(after.metadata_status, null); assert.equal(after.cover_file, null); assert.equal(after.subtitle, 'A Tidewright Novel', 'read back from the metadata.opf the run wrote');
+  assert.equal(after.metadata_status, null); assert.equal(after.cover_file, null); assert.equal(after.ai_enriched_at, null, 'back in the enricher\'s backlog'); assert.equal(after.subtitle, 'A Tidewright Novel', 'read back from the metadata.opf the run wrote');
   assert.deepEqual(JSON.parse(after.locked), []); assert.equal(JSON.parse(after.field_sources).subtitle, 'file');
   assert.equal(fs.existsSync(cover), false);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_identifiers WHERE book_id = ? AND scheme = 'hardcover'").get(id).n, 0);
