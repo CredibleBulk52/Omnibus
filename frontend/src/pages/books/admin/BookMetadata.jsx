@@ -124,8 +124,17 @@ export default function BookMetadata() {
         {!plan && <p className="bka-hint">Shows every file that will be written or deleted, and the metadata.opf text, before anything changes.</p>}
         {plan && (
           <>
+            {plan.filing?.moves?.length > 0 && (
+              <>
+                <p className="bka-hint">Filed first (Manage library › Renaming & folders), then written at the new place:</p>
+                <ul className="bka-plan">
+                  {plan.filing.moves.map(m => <li key={m.from}><span className="bka-plan-act bka-act-write">move</span><code>{m.from}</code> → <code>{m.to}</code></li>)}
+                </ul>
+              </>
+            )}
+            {plan.filing && !plan.filing.on && <p className="bka-hint">Renaming is switched off, so the files stay where they are.</p>}
             <ul className="bka-plan">
-              <li><span className="bka-plan-act bka-act-write">{plan.alone ? 'write' : 'write (shared folder)'}</span><code>{plan.sidecar}</code></li>
+              <li><span className="bka-plan-act bka-act-write">{plan.alone ? 'write' : 'write (shared folder)'}</span><code>{plan.filing?.moves?.length ? `${plan.filing.moves[0].to.replace(/\.[^.\/]+$/, '')}.opf (after the move)` : plan.sidecar}</code></li>
               {plan.files.map(f => <li key={f.path}><span className={`bka-plan-act ${f.action === 'unchanged' ? '' : 'bka-act-write'}`}>{f.action}</span><code>{f.path}</code></li>)}
               {plan.delete.map(p => <li key={p}><span className="bka-plan-act bka-act-delete">delete</span><code>{p}</code></li>)}
             </ul>
@@ -147,7 +156,7 @@ export default function BookMetadata() {
         )}
         {result && (
           <div className="bka-job" role="status">
-            <p>Written: {result.sidecar ? 'metadata file' : 'no metadata file'}{result.files.length ? `, ${result.files.length} book file${result.files.length === 1 ? '' : 's'}` : ''}{result.deleted.length ? `; deleted ${result.deleted.length} old file${result.deleted.length === 1 ? '' : 's'}` : ''}.</p>
+            <p>{result.filed?.length ? `Filed (${result.filed.length} file${result.filed.length === 1 ? '' : 's'} moved). ` : ''}Written: {result.sidecar ? 'metadata file' : 'no metadata file'}{result.files.length ? `, ${result.files.length} book file${result.files.length === 1 ? '' : 's'}` : ''}{result.deleted.length ? `; deleted ${result.deleted.length} old file${result.deleted.length === 1 ? '' : 's'}` : ''}.</p>
             {[...result.skipped.map(x => `Skipped ${x}`), ...result.errors].map(x => <p key={x} className={/Skipped/.test(x) ? 'bks-muted' : 'bka-error'}>{x}</p>)}
           </div>
         )}

@@ -24,19 +24,22 @@ const { createBookLookup } = require('./lookup');
 const { createBookWriter, recordFor, recordHash } = require('./writer');
 const { merge, fill } = require('./match');
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const G = require('./genres');
 const { createBookEnricher } = require('./enricher');
+const { createBookOrganizer, DEFAULTS: NAMING, TOKENS } = require('./organizer');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web',
-  'books_lookup_nightly'];
+  'books_lookup_nightly', 'books_auto_rename', 'books_folder_series', 'books_file_series', 'books_folder_single', 'books_file_single'];
 const RECHECK_DAYS = 30;                 // an unmatched book is looked up again after this long
 const NIGHT = { from: 1, until: 6 };     // the overnight window, server time (like the comic sweeper)
 const on = v => v === true || v === '1' || v === 'true';
 
 function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, rescanFolders = null, ai = null, aiReady = () => false,
-  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null, lookupImpl = null, clock = () => new Date(), timers = true }) {
+  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null, lookupImpl = null, clock = () => new Date(), timers = true,
+  holdingRoot = null, scanBusy = () => false }) {
   // The genre and tag lists (genres.js): the saved ones, and books put on them once after a change.
   try { const n = G.initTaxonomy(db, getSetting, setSetting); if (n) logger?.info?.('books', `Genres and tags: ${n} book(s) moved onto the lists`); }
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
@@ -46,6 +49,9 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   { const apply = L.apply; L.apply = async (...a) => { try { return await apply(...a); } finally { dueCache = null; } }; }
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
     cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
+  // Post-processing (organizer.js, 2026-11-27): settled books' files renamed and filed, on unless switched off.
+  const O = createBookOrganizer({ db, getRoot, getSetting, logger, holdingRoot, coverDir: path.join(dbDir, 'book-covers') });
+  const renameOn = () => getSetting('books_auto_rename') !== '0';
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
     callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup,
@@ -143,11 +149,20 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     res.json({ ...r, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title });
   });
   app.get('/api/admin/bookshelf/books/:id/write-plan', requireAdmin, (req, res) => {
-    try { const p = W.plan(req.params.id); res.json({ ...p, record: undefined, written: db.prepare('SELECT written_hash, written_at FROM books WHERE id = ?').get(req.params.id) }); }
+    try {
+      const p = W.plan(req.params.id), f = O.plan(req.params.id), root = getRoot();
+      res.json({ ...p, record: undefined, written: db.prepare('SELECT written_hash, written_at FROM books WHERE id = ?').get(req.params.id),
+        filing: { on: renameOn(), skip: f?.skip || null, moves: (f?.moves || []).map(m => ({ from: path.relative(root, m.from), to: path.relative(root, m.to) })) } });
+    }
     catch (e) { fail(res, e); }
   });
   app.post('/api/admin/bookshelf/books/:id/write', requireAdmin, async (req, res) => {
-    try { res.json(await W.write(req.params.id)); } catch (e) { fail(res, e, 400); } finally { dueCache = null; }
+    try {
+      const filed = renameOn() && !scanBusy() ? O.apply(req.params.id) : null;
+      const w = await W.write(req.params.id);
+      if (filed?.moved.length) O.noteWritten(filed.batch, req.params.id, w.sidecar);
+      res.json({ ...w, filed: filed?.moved || [] });
+    } catch (e) { fail(res, e, 400); } finally { dueCache = null; }
   });
 
   app.get('/api/admin/bookshelf/review', requireAdmin, (req, res) => {
@@ -163,9 +178,13 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // ── The flow ─────────────────────────────────────────────────────
   let job = null;
   // Settled and edited books whose record differs from what was last written (or was never written).
-  function dueWrites() {
-    return db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
+  // With renaming on (or asked for), books whose files are not where their record says are due too: the files move,
+  // then the record is written at the new place.
+  function dueWrites({ rename = renameOn() } = {}) {
+    const out = db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
       .filter(b => { const r = recordFor(db, b.id); return r && r.copies.length && recordHash(r) !== b.written_hash; });
+    if (rename) { const have = new Set(out.map(b => b.id)); for (const p of O.due()) if (!have.has(p.bookId)) out.push({ id: p.bookId }); }
+    return out;
   }
   // The count for the status endpoints (Manage library polls them): kept for 20 seconds, cleared when a run ends.
   let dueCache = null;
@@ -189,7 +208,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   const newLookups = () => { const ids = new Set(enricher.newImports()); return ids.size ? dueLookups().never.filter(id => ids.has(id)) : []; };
   // scope: 'backlog' (never looked up + unmatched due again) or 'new' (new imports only). deadline: ms; the run
   // stops there (the overnight window's end) and goes on the next night.
-  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null } = {}) {
+  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null, rename = renameOn() } = {}) {
     if (job?.running) return job;
     const due = lookup && scope === 'backlog' ? dueLookups() : null;
     const needLookup = !lookup ? [] : scope === 'new' ? newLookups() : [...due.never, ...due.recheck];
@@ -226,13 +245,20 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       }
       if (write && !job.stop && !job.stoppedEarly) {
         job.writing = true;
-        const due = dueWrites();
+        const due = dueWrites({ rename });
+        const batch = crypto.randomUUID();
         job.writeTotal = (limit ? Math.min(limit, due.length) : due.length);
         job.total += due.length;
         for (const b of limit ? due.slice(0, limit) : due) {
           if (job.stop) break;
           job.current = db.prepare('SELECT title FROM books WHERE id = ?').get(b.id)?.title || b.id;
-          try { const w = await W.write(b.id); job.written++; for (const e of w.errors) if (job.errors.length < 50) job.errors.push(`${job.current}: ${e}`); }
+          try {
+            // Filed first (renamed and moved), then written at the new place. Not while a scan is reading the folder.
+            const m = rename && !scanBusy() ? O.apply(b.id, batch) : null;
+            if (m?.moved.length) job.filed = (job.filed || 0) + 1;
+            const w = await W.write(b.id); job.written++;
+            if (m?.moved.length) O.noteWritten(batch, b.id, w.sidecar); for (const e of w.errors) if (job.errors.length < 50) job.errors.push(`${job.current}: ${e}`);
+          }
           catch (e) { if (job.errors.length < 50) job.errors.push(`${job.current}: ${e.message}`); }
           job.done++;
         }
@@ -274,6 +300,26 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       window: NIGHT, last: parse(getSetting('books_lookup_last'), null) });
   });
   app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
+
+  // ── Post-processing: renaming and filing (Manage library › Configuration) ──
+  app.get('/api/admin/bookshelf/organize', requireAdmin, (req, res) => {
+    try {
+      const root = getRoot(), due = O.due();
+      res.json({ on: renameOn(), templates: O.templates(), defaults: NAMING, tokens: TOKENS, holding: holdingRoot, due: due.length,
+        preview: due.slice(0, 60).map(p => ({ bookId: p.bookId, title: p.title, moves: p.moves.map(m => ({ from: path.relative(root, m.from), to: path.relative(root, m.to) })) })),
+        batches: O.batches() });
+    } catch (e) { fail(res, e); }
+  });
+  app.post('/api/admin/bookshelf/organize/run', requireAdmin, (req, res) => {
+    if (job?.running) return res.status(409).json({ error: 'A metadata run is going; wait for it or stop it first' });
+    if (scanBusy()) return res.status(409).json({ error: 'A scan is reading the folder; try again when it has finished' });
+    runFlow({ lookup: false, write: true, rename: true, reason: 'filing' }).catch(e => logger?.warn?.('books-organize', 'Filing failed', e.message));
+    res.json({ started: true });
+  });
+  app.post('/api/admin/bookshelf/organize/batches/:batch/undo', requireAdmin, (req, res) => {
+    if (job?.running) return res.status(409).json({ error: 'A metadata run is going; wait for it or stop it first' });
+    try { const r = O.undo(req.params.batch); dueCache = null; res.json(r); } catch (e) { fail(res, e); }
+  });
 
   // ── Book sources usage (Settings › Connections, 2026-11-27; like the comics' Comic Vine usage) ──
   // Requests in the last 24 hours come from the answers kept (every request that worked is kept for 30 days);
@@ -325,7 +371,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       try { fs.rmSync(b.cover_file, { force: true }); } catch { /* left for later */ }
     }
     db.transaction(() => {
-      db.prepare("UPDATE books SET field_sources = '{}', locked = '[]', metadata_status = NULL, looked_up_at = NULL, cover_file = NULL, edition_date = NULL, ai_enriched_at = NULL, ai_version = NULL, updated_at = datetime('now') WHERE id = ?").run(id);
+      db.prepare("UPDATE books SET field_sources = '{}', locked = '[]', metadata_status = NULL, looked_up_at = NULL, cover_file = CASE WHEN cover_file LIKE '%own-%' THEN cover_file ELSE NULL END, edition_date = NULL, ai_enriched_at = NULL, ai_version = NULL, updated_at = datetime('now') WHERE id = ?").run(id);
       db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(id);
       db.prepare('DELETE FROM book_identifiers WHERE book_id = ?').run(id);   // the scan puts the files' own back
       // Its earlier AI reviews become history: their Undo would put back the data from before the reset (2026-11-27).
@@ -375,7 +421,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
     if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

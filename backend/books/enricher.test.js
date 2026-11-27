@@ -50,17 +50,17 @@ async function setup(t, answer, { web = null, wrap = L => L, afterRun = null } =
   const E = createBookEnricher({ db, lookup: wrap(L), ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
     getSetting, setSetting, webLookup: web, afterRun });
   const book = async (id, title, author, { status = 'settled', junk = 0, by = 'epub', genres = '["Science Fiction"]', description = null, kind = 'fiction', created = '2026-01-01 00:00:00',
-    page = null, year = null, sources = '{}', cover = 'k' } = {}) => {
+    page = null, year = null, sources = '{}', cover = 'k', name = null } = {}) => {
     db.prepare(`INSERT INTO books (id, title, sort_title, genres, junk_title, identified_by, metadata_status, field_sources, locked, description, kind, created_at, year, cover_copy_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`).run(id, title, title.toLowerCase(), genres, junk, by, status, sources, description, kind, created, year, cover === 'k' ? 'k_' + id : null);
     if (author) { db.prepare('INSERT OR IGNORE INTO book_people (id, name) VALUES (?, ?)').run('p_' + author, author); db.prepare("INSERT INTO book_credits VALUES (?, ?, 'author', 0)").run(id, 'p_' + author); }
-    const file = path.join(dir, `${id}.${page ? 'epub' : 'mobi'}`);
+    const file = path.join(dir, name || `${id}.${page ? 'epub' : 'mobi'}`);
     if (page) await epub(file, page); else fs.writeFileSync(file, 'mobi');
     db.prepare("INSERT INTO book_copies (id, book_id, kind, format, path) VALUES (?, ?, 'ebook', ?, ?)").run('k_' + id, id, page ? 'epub' : 'mobi', file);
   };
   const cand = (id, source, sid, data, score = 0.95) => db.prepare('INSERT INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, ?, ?, ?, ?)')
     .run(id, source, sid, score, JSON.stringify({ source, sourceId: sid, match: { score, title: 1, author: 1 }, ...data }));
-  return { db, L, E, book, cand, prompts, settings, setReady: v => { ready = v; } };
+  return { db, L, E, book, cand, prompts, settings, dir, setReady: v => { ready = v; } };
 }
 const fields = (db, id) => db.prepare('SELECT * FROM books WHERE id = ?').get(id);
 
@@ -355,4 +355,39 @@ test('no description anywhere and no pages: written from what the AI knows, for 
   await book('un', 'scan_0042', null, { status: 'none', junk: 1, by: 'file name' });
   await E.enrichBook('un');
   assert.equal(fields(db, 'un').description, null, 'not for a book no source has identified');
+});
+
+test('Derecho internacional (2026-11-27): the file name names the publisher and year; a "tidy" of nothing is a written description', async t => {
+  const TEXT = 'A Mexican textbook of public international law: its history, sources and subjects, the law of the sea, diplomatic relations and the settlement of disputes.';
+  const { db, E, book, cand } = await setup(t, () => ({ changes: [
+    { field: 'publisher', value: 'Editorial Porrúa', evidence: ['C1'] }, { field: 'year', value: '2009', evidence: ['file'] }, { field: 'year', value: '1999', evidence: ['C1'] }],
+    description: { action: 'clean', from: 'C1', text: TEXT } }));
+  await book('dx', 'Derecho internacional', 'César Sepúlveda', { year: 2025, name: '844941345-Sepulveda-Cesar-2009-Derecho-Internacional-Mexico-Porrua (2025).pdf' });
+  cand('dx', 'openlibrary', 'o1', { title: 'Derecho internacional', authors: [{ name: 'César Sepúlveda' }], publisher: 'Porrúa', description: 'history  the international law', sure: true }, 1);
+  const r = await E.enrichBook('dx');
+  const b = fields(db, 'dx');
+  assert.equal(b.publisher, 'Editorial Porrúa');
+  assert.equal(b.year, 2009, 'corrected: the file name is the book\'s own');
+  assert.equal(b.description, TEXT);
+  assert.ok(r.log.some(l => l.field === 'description' && /what it knows/.test(l.status)));
+});
+
+test('duplicates (2026-11-27): Omnibus suggests one to keep; keeping it moves the other\'s files to the holding folder and forgets its record', async t => {
+  const { db, E, book, dir } = await setup(t, () => ({}));
+  await book('k1', 'Leviathan Wakes', 'James S. A. Corey', { status: 'settled', description: 'x' });
+  await book('k2', 'Leviathan Wakes', 'James S. A. Corey', { status: null });
+  const hold = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-hold-')); t.after(() => fs.rmSync(hold, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'k2.opf'), '<package/>');
+  const app = { get() {}, post() {}, put() {} };
+  const care = registerCareRoutes({ app, db, requireAdmin: (q, s, n) => n(), enricher: E, getRoot: () => dir, holdingRoot: hold });
+  const [g] = care.duplicateGroups();
+  assert.equal(g.suggest, 'k1'); assert.equal(g.suggestWhy, 'its record is settled');
+  assert.equal(g.books[0].copies[0].rel, 'k1.mobi');
+  const r = care.keepOne(g.key, 'k1');
+  assert.deepEqual(r.errors, []);
+  assert.equal(fs.existsSync(path.join(dir, 'k2.mobi')), false); assert.ok(fs.existsSync(path.join(hold, 'k2.mobi'))); assert.ok(fs.existsSync(path.join(hold, 'k2.opf')));
+  assert.ok(fs.existsSync(path.join(dir, 'k1.mobi')), 'the kept one stays');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM books WHERE id = 'k2'").get().n, 0);
+  assert.equal(care.duplicateGroups().length, 0);
+  assert.throws(() => care.keepOne(g.key, 'k1'), /no longer there/);
 });

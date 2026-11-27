@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AiInfo, fmtCost } from '../../../components/AiInfo';
 import { BkLoading } from '../ui';
+import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 
 // Library care panels for the Books "Manage library" page (2026-11-26; user: bring the comics Library groups
@@ -267,31 +268,160 @@ export function WithoutDetailsPanel() {
 const size = n => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n ? `${Math.round(n / 1024)} KB` : '');
 export function DuplicatesPanel() {
   const [d, setD] = useState(null), [error, setError] = useState('');
+  const [choice, setChoice] = useState({});      // group key → the book to keep
+  const [asking, setAsking] = useState(null);    // the group whose "Keep" waits for a yes
+  const [busy, setBusy] = useState(null);
+  const [notice, setNotice] = useState('');
   const load = useCallback(() => getJson('/api/admin/bookshelf/duplicates').then(setD, e => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
   const dismiss = async key => { try { await post('/api/admin/bookshelf/duplicates/dismiss', { key }); load(); } catch (e) { setError(e.message); } };
+  const keep = async g => {
+    const id = choice[g.key] || g.suggest || g.books[0].id;
+    setBusy(g.key); setError(''); setNotice('');
+    try {
+      const r = await post('/api/admin/bookshelf/duplicates/keep', { key: g.key, keep: id });
+      setNotice(`Kept "${g.books.find(b => b.id === id)?.title}". ${plural(r.moved.length, 'file')} moved to ${r.holding}.${r.errors.length ? ` Not moved: ${r.errors.join('; ')}` : ''}`);
+      setAsking(null); load();
+    } catch (e) { setError(e.message); }
+    setBusy(null);
+  };
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   return (
     <div className="bka-dupes">
       <p className="bka-hint">Books that look like the same book under two records: the same ISBN, the same Open Library work or Hardcover book, or the same title and author.
-        Different editions of a book are often meant to stay; mark those as not duplicates. Joining two records into one comes with file tidying (post-processing).</p>
+        Choose the one to keep: the others' files move to the holding folder (<code>{d.holding || 'not set up'}</code>), nothing is deleted, and their records go.
+        Different editions you want to keep both of: mark them as not duplicates.</p>
+      {notice && <p className="bka-job" role="status">{notice}</p>}
       {!d.groups.length ? <p className="bks-muted">No duplicates found.{d.dismissed ? ` ${plural(d.dismissed, 'group')} marked as not duplicates.` : ''}</p> : (
         <ol className="bka-dupe-groups">
-          {d.groups.map(g => (
-            <li key={g.key}>
-              <header><span className="bks-muted">{g.reasons.join(' · ')}</span>
-                <button type="button" className="bks-btn bka-small" onClick={() => dismiss(g.key)}>Not duplicates</button></header>
-              <ul>
-                {g.books.map(b => (
-                  <li key={b.id}><Link to={`/books/book/${b.id}/metadata`}>{b.title}</Link> <span className="bks-muted">{b.authors.join(', ') || 'no author'}</span>
-                    <ul className="bka-copies">{b.copies.map(c => <li key={c.path}><span className="bka-fmt">{c.format}</span> <code>{c.path}</code> <span className="bks-muted">{size(c.size)}</span></li>)}</ul></li>
-                ))}
-              </ul>
-            </li>
-          ))}
+          {d.groups.map(g => {
+            const picked = choice[g.key] || g.suggest || g.books[0].id;
+            const others = g.books.length - 1;
+            return (
+              <li key={g.key} className="bka-dupe-group">
+                <header><span className="bks-muted">{g.reasons.join(' · ')}</span></header>
+                <div className="bka-dupe-cards" role="radiogroup" aria-label="The copy to keep">
+                  {g.books.map(b => (
+                    <label key={b.id} className={`bka-dupe-card${picked === b.id ? ' is-kept' : ''}`}>
+                      <input type="radio" name={`keep-${g.key}`} checked={picked === b.id} onChange={() => { setChoice(c => ({ ...c, [g.key]: b.id })); setAsking(null); }} />
+                      <span className="bka-dupe-cover"><BookCover book={{ id: b.id, title: b.title, hasCover: b.hasCover, author: b.authors[0] }} /></span>
+                      <span className="bka-dupe-text">
+                        <strong>{picked === b.id ? 'Keep' : 'Move'}{g.suggest === b.id ? ' · suggested' : ''}</strong>
+                        <Link to={`/books/book/${b.id}/metadata`} onClick={e => e.stopPropagation()}>{b.title}{b.subtitle ? `: ${b.subtitle}` : ''}</Link>
+                        <span className="bks-muted">{b.authors.join(', ') || 'no author'}</span>
+                        <span className="bks-muted">{[b.status ? STATUS_TEXT[b.status] || b.status : 'not looked up', b.publisher, b.year || b.firstPublished, b.language?.toUpperCase(), b.pages && `${b.pages} pages`].filter(Boolean).join(' · ')}</span>
+                        <span className="bks-muted">{[b.hasDescription ? 'description' : 'no description', b.hasCover ? 'cover' : 'no cover', b.isbn ? `ISBN ${b.isbn}` : 'no ISBN'].join(' · ')}</span>
+                        <ul className="bka-copies">{b.copies.map(c => <li key={c.path}><span className="bka-fmt">{c.format}</span> <span className="bks-muted">{size(c.size)}</span> <code>{c.rel || c.path}</code></li>)}</ul>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {g.suggest && <p className="bka-hint">Suggested: {g.books.find(b => b.id === g.suggest)?.title} ({g.suggestWhy}).</p>}
+                <div className="bka-actions">
+                  {asking === g.key ? (
+                    <>
+                      <button type="button" className="bks-btn bks-btn-primary" disabled={busy === g.key} onClick={() => keep(g)}>{busy === g.key ? 'Moving…' : `Yes: keep it, move ${others === 1 ? 'the other' : `the ${others} others`}`}</button>
+                      <button type="button" className="bks-btn" disabled={busy === g.key} onClick={() => setAsking(null)}>Cancel</button>
+                    </>
+                  ) : (
+                    <button type="button" className="bks-btn bks-btn-primary" disabled={!d.holding || !!busy} onClick={() => setAsking(g.key)}>Keep the chosen one…</button>
+                  )}
+                  <button type="button" className="bks-btn" disabled={!!busy} onClick={() => dismiss(g.key)}>Not duplicates</button>
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
       {d.dismissed > 0 && d.groups.length > 0 && <p className="bks-muted">{plural(d.dismissed, 'group')} marked as not duplicates are hidden.</p>}
+      {error && <p className="bka-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+const STATUS_TEXT = { settled: 'settled', edited: 'edited by hand', review: 'waiting for review', none: 'no match' };
+
+// ── Renaming & folders (post-processing, 2026-11-27) ─────────────────
+// Settled books' files are renamed and filed by their record: Author / Series / ## - Title (Year). It clears the
+// scan notes that come from file names disagreeing with the record, and the old Calibre and Audiobookshelf
+// labels (user, 2026-11-27).
+const TEMPLATE_FIELDS = [['books_folder_series', 'Folder, series books'], ['books_file_series', 'File name, series books'], ['books_folder_single', 'Folder, other books'], ['books_file_single', 'File name, other books']];
+const putSettings = body => getJson('/api/admin/bookshelf/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export function FilingPanel({ onChanged }) {
+  const [d, setD] = useState(null), [error, setError] = useState('');
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [asking, setAsking] = useState('');
+  const [notice, setNotice] = useState('');
+  const load = useCallback(() => getJson('/api/admin/bookshelf/organize').then(x => { setD(x); setDraft(t => t || x.templates); }, e => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const act = async (key, fn) => { setBusy(key); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(''); setAsking(''); load(); onChanged?.(); };
+  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
+  const changed = draft && Object.keys(d.templates).some(k => (draft[k] || '') !== d.templates[k]);
+  return (
+    <div className="bka-filing">
+      <p className="bka-hint">Once a book is settled, its files are renamed and moved to the place its record names, and its metadata is written there.
+        File names that disagree with the record (most scan notes) and old Calibre labels go with it. Nothing is overwritten; an old folder that held only the book's
+        metadata and cover goes to <code>{d.holding || 'the holding folder'}</code>; each run can be undone. Formats are not converted.</p>
+      <label className="bka-switch">
+        <input type="checkbox" checked={d.on} onChange={e => act('switch', () => putSettings({ books_auto_rename: e.target.checked ? '1' : '0' }))} />
+        <span className="bka-switch-ui" aria-hidden="true" />
+        <span><strong>Rename and file books automatically</strong><small>When a settled book is written: after scans, overnight, after an AI review run, or from a book's page.</small></span>
+      </label>
+
+      <h3 className="bka-sub">Names</h3>
+      <div className="bka-templates">
+        {TEMPLATE_FIELDS.map(([k, label]) => (
+          <label key={k} className="bka-field"><span>{label}</span>
+            <input value={draft?.[k] ?? ''} onChange={e => setDraft(x => ({ ...x, [k]: e.target.value }))} placeholder={d.defaults[k]} spellCheck={false} />
+          </label>
+        ))}
+      </div>
+      <p className="bka-hint">Words: {d.tokens.join(' ')}. $Year is the first-published year (else this edition's); $Index is the series number (02). Empty parts drop out with their brackets.</p>
+      <div className="bka-actions">
+        <button type="button" className="bks-btn bks-btn-primary" disabled={!changed || !!busy} onClick={() => act('save', () => putSettings(draft))}>Save names</button>
+        <button type="button" className="bks-btn" disabled={!!busy} onClick={() => { setDraft(d.defaults); act('save', () => putSettings(Object.fromEntries(Object.keys(d.defaults).map(k => [k, ''])))); }}>Back to the standard names</button>
+      </div>
+
+      <h3 className="bka-sub">To file now</h3>
+      {d.due ? (
+        <>
+          <p className="bka-hint"><strong>{plural(d.due, 'settled book')}</strong> {d.due === 1 ? 'is' : 'are'} not where {d.due === 1 ? 'its' : 'their'} record says{d.due > d.preview.length ? ` (the first ${d.preview.length} below)` : ''}.</p>
+          <ul className="bka-filing-list">
+            {d.preview.map(p => (
+              <li key={p.bookId}><Link to={`/books/book/${p.bookId}/metadata`}>{p.title}</Link>
+                {p.moves.map(m => <span key={m.from} className="bka-move"><code>{m.from}</code><span aria-hidden="true"> → </span><code>{m.to}</code></span>)}</li>
+            ))}
+          </ul>
+          <div className="bka-actions">
+            {asking === 'run' ? (
+              <>
+                <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={() => act('run', async () => { await post('/api/admin/bookshelf/organize/run'); setNotice('Filing started: progress shows under Metadata checks.'); })}>{busy === 'run' ? 'Starting…' : `Yes, file ${plural(d.due, 'book')}`}</button>
+                <button type="button" className="bks-btn" onClick={() => setAsking('')}>Cancel</button>
+              </>
+            ) : <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={() => setAsking('run')}>File {plural(d.due, 'book')} now…</button>}
+          </div>
+        </>
+      ) : <p className="bka-hint">Every settled book is where its record says.</p>}
+      {notice && <p className="bka-job" role="status">{notice}</p>}
+
+      {d.batches.length > 0 && (
+        <>
+          <h3 className="bka-sub">Recent filing</h3>
+          <ul className="bka-runs">
+            {d.batches.map(b => (
+              <li key={b.batch}>
+                <span>{sqlTime(b.at)} · {plural(b.books, 'book')}, {plural(b.files || 0, 'file')} moved{b.undone ? ` · ${b.undone === b.files ? 'undone' : `${b.undone} undone`}` : ''}</span>
+                {b.undone !== b.files && (asking === b.batch ? (
+                  <span className="bka-actions">
+                    <button type="button" className="bks-btn bka-small bks-btn-primary" disabled={!!busy} onClick={() => act(b.batch, async () => { const r = await post(`/api/admin/bookshelf/organize/batches/${b.batch}/undo`); setNotice(`Put back ${plural(r.back, 'file')}.${r.errors.length ? ` Not put back: ${r.errors.join('; ')}` : ''}`); })}>Yes, put them back</button>
+                    <button type="button" className="bks-btn bka-small" onClick={() => setAsking('')}>Cancel</button>
+                  </span>
+                ) : <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => setAsking(b.batch)}>Undo…</button>)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {error && <p className="bka-error" role="alert">{error}</p>}
     </div>
   );

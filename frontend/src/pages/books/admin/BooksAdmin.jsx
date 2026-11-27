@@ -8,7 +8,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel } from './LibraryCare';
+import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -313,6 +313,8 @@ export function BooksLibraryAdmin() {
             <p className="bka-hint">When books are written: <button type="button" className="bka-linkbtn" onClick={() => openTo('metadata', 'writing')}>Metadata checks › Writing</button>.</p>
           </div>
         ), flag('books_auto_write', false) ? 'Automatic writing on' : 'Writing on a click')}
+        {group('filing', 'Renaming & folders', 'Post-processing: settled books renamed and filed by their record (Author / Series / Title)', <div className="bka-group-body"><FilingPanel onChanged={load} /></div>,
+          flag('books_auto_rename', true) ? 'Automatic' : 'Off')}
       </div>
       <SettingsStyles />
     </div>

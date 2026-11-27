@@ -84,7 +84,10 @@ async function readLibrary(root, { logger = null, only = null } = {}) {
     const groups = new Map();
     for (const f of bookFiles) { const t = N.parseFileName(f).title; const key = (!t || N.GENERIC_TITLE.test(t)) ? f : N.titleKey(t); (groups.get(key) || groups.set(key, []).get(key)).push(f); }
     const single = groups.size === 1;
-    if (!single) { stats.multiBookFolders++; note(dir, 'warning', `${groups.size} different books in one folder; each file is read on its own and the folder's metadata files are used only where their title matches`); }
+    // Several books in one folder is normal once Omnibus files them (Author/Title (Year).epub, each with its own
+    // "<name>.opf", 2026-11-27): a note only when a book there has no metadata file of its own.
+    const ownOpfFor = f => files.some(x => x.toLowerCase() === `${N.stripExt(f)}.opf`.toLowerCase());
+    if (!single) { stats.multiBookFolders++; if (![...groups.values()].every(g => ownOpfFor(g[0]))) note(dir, 'warning', `${groups.size} different books in one folder; each file is read on its own and the folder's metadata files are used only where their title matches`); }
     const folderName = path.basename(dir), parentName = path.basename(path.dirname(dir));
     const calibreFolder = N.parseCalibreFolder(folderName);
     const atRoot = path.resolve(dir) === path.resolve(root);
@@ -363,4 +366,4 @@ function createBookScanner({ db, logger, getRoot }) {
   return { scan, scanFolders, isRunning: () => !!running };
 }
 
-module.exports = { readLibrary, applyCatalog, createBookScanner, bookIdFor, personIdFor, seriesIdFor };
+module.exports = { readLibrary, applyCatalog, createBookScanner, bookIdFor, personIdFor, seriesIdFor, copyIdFor, COVER_RE, SIDE_RE };

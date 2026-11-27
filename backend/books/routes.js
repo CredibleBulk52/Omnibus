@@ -33,10 +33,14 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   let version = ''; try { version = require('../package.json').version; } catch {}
   // The AI (optional deps, 2026-11-26): the shared AI client and helpers from server.js, for the book enricher.
   const { ai = null, aiReady = () => false, callCost, estimateCost, modelFor, modelName, webLookup = null } = deps;
+  // Files Omnibus takes out of the books folder (removed duplicates, what is left after renaming) wait here, like the
+  // comics' /downloads/_Removed duplicates.
+  const holdingRoot = fs.existsSync('/downloads') ? '/downloads/_Removed duplicates/Books' : path.join(dbDir, 'removed-duplicates', 'books');
   const metadata = registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version, rescan: () => scanner.scan(), rescanFolders: dirs => scanner.scanFolders(dirs),
+    holdingRoot, scanBusy: () => scanner.isRunning(),
     ai, aiReady, callCost, estimateCost, modelFor, modelName, webLookup });
   // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
-  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata });
+  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata, getRoot, holdingRoot });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 

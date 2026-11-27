@@ -128,6 +128,18 @@ function initBooksSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS book_ai_answers_book ON book_ai_answers(book_id);
     CREATE INDEX IF NOT EXISTS book_ai_answers_run ON book_ai_answers(run_id);
+    -- Files Omnibus moved (post-processing: renaming and filing, 2026-11-27), so a batch can be undone.
+    CREATE TABLE IF NOT EXISTS book_moves (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch      TEXT NOT NULL,
+      book_id    TEXT,
+      kind       TEXT,                               -- book (a book file) | sidecar | leftover (an old folder's metadata and cover)
+      from_path  TEXT NOT NULL,
+      to_path    TEXT NOT NULL,
+      at         TEXT DEFAULT (datetime('now')),
+      undone     INTEGER DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS book_moves_batch ON book_moves(batch);
     -- Duplicate groups an admin said are not duplicates (Library care › Duplicate copies).
     CREATE TABLE IF NOT EXISTS book_duplicate_dismissed (
       key        TEXT PRIMARY KEY,                   -- the group's key (sorted book ids)

@@ -111,6 +111,8 @@ function candHolds(c, field, value) {
   });
 }
 // Whether the book's own pages (or file names) hold a value.
+const PUB_WORDS = /\b(?:editorial|ediciones|editions?|editora|edizioni|verlag|uitgeverij|publishing|publishers?|press|books?|group|ltd|limited|inc|llc|co|the|and|an|of|uk|us|usa)\b/g;
+const pubKey = v => N.titleKey(String(v || '').replace(/&/g, ' and ')).replace(PUB_WORDS, ' ').replace(/\s+/g, ' ').trim();
 function pageHolds(text, field, value) {
   if (!text) return false;
   const T = String(text);
@@ -119,6 +121,8 @@ function pageHolds(text, field, value) {
     case 'isbn': return !!verifiedIsbn(value, T);
     case 'authors': { const names = Array.isArray(value) ? value : [value]; const k = N.titleKey(T); return names.length > 0 && names.every(n => { const last = N.personKey(n).split(' ').pop(); return last && k.includes(last); }); }
     case 'language': case 'pages': case 'seriesIndex': return false;
+    // A publisher by its own name: "Editorial Porrúa" in "…-Mexico-Porrua.pdf", "Tor" in "Tor, an imprint of …".
+    case 'publisher': { const k = pubKey(value); return !!k && ` ${N.titleKey(T)} `.includes(` ${k} `); }
     // Whole words: "Tor" is not in "history".
     default: { const v = N.titleKey(value); return !!v && ` ${N.titleKey(T)} `.includes(` ${v} `); }
   }
@@ -242,11 +246,13 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   function reviewPrompt(id, b, cands, text, { pick, isOwn = () => false }) {
     const parts = [`The record as it stands:\n${recordBlock(id, b)}`];
     parts.push(cands.length ? `Records the book sources returned (the same book; other editions too):\n${cands.map((c, i) => candLine(c, i, isOwn)).join('\n')}` : 'The book sources returned no records for it.');
+    const names = copiesOf(id).map(c => path.basename(c.path));
+    if (names.length) parts.push(`The book's file name${names.length === 1 ? '' : 's'} (named by its owner; may give this edition's publisher and year): ${names.join(' · ')}`);
     if (text) parts.push(`Text from the book's own file (its first pages, and its copyright page when that is further in; may be cut off):\n<<<\n${text}\n>>>`);
     parts.push(`The genres and tags (names only from these lists):\n${genreList()}`);
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
-        + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
+        + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page), its file name (evidence "file") or the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
         + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"); "write" only when no record and no current description exists: from the pages when they make clear what it is about ("from": "page"), else from what you know of this book ("from": "knowledge"; only when you are sure which book it is) — 2-4 plain, factual sentences, no spoilers, no praise; or "keep".',
@@ -472,7 +478,10 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         if (field === 'subtitle' && STD.lineFromSubtitle(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a subtitle' }); continue; }
         const now = current(id, field);
         if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
-        const onPage = ch.evidence.some(e => /^page$/i.test(e)) && pageHolds(field === 'isbn' ? `${text} ${fileNames}` : text, field, ch.value);
+        // The file name counts as the book's own (2026-11-27: "…-2009-Derecho-Internacional-Mexico-Porrua.pdf" named
+        // its publisher and year, and the review rejected Porrúa as another edition's).
+        const inFileName = ['publisher', 'year', 'firstPublished'].includes(field) && pageHolds(fileNames, field, ch.value);
+        const onPage = inFileName || (ch.evidence.some(e => /^(page|file)$/i.test(e)) && pageHolds(field === 'isbn' ? `${text} ${fileNames}` : text, field, ch.value));
         // Edition facts (2026-11-26, after Dark Agent got a US ISBN, a New Zealand publisher and a third edition's page
         // count): only from the book's own pages, or from the record of the book's own edition (its ISBN), and all
         // from that one record. An ISBN is never taken from a record.
@@ -519,7 +528,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const fromC = d.from && /^c\d+$/i.test(d.from) ? label(d.from) : null;
         // The words are checked against the description it names, the book's own and every record's: the AI names
         // the wrong record now and then (2026-11-27: Dark Agent's tidy of Google's text said "C1", Hardcover's).
-        const real = v => v && !STD.isPlaceholderDescription(v);
+        // A real description: not a placeholder, and more than a line (Open Library's "history  the international law").
+        const real = v => v && !STD.isPlaceholderDescription(v) && String(v).trim().length >= 80;
         const texts = [fromC?.description, b.description, ...cands.map(c => c.description)].filter(real);
         const source = texts.length ? texts.reduce((best, t) => (overlap(d.text, t) > overlap(d.text, best) ? t : best)) : null;
         if (d.action === 'clean' && source && overlap(d.text, source) >= 0.8 && N.titleKey(d.text) !== N.titleKey(b.description)) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
@@ -530,7 +540,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         }
         // Nothing anywhere and no pages to read: written from what the AI knows of the book (user, 2026-11-27: "okay
         // that it falls back to writing a description from memory"), only for a book whose identity is settled.
-        else if (d.action === 'write' && !real(b.description) && !cands.some(c => real(c.description)) && ['settled', 'edited'].includes(b.metadata_status) && !unidentified(b)) {
+        // (A "tidy" whose words are in no record is the same thing: the AI wrote it. 2026-11-27, Derecho internacional.)
+        else if (['write', 'clean'].includes(d.action) && !real(b.description) && !cands.some(c => real(c.description)) && ['settled', 'edited'].includes(b.metadata_status) && !unidentified(b)) {
           rec.description = d.text.slice(0, 1200); markAs('description'); log.push({ field: 'description', status: 'written by the AI from what it knows of the book' });
         }
         // A description the review already tidied is not tidied again: no "rejected" line for that (2026-11-27).

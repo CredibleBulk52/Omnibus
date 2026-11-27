@@ -27,7 +27,7 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
   const call = async (u, method = 'GET', body) => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
 
-  assert.equal((await call('/api/admin/bookshelf/settings', 'PUT', { openlibrary_contact: 'me@example.org', books_auto_write: '1', nope: 'x' })).status, 200);
+  assert.equal((await call('/api/admin/bookshelf/settings', 'PUT', { openlibrary_contact: 'me@example.org', books_auto_write: '1', books_auto_rename: '0', nope: 'x' })).status, 200);
   const st = (await call('/api/admin/bookshelf/settings')).body;
   assert.equal(st.openlibrary_contact, 'me@example.org'); assert.equal(st.books_auto_write, '1'); assert.equal(st.nope, undefined); assert.deepEqual(st.keys, { hardcover: false, google: false });
 
@@ -127,4 +127,52 @@ test('the pipeline (2026-11-27): the code backfill is never-looked-up + unmatche
   M.afterScan();
   for (let i = 0; i < 50 && !calls.length; i++) await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(calls, ['arrived']);
+});
+
+test('post-processing (2026-11-27): a settled book is filed as Author/Series/## - Title (Year), its sidecar written there, the old folder emptied; Undo puts it back', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-org-')), data = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-orgd-'));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(data, { recursive: true, force: true }); });
+  const old = path.join(root, 'CalibreLibrary/Neal Asher/Dark Agent (12)');
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, 'Dark Agent - Neal Asher.mobi'), 'mobi');
+  fs.writeFileSync(path.join(old, 'metadata.opf'), '<package><metadata><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Dark Agent</dc:title></metadata></package>');
+  fs.writeFileSync(path.join(old, 'cover.jpg'), 'jpg');
+  fs.mkdirSync(path.join(root, 'Roger Scruton')); fs.writeFileSync(path.join(root, 'Roger Scruton', 'Kant.mobi'), 'mobi');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+  applyCatalog(db, await readLibrary(root), { root, runId: 1 });
+  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v);
+  const app = express(); app.use(express.json());
+  const hold = path.join(data, 'hold');
+  const M = registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting, logger: null, requireAdmin: (q, s, n) => n(), getRoot: () => root, timers: false, holdingRoot: hold });
+  const da = db.prepare("SELECT id FROM books WHERE title = 'Dark Agent'").get().id, ka = db.prepare("SELECT id FROM books WHERE title = 'Kant'").get().id;
+  // Dark Agent settled with a series; Kant settled with a first-published year; neither has been written.
+  await M.lookup.apply(da, { title: 'Dark Agent', series: "Time's Shadow", seriesIndex: '2', firstPublished: 2026, authors: [{ name: 'Neal Asher', role: 'author' }] }, {}, { by: 'review' });
+  await M.lookup.apply(ka, { title: 'Kant', firstPublished: 1982, authors: [{ name: 'Roger Scruton', role: 'author' }] }, {}, { by: 'review' });
+  const p = M.organizer.plan(da);
+  assert.equal(path.relative(root, p.moves[0].to), path.join('Neal Asher', "Time's Shadow", '02 - Dark Agent (2026).mobi'));
+  assert.equal(M.dueWrites().length, 2);
+  const job = await M.runFlow({ lookup: false, write: true, reason: 'filing' });
+  assert.equal(job.written, 2); assert.equal(job.filed, 2);
+  const newDa = path.join(root, 'Neal Asher', "Time's Shadow", '02 - Dark Agent (2026).mobi');
+  assert.ok(fs.existsSync(newDa)); assert.ok(fs.existsSync(path.join(root, 'Neal Asher', "Time's Shadow", '02 - Dark Agent (2026).opf')), 'written at the new place');
+  assert.ok(fs.existsSync(path.join(root, 'Roger Scruton', 'Kant (1982).mobi')));
+  assert.equal(fs.existsSync(old), false, 'the old Calibre folder: its metadata and cover went to the holding folder');
+  assert.ok(fs.existsSync(path.join(hold, 'Left after renaming', 'CalibreLibrary/Neal Asher/Dark Agent (12)', 'cover.jpg')));
+  assert.match(db.prepare('SELECT cover_file FROM books WHERE id = ?').get(da).cover_file, /own-/, 'its folder cover kept by Omnibus');
+  assert.equal(db.prepare('SELECT path FROM book_copies WHERE book_id = ?').get(da).path, newDa);
+  // A scan finds the same books where they now are.
+  applyCatalog(db, await readLibrary(root), { root, runId: 2 });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM books').get().n, 2);
+  assert.equal(db.prepare("SELECT title FROM books WHERE id = ?").get(da).title, 'Dark Agent');
+  assert.equal(M.organizer.due().length, 0);
+  // Undo the batch: files back.
+  const [b] = M.organizer.batches();
+  const u = M.organizer.undo(b.batch);
+  assert.deepEqual(u.errors, []);
+  assert.ok(fs.existsSync(path.join(old, 'Dark Agent - Neal Asher.mobi'))); assert.ok(fs.existsSync(path.join(old, 'cover.jpg')));
+  assert.ok(fs.existsSync(path.join(root, 'Roger Scruton', 'Kant.mobi')));
+  assert.equal(fs.existsSync(path.join(root, 'Roger Scruton', 'Kant (1982).opf')), false, 'the sidecar it wrote at the new place goes too');
+  assert.equal(fs.existsSync(path.join(root, 'Neal Asher', "Time's Shadow")), false);
 });

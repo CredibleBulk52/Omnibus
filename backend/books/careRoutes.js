@@ -5,6 +5,8 @@
 //   Genres (list and AI retag)             /api/admin/bookshelf/genres/status, /genres/retag
 //   Books without details                  /api/admin/bookshelf/checks
 //   Duplicate copies                       /api/admin/bookshelf/duplicates
+const fs = require('fs');
+const path = require('path');
 const N = require('./names');
 const G = require('./genres');
 const { REVIEW_VERSION } = require('./enricher');
@@ -13,7 +15,7 @@ const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d
 // What each genre covers: in genres.js now (the lists can be edited); kept here for older callers.
 const GENRE_NOTES = Object.fromEntries(G.DEFAULT_GENRES.map(g => [g[0], g[3]]));
 
-function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pipeline = null }) {
+function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pipeline = null, getRoot = () => '/books', holdingRoot = null }) {
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : /already running|stop it first/i.test(e.message) ? 409 : code).json({ error: e.message });
   const authorsOf = db.prepare('SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position');
@@ -177,21 +179,94 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     for (const id of parent.keys()) { const r = find(id); groups.set(r, [...(groups.get(r) || []), id]); }
     const dismissed = new Set(db.prepare('SELECT key FROM book_duplicate_dismissed').all().map(r => r.key));
     const copies = db.prepare('SELECT format, path, size FROM book_copies WHERE book_id = ? ORDER BY format');
-    const book = db.prepare('SELECT id, title, metadata_status FROM books WHERE id = ?');
-    return [...groups.values()].map(ids => ids.sort()).map(ids => ({ key: ids.join(','), reasons: [...new Set(ids.flatMap(id => why.get(id) || []))],
-      books: ids.map(id => book.get(id)).filter(Boolean).map(b => ({ ...brief(b), copies: copies.all(b.id) })) }))
-      .filter(g => g.books.length > 1 && !dismissed.has(g.key)).sort((a, b) => a.books[0].title.localeCompare(b.books[0].title));
+    const book = db.prepare('SELECT id, title, subtitle, metadata_status, year, first_published, publisher, language, pages, isbn, description, cover_copy_id, cover_file FROM books WHERE id = ?');
+    const root = getRoot();
+    return [...groups.values()].map(ids => ids.sort()).map(ids => {
+      const books = ids.map(id => book.get(id)).filter(Boolean).map(b => ({ ...brief(b), subtitle: b.subtitle, year: b.year, firstPublished: b.first_published, publisher: b.publisher,
+        language: b.language, pages: b.pages, isbn: b.isbn, hasDescription: !!String(b.description || '').trim(), hasCover: !!(b.cover_copy_id || b.cover_file),
+        copies: copies.all(b.id).map(c => ({ ...c, rel: path.relative(root, c.path) })) }));
+      const best = suggestKeep(books);
+      return { key: ids.join(','), reasons: [...new Set(ids.flatMap(id => why.get(id) || []))], books, suggest: best?.id || null, suggestWhy: best?.why || null };
+    }).filter(g => g.books.length > 1 && !dismissed.has(g.key)).sort((a, b) => a.books[0].title.localeCompare(b.books[0].title));
   }
-  app.get('/api/admin/bookshelf/duplicates', requireAdmin, (req, res) => res.json({ groups: duplicateGroups(), dismissed: db.prepare('SELECT COUNT(*) AS n FROM book_duplicate_dismissed').get().n }));
+  // The copy Omnibus would keep (like the comics' duplicate check): a settled record, then the better format, then
+  // the fuller record, then the larger file.
+  const FORMAT_RANK = { epub: 0, azw3: 1, kfx: 2, mobi: 3, azw: 3, pdf: 4 };
+  function suggestKeep(books) {
+    const score = b => [['settled', 'edited'].includes(b.status) ? 0 : 1, Math.min(...b.copies.map(c => FORMAT_RANK[c.format] ?? 9)),
+      -[b.hasDescription, b.hasCover, b.isbn, b.publisher].filter(Boolean).length, -Math.max(...b.copies.map(c => c.size || 0))];
+    const sorted = [...books].sort((a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
+    const top = sorted[0], next = sorted[1];
+    if (!top) return null;
+    const sa = score(top), sb = next ? score(next) : sa;
+    const why = sa[0] !== sb[0] ? 'its record is settled' : sa[1] !== sb[1] ? `${top.copies[0]?.format?.toUpperCase()} is the better format` : sa[2] !== sb[2] ? 'its record is fuller' : 'the larger file';
+    return { id: top.id, why };
+  }
+
+  // Keep one book of a group; the others' files go to the holding folder (not deleted), their records go.
+  // A book's own folder goes with it when nothing else is left in it but its metadata files and cover.
+  const SIDE = /^(metadata\.opf|metadata\.json|cover\.(jpe?g|png|webp))$/i;
+  function holdingPath(file) {
+    const root = getRoot();
+    const rel = file.startsWith(path.resolve(root) + path.sep) ? path.relative(root, file) : path.basename(file);
+    let target = path.join(holdingRoot, rel);
+    for (let i = 2; fs.existsSync(target); i++) target = path.join(holdingRoot, path.dirname(rel), `${path.basename(rel, path.extname(rel))} (${i})${path.extname(rel)}`);
+    return target;
+  }
+  function moveFile(from, to) {
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    try { fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.copyFileSync(from, to); fs.unlinkSync(from); }   // across drives
+  }
+  function forgetBook(id) {
+    db.transaction(() => {
+      for (const t of ['book_copies', 'book_credits', 'book_series_entries', 'book_identifiers', 'book_candidates', 'book_ai_answers']) db.prepare(`DELETE FROM ${t} WHERE book_id = ?`).run(id);
+      db.prepare('DELETE FROM books WHERE id = ?').run(id);
+      db.exec(`DELETE FROM book_people WHERE id NOT IN (SELECT DISTINCT person_id FROM book_credits);
+        DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
+    })();
+  }
+  function keepOne(key, keepId) {
+    if (!holdingRoot) throw new Error('No holding folder is set up');
+    const g = duplicateGroups().find(x => x.key === key);
+    if (!g) throw new Error('That group is no longer there; refresh the list');
+    if (!g.books.some(b => b.id === keepId)) throw new Error('The book to keep is not in that group');
+    const root = path.resolve(getRoot());
+    const moved = [], errors = [];
+    for (const b of g.books.filter(x => x.id !== keepId)) {
+      const files = db.prepare('SELECT path FROM book_copies WHERE book_id = ?').all(b.id).map(r => r.path);
+      if (files.some(f => !path.resolve(f).startsWith(root + path.sep))) { errors.push(`${b.title}: outside the books folder, left as it is`); continue; }
+      try {
+        for (const f of files) {
+          if (fs.existsSync(f)) { const to = holdingPath(f); moveFile(f, to); moved.push({ from: f, to }); }
+          const ownOpf = path.join(path.dirname(f), `${path.basename(f, path.extname(f))}.opf`);
+          if (fs.existsSync(ownOpf)) { const to = holdingPath(ownOpf); moveFile(ownOpf, to); moved.push({ from: ownOpf, to }); }
+        }
+        // The book's folder, when only its metadata files and cover are left (and no other book file is in it).
+        for (const dir of [...new Set(files.map(f => path.dirname(f)))]) {
+          if (path.resolve(dir) === root || !fs.existsSync(dir)) continue;
+          const left = fs.readdirSync(dir);
+          if (left.length && left.every(n => SIDE.test(n))) for (const n of left) { const p2 = path.join(dir, n); const to = holdingPath(p2); moveFile(p2, to); moved.push({ from: p2, to }); }
+          try { if (!fs.readdirSync(dir).length) fs.rmdirSync(dir); } catch { /* left */ }
+        }
+        forgetBook(b.id);
+      } catch (e) { errors.push(`${b.title}: ${e.message}`); }
+    }
+    logger?.info?.('books-care', `Duplicate kept: "${g.books.find(x => x.id === keepId).title}"`, { moved: moved.length, holding: holdingRoot, errors });
+    return { moved, errors, holding: holdingRoot };
+  }
+  app.get('/api/admin/bookshelf/duplicates', requireAdmin, (req, res) => res.json({ holding: holdingRoot, groups: duplicateGroups(), dismissed: db.prepare('SELECT COUNT(*) AS n FROM book_duplicate_dismissed').get().n }));
   app.post('/api/admin/bookshelf/duplicates/dismiss', requireAdmin, (req, res) => {
     const key = String(req.body?.key || '');
     if (!key) return res.status(400).json({ error: 'key required' });
     db.prepare('INSERT OR REPLACE INTO book_duplicate_dismissed (key) VALUES (?)').run(key);
     res.json({ ok: true });
   });
+  app.post('/api/admin/bookshelf/duplicates/keep', requireAdmin, (req, res) => {
+    try { res.json(keepOne(String(req.body?.key || ''), String(req.body?.keep || ''))); } catch (e) { fail(res, e, 400); }
+  });
   app.post('/api/admin/bookshelf/duplicates/restore', requireAdmin, (req, res) => { db.prepare('DELETE FROM book_duplicate_dismissed').run(); res.json({ ok: true }); });
 
-  return { duplicateGroups };
+  return { duplicateGroups, keepOne };
 }
 
 module.exports = { registerCareRoutes, GENRE_NOTES };
