@@ -49,6 +49,13 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
   // Once: each book in every series its record lists, an author's books sharing a main series (series.js, 2026-11-27).
   try { require('./series').applySeriesOnce(db, getSetting, setSetting, logger); } catch (e) { logger?.warn?.('books', 'Series rebuild failed', { error: e.message }); }
+  // Sort names that took a suffix for the surname ("Jr., Eddie S. Glaude", 2026-11-27): made again from the name.
+  try {
+    for (const p of db.prepare("SELECT id, name, sort_name FROM book_people WHERE sort_name LIKE 'Jr%' OR sort_name LIKE 'Sr%' OR sort_name LIKE 'II%' OR sort_name LIKE 'IV,%' OR sort_name LIKE 'V,%'").all()) {
+      const s = N.sortName(p.name);
+      if (s !== p.sort_name && !/^(jr|sr|ii|iii|iv|v)\b/i.test(s)) db.prepare('UPDATE book_people SET sort_name = ? WHERE id = ?').run(s, p.id);
+    }
+  } catch (e) { logger?.warn?.('books', 'Sort names not fixed', { error: e.message }); }
   // What each series is (series.js): checked at start, after scans and before each write pass.
   require('./series').refresh(db, logger);
   const lane = createLookupLane({ db, logger, version });

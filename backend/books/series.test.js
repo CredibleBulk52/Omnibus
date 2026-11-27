@@ -214,3 +214,12 @@ test('an admin edits a book\'s series: every series with its number, the main on
   await L.apply('wd', { series: null, seriesIndex: null, seriesList: [] }, {}, { by: 'edit' });
   assert.deepEqual(shelves().filter(x => /White Dragon/.test(x)), []);
 });
+
+test('sort names keep a suffix after the given names (2026-11-27: "Jr., Eddie S. Glaude")', () => {
+  const N = require('./names');
+  assert.equal(N.sortName('Eddie S. Glaude Jr.'), 'Glaude, Eddie S., Jr.');
+  assert.equal(N.sortName('Eddie S. Glaude, Jr.'), 'Glaude, Eddie S., Jr.');
+  assert.equal(N.sortName('James A. Baker III'), 'Baker, James A., III');
+  assert.equal(N.sortName('Neal Asher'), 'Asher, Neal');
+  assert.equal(N.sortName('Madonna'), 'Madonna');
+});

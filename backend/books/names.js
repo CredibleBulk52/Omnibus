@@ -44,11 +44,15 @@ const NOT_AUTHOR = /^(admin|unknown|calibrelibrary|calibre library|books|ebooks)
 const personKey = name => titleKey(name).replace(/\b([a-z]) (?=[a-z]\b)/g, '$1');
 
 // "Adrian Tchaikovsky" → "Tchaikovsky, Adrian" (sort name when no source gives one).
+// "Eddie S. Glaude Jr." → "Glaude, Eddie S., Jr." (2026-11-27: the suffix had been taken for the surname: "Jr., Eddie S.
+// Glaude"); "James A. Baker III" → "Baker, James A., III".
+const NAME_SUFFIX = /^(jr\.?|sr\.?|ii|iii|iv|v)$/i;
 function sortName(name) {
-  const parts = String(name || '').trim().split(/\s+/);
+  const parts = String(name || '').trim().replace(/,\s*(?=(jr\.?|sr\.?|ii|iii|iv|v)$)/i, ' ').split(/\s+/).filter(Boolean);
+  const suffix = parts.length > 2 && NAME_SUFFIX.test(parts[parts.length - 1]) ? parts.pop() : null;
   if (parts.length < 2) return name || '';
   const last = parts.pop();
-  return `${last}, ${parts.join(' ')}`;
+  return `${last}, ${parts.join(' ')}${suffix ? `, ${suffix}` : ''}`;
 }
 
 // Read a file name. → { title, author, year, position } (any may be null)

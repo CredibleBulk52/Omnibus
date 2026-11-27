@@ -14,6 +14,7 @@
 // written beside the old one, read back and checked, then renamed over it, so a failed write leaves the
 // original; book files are never deleted. plan() says what write() would do, without doing it.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
@@ -190,7 +191,7 @@ function rewritePackage(opfText, r) {
 async function writeEpub(file, r, progress = {}) {
   progress.step = 'opening the EPUB';
   const zip = await openZip(file);
-  let list;
+  let list, tmp = null;
   try {
     list = await entries(zip);
     const names = list.map(e => e.fileName);
@@ -202,9 +203,12 @@ async function writeEpub(file, r, progress = {}) {
     const opfEntry = opfPath && list.find(e => e.fileName === opfPath);
     if (!opfEntry) return { skipped: 'no package document' };
     const newOpf = rewritePackage(await readText(zip, opfEntry), r);
-    const tmp = `${file}.omnibus-tmp`;
+    // The new copy is built in the server's own temporary folder and copied beside the book once (2026-11-27: on the
+    // test server the books folder is a Windows folder shared into Docker, where an EPUB built in place took over 120 s;
+    // here it takes well under a second). It replaces the book only after it reads back.
+    tmp = path.join(os.tmpdir(), `omnibus-epub-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.epub`);
     progress.step = 'writing the new copy';
-    const out = fs.createWriteStream(tmp), a = archiver('zip', { zlib: { level: 9 } });
+    const out = fs.createWriteStream(tmp), a = archiver('zip', { zlib: { level: 6 } });
     const closed = new Promise((resolve, reject) => { out.on('close', resolve); out.on('error', reject); a.on('error', reject); });
     a.pipe(out);
     // mimetype first and stored, as EPUB requires; every other entry copied in its order, the package replaced.
@@ -226,9 +230,11 @@ async function writeEpub(file, r, progress = {}) {
     if (n2 !== list.filter(e => !/\/$/.test(e.fileName)).length + (list.some(e => e.fileName === 'mimetype') ? 0 : 1)) { fs.rmSync(tmp, { force: true }); throw new Error('The rewritten EPUB lost files'); }
     zip.close();
     progress.step = 'putting the new copy in place';
-    await fs.promises.rename(tmp, file);
+    const beside = `${file}.omnibus-tmp`;
+    await fs.promises.copyFile(tmp, beside);
+    await fs.promises.rename(beside, file);
     return { written: true };
-  } finally { try { zip.close(); } catch {} }
+  } finally { try { zip.close(); } catch {} if (tmp) fs.promises.rm(tmp, { force: true }).catch(() => {}); }
 }
 
 // ── Inside a PDF ───────────────────────────────────────────────────
