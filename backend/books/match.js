@@ -158,8 +158,11 @@ function merge(file, sure) {
     set('series', seriesName, story.source); set('seriesIndex', STD.position(story.position), story.source);
     // Every series the record lists, each with its own number (2026-11-27: The White Dragon is Dragonriders of Pern #3
     // and Pern #5). lookup.apply keeps them all and makes the author's widest one the main series.
-    const list = SER.storySeries(entries.filter(x => x.source === story.source));
-    if (list.length > 1) rec.seriesList = list;
+    const list = SER.storySeries(entries.filter(x => x.source === story.source), [rec.title, file.title, t?.title]);
+    if (list.length) rec.seriesList = list;   // lookup.apply picks the main one (a single wide series may not be)
+    // Its only "series" was the book itself (Unfinished Tales): none.
+    if (!list.length) { rec.series = null; rec.seriesIndex = null; }
+    else if (list.length === 1) { rec.series = list[0].name; rec.seriesIndex = list[0].position; }
   }
   else if (fileSeriesIsLine) { rec.series = null; from.series = lineFrom || 'file'; }   // the files called a line a series
   if (lineName) {

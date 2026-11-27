@@ -105,7 +105,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     }
     const { record, from } = merge(book, sure);
     // The main series as apply will choose it (series.js), so the lab shows what will be kept.
-    if (record.seriesList?.length) { const m = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId)); record.series = m.name; record.seriesIndex = m.position; }
+    if (record.seriesList?.length) { const m = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId)); record.series = m?.name || null; record.seriesIndex = m?.position ?? null; }
     // Keep the possible matches for the review list (the best five per source: the AI review reads them).
     // When no source could be reached, the candidates saved last time stay (the book enricher and review use them).
     if (status !== 'unavailable') db.transaction(() => {
@@ -212,7 +212,8 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         // A record listing several series (series.js): all kept, each with its own number; the main one is the one most
         // of the author's books are in. A single series (an edit, an AI answer) replaces the main one; the others stay.
         let main = record.series ? { name: record.series, position: record.seriesIndex ?? null } : null, also = main ? (by === 'lookup' ? [] : null) : [];
-        if (main && record.seriesList?.length) {
+        if (record.seriesList?.length) {
+          // No main series when none numbers the book and its series number the author's other books (series.js).
           main = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId));
           also = record.seriesList.filter(s => s !== main);
         }

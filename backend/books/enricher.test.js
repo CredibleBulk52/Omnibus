@@ -419,3 +419,16 @@ test('Moreta (2026-11-27): a series name from one list and a number from another
   assert.ok(w.log.some(l => l.field === 'series' && /matched records/.test(l.why)));
   assert.equal(db.prepare("SELECT position FROM book_series_entries WHERE book_id = 'wd'").get().position, '5');
 });
+
+test('an older series suggestion is refused when the series comes from the records, or when no record pairs that name with a number', async t => {
+  const { db, E, book, cand } = await setup(t, () => ({ changes: [] }));
+  await book('dp', 'The Dolphins of Pern', 'Anne McCaffrey', { sources: '{"series":"hardcover"}' });
+  db.prepare("INSERT INTO book_series (id, name) VALUES ('s_pern', 'Pern')").run();
+  db.prepare("INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('dp', 's_pern', '12', 12)").run();
+  cand('dp', 'hardcover', 'h1', { title: 'The Dolphins of Pern', authors: [{ name: 'Anne McCaffrey' }], series: [{ name: 'Pern', position: '12' }], sure: true }, 0.97);
+  const ans = db.prepare("INSERT INTO book_ai_answers (book_id, kind, status, suggestion) VALUES ('dp', 'enrich', 'suggested', ?)").run(JSON.stringify({ changes: { series: { value: 'Dragonriders of Pern' } } })).lastInsertRowid;
+  await assert.rejects(E.accept(ans, 'change:series'), /matched records/);
+  db.prepare("UPDATE books SET field_sources = '{}' WHERE id = 'dp'").run();
+  await assert.rejects(E.accept(ans, 'change:series'), /No record lists/);
+  assert.equal(db.prepare("SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = 'dp'").get().name, 'Pern');
+});

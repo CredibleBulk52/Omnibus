@@ -22,7 +22,8 @@ function BookPage({ id, toolsOpen }) {
   const [book, setBook] = useState(null);
   const [error, setError] = useState(null);
   const [revision, setRevision] = useState(0);
-  const [shelf, setShelf] = useState(null);
+  // Every series the book is in has its shelf (2026-11-27: a book in several series, series.js). → { seriesId: books }
+  const [shelves, setShelves] = useState({});
   const [manageOpen, setManageOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
@@ -40,17 +41,18 @@ function BookPage({ id, toolsOpen }) {
     return () => controller.abort();
   }, [id, revision]);
   useEffect(() => { if (book) document.title = `${book.title} · Books · Omnibus`; }, [book]);
-  const firstSeries = book?.series?.[0];
-  const seriesId = firstSeries?.id;
-  const seriesCount = firstSeries?.count;
+  const firstSeries = book?.series?.[0];   // the main series (the book's eyebrow)
+  const seriesKey = (book?.series || []).filter(s => s.count > 1).map(s => s.id).join('|');
   useEffect(() => {
-    setShelf(null);
-    if (!seriesId || seriesCount < 2) return;
+    setShelves({});
+    if (!seriesKey) return;
     const controller = new AbortController();
-    getJson(`/api/bookshelf/series/${encodeURIComponent(seriesId)}`, { signal: controller.signal })
-      .then(group => { if (!controller.signal.aborted) setShelf(group.books); }, () => {});
+    for (const sid of seriesKey.split('|')) {
+      getJson(`/api/bookshelf/series/${encodeURIComponent(sid)}`, { signal: controller.signal })
+        .then(group => { if (!controller.signal.aborted) setShelves(x => ({ ...x, [sid]: group.books })); }, () => {});
+    }
     return () => controller.abort();
-  }, [seriesId, seriesCount, revision]);
+  }, [seriesKey, revision]);
 
   function openTools(edit) {
     setManageOpen(false);
@@ -128,7 +130,7 @@ function BookPage({ id, toolsOpen }) {
                   {s.next && <Link to={`/books/book/${s.next.id}`} state={location.state} title={s.next.title}>{s.next.title} ›</Link>}
                 </span>
               </div>
-              {s.id === firstSeries.id && shelf && <WoodShelf books={shelf} tags currentId={book.id} label={`${s.name}, in reading order`} />}
+              {shelves[s.id] && <WoodShelf books={shelves[s.id]} tags currentId={book.id} label={`${s.name}, in reading order`} />}
             </section>
           ))}
         </>}

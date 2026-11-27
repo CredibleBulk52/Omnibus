@@ -763,9 +763,17 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       delete sug.identity;
     } else if (part.startsWith('change:') && sug.changes?.[part.slice(7)]) {
       const field = part.slice(7), v = sug.changes[field].value;
+      // A series is taken with its own number from one record entry (series.js, 2026-11-27); older suggestions that
+      // paired one list's name with another's number are refused.
+      let pair = null;
+      if (field === 'series' || field === 'seriesIndex') {
+        const f = L.facts(a.book_id), src = parse(db.prepare('SELECT field_sources FROM books WHERE id = ?').get(a.book_id)?.field_sources, {}).series;
+        if (f?.series && LOOKED_UP.has(src)) throw new Error('The series comes from the matched records; edit it on the book\'s metadata page to change it');
+        pair = seriesPairHeld(savedCandidates(a.book_id), field === 'series' ? v : f?.series, field === 'series' ? null : v);
+        if (!pair) throw new Error('No record lists this series with this number; the series stays as the records give it');
+      }
       const rec = field === 'authors' ? { authors: (Array.isArray(v) ? v : [v]).map(name => ({ name, role: 'author' })) }
-        : field === 'series' ? { series: STD.seriesName(v), seriesIndex: L.facts(a.book_id)?.seriesIndex ?? null }
-        : field === 'seriesIndex' ? { series: L.facts(a.book_id)?.series, seriesIndex: STD.position(v) }
+        : pair ? { series: STD.seriesName(pair.name), seriesIndex: STD.position(pair.position) }
         : { [field]: ['firstPublished', 'year', 'pages'].includes(field) ? norm(field, v) : field === 'isbn' ? STD.isbn13(v) : field === 'language' ? STD.language(v) : String(v) };
       await L.apply(a.book_id, rec, {}, { by: 'assistant', keepStatus: true });
       delete sug.changes[field];
