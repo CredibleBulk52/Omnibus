@@ -211,6 +211,19 @@ test('care: duplicate copies and books without details', async t => {
   assert.equal(res.body.counts.notLookedUp, 1); assert.equal(res.body.counts.noGenres, 1); assert.deepEqual(res.body.books.map(b => b.id), ['d4']);
   routes['GET /api/admin/bookshelf/attention']({}, res);
   assert.equal(res.body.review, 0);
+  // The overview (2026-11-27): what needs you (the badge), information, the pipeline and the group numbers.
+  db.prepare("INSERT INTO book_ai_answers (book_id, kind, reason, status, error) VALUES ('d1', 'enrich', 'backlog', 'failed', 'x')").run();
+  db.prepare("UPDATE books SET metadata_status = 'review' WHERE id = 'd3'").run();
+  routes['GET /api/admin/bookshelf/overview']({}, res);
+  const o = res.body;
+  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, scanErrors: 0, unwritten: 0 });
+  assert.equal(o.badge, 3); assert.equal(o.total, 4); assert.equal(o.info.noDescription, 4);
+  assert.equal(o.pipeline.lookups.review, 1); assert.equal(o.groups.duplicates, 1); assert.ok(o.groups.genres.genres > 10);
+  routes['GET /api/admin/bookshelf/attention']({}, res);
+  assert.equal(res.body.total, 3);
+  db.prepare("INSERT INTO book_ai_answers (book_id, kind, reason, status) VALUES ('d1', 'enrich', 'manual', 'applied')").run();
+  routes['GET /api/admin/bookshelf/overview']({}, res);
+  assert.equal(res.body.needsYou.failedAi, 0, 'a later review that worked clears it');
 });
 
 test('epubText: the first documents in reading order, the cover passed over', async t => {

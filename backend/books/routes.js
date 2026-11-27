@@ -36,7 +36,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const metadata = registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version, rescan: () => scanner.scan(), rescanFolders: dirs => scanner.scanFolders(dirs),
     ai, aiReady, callCost, estimateCost, modelFor, modelName, webLookup });
   // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
-  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger });
+  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 

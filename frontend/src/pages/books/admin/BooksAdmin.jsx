@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
 import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
 import BackupsSection from '../../BackupsSection';
@@ -34,33 +34,109 @@ function Switch({ label, hint, checked, onChange }) {
   );
 }
 
+const plural = (n, one, many = `${one}s`) => `${Number(n || 0).toLocaleString()} ${n === 1 ? one : many}`;
+const ago = t => {
+  if (!t) return null;
+  const ms = Date.now() - Date.parse(String(t).includes('T') ? t : `${String(t).replace(' ', 'T')}Z`);
+  if (!(ms >= 0)) return null;
+  const m = Math.round(ms / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+const hh = h => `${String(h).padStart(2, '0')}:00`;
+
+// What needs you, and what is worth knowing (2026-11-27; like the comics Library's attention list). "Needs you"
+// adds up to the sidebar badge; each row opens the group or page that deals with it.
+function NeedsYou({ ov, onOpen, onReload }) {
+  const navigate = useNavigate();
+  if (!ov) return <div className="bka-health"><p className="bka-hint">Checking the library…</p></div>;
+  const n = ov.needsYou, i = ov.info;
+  const needs = [
+    ['Waiting for review', n.review, 'A lookup found possible matches but none it was sure of: pick the right edition.', () => navigate('/books/admin/review')],
+    ['AI suggestions', n.suggestions, 'Answers the book enricher was not sure enough to apply: accept or dismiss them.', () => navigate('/books/admin/review')],
+    ['AI reviews that failed', n.failedAi, 'The AI\'s answer could not be used. Review those books again from their metadata page.', () => onOpen('metadata', 'ai')],
+    ['Possible duplicates', n.duplicates, 'The same book under more than one record.', () => onOpen('duplicates')],
+    ['Unreadable files', n.scanErrors, 'Files the last scan could not read.', () => navigate('/books/report')],
+    ['Changed, not written', n.unwritten, 'Settled books whose record changed since it was last written (automatic writing is off).', () => onOpen('metadata', 'writing')],
+  ];
+  const fyi = [
+    ['Not looked up yet', i.notLookedUp, 'Looked up overnight (01:00–06:00), or now from Metadata checks.', () => onOpen('metadata', 'lookups')],
+    ['No match found', i.noMatch, 'Asked again after 30 days; you can also search or edit them.', () => navigate('/books/admin/review')],
+    ['Not reviewed by the AI', i.notReviewed, 'Reviewed only when you start it.', () => onOpen('metadata', 'ai')],
+    ['Being written', i.writing, 'Changed books that automatic writing is putting into the files.', () => onOpen('metadata', 'writing')],
+    ['No description', i.noDescription, 'Books without a description.', () => onOpen('details')],
+    ['No cover', i.noCover, 'Books without a cover.', () => onOpen('details')],
+    ['Scan notes', i.scanConflicts, 'Places where a book\'s own files disagree (title, author): usually fixed by a lookup.', () => navigate('/books/report')],
+  ];
+  const row = ([label, count, help, go]) => (
+    <button key={label} type="button" className={`bka-health-row${count ? '' : ' is-zero'}`} onClick={go} disabled={!count} title={help}>
+      <span>{label}</span><strong>{Number(count || 0).toLocaleString()}</strong>
+    </button>
+  );
+  return (
+    <section className={`bka-health${ov.badge ? ' is-attention' : ''}`} aria-label="What needs you">
+      <div className="bka-health-head">
+        <h2>{ov.badge ? `Needs you · ${ov.badge}` : 'Nothing needs you right now'}</h2>
+        <button type="button" className="bks-btn bka-small" onClick={onReload}>↻ Check again</button>
+      </div>
+      {ov.badge > 0 && <div className="bka-health-grid">{needs.filter(x => x[1] > 0).map(row)}</div>}
+      {fyi.some(x => x[1] > 0) && <><p className="bka-health-sub">For your information</p><div className="bka-health-grid">{fyi.filter(x => x[1] > 0).map(row)}</div></>}
+      <details className="bka-health-all"><summary>All checks</summary><div className="bka-health-grid">{needs.map(row)}{fyi.map(row)}</div></details>
+    </section>
+  );
+}
+
+// The three stages of the metadata pipeline, each with its numbers; a stage opens its run controls.
+function Pipeline({ ov, onOpen }) {
+  if (!ov) return null;
+  const { lookups: l, ai, writing: w } = ov.pipeline;
+  const stage = (key, n, title, main, rest, attention) => (
+    <button type="button" className={`bka-stage${attention ? ' is-attention' : ''}`} onClick={() => onOpen(key)}>
+      <span className="bka-stage-title"><span className="bka-stage-n">{n}</span> {title}</span>
+      <strong>{main}</strong>
+      <span className="bka-stage-rest">{rest.filter(Boolean).join(' · ') || ' '}</span>
+    </button>
+  );
+  return (
+    <div className="bka-pipeline" role="group" aria-label="Metadata pipeline">
+      {stage('lookups', 1, 'Lookups', `${(l.settled + l.edited).toLocaleString()} settled`, [l.review && `${l.review} to review`, l.none && `${l.none} no match`, l.never && `${l.never} not looked up`], l.review > 0)}
+      <span className="bka-stage-arrow" aria-hidden="true">→</span>
+      {stage('ai', 2, 'AI review', `${ai.reviewed.toLocaleString()} reviewed`, [ai.backlog && `${ai.backlog} not yet`, ai.failed && `${ai.failed} failed`, ai.suggestions && `${ai.suggestions} suggestions`], ai.failed + ai.suggestions > 0)}
+      <span className="bka-stage-arrow" aria-hidden="true">→</span>
+      {stage('writing', 3, 'Writing', w.due ? `${w.due.toLocaleString()} to write` : 'All written', [`${w.written.toLocaleString()} written`, w.auto ? 'automatic' : 'on a click'], !w.auto && w.due > 0)}
+    </div>
+  );
+}
+
 export function BooksLibraryAdmin() {
   const [s, setS] = useState(null);
   const [counts, setCounts] = useState(null);
   const [scan, setScan] = useState(null);
   const [job, setJob] = useState(null);
   const [pipe, setPipe] = useState(null);   // the code backfill: what is due, the overnight switch, the last run
+  const [ov, setOv] = useState(null);       // the overview: needs you, information, the pipeline, group numbers
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState(null);
   const [path, setPath] = useState('');
   const [opts, setOpts] = useState({ lookup: true, write: false });   // writing to the files only when asked
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetNote, setResetNote] = useState(null);
-  // Groups like the comics Library page (2026-11-26): Metadata checks open first.
-  const [open, toggle] = useOpenGroups(['metadata']);
+  const [part, setPart] = useState(null);   // the run controls opened from the pipeline or Needs you
+  // Every group starts closed so all of them are visible at once (like the comics Library page, 2026-11-27).
+  const [open, toggle, openGroup] = useOpenGroups([]);
   const load = useCallback(async () => {
     try {
-      const [st, rv, sc, jb] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'), getJson('/api/admin/bookshelf/metadata/job')]);
-      setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setPipe(jb); setError(null);
+      const [st, rv, sc, jb, o] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'),
+        getJson('/api/admin/bookshelf/metadata/job'), getJson('/api/admin/bookshelf/overview').catch(() => null)]);
+      setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setPipe(jb); setOv(o); setError(null);
     } catch (e) { setError(e.message); }
   }, []);
   useEffect(() => { load(); document.title = 'Library · Books admin · Omnibus'; }, [load]);
-  // Poll while a scan or a run is going.
+  // Poll while a scan or a run is going; otherwise every minute.
+  const busy = scan?.running || job?.running || ov?.pipeline?.ai?.running;
   useEffect(() => {
-    if (!scan?.running && !job?.running) return undefined;
-    const t = setInterval(load, 1500);
+    const t = setInterval(load, busy ? 2000 : 60000);
     return () => clearInterval(t);
-  }, [scan?.running, job?.running, load]);
+  }, [busy, load]);
   const set = async (k, v) => { setS(x => ({ ...x, [k]: v })); try { await post('/api/admin/bookshelf/settings', { [k]: v }, 'PUT'); } catch (e) { setError(e.message); } };
   const flag = (k, def) => (s?.[k] == null || s[k] === '' ? def : s[k] === '1' || s[k] === 'true');
   const resetAll = async () => {
@@ -70,18 +146,48 @@ export function BooksLibraryAdmin() {
     finally { setResetting(false); }
   };
   const run = async limit => { try { await post('/api/admin/bookshelf/metadata/run', { ...opts, limit }); setTimeout(load, 300); } catch (e) { setError(e.message); } };
+  const writeNow = async () => { try { await post('/api/admin/bookshelf/metadata/run', { lookup: false, write: true }); setTimeout(load, 300); } catch (e) { setError(e.message); } };
+  const startScan = async () => { try { await post('/api/admin/bookshelf/scan'); load(); } catch (e) { setError(e.message); } };
+  // Open a group, and one part of Metadata checks (lookups, ai, writing) when named.
+  const openTo = (id, which = null) => { if (which) setPart(which); openGroup(id); };
 
   if (error && !s) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
   if (!s) return <div className="bks-wrap"><BkLoading /></div>;
   const total = Object.values(counts || {}).reduce((a, b) => a + b, 0);
   const looked = ['settled', 'matched', 'review', 'none'].reduce((n, k) => n + (counts?.[k] || 0), 0);
+  const chip = text => text && <span className="bka-group-status">{text}</span>;
   const group = (id, title, sub, children, status = null) => (
-    <AdminGroup id={id} title={title} sub={sub} open={open.has(id)} onToggle={toggle} actions={status && <span className="bka-group-status">{status}</span>}>{children}</AdminGroup>
+    <AdminGroup id={id} title={title} sub={sub} open={open.has(id)} onToggle={toggle} actions={chip(status)}>{children}</AdminGroup>
   );
+  const g = ov?.groups, nY = ov?.needsYou;
+  const waiting = nY ? nY.review + nY.suggestions + nY.failedAi + nY.unwritten : 0;
+  const win = pipe?.window || { from: 1, until: 6 };
+  const nightOn = pipe?.nightly !== false;
+  const aiRunning = ov?.pipeline?.ai?.running;
+  const statusLine = job?.running
+    ? `${job.writing ? 'Writing' : job.reason === 'nightly' ? 'Overnight lookups' : job.reason === 'scan' ? 'New books' : 'Looking up'} · ${job.current || '…'} (${job.done} of ${job.total})`
+    : aiRunning ? 'The AI review is running · progress under AI review'
+    : 'Nothing running';
+  const nextLine = nightOn ? `Overnight lookups ${hh(win.from)}–${hh(win.until)}${pipe?.due && !(pipe.due.never + pipe.due.recheck) ? ' · nothing due' : ''}` : 'Overnight lookups are off';
+  const partProps = key => ({ open: part === key || undefined, onToggle: e => { if (e.currentTarget.open) setPart(key); else if (part === key) setPart(null); } });
+
   return (
     <div className="bks-wrap bka-page bks-shared bka-library">
-      <BkTitle eyebrow="Library care" title="Library" icon="library" note="The books folder, metadata checks and the book enricher, genres, gaps and duplicates." />
+      <BkTitle eyebrow="Library care" title="Library" icon="library" note="What needs you, the books folder, metadata checks, duplicates, gaps and genres.">
+        <div className="bka-title-actions">
+          <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={startScan}>{scan?.running ? 'Scanning…' : '⟳ Scan now'}</button>
+          <details className="bka-more"><summary className="bks-btn">More ▾</summary>
+            <div role="menu">
+              <a role="menuitem" href="/api/admin/bookshelf/export?format=csv" download>Export the catalogue · CSV</a>
+              <a role="menuitem" href="/api/admin/bookshelf/export?format=json" download>Export the catalogue · JSON</a>
+              <Link role="menuitem" to="/books/report">Scan report</Link>
+              <Link role="menuitem" to="/books/settings?group=connections">Book sources and keys</Link>
+            </div>
+          </details>
+        </div>
+      </BkTitle>
       {error && <p className="bka-error" role="alert">{error}</p>}
+      <NeedsYou ov={ov} onOpen={openTo} onReload={load} />
       <div className="admin-groups">
         {group('folder', 'Books folder & scanning', 'Where the books are, scanning, and the scan report', (
           <div className="bka-group-body">
@@ -91,98 +197,145 @@ export function BooksLibraryAdmin() {
             <p className="bka-hint">Now reading <code>{s.root}</code>. Leave empty to use the BOOKS_PATH set for the container.</p>
             <div className="bka-actions">
               <button type="button" className="bks-btn" onClick={() => set('books_path', path.trim())} disabled={path.trim() === (s.books_path || '')}>Save folder</button>
-              <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={async () => { await post('/api/admin/bookshelf/scan'); load(); }}>{scan?.running ? 'Scanning…' : 'Scan now'}</button>
+              <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={startScan}>{scan?.running ? 'Scanning…' : 'Scan now'}</button>
             </div>
-            {scan?.run && <p className="bka-hint">Last scan {sqlTime(scan.run.finishedAt || scan.run.startedAt)}{scan.run.stats ? `: ${scan.run.stats.books} books, ${scan.run.stats.files} files` : ''}{scan.run.error ? ` — failed: ${scan.run.error}` : ''}. <Link to="/books/report">Scan report</Link></p>}
+            {scan?.run && <p className="bka-hint">Last scan {sqlTime(scan.run.finishedAt || scan.run.startedAt)}{scan.run.stats ? `: ${scan.run.stats.books} books, ${scan.run.stats.files} files` : ''}{scan.run.error ? ` — failed: ${scan.run.error}` : ''}
+              {g?.scan && (g.scan.errors || g.scan.conflicts || g.scan.warnings) ? ` · ${[g.scan.errors && plural(g.scan.errors, 'unreadable file'), g.scan.conflicts && plural(g.scan.conflicts, 'note'), g.scan.warnings && plural(g.scan.warnings, 'warning')].filter(Boolean).join(', ')}` : ''}. <Link to="/books/report">Scan report</Link></p>}
           </div>
-        ), scan?.running ? 'Scanning…' : `${total.toLocaleString()} books`)}
+        ), scan?.running ? 'Scanning…' : `${total.toLocaleString()} books${g?.scan?.finishedAt ? ` · scanned ${ago(g.scan.finishedAt)}` : ''}${g?.scan?.errors ? ` · ${plural(g.scan.errors, 'unreadable file')}` : ''}`)}
 
-        {group('metadata', 'Metadata checks', 'Lookups, the book enricher (AI), books waiting for review, and starting over', (
+        {group('metadata', 'Metadata checks', 'Lookups, the AI review and writing to the files: what each has done, and running them', (
           <div className="bka-group-body">
-            <ul className="bka-counts">
-              {Object.entries(STATUS).filter(([k]) => counts?.[k]).map(([k, label]) => (
-                <li key={k} className={`bka-count bka-count-${k}`}><strong>{counts[k]}</strong><span>{label}</span></li>
-              ))}
-            </ul>
-            <p className="bka-hint">{total} books. {counts?.review || counts?.none ? <Link to="/books/admin/review">Open the review list</Link> : 'Nothing waits for review.'}{' '}
-              Sources: Open Library (no key){s.keys.hardcover ? ', Hardcover' : ''}{s.keys.google ? ', Google Books (your key)' : ', Google Books (no key, low quota)'}.
-              {!s.keys.hardcover && <> Hardcover is not set up: series come only from the files.</>} <Link to="/books/settings?group=connections">Keys and tests</Link></p>
-
-            <h3 className="bka-sub">1. Lookups (code, no AI)</h3>
-            <p className="bka-hint">Open Library, Hardcover and Google Books are asked for each book; a sure match is applied and the book is settled, the rest wait for review.
-              New books are looked up after each scan. The rest of the library is looked up overnight, or now with the buttons below. Books with no match, or waiting for review, are asked again after {pipe?.due?.recheckDays || 30} days.</p>
-            {pipe?.due && (
-              <p className="bka-hint"><strong>{(pipe.due.never + pipe.due.recheck).toLocaleString()}</strong> to look up
-                {pipe.due.never + pipe.due.recheck ? ` (${pipe.due.never.toLocaleString()} never looked up${pipe.due.recheck ? `, ${pipe.due.recheck.toLocaleString()} unmatched and due again` : ''})` : ''}.
-                {pipe.last && <> Last run ({pipe.last.reason === 'nightly' ? 'overnight' : 'started here'}, {new Date(pipe.last.at).toLocaleString()}): looked up {pipe.last.looked}, applied {pipe.last.applied}, to review {pipe.last.review}, no match {pipe.last.none}{pipe.last.stoppedEarly ? '; stopped at 06:00, goes on tonight' : ''}.</>}</p>
-            )}
-            <div className="bka-switches">
-              <Switch label={`Look up overnight (${String(pipe?.window?.from ?? 1).padStart(2, '0')}:00–${String(pipe?.window?.until ?? 6).padStart(2, '0')}:00)`}
-                hint="Once a night, like the comic sweeper; stops at the end of the window and goes on the next night. Writing to the files follows the Writing switch below."
-                checked={pipe?.nightly !== false} onChange={async v => { await set('books_lookup_nightly', v ? '1' : '0'); load(); }} />
-              <Switch label="Also write settled books that changed (buttons below)" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
+            <Pipeline ov={ov} onOpen={setPart} />
+            <div className="bka-statusline" role="status" aria-live="polite">
+              <strong><span className={`bka-dot${job?.running || aiRunning ? ' is-working' : ''}`} aria-hidden="true" />{statusLine}</strong>
+              <span>{nextLine}{pipe?.last ? ` · last lookups ${ago(pipe.last.at) || new Date(pipe.last.at).toLocaleString()} (${pipe.last.reason === 'nightly' ? 'overnight' : 'started here'})` : ''}</span>
             </div>
-            <div className="bka-actions">
-              <button type="button" className="bks-btn" disabled={job?.running} onClick={() => run(1)}>Try one book</button>
-              <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || !(pipe?.due?.never + pipe?.due?.recheck)} onClick={() => run(0)}>Look up now</button>
-              {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
-            </div>
-            {job && (
+            {job && (job.running || job.errors.length > 0) && (
               <div className="bka-job" role="status">
                 {job.running && <progress max={job.total || 1} value={job.done} />}
-                <p>{job.running ? `${job.reason === 'nightly' ? 'Overnight: ' : job.reason === 'scan' ? 'New books: ' : ''}${job.current || '…'} (${job.done} of ${job.total})` : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}${job.reason === 'scan' ? ' (new books after a scan)' : job.reason === 'nightly' ? ' (overnight)' : ''}`}:
-                  {' '}looked up {job.looked}, matched and applied {job.applied}, to review {job.review}, no match {job.none}{job.unavailable ? `, sources unreachable ${job.unavailable}` : ''}{job.enriched ? `, enriched ${job.enriched.applied} (suggested ${job.enriched.suggested})` : ''}, written {job.written}{job.errors.length ? `, ${job.errors.length} problem${job.errors.length === 1 ? '' : 's'}` : ''}.</p>
-                {job.errors.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
+                <p>{job.running ? 'So far' : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}`}: {[
+                  (job.looked || !job.willWrite) && `looked up ${job.looked}, applied ${job.applied}, to review ${job.review}, no match ${job.none}`,
+                  job.unavailable && `sources unreachable ${job.unavailable}`, job.enriched && `reviewed by the AI ${job.enriched.applied}`,
+                  (job.willWrite || job.written) && `written ${job.written}`].filter(Boolean).join(', ') || 'nothing to do'}{job.stoppedEarly ? ` · ${job.stoppedEarly}` : ''}.</p>
+                {job.errors.length > 0 && <details><summary>{plural(job.errors.length, 'problem')}</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
               </div>
             )}
 
-            <h3 className="bka-sub">2. Review with the AI (the book enricher)</h3>
-            <p className="bka-hint">Best after the lookups: a book looked up in the last fortnight is reviewed from the records saved then, with no new requests.</p>
-            <EnricherPanel onChanged={load} />
-
-            <h3 className="bka-sub">Start over</h3>
-            <div className="bka-reset">
-              <p className="bka-hint">{looked} book{looked === 1 ? '' : 's'} looked up so far{counts?.edited ? `; ${counts.edited} edited by hand are kept` : ''}. Resetting returns them to their files so they can be looked up again. Files on disk are not changed.</p>
-              {!confirmReset ? (
-                <button type="button" className="bks-btn" disabled={job?.running || resetting || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
-              ) : (
-                <div className="bka-actions">
-                  <button type="button" className="bks-btn bks-btn-primary" disabled={resetting} onClick={resetAll}>{resetting ? 'Resetting and reading the files again…' : `Yes, reset ${looked} book${looked === 1 ? '' : 's'}`}</button>
-                  <button type="button" className="bks-btn" disabled={resetting} onClick={() => setConfirmReset(false)}>Cancel</button>
-                </div>
+            <details className="bka-fold" {...partProps('lookups')}>
+              <summary><span>1 · Lookups</span><small>Open Library, Hardcover and Google Books; no AI</small></summary>
+              {pipe?.due && (
+                <p className="bka-hint"><strong>{(pipe.due.never + pipe.due.recheck).toLocaleString()}</strong> to look up
+                  {pipe.due.never + pipe.due.recheck ? ` (${pipe.due.never.toLocaleString()} never looked up${pipe.due.recheck ? `, ${pipe.due.recheck.toLocaleString()} unmatched and due again` : ''})` : ''}.
+                  {pipe.last && <> Last run ({pipe.last.reason === 'nightly' ? 'overnight' : 'started here'}, {new Date(pipe.last.at).toLocaleString()}): looked up {pipe.last.looked}, applied {pipe.last.applied}, to review {pipe.last.review}, no match {pipe.last.none}{pipe.last.stoppedEarly ? '; stopped at the end of the window, goes on tonight' : ''}.</>}</p>
               )}
-              {resetNote && <p className="bka-hint" role="status">{resetNote}</p>}
-            </div>
-          </div>
-        ), counts?.review ? `${counts.review} to review` : null)}
-
-        {group('writing', 'Writing metadata', 'metadata.opf beside each book, and inside EPUB and PDF files', (
-          <div className="bka-group-body">
-            <p className="bka-hint">A book is written once it is settled: a sure match, a pick from the review list, or an edit. Writing puts the standard record in metadata.opf beside the book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ' and inside the book file' : ''}. Each book's metadata page shows exactly what will change before you write it.</p>
-            {pipe?.due && (
+              <div className="bka-switches">
+                <Switch label="Look up new books after each scan" hint="Only the books the scan found new; then the AI reviews each once (AI review › Review each new book once)." checked={flag('books_auto_lookup', true)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
+                <Switch label={`Look up overnight (${hh(win.from)}–${hh(win.until)})`} hint="Books never looked up, and unmatched ones every 30 days. Once a night, like the comic sweeper; stops at the end of the window and goes on the next night."
+                  checked={nightOn} onChange={async v => { await set('books_lookup_nightly', v ? '1' : '0'); load(); }} />
+                <Switch label="Also write settled books that changed (the buttons below)" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
+              </div>
               <div className="bka-actions">
-                <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || !pipe.due.write}
-                  onClick={async () => { try { await post('/api/admin/bookshelf/metadata/run', { lookup: false, write: true }); setTimeout(load, 300); } catch (e) { setError(e.message); } }}>
-                  {job?.running && job.writing ? `Writing… ${job.written} of ${pipe.due.write + job.written}` : pipe.due.write ? `Write ${pipe.due.write.toLocaleString()} changed book${pipe.due.write === 1 ? '' : 's'} now` : 'Every settled book is written'}
+                <button type="button" className="bks-btn" disabled={job?.running} onClick={() => run(1)}>Try one book</button>
+                <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || !(pipe?.due?.never + pipe?.due?.recheck)} onClick={() => run(0)}>Look up now</button>
+                {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
+                <Link className="bks-btn" to="/books/admin/review">Review list{counts?.review || counts?.none ? ` (${(counts.review || 0) + (counts.none || 0)})` : ''}</Link>
+              </div>
+            </details>
+
+            <details className="bka-fold" {...partProps('ai')}>
+              <summary><span>2 · AI review</span><small>The book enricher: fills gaps, corrects errors, tidies descriptions, sets genres and tags</small></summary>
+              <EnricherPanel onChanged={load} />
+            </details>
+
+            <details className="bka-fold" {...partProps('writing')}>
+              <summary><span>3 · Writing</span><small>metadata.opf beside each book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ', and inside EPUB and PDF files' : ''}</small></summary>
+              <div className="bka-actions">
+                <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || !pipe?.due?.write} onClick={writeNow}>
+                  {job?.running && job.writing ? `Writing… ${job.written} of ${(pipe?.due?.write || 0) + job.written}` : pipe?.due?.write ? `Write ${plural(pipe.due.write, 'changed book')} now` : 'Every settled book is written'}
                 </button>
               </div>
-            )}
+              <div className="bka-switches">
+                <Switch label="Write settled books automatically" hint="After each scan, after the overnight lookups, and after an AI review run: every book whose record changed since it was last written." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
+              </div>
+              <p className="bka-hint">What is written, and whether old Calibre files are removed: <button type="button" className="bka-linkbtn" onClick={() => openGroup('files')}>Configuration › Writing to files</button>. Each book's metadata page shows exactly what will change before you write it.</p>
+            </details>
+
+            <details className="bka-fold">
+              <summary><span>How it works</span><small>The three stages, the sources and starting over</small></summary>
+              <p className="bka-hint"><strong>Lookups</strong> ask Open Library{s.keys.hardcover ? ', Hardcover' : ''} and Google Books{s.keys.google ? ' (your key)' : ' (no key, low quota)'} for each book. A sure match is applied and the book is settled; the rest wait on the review list.
+                {!s.keys.hardcover && <> Hardcover is not set up, so series come only from the files.</>} New books are looked up after each scan, the rest overnight. <Link to="/books/settings?group=connections">Keys, tests and usage</Link></p>
+              <p className="bka-hint"><strong>The AI review</strong> checks each record against every record the sources returned and the book's own pages. Every change must be backed by a record or the pages, and can be undone. New books are reviewed once on their own; the rest only when you start it. A book looked up in the last fortnight is reviewed from the records saved then, with no new requests.</p>
+              <p className="bka-hint"><strong>Writing</strong> puts the record into metadata.opf beside the book and, when switched on, inside EPUB and PDF files.</p>
+              <h3 className="bka-sub">Start over</h3>
+              <div className="bka-reset">
+                <p className="bka-hint">{plural(looked, 'book')} looked up so far{counts?.edited ? `; ${counts.edited} edited by hand are kept` : ''}. Resetting returns them to their files so they can be looked up again. Files on disk are not changed.</p>
+                {!confirmReset ? (
+                  <button type="button" className="bks-btn" disabled={job?.running || resetting || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
+                ) : (
+                  <div className="bka-actions">
+                    <button type="button" className="bks-btn bks-btn-primary" disabled={resetting} onClick={resetAll}>{resetting ? 'Resetting and reading the files again…' : `Yes, reset ${plural(looked, 'book')}`}</button>
+                    <button type="button" className="bks-btn" disabled={resetting} onClick={() => setConfirmReset(false)}>Cancel</button>
+                  </div>
+                )}
+                {resetNote && <p className="bka-hint" role="status">{resetNote}</p>}
+              </div>
+            </details>
+          </div>
+        ), job?.running || aiRunning ? 'Running…' : waiting ? `${waiting.toLocaleString()} need${waiting === 1 ? 's' : ''} you` : ov ? 'Nothing waiting' : null)}
+
+        {group('duplicates', 'Duplicate copies', 'The same book under more than one record', <div className="bka-group-body"><DuplicatesPanel /></div>,
+          g ? (g.duplicates ? `${plural(g.duplicates, 'group')} flagged` : 'None flagged') : null)}
+        {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>,
+          g ? plural(g.withoutDetails, 'book') : null)}
+        {group('genres', 'Genres & tags', 'The two lists, and retagging books with them (AI)', <div className="bka-group-body"><GenresPanel /></div>,
+          g ? `${g.genres.genres} genres · ${g.genres.tags} tags` : null)}
+
+        <div className="bka-config">Configuration</div>
+        {group('files', 'Writing to files', 'What goes inside EPUB and PDF files, and old Calibre and Audiobookshelf files', (
+          <div className="bka-group-body">
             <div className="bka-switches">
-              <Switch label="Look up new books after each scan" hint="Only the books the scan found new; then the book enricher reviews each once. The rest of the library is looked up overnight." checked={flag('books_auto_lookup', true)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
-              <Switch label="Write settled books automatically" hint="After each scan, after the overnight lookups, and after an AI review run: every book whose record changed since it was last written." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
               <Switch label="Write inside EPUB files" hint="Rewrites the EPUB's own metadata. Protected (DRM) files are skipped." checked={flag('books_embed_epub', true)} onChange={v => set('books_embed_epub', v ? '1' : '0')} />
               <Switch label="Write inside PDF files" hint="Title, author, subject, keywords and ISBN. Encrypted PDFs are skipped." checked={flag('books_embed_pdf', true)} onChange={v => set('books_embed_pdf', v ? '1' : '0')} />
               <Switch label="Delete old Calibre and Audiobookshelf files" hint="metadata.json and an old metadata.opf describing the book, once the new one is written and reads back. Cannot be undone." checked={flag('books_delete_old_sidecars', true)} onChange={v => set('books_delete_old_sidecars', v ? '1' : '0')} />
             </div>
+            <p className="bka-hint">When books are written: <button type="button" className="bka-linkbtn" onClick={() => openTo('metadata', 'writing')}>Metadata checks › Writing</button>.</p>
           </div>
-        ))}
-
-        {group('genres', 'Genres', 'The genre list, and retagging books with it (AI)', <div className="bka-group-body"><GenresPanel /></div>)}
-        {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>)}
-        {group('duplicates', 'Duplicate copies', 'The same book under more than one record', <div className="bka-group-body"><DuplicatesPanel /></div>)}
+        ), flag('books_auto_write', false) ? 'Automatic writing on' : 'Writing on a click')}
       </div>
       <SettingsStyles />
     </div>
+  );
+}
+
+// Book sources usage (Settings › Connections, 2026-11-27; like the comics' Comic Vine usage).
+export function BookSourcesUsage() {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState(null);
+  const load = useCallback(() => getJson('/api/admin/bookshelf/sources/usage').then(x => { setD(x); setError(null); }, e => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  if (error) return <p className="bka-error">{error}</p>;
+  if (!d) return null;
+  return (
+    <section className="bka-usage" aria-label="Book sources usage">
+      <div className="bka-usage-head"><h3>Book sources usage</h3><button type="button" className="bks-btn bka-small" onClick={load}>↻</button></div>
+      <p className="bka-hint">Answers are kept for {d.cacheDays} days, so the same question is never asked twice in that time. Cached answers, errors and slow-downs count since the server last started.</p>
+      <div className="bka-usage-grid">
+        {d.sources.map(x => (
+          <div key={x.id} className={`bka-usage-card${x.ready ? '' : ' is-off'}`}>
+            <h4>{x.name}{!x.ready && <small> · not set up</small>}</h4>
+            <dl>
+              <div><dt>Requests, last 24 h</dt><dd>{x.last24h.toLocaleString()}</dd></div>
+              <div><dt>Answers kept</dt><dd>{x.kept.toLocaleString()}</dd></div>
+              <div><dt>Since start</dt><dd>{x.sinceStart.requests.toLocaleString()} asked · {x.sinceStart.cached.toLocaleString()} cached</dd></div>
+              <div><dt>Problems</dt><dd>{x.sinceStart.errors || x.sinceStart.slowDowns ? `${plural(x.sinceStart.errors, 'error')}${x.sinceStart.slowDowns ? ` · asked to slow down ${x.sinceStart.slowDowns}×` : ''}` : 'None'}</dd></div>
+            </dl>
+            <p className="bka-usage-limit">{x.limit}</p>
+            {x.lastError && <p className="bka-usage-err">Last error {ago(x.lastError.at)}: {x.lastError.message}</p>}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -282,7 +435,7 @@ export function BooksSettingsPage() {
       <BkTitle eyebrow="Shared with Comics" title="Settings" icon="settings" note="One set of settings for the whole app: changes here are the same changes as in the Comics settings." />
       <p className="bka-hint">Books folder, scanning and metadata are on the <Link to="/books/admin">Library</Link> page.</p>
       <div className="admin-groups">
-        {group('connections', 'Connections', 'Book sources (Hardcover, Google Books, Open Library), comic sources and download services', <ConnectionsSection compact />)}
+        {group('connections', 'Connections', 'Book sources (Hardcover, Google Books, Open Library) and their usage, comic sources and download services', <><ConnectionsSection compact /><BookSourcesUsage /></>)}
         {group('ai', 'AI', 'Provider keys, model choices and usage', <AiModelsSettings compact />)}
         {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}
         {group('backups', 'Backups', 'Nightly database backups, a second copy, restore · API key encryption', <BackupsSection />)}

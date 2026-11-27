@@ -7,23 +7,55 @@
 //   Duplicate copies                       /api/admin/bookshelf/duplicates
 const N = require('./names');
 const G = require('./genres');
+const { REVIEW_VERSION } = require('./enricher');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 // What each genre covers: in genres.js now (the lists can be edited); kept here for older callers.
 const GENRE_NOTES = Object.fromEntries(G.DEFAULT_GENRES.map(g => [g[0], g[3]]));
 
-function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null }) {
+function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pipeline = null }) {
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : /already running|stop it first/i.test(e.message) ? 409 : code).json({ error: e.message });
   const authorsOf = db.prepare('SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position');
   const brief = b => ({ id: b.id, title: b.title, authors: authorsOf.all(b.id).map(a => a.name), status: b.metadata_status || null });
   const userOf = req => req.user?.sub || req.user?.id || null;
 
-  // What waits for an admin (the sidebar's Manage library badge): books in review and the enricher's suggestions.
+  // ── What needs an admin, and how the library stands (2026-11-27; like the comics Library's attention list) ──
+  // needsYou adds up to the sidebar badge; info does not. pipeline: the three stages' counts; groups: the
+  // numbers on Manage library's group headers.
+  const n = (sql, ...a) => db.prepare(sql).get(...a).n;
+  const settingOf = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  function overview() {
+    const status = Object.fromEntries(db.prepare("SELECT COALESCE(metadata_status, 'new') AS s, COUNT(*) AS n FROM books GROUP BY 1").all().map(r => [r.s, r.n]));
+    const total = n('SELECT COUNT(*) AS n FROM books');
+    const suggestions = n("SELECT COUNT(*) AS n FROM book_ai_answers WHERE suggestion IS NOT NULL AND status = 'suggested'");
+    const failedAi = n(`SELECT COUNT(DISTINCT a.book_id) AS n FROM book_ai_answers a WHERE a.status = 'failed'
+      AND NOT EXISTS (SELECT 1 FROM book_ai_answers b WHERE b.book_id = a.book_id AND b.id > a.id AND b.status <> 'reset')`);
+    const run = db.prepare('SELECT * FROM book_scan_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1').get();
+    const notes = run ? Object.fromEntries(db.prepare('SELECT level, COUNT(*) AS n FROM book_scan_notes WHERE run_id = ? GROUP BY level').all(run.id).map(r => [r.level, r.n])) : {};
+    let duplicates = 0; try { duplicates = duplicateGroups().length; } catch { /* none */ }
+    const autoWrite = ['1', 'true'].includes(String(settingOf('books_auto_write')));
+    let due = { never: [], recheck: [] }, unwritten = 0;
+    try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); if (pipeline?.dueWrites) unwritten = pipeline.dueWrites().length; } catch { /* not ready */ }
+    const reviewed = n('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?', REVIEW_VERSION);
+    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
+    const info = { notLookedUp: due.never.length, recheck: due.recheck.length, noMatch: status.none || 0, notReviewed: total - reviewed,
+      noDescription: n("SELECT COUNT(*) AS n FROM books WHERE description IS NULL OR TRIM(description) = ''"), noCover: n('SELECT COUNT(*) AS n FROM books WHERE cover_copy_id IS NULL AND cover_file IS NULL'),
+      scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0 };
+    const T = G.lists();
+    return { total, needsYou, info, badge: Object.values(needsYou).reduce((a, b) => a + b, 0),
+      pipeline: { lookups: { settled: status.settled || 0, edited: status.edited || 0, review: status.review || 0, none: status.none || 0, never: due.never.length, recheck: due.recheck.length },
+        ai: { reviewed, backlog: total - reviewed, failed: failedAi, suggestions, running: !!enricher.job()?.running },
+        writing: { due: unwritten, written: n('SELECT COUNT(*) AS n FROM books WHERE written_hash IS NOT NULL'), auto: autoWrite } },
+      groups: { scan: run ? { finishedAt: run.finished_at, books: total, errors: notes.error || 0, conflicts: notes.conflict || 0, warnings: notes.warning || 0 } : null,
+        genres: { genres: (T.genres || []).length, tags: (T.tags || []).length }, duplicates,
+        withoutDetails: n(`SELECT COUNT(*) AS n FROM books WHERE metadata_status IS NULL OR description IS NULL OR TRIM(description) = '' OR (cover_copy_id IS NULL AND cover_file IS NULL)
+          OR genres IS NULL OR genres = '[]' OR NOT EXISTS (SELECT 1 FROM book_credits c WHERE c.book_id = books.id)`) } };
+  }
+  app.get('/api/admin/bookshelf/overview', requireAdmin, (req, res) => { try { res.json(overview()); } catch (e) { fail(res, e); } });
+  // The sidebar's Manage library badge: the same "needs you" count.
   app.get('/api/admin/bookshelf/attention', requireAdmin, (req, res) => {
-    const review = db.prepare("SELECT COUNT(*) AS n FROM books WHERE metadata_status = 'review'").get().n;
-    const suggestions = db.prepare("SELECT COUNT(*) AS n FROM book_ai_answers WHERE suggestion IS NOT NULL AND status = 'suggested'").get().n;
-    res.json({ review, suggestions, total: review + suggestions });
+    try { const o = overview(); res.json({ ...o.needsYou, total: o.badge }); } catch (e) { fail(res, e); }
   });
 
   // ── The book enricher ─────────────────────────────────────────────

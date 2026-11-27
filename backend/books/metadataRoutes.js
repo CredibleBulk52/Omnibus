@@ -266,6 +266,43 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   });
   app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
 
+  // ── Book sources usage (Settings › Connections, 2026-11-27; like the comics' Comic Vine usage) ──
+  // Requests in the last 24 hours come from the answers kept (every request that worked is kept for 30 days);
+  // cached answers, errors and slow-downs are counted since the server started.
+  app.get('/api/admin/bookshelf/sources/usage', requireAdmin, (req, res) => {
+    const contact = !!getSetting('openlibrary_contact');
+    const limits = { openlibrary: contact ? '3 requests a second (contact set)' : '1 request a second (add a contact for 3)', hardcover: '60 requests a minute (your token)',
+      google: getSetting('google_books_api_key') ? 'Daily quota of your key; 1 request a second here' : 'Shared low quota without a key; 1 request a second here' };
+    const ready = { openlibrary: true, hardcover: !!getSetting('hardcover_api_token'), google: true };
+    const q = db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN fetched_at > datetime('now', '-1 day') THEN 1 ELSE 0 END) AS day, MAX(fetched_at) AS last FROM book_lookup_cache WHERE source = ?");
+    const sources = ['openlibrary', 'hardcover', 'google'].map(id => {
+      const k = q.get(id), s = lane.stats?.bySource?.[id] || {};
+      return { id, name: lane.NAMES?.[id] || id, ready: ready[id], limit: limits[id], last24h: k.day || 0, kept: k.n || 0, lastAnswer: k.last || null,
+        sinceStart: { requests: s.requests || 0, cached: s.cached || 0, errors: s.errors || 0, slowDowns: s.slowDowns || 0 }, lastError: s.lastError || null };
+    });
+    res.json({ sources, cacheDays: 30 });
+  });
+
+  // ── Export: the catalogue as CSV or JSON (Manage library › More, 2026-11-27) ──
+  const EXPORT_COLS = ['id', 'title', 'subtitle', 'authors', 'series', 'seriesIndex', 'line', 'lineIndex', 'firstPublished', 'year', 'publisher', 'editionDate', 'language', 'isbn', 'pages',
+    'genres', 'tags', 'kind', 'audience', 'status', 'files'];
+  app.get('/api/admin/bookshelf/export', requireAdmin, (req, res) => {
+    const rows = db.prepare('SELECT id FROM books ORDER BY sort_title').all().map(r => recordFor(db, r.id)).filter(Boolean).map(r => ({
+      id: r.id, title: r.title, subtitle: r.subtitle, authors: r.people.filter(p => ['author', 'editor'].includes(p.role)).map(p => p.name), series: r.series, seriesIndex: r.seriesIndex,
+      line: r.line, lineIndex: r.lineIndex, firstPublished: r.firstPublished, year: r.year, publisher: r.publisher, editionDate: r.editionDate, language: r.language, isbn: r.isbn,
+      pages: r.pages, genres: r.genres, tags: r.tags, kind: r.kind, audience: r.audience, status: r.status || 'not looked up', files: r.copies.map(c => path.relative(getRoot(), c.path)),
+      ...(req.query.format === 'json' ? { description: r.description, identifiers: Object.fromEntries(r.identifiers.map(i => [i.scheme, i.value])) } : {}) }));
+    const day = new Date().toISOString().slice(0, 10);
+    if (req.query.format === 'json') {
+      res.setHeader('Content-Disposition', `attachment; filename="omnibus-books-${day}.json"`);
+      return res.json({ exported: new Date().toISOString(), books: rows });
+    }
+    const cell = v => { const s = Array.isArray(v) ? v.join('; ') : v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="omnibus-books-${day}.csv"`);
+    res.send('\ufeff' + [EXPORT_COLS.join(','), ...rows.map(r => EXPORT_COLS.map(k => cell(r[k])).join(','))].join('\r\n'));
+  });
+
   // ── Reset: a book back to what its files say, as if never looked up ──
   // Clears the lookup's fields, sources, locks (edits too), saved candidates, identifiers and the cover saved from
   // a source, and the enricher's review mark (the book is backlog again), then re-reads the files (a scan, without

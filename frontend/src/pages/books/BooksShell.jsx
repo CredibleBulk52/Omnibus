@@ -116,7 +116,7 @@ function BooksSidebar({ onClose }) {
             {items.map(([to, text, icon, end, badge]) => (
               <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') || (careSection && to === '/books/admin') ? 'on' : '')}>
                 <BkIcon name={icon} /><span>{text}</span>
-                {badge > 0 && <span className="bks-badge" title={`${badge} waiting on Metadata review`}>{badge > 99 ? '99+' : badge}</span>}
+                {badge > 0 && <span className="bks-badge" title={`${badge} need${badge === 1 ? 's' : ''} you (Manage library)`}>{badge > 99 ? '99+' : badge}</span>}
               </NavLink>
             ))}
           </div>

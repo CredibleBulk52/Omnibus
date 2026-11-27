@@ -61,6 +61,16 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   assert.equal(M.dueWrites().length, 0);
   assert.equal((await call('/api/admin/bookshelf/metadata/job')).body.job.reason, 'after the AI review');
 
+  // Export (2026-11-27): CSV with a header row; JSON with descriptions.
+  const csv = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/bookshelf/export`).then(r => r.text());
+  assert.match(csv.split("\r\n")[0], /^\ufeff?id,title,subtitle,authors/);   // (fetch drops the BOM)
+  assert.match(csv, /,A Tidewright Novel,[^,]+,The Tidewright Cycle,2,,,.*Epic Fantasy; Fantasy,.*,edited,Mira Okafor\/The Salt Archive\//);
+  const js = (await call('/api/admin/bookshelf/export?format=json')).body;
+  assert.equal(js.books[0].subtitle, 'A Tidewright Novel'); assert.match(js.books[0].description, /tide-bound archive/);
+  // Book sources usage: three sources, nothing asked yet.
+  const us = (await call('/api/admin/bookshelf/sources/usage')).body;
+  assert.deepEqual(us.sources.map(x => x.id), ['openlibrary', 'hardcover', 'google']); assert.equal(us.sources[1].ready, false); assert.equal(us.sources[0].last24h, 0);
+
   const rv = (await call('/api/admin/bookshelf/review')).body;
   assert.deepEqual(rv.counts, { edited: 1 }); assert.deepEqual(rv.books, []);
 
