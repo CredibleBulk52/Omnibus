@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { browseBooks } from './bookFilters';
+
+const books = [
+  { title: 'Tides', kind: 'fiction', genres: ['Mystery'], tags: ['Coastal'], formats: ['epub', 'pdf'], year: 2024, language: 'en', publisher: 'Arc', audience: 'adult', isbn: '1234567890' },
+  { title: 'Soundings', kind: 'fiction', genres: ['Mystery'], tags: ['Coastal'], formats: ['PDF'], year: 1998, language: 'fr', publisher: 'ARC', audience: 'adult' },
+  { title: 'Beacon', kind: 'fiction', genres: ['Fantasy'], tags: ['Coastal'], formats: ['epub'] },
+  { title: 'Coast Atlas', kind: 'nonfiction', genres: ['Geography'], formats: ['pdf'] },
+  { title: 'Untitled' },
+];
+const browse = (query, shelf = 'all') => browseBooks(books, new URLSearchParams(query), shelf);
+const options = (result, key) => result.filters.find(filter => filter.key === key).options.map(([value]) => value);
+
+describe('book library filters', () => {
+  it('combines a shelf, search and multiple metadata fields while keeping alternative choices available', () => {
+    const result = browse('q=coastal&genre=Mystery&format=epub', 'fiction');
+    expect(result.rows).toEqual([books[0]]);
+    expect(options(result, 'format')).toEqual(['epub', 'pdf']);
+    expect(options(result, 'genre')).toEqual(['fantasy', 'mystery']);
+    expect(options(result, 'year')).toEqual(['2024']);
+    expect(options(browse('publisher=arc'), 'year')).toEqual(['2024', '1998']);
+    expect(browse('q=1234567890&language=en&audience=adult&publisher=arc&year=2024&tag=coastal').rows).toEqual([books[0]]);
+  });
+
+  it('keeps a stale URL choice visible and includes books with missing metadata when no filter is set', () => {
+    const empty = browse('language=de&genre=missing', 'fiction');
+    expect(empty.rows).toHaveLength(0);
+    expect(empty.filtered).toBe(true);
+    expect(options(empty, 'language')).toContain('de');
+    expect(options(empty, 'genre')).toContain('missing');
+    expect(browse('', 'unclassified').rows).toEqual([books[4]]);
+    expect(browse('').rows).toEqual(books);
+  });
+});

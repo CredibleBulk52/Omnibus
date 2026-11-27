@@ -319,6 +319,7 @@ body[data-side="books"] { background: #121417; }
 .bks-catalog .bks-foil svg { width: 21px; height: 21px; }
 .bks-catalog .bks-toolbar { grid-area: 2 / 4; align-self: end; flex-wrap: nowrap; padding: 0 0 8px 16px; }
 .bks-toolbar .bks-find { width: clamp(180px, 18cqi, 300px); }
+.bks-catalog:not(.bks-catalog-books) .bks-search-field { display: contents; }
 .bks-toolbar :is(.bks-find, .bks-sort) { background: #14241f; border-color: #67776a; padding-block: 6px; }
 .bks-sort-label { display: inline-flex; align-items: center; gap: 8px; color: #d2d8c9; font-size: 13px; }
 .bks-toolbar .bks-sort { font-size: 15px; }
@@ -340,6 +341,55 @@ body[data-side="books"] { background: #121417; }
   .bks-catalog .bks-toolbar { grid-area: 3 / 1 / 4 / -1; padding: 10px 0 0; }
   .bks-toolbar .bks-find { min-width: 0; flex: 1; }
   .bks-toolbar :is(.bks-find, .bks-sort) { background: var(--bk-panel); border-color: var(--bk-line-strong); min-height: 42px; }
+}
+/* Shelf choice stays visible below the binding and wraps independently of search and sort. */
+.bks-shelf-switch {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px;
+  margin-top: 12px; padding: 6px; justify-self: start;
+  background: var(--bk-panel); border: 1px solid var(--bk-line-strong); border-radius: 8px;
+}
+.bks-shelf-switch button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px;
+  padding: 5px 14px; border: 1px solid transparent; border-radius: 4px; background: transparent;
+  color: var(--bk-text); font: 550 .94rem var(--bk-sans); cursor: pointer;
+}
+.bks-shelf-switch button:hover { border-color: var(--bk-gilt); }
+.bks-shelf-switch button[aria-pressed="true"] { background: var(--bk-paper); color: var(--bk-paper-ink); }
+@container (max-width: 480px) {
+  .bks-shelf-switch { display: grid; grid-template-columns: repeat(2, 1fr); justify-self: stretch; }
+  .bks-shelf-switch button { justify-content: space-between; }
+}
+/* Book search and metadata share the toolbar under the binding. */
+.bks-catalog-books .bks-title-copy { grid-column-end: 4; }
+.bks-catalog-books .bks-shelf-switch { grid-area: 1 / 4 / 3 / 5; align-self: center; margin: 8px 0 8px 12px; }
+.bks-catalog-books .bks-toolbar {
+  grid-area: 3 / 1 / 4 / -1; display: grid; align-items: end; gap: 9px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); padding: 14px 0 0;
+}
+.bks-catalog-books .bks-toolbar label {
+  display: grid; min-width: 0; gap: 3px; color: var(--bk-soft); font: 500 .875rem/1.35 var(--bk-sans);
+}
+.bks-catalog-books .bks-search-field { grid-column: span 2; }
+.bks-catalog-books .bks-toolbar :is(.bks-find, .bks-sort) {
+  width: 100%; min-width: 0; min-height: 40px; padding-inline: 9px;
+  background-color: var(--bk-panel); border-color: var(--bk-line-strong);
+  color: var(--bk-text); font: 400 .94rem var(--bk-sans); text-overflow: ellipsis;
+}
+.bks-catalog-books .bks-sort[data-active] { border-color: var(--bk-gilt); color: var(--bk-accent-hi); }
+.bks-catalog-books .bks-sort:disabled { opacity: .65; }
+.bks-filter-summary { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.bks-filter-summary .bks-catalog-count { margin: 0; }
+.bks-clear-filters {
+  padding: 3px 0; border: 0; background: none; color: var(--bk-accent);
+  font: 500 .875rem var(--bk-sans); text-decoration: underline; cursor: pointer;
+}
+@container (max-width: 880px) {
+  .bks-catalog-books .bks-shelf-switch { grid-area: 3 / 1 / 4 / -1; margin: 10px 0 0; }
+  .bks-catalog-books .bks-toolbar { grid-row: 4; }
+}
+@container (max-width: 480px) {
+  .bks-catalog-books .bks-toolbar { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .bks-catalog-books .bks-toolbar .bks-sort-label > span { position: static; clip-path: none; width: auto; height: auto; }
 }
 /* An open folio for the collection with the most holdings; a ruled catalog for browsing by name. */
 .bks-shell .bks-series-spotlight {
@@ -485,6 +535,31 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
 .bks-table thead th { color: var(--bk-muted); font-weight: 500; }
 .bks-stats th { width: 280px; color: var(--bk-muted); font-weight: 500; }
 .bks-file { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; word-break: break-all; color: var(--bk-soft); }
+
+.bks-book-hero-inner { padding-bottom: 0; }
+.bks-detail-rail { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.bks-detail-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.bks-shell .bks-detail-tabs a { display: inline-flex; align-items: center; min-height: 42px; padding: 6px 14px; border-radius: 5px 5px 0 0; color: var(--bk-paper); text-decoration: none; }
+.bks-shell .bks-detail-tabs a:hover { background: #ffffff14; }
+.bks-shell .bks-detail-tabs [aria-current="page"] { background: var(--bk-paper); color: var(--bk-paper-ink); }
+.bks-manage {
+  --rl-theme-accent: var(--bk-accent); --rl-theme-banner: var(--bk-cloth-dark); --rl-theme-banner-accent: var(--bk-paper);
+  --rl-theme-text: var(--bk-text); --rl-theme-panel: var(--bk-panel); --rl-theme-on-accent: var(--bk-on-accent);
+}
+.bks-manage.manage-menu { margin-bottom: 5px; }
+.bks-manage.manage-menu > .manage-menu-toggle.btn, .bks-manage .manage-menu-panel > button {
+  font: 550 .94rem/1.4 system-ui, sans-serif; letter-spacing: normal; text-transform: none;
+}
+.bks-manage.manage-menu > .manage-menu-toggle.btn, .bks-manage .manage-menu-panel {
+  border-width: 1px; border-radius: 6px; box-shadow: 0 4px 14px #0005;
+}
+.bks-book-body > section > .bks-h2 { margin: 0 0 14px; }
+.bks-book-body .bks-facts { max-width: 64rem; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); }
+.bks-book-body .bks-facts :is(dt, dd) { overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .bks-detail-rail { align-items: start; flex-direction: column-reverse; }
+  .bks-shell .bks-detail-tabs a { padding-inline: 9px; }
+}
 
 /* Top Shelf, Reading Orders, My Shelves */
 .bks-personal-note { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 26px; background: var(--bk-paper); color: var(--bk-paper-ink); border-left: 4px solid var(--bk-gilt); }

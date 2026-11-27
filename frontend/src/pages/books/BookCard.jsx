@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { coverUrl, authorLine } from './booksApi';
 
 // Cloth bindings for books with no cover art (2026-11-25 visual pass): one colour per title, so the same
@@ -35,6 +35,8 @@ export function BookCover({ book, className = '' }) {
 // One book standing on a shelf: the cover, a brass tag for its place in a series, and its title and author
 // on hover or keyboard focus (the cover art usually shows them already).
 export function ShelfBook({ book, tag = null, current = false, showTitle = false }) {
+  const location = useLocation();
+  const librarySearch = location.pathname === '/books/library' ? location.search : location.state?.librarySearch;
   const by = book.author || authorLine(book.authors);
   const title = showTitle ? displayTitle(book.title) : book.title;
   const jacket = (
@@ -45,7 +47,7 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
     </>
   );
   return (
-    <Link to={`/books/book/${book.id}`} className={`bks-shelf-book${current ? ' is-current' : ''}`} aria-label={`${title}${by ? ` by ${by}` : ''}${tag ? `, book ${tag}` : ''}`}
+    <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} aria-label={`${title}${by ? ` by ${by}` : ''}${tag ? `, book ${tag}` : ''}`}
       aria-current={current ? 'page' : undefined}>
       {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
       {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}

@@ -58,6 +58,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     return kinds.size === 1 ? [...kinds][0] : null;
   }
   const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
+    publisher: b.publisher, language: b.language, audience: b.audience, isbn: b.isbn,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
     formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
 

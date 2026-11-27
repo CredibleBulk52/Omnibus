@@ -1,36 +1,83 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BkBack, BkLoading, BkError } from './ui';
 import { isAdmin } from '../../App';
+import ManageMenu from '../../components/ManageMenu';
+import { useConfirm } from '../../components/Confirm';
 import { BookCover, clothFor } from './BookCard';
 import { WoodShelf } from './shelves';
-import { getJson, fileSize, coverUrl } from './booksApi';
+import BookMetadata from './admin/BookMetadata';
+import { getJson, fileSize, coverUrl, shelfOf, shelfLabels } from './booksApi';
 
-// A book (2026-11-25 visual pass): a lamp-lit band tinted by its cover, the formats on hand, its series on
-// a shelf with this book lit, and (admins) where the files are and what the scan noticed.
-export default function BookDetail() {
+export default function BookDetail({ toolsOpen = false }) {
   const { id } = useParams();
+  return <BookPage key={id} id={id} toolsOpen={toolsOpen} />;
+}
+
+function BookPage({ id, toolsOpen }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const [params] = useSearchParams();
   const [book, setBook] = useState(null);
   const [error, setError] = useState(null);
+  const [revision, setRevision] = useState(0);
   const [shelf, setShelf] = useState(null);
-  useEffect(() => { setBook(null); setError(null); getJson(`/api/bookshelf/books/${encodeURIComponent(id)}`).then(setBook, e => setError(e.message)); }, [id]);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const base = `/books/book/${encodeURIComponent(id)}`;
+  const library = `/books/library${location.state?.librarySearch || ''}`;
+  const admin = isAdmin();
+  const sections = [['overview', 'Overview', base], ['metadata', 'Metadata', base + '?tab=metadata'], ['files', 'Files', base + '?tab=files']];
+  if (toolsOpen && admin) sections.push(['tools', 'Metadata tools', base + '/metadata']);
+  const tab = toolsOpen && admin ? 'tools' : sections.find(([key]) => key === params.get('tab'))?.[0] || 'overview';
+  useEffect(() => {
+    const controller = new AbortController();
+    getJson(`/api/bookshelf/books/${encodeURIComponent(id)}`, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) { setBook(data); setError(null); } },
+        err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  }, [id, revision]);
   useEffect(() => { if (book) document.title = `${book.title} · Books · Omnibus`; }, [book]);
-  // The first series' books, for the shelf under the book (only when there is more than this one).
   const firstSeries = book?.series?.[0];
+  const seriesId = firstSeries?.id;
+  const seriesCount = firstSeries?.count;
   useEffect(() => {
     setShelf(null);
-    if (!firstSeries || firstSeries.count < 2) return;
-    getJson(`/api/bookshelf/series/${encodeURIComponent(firstSeries.id)}`).then(s => setShelf(s.books), () => {});
-  }, [firstSeries?.id, firstSeries?.count]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (error) return <div className="bks-wrap"><BkBack to="/books/library" label="Library" /><BkError>{error}</BkError></div>;
-  if (!book) return <div className="bks-wrap"><BkLoading /></div>;
-  const facts = [['Published', [book.year, book.publisher].filter(Boolean).join(' · ')], ['ISBN', book.isbn], ['Language', book.language]].filter(([, v]) => v);
+    if (!seriesId || seriesCount < 2) return;
+    const controller = new AbortController();
+    getJson(`/api/bookshelf/series/${encodeURIComponent(seriesId)}`, { signal: controller.signal })
+      .then(group => { if (!controller.signal.aborted) setShelf(group.books); }, () => {});
+    return () => controller.abort();
+  }, [seriesId, seriesCount, revision]);
+
+  function openTools(edit) {
+    setManageOpen(false);
+    navigate(base + '/metadata' + (edit ? '?edit=1' : ''), { state: location.state });
+  }
+  async function remove() {
+    setManageOpen(false);
+    if (!await confirm({ title: 'Delete from library?', message: `Remove “${book.title}” and its catalog edits? Its ${book.copies.length === 1 ? 'ebook file stays' : 'ebook files stay'} on disk. Future scans skip the current file paths.`, confirmLabel: 'Delete from library', danger: true })) return;
+    setDeleting(true);
+    try {
+      await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      navigate(library, { replace: true });
+    } catch (err) { setError(err.message); setDeleting(false); }
+  }
+  if (!book) return <div className="bks-wrap"><BkBack to={library} label="Library" />{error ? <BkError onRetry={refresh}>{error}</BkError> : <BkLoading />}</div>;
+  const facts = [['Shelf', shelfLabels[shelfOf(book)]], ['First published', book.firstPublished], ['Edition year', book.year],
+    ['Edition date', book.editionDate], ['Publisher', book.publisher], ['Language', book.language], ['Pages', book.pages],
+    ['Audience', book.audience], ['Publisher line', [book.line?.name, book.line?.number].filter(Boolean).join(' · ')], ['ISBN', book.isbn], ['ASIN', book.asin]];
+  for (const { scheme, value } of book.identifiers || []) {
+    if (!facts.some(([k, v]) => k.toLowerCase() === scheme.toLowerCase() && v === value)) facts.push([scheme, value]);
+  }
   const tint = book.hasCover ? { '--bks-hero-img': `url("${coverUrl(book.id)}")` } : { '--bks-hero-tint': clothFor(book.title)[0] };
   return (
     <>
       <section className={`bks-book-hero${book.hasCover ? ' has-art' : ''}`} style={tint}>
         <div className="bks-wrap bks-book-hero-inner">
-          <BkBack to="/books/library" label="Library" />
+          <BkBack to={library} label="Library" />
           <div className="bks-detail">
             <div className="bks-detail-art"><BookCover book={book} className="bks-cover-large" /></div>
             <div className="bks-detail-main">
@@ -50,45 +97,55 @@ export default function BookDetail() {
               )}
               <div className="bks-formats" aria-label="Formats on hand">
                 {book.copies.map(c => <span key={c.id} className="bks-format"><strong>{c.format.toUpperCase()}</strong>{fileSize(c.size)}</span>)}
-                <span className="bks-muted">Reading in Omnibus comes in the next step.</span>
               </div>
             </div>
+          </div>
+          <div className="bks-detail-rail">
+            <nav aria-label="Book sections" className="bks-detail-tabs">
+              {sections.map(([key, label, to]) => <Link key={key} to={to} state={location.state}
+                aria-current={tab === key ? 'page' : undefined}>{label}</Link>)}
+            </nav>
+            {admin && <ManageMenu id="book-manage-panel" className="bks-manage" open={manageOpen} setOpen={setManageOpen} label="Manage book">
+              <button type="button" onClick={() => openTools(true)}>Edit metadata</button>
+              <button type="button" onClick={() => openTools(false)}>Metadata tools</button>
+              <button type="button" className="manage-menu-danger" disabled={deleting} onClick={remove}>Delete from library…</button>
+            </ManageMenu>}
           </div>
         </div>
       </section>
       <div className="bks-wrap bks-book-body">
-        <div className="bks-book-cols">
-          <div>
-            {book.description ? <p className="bks-description">{book.description}</p> : <p className="bks-muted">No description yet. Online lookups will fill this in.</p>}
-          </div>
-          {facts.length > 0 && <dl className="bks-facts">{facts.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>}
-        </div>
-        {book.series.map(s => (
-          <section className="bks-book-series" key={s.id} aria-label={`${s.name} series`}>
-            <div className="bks-row-head">
-              <h2 className="bks-h2"><Link to={`/books/series/${s.id}`}>{s.name}</Link></h2>
-              <span className="bks-series-nav">
-                {s.previous && <Link to={`/books/book/${s.previous.id}`} title={s.previous.title}>‹ {s.previous.title}</Link>}
-                {s.next && <Link to={`/books/book/${s.next.id}`} title={s.next.title}>{s.next.title} ›</Link>}
-              </span>
-            </div>
-            {s.id === firstSeries.id && shelf && <WoodShelf books={shelf} tags currentId={book.id} label={`${s.name}, in reading order`} />}
+        {error && <BkError>{error}</BkError>}
+        {tab === 'overview' && <>
+          <section aria-labelledby="book-synopsis"><h2 className="bks-h2" id="book-synopsis">Synopsis</h2>
+            <p className="bks-description">{book.description || 'No description available.'}</p>
           </section>
-        ))}
-        {isAdmin() && (
-          <p className="bks-admin-links"><Link className="bks-btn" to={`/books/book/${book.id}/metadata`}>Metadata: look up, edit, write</Link></p>
-        )}
-        {isAdmin() && (
-          <details className="bks-notes">
-            <summary>Library details <span className="bks-muted">(admins)</span></summary>
-            <p className="bks-muted">Identified from {book.identifiedBy}.</p>
-            {book.notes?.length > 0 && <ul className="bks-plain-list">{book.notes.map(n => <li key={n}>{n}</li>)}</ul>}
-            <table className="bks-table">
-              <thead><tr><th>Format</th><th>Size</th><th>File</th><th>Folder</th></tr></thead>
-              <tbody>{book.copies.map(c => <tr key={c.id}><td>{c.format.toUpperCase()}</td><td>{fileSize(c.size)}</td><td className="bks-file">{c.file}</td><td className="bks-file">{c.folder}</td></tr>)}</tbody>
-            </table>
-          </details>
-        )}
+          {book.series.map(s => (
+            <section className="bks-book-series" key={s.id} aria-label={`${s.name} series`}>
+              <div className="bks-row-head">
+                <h2 className="bks-h2"><Link to={`/books/series/${s.id}`}>{s.name}</Link></h2>
+                <span className="bks-series-nav">
+                  {s.previous && <Link to={`/books/book/${s.previous.id}`} state={location.state} title={s.previous.title}>‹ {s.previous.title}</Link>}
+                  {s.next && <Link to={`/books/book/${s.next.id}`} state={location.state} title={s.next.title}>{s.next.title} ›</Link>}
+                </span>
+              </div>
+              {s.id === firstSeries.id && shelf && <WoodShelf books={shelf} tags currentId={book.id} label={`${s.name}, in reading order`} />}
+            </section>
+          ))}
+        </>}
+        {tab === 'metadata' && <section aria-labelledby="book-metadata">
+          <h2 className="bks-h2" id="book-metadata">Book metadata</h2>
+          <dl className="bks-facts">{facts.filter(([, v]) => v != null && v !== '').map(([label, value]) =>
+            <React.Fragment key={label + value}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
+        </section>}
+        {tab === 'files' && <section aria-labelledby="book-files"><h2 className="bks-h2" id="book-files">Library files</h2>
+          <table className="bks-table"><thead><tr><th>Format</th><th>Size</th>{admin && <><th>File</th><th>Folder</th></>}</tr></thead>
+            <tbody>{book.copies.map(c => <tr key={c.id}><td>{c.format.toUpperCase()}</td><td>{fileSize(c.size)}</td>
+              {admin && <><td className="bks-file">{c.file}</td><td className="bks-file">{c.folder}</td></>}</tr>)}</tbody>
+          </table>
+          {admin && <><p className="bks-muted">Identified from {book.identifiedBy}.</p>
+            {!!book.notes?.length && <ul className="bks-plain-list">{book.notes.map(n => <li key={n}>{n}</li>)}</ul>}</>}
+        </section>}
+        {tab === 'tools' && admin && <BookMetadata onRecordLoaded={refresh} />}
       </div>
     </>
   );

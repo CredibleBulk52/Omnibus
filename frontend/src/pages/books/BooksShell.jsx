@@ -9,7 +9,6 @@ import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
 import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
-import BookMetadata from './admin/BookMetadata';
 import BkIcon from './icons';
 import { AiActivity } from '../../components/AiInfo';
 import OmnibusLogo from '../../components/OmnibusLogo';
@@ -68,7 +67,7 @@ export default function BooksShell() {
             {/* Admin (2026-11-26): Library, Metadata review, a book's metadata, and the shared settings in the Books look. */}
             <Route path="admin" element={isAdmin() ? <BooksLibraryAdmin /> : <Navigate to="/books" replace />} />
             <Route path="admin/review" element={isAdmin() ? <BooksReviewPage /> : <Navigate to="/books" replace />} />
-            <Route path="book/:id/metadata" element={isAdmin() ? <BookMetadata /> : <Navigate to="/books" replace />} />
+            <Route path="book/:id/metadata" element={isAdmin() ? <BookDetail toolsOpen /> : <Navigate to="/books" replace />} />
             <Route path="settings" element={isAdmin() ? <BooksSettingsPage /> : <Navigate to="/books" replace />} />
             <Route path="*" element={<Navigate to="/books" replace />} />
           </Routes>
@@ -88,9 +87,9 @@ const GROUPS = [
 
 function BooksSidebar({ onClose }) {
   const location = useLocation();
-  const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname) && !/\/metadata$/.test(location.pathname);
-  // Manage library stays lit on its own pages: review, the scan report, a book's metadata.
-  const careSection = /^\/books\/(?:admin|report)(?:\/|$)|^\/books\/book\/[^/]+\/metadata$/.test(location.pathname);
+  const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname);
+  // Book management stays with its book in the Library.
+  const careSection = /^\/books\/(?:admin|report)(?:\/|$)/.test(location.pathname);
   const admin = isAdmin();
   const [waiting, setWaiting] = useState(0);
   useEffect(() => {

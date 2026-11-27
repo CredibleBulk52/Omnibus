@@ -6,6 +6,8 @@ export async function getJson(url, opts) {
   if (!r.ok) throw new Error(body.error || `Request failed (${r.status})`);
   return body;
 }
+export const shelfLabels = { all: 'All books', fiction: 'Fiction', nonfiction: 'Non-fiction', unclassified: 'Unclassified' };
+export const shelfOf = book => book.kind === 'fiction' || book.kind === 'nonfiction' ? book.kind : 'unclassified';
 export const coverUrl = id => `/api/bookshelf/covers/${encodeURIComponent(id)}`;
 export const seriesLabel = s => (s ? `${s.name}${s.position != null && s.position !== '' ? ` #${s.position}` : ''}` : '');
 export const authorLine = authors => (authors || []).map(a => a.name).join(', ');

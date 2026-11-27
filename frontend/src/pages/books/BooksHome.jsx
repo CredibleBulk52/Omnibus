@@ -3,7 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { BookCover, clothFor } from './BookCard';
 import { Bookcase } from './shelves';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
-import { authorLine, getJson, seriesJacket } from './booksApi';
+import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './booksApi';
+import { bookFilters, browseBooks } from './bookFilters';
 
 const views = [
   { key: 'books', path: '/books/library', label: 'Books' },
@@ -51,24 +52,42 @@ export default function BooksLibrary({ tab = 'books' }) {
 
   const result = response?.endpoint === endpoint ? response : null;
   const data = result?.data;
+  const selected = params.get('shelf');
+  const shelf = tab === 'books' && Object.keys(shelfLabels).includes(selected) ? selected : 'all';
+  const counts = useMemo(() => {
+    const counts = { all: 0, fiction: 0, nonfiction: 0, unclassified: 0 };
+    for (const book of data?.books || []) { counts.all++; counts[shelfOf(book)]++; }
+    return counts;
+  }, [data]);
+  const bookBrowse = useMemo(() => tab === 'books' ? browseBooks(data?.books || [], params, shelf) : null,
+    [data, params, shelf, tab]);
   const rows = useMemo(() => {
+    if (bookBrowse) return bookBrowse.rows;
     const needle = q.trim().toLocaleLowerCase();
     const list = (data?.[tab] || []).filter(row => matches(row, tab, needle));
     if (tab === 'authors') list.sort((a, b) =>
       (sort === 'count' ? b.books - a.books : 0) || authorSortName(a).localeCompare(authorSortName(b)));
     return list;
-  }, [data, tab, q, sort]);
+  }, [bookBrowse, data, tab, q, sort]);
+  const filtered = bookBrowse?.filtered ?? Boolean(q.trim());
   const total = data?.[tab]?.length || 0;
-  const label = tab === 'series' || total !== 1 ? tab : tab.slice(0, -1);
+  const shelfTotal = tab === 'books' ? counts[shelf] : total;
+  const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
   const viewSearch = q ? new URLSearchParams({ q }).toString() : '';
   const update = (key, value) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
     setParams(next, { replace: true });
   };
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    next.delete('q');
+    for (const { key } of bookFilters) next.delete(key);
+    setParams(next, { replace: true });
+  };
 
   return (
-    <div className="bks-wrap bks-catalog">
+    <div className={`bks-wrap bks-catalog${bookBrowse ? ' bks-catalog-books' : ''}`}>
       <BkTitle title="Library" icon="library">
         <nav aria-label="Library views" className="bks-view-switch">
           {views.map(v => {
@@ -78,18 +97,38 @@ export default function BooksLibrary({ tab = 'books' }) {
             </Link>;
           })}
         </nav>
-        <div className="bks-toolbar">
-          <input className="bks-find" type="search" value={q} onChange={e => update('q', e.target.value)} placeholder={`Filter ${tab}…`} aria-label={`Filter ${tab}`} />
+        {tab === 'books' && <div className="bks-shelf-switch" role="group" aria-label="Book classification">
+          {Object.entries(shelfLabels).map(([key, name]) => <button key={key} type="button" aria-pressed={shelf === key}
+            onClick={() => update('shelf', key === 'all' ? '' : key)}>
+            {name}{data && <span className="bks-tab-count">{counts[key]}</span>}
+          </button>)}
+        </div>}
+        <div className="bks-toolbar" role="group" aria-label="Library filters and sorting">
+          <label className="bks-search-field">{bookBrowse && <span>Search</span>}
+            <input className="bks-find" type="search" value={q} onChange={e => update('q', e.target.value)}
+              placeholder={bookBrowse ? 'Title, author, ISBN…' : `Filter ${tab}…`} aria-label={`Filter ${tab}`} />
+          </label>
           {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
             {tab === 'books' ? <><option value="title">Title</option><option value="author">Author</option><option value="recent">Recently added</option><option value="year">Year</option></> :
               <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
           </select></label>}
+          {bookBrowse?.filters.map(({ key, label, value, options }) => <label key={key} className="bks-filter-field">
+            <span>{label}</span>
+            <select className="bks-sort" data-active={value ? 'true' : undefined} value={value}
+              onChange={e => update(key, e.target.value)} disabled={!options.length}>
+              <option value="">Any</option>
+              {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>)}
         </div>
       </BkTitle>
-      {data && q.trim() && <p className="bks-catalog-count" role="status">{rows.length} of {total} {label}</p>}
+      {data && filtered && <div className="bks-filter-summary">
+        <span className="bks-catalog-count" role="status">{rows.length} of {shelfTotal} {label}</span>
+        {bookBrowse && <button type="button" className="bks-clear-filters" onClick={clearFilters}>Clear filters</button>}
+      </div>}
       {result?.error && <BkError onRetry={() => { setResponse(null); setRetry(n => n + 1); }}>{result.error}</BkError>}
       {!result && <BkLoading />}
-      {data && !rows.length && <BkEmpty title={q.trim() ? 'Nothing matches' : 'Nothing here yet'}>{q.trim() ? 'Try another search.' : 'Books appear here after a library scan.'}</BkEmpty>}
+      {data && !rows.length && <BkEmpty title={filtered ? 'Nothing matches' : shelf === 'all' ? 'Nothing here yet' : 'This shelf is empty'}>{filtered ? (bookBrowse ? 'Try another search or clear a filter.' : 'Try another search.') : shelf === 'all' ? 'Books appear here after a library scan.' : 'Choose another shelf to keep browsing.'}</BkEmpty>}
       {rows.length > 0 && tab === 'books' && <Bookcase books={rows} label="Library" showTitles />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
       {rows.length > 0 && tab === 'authors' && <AuthorDirectory authors={rows} grouped={sort !== 'count'} />}
