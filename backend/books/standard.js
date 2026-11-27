@@ -70,22 +70,29 @@ function normalizeTitle(rawTitle, { subtitle = null, series = null, line = null 
     else break;
   }
   let sub = subtitle ? tidy(subtitle) : null;
-  // The source's subtitle repeated at the end of the title.
-  if (sub && titleKey(t).endsWith(' ' + titleKey(sub)) && titleKey(t) !== titleKey(sub)) {
-    const cut = t.toLowerCase().lastIndexOf(':');
-    if (cut > 0 && titleKey(t.slice(cut + 1)) === titleKey(sub)) t = t.slice(0, cut).trim();
+  // "A Very Short Introduction: A Very Short Introduction" → once (before comparing it with the title).
+  const once = x => { const parts = []; for (const p of String(x).split(/:\s+/)) if (p.trim() && !parts.some(y => titleKey(y) === titleKey(p))) parts.push(p.trim()); return parts.join(': '); };
+  if (sub) sub = once(sub);
+  // The subtitle repeated in the title: "Crisis: The Anatomy of …" with the subtitle "The Anatomy of …" (2026-11-26).
+  if (sub && titleKey(t) !== titleKey(sub)) {
+    const i = t.indexOf(': ');
+    if (i > 0 && titleKey(t.slice(i + 2)).startsWith(titleKey(sub))) t = t.slice(0, i).trim();
+    else if (titleKey(t).endsWith(' ' + titleKey(sub))) { const cut = t.lastIndexOf(':'); if (cut > 0 && titleKey(t.slice(cut + 1)) === titleKey(sub)) t = t.slice(0, cut).trim(); }
   }
   if (!sub) {
     const i = t.indexOf(': ');
-    if (i > 0 && wordCount(t.slice(i + 2)) >= 3) { sub = t.slice(i + 2).trim(); t = t.slice(0, i).trim(); }
+    if (i > 0 && (wordCount(t.slice(i + 2)) >= 3 || lineFromSubtitle(t.slice(i + 2)))) { sub = once(t.slice(i + 2).trim()); t = t.slice(0, i).trim(); }
   }
+  let lineName = null;
   if (sub) {
-    // "A Very Short Introduction: A Very Short Introduction" → once.
-    const parts = []; for (const p of sub.split(/:\s+/)) if (p.trim() && !parts.some(x => titleKey(x) === titleKey(p))) parts.push(p.trim());
-    sub = parts.join(': ');
-    if (titleKey(sub) === titleKey(t) || names.includes(titleKey(sub)) || SUBTITLE_NOISE.test(sub)) sub = null;
+    // A publisher's line written as a subtitle: "Abolitionism: A Very Short Introduction" (user, 2026-11-26).
+    lineName = lineFromSubtitle(sub);
+    // A series tail as the subtitle: "Abaddon's Gate: Expanse, Book 3".
+    const rest = names.reduce((k, n) => (n ? k.replace(n, ' ') : k), titleKey(sub)).replace(/\s+/g, ' ').trim();
+    const seriesTail = names.length > 0 && rest !== titleKey(sub) && /^(?:(?:the )?series )?(?:book|volume|vol|part|no|number)?\s*\d+(?:\s\d+)?$/.test(rest);
+    if (lineName || seriesTail || titleKey(sub) === titleKey(t) || names.includes(titleKey(sub)) || SUBTITLE_NOISE.test(sub)) sub = null;
   }
-  return { title: fixCase(t), subtitle: sub ? fixCase(sub) : null };
+  return { title: fixCase(t), subtitle: sub ? fixCase(sub) : null, ...(lineName ? { line: lineName } : {}) };
 }
 // Sort under the first word that is not an article: "The Salt Archive" → "salt archive, the".
 function sortTitle(title) {
@@ -102,7 +109,8 @@ function normalizePerson(raw) {
   let s = tidy(raw), role = 'author';
   const r = ROLE.exec(s);
   if (r) { role = ROLES[r[1].toLowerCase()] || 'author'; s = s.slice(0, r.index).trim(); }
-  s = personName(s).replace(/\b(\p{Lu})\.(?=\p{Lu})/gu, '$1. ').replace(/\s+/g, ' ').trim();
+  // "J.R.R." → "J. R. R."; a bare initial before another name gets its full stop: "Charles L Cohen" → "Charles L. Cohen".
+  s = personName(s).replace(/\b(\p{Lu})\.(?=\p{Lu})/gu, '$1. ').replace(/(?<![\p{L}.'])(\p{Lu})(?=\s+\p{Lu})/gu, '$1.').replace(/\s+/g, ' ').trim();
   if (!s || /^(unknown|various|anonymous|admin)$/i.test(s)) return null;
   return { name: fixCase(s), role };
 }
@@ -181,6 +189,14 @@ function cleanDescription(raw, max = 3000) {
 }
 
 // ── Series and publisher lines ─────────────────────────────────────
+// Lines whose books carry the line as their subtitle (2026-11-26): the subtitle becomes the line.
+const LINE_SUBTITLES = [
+  [/^an? very short introduction$/i, 'Very Short Introductions'],
+  [/^an? beginner'?s guide$/i, "Beginner's Guides"],
+  [/^an? brief insight$/i, 'Brief Insights'],
+  [/^an? ladybird expert book$/i, 'Ladybird Expert'],
+];
+function lineFromSubtitle(sub) { const s = String(sub || '').trim(); const m = LINE_SUBTITLES.find(([re]) => re.test(s)); return m ? m[1] : null; }
 // "The Expanse Series" → "The Expanse"; "Outlander (Book 12)" → "Outlander"; "Discworld #3" → "Discworld".
 function seriesName(raw) {
   let s = tidy(raw).replace(/\s*[([][^)\]]*[)\]]\s*$/, '').replace(/\s*#\s*\d+(\.\d+)?\s*$/, '').replace(/\s*,?\s*(book|vol\.?|volume)\s*\d+(\.\d+)?\s*$/i, '');
@@ -195,20 +211,48 @@ function isPublisherLine(name, { books = 0, firstAuthors = 0 } = {}) {
   return books >= 4 && firstAuthors >= 3 && firstAuthors / books >= 0.5;
 }
 
+// Publisher names without the company form: "Oxford University Press, Incorporated" → "Oxford University Press".
+function publisherName(raw) {
+  const s = tidy(raw).replace(/,?\s+(incorporated|inc\.?|ltd\.?|limited|llc|l\.l\.c\.|plc|gmbh|co\.)$/i, '').replace(/[,;]\s*$/, '').trim();
+  return s || null;
+}
+// Dates as written by the sources → "2005-04-18", "2005-04" or "2005"; anything else as it was.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function isoDate(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  let m;
+  if ((m = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?/.exec(s))) return [m[1], m[2] && m[2].padStart(2, '0'), m[3] && m[3].padStart(2, '0')].filter(Boolean).join('-');
+  if ((m = /^([A-Za-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(s)) || (m = /^(\d{1,2})\s+([A-Za-z]{3,})\.?,?\s+(\d{4})$/.exec(s))) {
+    const [mon, day] = /^\d/.test(m[1]) ? [m[2], m[1]] : [m[1], m[2]];
+    const i = MONTHS.indexOf(mon.slice(0, 3).toLowerCase());
+    if (i >= 0) return `${m[3]}-${String(i + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  if ((m = /^([A-Za-z]{3,})\.?,?\s+(\d{4})$/.exec(s))) { const i = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()); if (i >= 0) return `${m[2]}-${String(i + 1).padStart(2, '0')}`; }
+  const y = validYear(s);
+  return y ? String(y) : s;
+}
+// Text that stands in for a description: "Publisher Description", "No description available".
+const PLACEHOLDER = /^(publisher'?s? description|description|no description( available)?|summary|synopsis|n\/?a|tbd|coming soon)\.?$/i;
+const isPlaceholderDescription = s => !String(s || '').trim() || PLACEHOLDER.test(String(s).trim());
+
 // One source's facts (the scanner's shape) → the standard shape. Keeps what it cannot judge.
 function standardize(f) {
   const people = normalizePeople((f.authors || []).map(a => a.name || a));
   const authors = people.filter(p => p.role === 'author' || p.role === 'editor');
   const series = f.series ? seriesName(f.series) : null;
-  const { title, subtitle } = normalizeTitle(f.title, { subtitle: f.subtitle, series });
+  const { title, subtitle, line } = normalizeTitle(f.title, { subtitle: f.subtitle, series });
+  // The subtitle names a publisher's line (2026-11-26): the book's line; a "series" of that line is its line number.
+  const seriesIsLine = !!(line && !f.line && series && isPublisherLine(series));
+  const lineFields = line && !f.line ? (seriesIsLine ? { line, lineIndex: position(f.seriesIndex) } : { line }) : {};
   return {
-    ...f, title, subtitle, sortTitle: sortTitle(title), junkTitle: isJunkTitle(f.title),
+    ...f, title, subtitle, sortTitle: sortTitle(title), junkTitle: isJunkTitle(f.title), ...lineFields,
     authors: (authors.length ? authors : people).map(p => ({ name: p.name, role: p.role })),
-    series, seriesIndex: series ? position(f.seriesIndex) : null,
+    series: seriesIsLine ? null : series, seriesIndex: series && !seriesIsLine ? position(f.seriesIndex) : null,
     year: validYear(f.year), language: language(f.language), isbn: isbn13(f.isbn) || null,
-    description: cleanDescription(f.description), publisher: f.publisher ? tidy(f.publisher) : null,
+    description: isPlaceholderDescription(f.description) ? null : cleanDescription(f.description), publisher: f.publisher ? publisherName(f.publisher) : null,
   };
 }
 
 module.exports = { titleCase, fixCase, normalizeTitle, sortTitle, isJunkTitle, normalizePerson, normalizePeople, isbn13, isbnsInText, language, validYear,
-  position, cleanDescription, seriesName, isPublisherLine, standardize, KNOWN_LINES };
+  position, cleanDescription, seriesName, isPublisherLine, standardize, KNOWN_LINES, lineFromSubtitle, publisherName, isoDate, isPlaceholderDescription };

@@ -121,30 +121,56 @@ const firstWith = (cands, order, has) => { for (const s of order) { const c = ca
 function merge(file, sure) {
   const rec = {}, from = {};
   const set = (k, v, src) => { if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) { rec[k] = v; from[k] = src; } };
-  // The edition with the book's ISBN gives the edition facts (publisher, date, pages, language, ISBN).
+  // The book's own values (from its files, not from an earlier lookup): its edition facts win (user, 2026-11-26).
+  let fileSrc = {}; try { fileSrc = typeof file.field_sources === 'string' ? JSON.parse(file.field_sources || '{}') : (file.field_sources || {}); } catch { /* none */ }
+  const own = (k, v) => v != null && v !== '' && [undefined, null, 'file'].includes(fileSrc[k]);
+  // The edition with the book's ISBN gives the edition facts (publisher, date, pages, language, ISBN) the files lack.
   const ed = sure.find(c => c.match?.byIsbn && c.source !== 'hardcover') || sure.find(c => c.match?.byIsbn) || null;
 
+  // Story series vs publisher's lines (2026-11-26: Hardcover lists "Very Short Introductions #578" as a series).
+  const entries = sure.flatMap(c => (c.series || []).map(x => ({ ...x, source: c.source })));
+  const story = ORDER.series.map(src => entries.find(x => x.source === src && x.name && !STD.isPublisherLine(x.name))).find(Boolean) || null;
+  const lineEntry = ['hardcover', 'openlibrary', 'google'].map(src => entries.find(x => x.source === src && x.name && STD.isPublisherLine(x.name) && x.position))
+    .find(Boolean) || entries.find(x => x.name && STD.isPublisherLine(x.name)) || null;
+  const fileSeriesIsLine = file.series && STD.isPublisherLine(file.series);
+  const seriesName = story ? STD.seriesName(story.name) : (!fileSeriesIsLine && file.series) || null;
+  let lineName = lineEntry ? STD.seriesName(lineEntry.name) : null, lineFrom = lineEntry?.source || null;
   const t = firstWith(sure, ORDER.title, c => c.title);
-  const series = firstWith(sure, ORDER.series, c => c.series?.length);
-  const seriesName = series ? STD.seriesName(series.series[0].name) : file.series || null;
   if (t) {
-    const { title, subtitle } = STD.normalizeTitle(t.title, { subtitle: t.subtitle, series: seriesName });
-    set('title', title, t.source); set('subtitle', subtitle, t.source);
-    if (!subtitle && file.subtitle && N.titleKey(file.title) === N.titleKey(title)) set('subtitle', file.subtitle, 'file');
+    const n = STD.normalizeTitle(t.title, { subtitle: t.subtitle, series: seriesName, line: lineName });
+    set('title', n.title, t.source); set('subtitle', n.subtitle, t.source);
+    if (!n.subtitle && !n.line && file.subtitle && !STD.lineFromSubtitle(file.subtitle) && N.titleKey(file.title) === N.titleKey(n.title)) set('subtitle', file.subtitle, 'file');
+    if (!n.subtitle && t.subtitle && rec.subtitle === undefined) { rec.subtitle = null; from.subtitle = t.source; }   // a line or a series tail, not a subtitle
+    if (n.line && !lineName) { lineName = n.line; lineFrom = t.source; }
   }
+  if (file.subtitle && STD.lineFromSubtitle(file.subtitle)) {
+    // The files' subtitle is a line's tagline ("A Very Short Introduction"): it goes; the line takes its place.
+    if (!lineName) { lineName = STD.lineFromSubtitle(file.subtitle); lineFrom = 'file'; }
+    if (rec.subtitle === undefined) { rec.subtitle = null; from.subtitle = lineFrom; }
+  }
+  if (!lineName && fileSeriesIsLine) { lineName = STD.seriesName(file.series); lineFrom = 'file'; }
   const au = firstWith(sure, ORDER.authors, c => c.authors?.length);
   // Authors, editors, translators and illustrators; narrators belong to audiobooks, "other" roles are left out.
   if (au) set('authors', STD.normalizePeople(au.authors.filter(p => !['other', 'narrator'].includes(p.role)).map(p => (p.role && p.role !== 'author' ? `${p.name} (${p.role})` : p.name))), au.source);
-  if (series) { set('series', seriesName, series.source); set('seriesIndex', STD.position(series.series[0].position), series.source); }
+  if (story) { set('series', seriesName, story.source); set('seriesIndex', STD.position(story.position), story.source); }
+  else if (fileSeriesIsLine) { rec.series = null; from.series = lineFrom || 'file'; }   // the files called a line a series
+  if (lineName) {
+    set('line', lineName, lineFrom);
+    const idx = STD.position(lineEntry && STD.seriesName(lineEntry.name) === lineName ? lineEntry.position : null) || (fileSeriesIsLine ? STD.position(file.seriesIndex) : null);
+    set('lineIndex', idx, lineFrom);
+  }
   const fp = firstWith(sure, ORDER.firstPublished, c => STD.validYear(c.firstPublished));
   if (fp) set('firstPublished', STD.validYear(fp.firstPublished), fp.source);
   if (ed) {
-    set('publisher', ed.publisher, ed.source); set('editionDate', ed.editionDate, ed.source); set('pages', ed.pages, ed.source);
-    set('language', STD.language(ed.language), ed.source); set('isbn', STD.isbn13(ed.matchedIsbn || ed.isbn13 || ed.isbn10), ed.source);
-    if (!rec.firstPublished) set('year', STD.validYear(ed.editionDate), ed.source);
+    if (!own('publisher', file.publisher)) set('publisher', ed.publisher ? STD.publisherName(ed.publisher) : null, ed.source);
+    if (!own('editionDate', file.edition_date ?? file.editionDate)) set('editionDate', ed.editionDate ? STD.isoDate(ed.editionDate) : null, ed.source);
+    if (!own('pages', file.pages)) set('pages', ed.pages, ed.source);
+    if (!own('language', file.language)) set('language', STD.language(ed.language), ed.source);
+    if (!own('isbn', file.isbn)) set('isbn', STD.isbn13(ed.matchedIsbn || ed.isbn13 || ed.isbn10), ed.source);
+    if (!rec.firstPublished && !own('year', file.year)) set('year', STD.validYear(ed.editionDate), ed.source);
   }
-  // Language belongs to the text more than the edition: any sure source's, when the edition gave none.
-  if (!rec.language) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
+  // Language belongs to the text more than the edition: any sure source's, when neither the files nor the edition gave one.
+  if (!rec.language && !own('language', file.language)) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
   // No first publication from any source: the earliest edition any sure source lists stands in as the first
   // published year (an upper bound, usually right). The year of this file's edition is not guessed (2026-11-26:
   // edition facts only from the book's own pages or the edition with its ISBN).
@@ -152,25 +178,30 @@ function merge(file, sure) {
     const dated = sure.flatMap(c => [STD.validYear(c.editionDate), ...(c.editionYears || [])].filter(Boolean).map(y => ({ y, s: c.source }))).sort((a, b) => a.y - b.y)[0];
     if (dated) set('firstPublished', dated.y, dated.s);
   }
-  // A description worth showing: the first in order with at least a couple of sentences.
-  const desc = firstWith(sure, ORDER.description, c => (STD.cleanDescription(c.description) || '').length >= 120) || firstWith(sure, ORDER.description, c => c.description);
+  // A description: the first in order with a couple of sentences (120+ characters, not a placeholder such as
+  // "Publisher Description"). When no source has one, the files' own description stays; only a book with none
+  // takes a shorter one (2026-11-26).
+  const usable = c => !STD.isPlaceholderDescription(c.description) && STD.cleanDescription(c.description);
+  const desc = firstWith(sure, ORDER.description, c => (usable(c) || '').length >= 120)
+    || (!String(file.description || '').trim() || STD.isPlaceholderDescription(file.description) ? firstWith(sure, ORDER.description, c => (usable(c) || '').length >= 40) : null);
   if (desc) set('description', STD.cleanDescription(desc.description), desc.source);
   // Covers: every sure source's, in order (each may offer a larger size first); apply() keeps the first that is
   // a real cover, large enough, and better than the files' own.
   const covers = [];
   for (const s of ORDER.cover) for (const c of sure.filter(x => x.source === s)) for (const url of [...(c.coverUrls || []), c.coverUrl]) if (url && !covers.some(x => x.url === url)) covers.push({ url, source: s });
   if (covers.length) { set('coverUrl', covers[0].url, covers[0].source); rec.coverUrls = covers; }
-  // Genres and tags from every sure source's subjects together; the files' subjects count too.
+  // Genres (up to 4) from every sure source's subjects together, the files' subjects too. Tags only from
+  // Hardcover's genres and Google's categories (English, curated): Open Library's subjects are many languages
+  // and catalogue markup ("Werbung", "series:The Expanse"), used for the genres only (2026-11-26).
   const subjects = [...sure.flatMap(c => c.subjects || []), ...(file.genres || [])];
   const g = mapSubjects(subjects);
+  const tagSubjects = sure.filter(c => c.source !== 'openlibrary').flatMap(c => c.subjects || []);
+  const tags = cleanTags(mapSubjects(tagSubjects).tags, g.genres);
   const subjectSources = [...new Set(sure.filter(c => c.subjects?.length).map(c => c.source))].join('+') || 'file';
-  set('genres', g.genres, subjectSources); set('tags', g.tags, subjectSources); set('kind', g.kind, subjectSources); set('audience', g.audience, subjectSources);
+  set('genres', g.genres, subjectSources); set('kind', g.kind, subjectSources); set('audience', g.audience, subjectSources);
   // A source answered about subjects: its genres and tags replace earlier ones even when empty (an old
   // "kindle-import" tag from an earlier lookup does not stay).
-  if (subjectSources !== 'file') { rec.genres = g.genres; rec.tags = g.tags; from.genres = from.tags = subjectSources; }
-  // A publisher's line the edition names (Open Library: "Very short introductions ; 87") when no story series.
-  const line = sure.flatMap(c => c.series || []).find(s => STD.isPublisherLine(s.name));
-  if (line && !rec.series) { set('line', STD.seriesName(line.name), 'openlibrary'); set('lineIndex', STD.position(line.position), 'openlibrary'); }
+  if (subjectSources !== 'file') { rec.genres = g.genres; rec.tags = tags; from.genres = from.tags = subjectSources; }
   // Identifiers from every sure source.
   const ids = {};
   for (const c of sure) for (const [k, v] of Object.entries(c.identifiers || {})) if (v && !ids[k]) ids[k] = String(v);
@@ -178,4 +209,22 @@ function merge(file, sure) {
   return { record: rec, from };
 }
 
-module.exports = { titleScore, authorScore, scoreCandidate, rank, merge, ORDER, stripSeries, sameWork, corroborates, fill };
+// Tags worth keeping: no catalogue markup, no near-duplicates (one a cut-off of another), not a genre or kind
+// word again, at most 8.
+function cleanTags(list, genres = []) {
+  const out = [];
+  const gk = new Set(genres.map(N.titleKey));
+  for (const raw of list || []) {
+    const t = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!t || /^[a-z_]+:/i.test(t) || /[<>{}|]/.test(t) || t.length > 60 || /^(fiction|nonfiction|non-fiction|general|english|ebook|e-book|kindle|books?)$/i.test(t)) continue;
+    const k = N.titleKey(t);
+    if (!k || gk.has(k)) continue;
+    const dupe = out.findIndex(o => { const ok = N.titleKey(o); return ok === k || ok.startsWith(k) || k.startsWith(ok); });
+    if (dupe >= 0) { if (t.length > out[dupe].length) out[dupe] = t; continue; }
+    out.push(t);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+module.exports = { titleScore, authorScore, scoreCandidate, rank, merge, ORDER, stripSeries, sameWork, corroborates, fill, cleanTags };

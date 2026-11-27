@@ -7,10 +7,11 @@ const S = require('./standard');
 test('titles: subtitle out of the title, once; series and format tails dropped; capitals fixed', () => {
   const t = (title, opts) => S.normalizeTitle(title, opts);
   assert.deepEqual(t('Armed Struggle: The History of the IRA'), { title: 'Armed Struggle', subtitle: 'The History of the IRA' });
-  assert.deepEqual(t('Public Administration: A Very Short Introduction: A Very Short Introduction'), { title: 'Public Administration', subtitle: 'A Very Short Introduction' });
-  assert.deepEqual(t('Kant: A Very Short Introduction (Very Short Introductions)', { series: 'Very Short Introductions' }), { title: 'Kant', subtitle: 'A Very Short Introduction' });
-  assert.deepEqual(t('Nationalism: a very short introduction'), { title: 'Nationalism', subtitle: 'A Very Short Introduction' });
-  assert.deepEqual(t('Science and Religion_A Very Short Introduction'), { title: 'Science and Religion', subtitle: 'A Very Short Introduction' });
+  // The VSI subtitle names the publisher's line (2026-11-26).
+  assert.deepEqual(t('Public Administration: A Very Short Introduction: A Very Short Introduction'), { title: 'Public Administration', subtitle: null, line: 'Very Short Introductions' });
+  assert.deepEqual(t('Kant: A Very Short Introduction (Very Short Introductions)', { series: 'Very Short Introductions' }), { title: 'Kant', subtitle: null, line: 'Very Short Introductions' });
+  assert.deepEqual(t('Nationalism: a very short introduction'), { title: 'Nationalism', subtitle: null, line: 'Very Short Introductions' });
+  assert.deepEqual(t('Science and Religion_A Very Short Introduction'), { title: 'Science and Religion', subtitle: null, line: 'Very Short Introductions' });
   assert.deepEqual(t('Leviathan Wakes (The Expanse Book 1)'), { title: 'Leviathan Wakes', subtitle: null });
   assert.deepEqual(t('PolUni09 - The Voyage of the Sable Keech (Spatterjay)', { series: 'Spatterjay' }), { title: 'The Voyage of the Sable Keech', subtitle: null });
   assert.deepEqual(t('OTA MEMORIAL MUSEUM OF ART'), { title: 'Ota Memorial Museum of Art', subtitle: null });
@@ -61,4 +62,16 @@ test('publisher lines: known names, or many books by different first authors', (
   assert.equal(S.isPublisherLine('Some Press Monographs', { books: 6, firstAuthors: 5 }), true);
   assert.equal(S.isPublisherLine('The Expanse', { books: 9, firstAuthors: 1 }), false);
   assert.equal(S.isPublisherLine('Dragonriders of Pern', { books: 26, firstAuthors: 2 }), false);
+});
+
+test('2026-11-26 lookup fixes: subtitle repeated in the title, series tails, initials, publishers, dates, placeholders', () => {
+  const S = require('./standard');
+  assert.deepEqual(S.normalizeTitle('Crisis: The Anatomy of Two Major Foreign Policy Crises', { subtitle: 'The Anatomy of Two Major Foreign Policy Crises' }), { title: 'Crisis', subtitle: 'The Anatomy of Two Major Foreign Policy Crises' });
+  assert.deepEqual(S.normalizeTitle('The Abrahamic Religions: A Very Short Introduction', { subtitle: 'A Very Short Introduction: A Very Short Introduction' }), { title: 'The Abrahamic Religions', subtitle: null, line: 'Very Short Introductions' });
+  assert.deepEqual(S.normalizeTitle("Abaddon's Gate", { subtitle: 'Expanse, Book 3', series: 'The Expanse' }), { title: "Abaddon's Gate", subtitle: null });
+  assert.deepEqual(S.normalizeTitle('Dune', { subtitle: 'Deluxe Edition', series: 'Dune' }), { title: 'Dune', subtitle: 'Deluxe Edition' });
+  assert.equal(S.normalizePerson('Charles L Cohen').name, 'Charles L. Cohen'); assert.equal(S.normalizePerson('Malcolm X').name, 'Malcolm X');
+  assert.equal(S.publisherName('Oxford University Press, Incorporated'), 'Oxford University Press');
+  assert.equal(S.isoDate('April 18, 2005'), '2005-04-18'); assert.equal(S.isoDate('Sept 15, 2022'), '2022-09-15'); assert.equal(S.isoDate('2018'), '2018');
+  assert.equal(S.isPlaceholderDescription('Publisher Description'), true); assert.equal(S.isPlaceholderDescription('A real description.'), false);
 });

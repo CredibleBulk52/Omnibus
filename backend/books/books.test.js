@@ -246,7 +246,7 @@ test('standard record: titles tidied, publisher lines apart, PDFs read, edits an
   const row = title => db.prepare('SELECT * FROM books WHERE title = ?').get(title);
   // Titles: subtitle apart; series tail gone; the series position as a plain number.
   const kant = row('Kant');
-  assert.equal(kant.subtitle, 'A Very Short Introduction');
+  assert.equal(kant.subtitle, null, 'the subtitle names the publisher\'s line (2026-11-26)');
   // Very Short Introductions is a publisher line (four books, four different authors), not a series.
   assert.equal(kant.line, 'Very Short Introductions'); assert.equal(kant.line_index, '100');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_series WHERE name = 'Very Short Introductions'").get().n, 0);

@@ -231,10 +231,10 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition. '
-        + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series. Leave out fields that are right.',
+        + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
-      '"genres", "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children") for the book.',
+      '"genres": up to 4 from the genre list that best describe the book itself (not its catalogue subjects word for word), most specific first; "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").',
     ];
     if (pick) ask.unshift('"pick": which record (C1, C2…) is this same book, or null if none is. confidence "sure" only when title and author clearly agree and nothing contradicts it; "likely" when probable.');
     if (unidentified(b)) ask.push('"identity": the real title, subtitle and authors as printed on the title page above, confidence "sure" only when printed plainly; null when the record is already right.');
@@ -410,6 +410,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const field = ch.field, col = COL[field] || field;
         if (locked.has(col) || (field === 'seriesIndex' && locked.has('series'))) { log.push({ ...ch, status: 'locked' }); continue; }
         if (field === 'series' && STD.isPublisherLine(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a series' }); continue; }
+        if (field === 'subtitle' && STD.lineFromSubtitle(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a subtitle' }); continue; }
         const now = current(id, field);
         if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
         const onPage = ch.evidence.some(e => /^page$/i.test(e)) && pageHolds(field === 'isbn' ? `${text} ${fileNames}` : text, field, ch.value);
@@ -450,7 +451,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         else if (d.action === 'write' && !b.description && !cands.some(c => c.description) && text.length > 400) { rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: 'written from the pages' }); }
         else log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
       }
-      if (!parse(b.genres, []).length && answer.genres.length && !locked.has('genres')) { rec.genres = answer.genres; markAs('genres'); }
+      // Genres: the AI's (from the list) are the final ones over the word-matching of the lookup (user, 2026-11-26),
+      // unless an admin set them.
+      if (answer.genres.length && !locked.has('genres') && srcOf.genres !== 'edit' && answer.genres.join('|') !== parse(b.genres, []).join('|')) {
+        rec.genres = answer.genres; markAs('genres'); log.push({ field: 'genres', value: answer.genres, was: parse(b.genres, []), status: parse(b.genres, []).length ? 'corrected' : 'filled' });
+      }
       if (!b.kind && answer.kind && !locked.has('kind')) { rec.kind = answer.kind; markAs('kind'); }
       if (!b.audience && answer.audience && !locked.has('audience')) { rec.audience = answer.audience; markAs('audience'); }
       if (Object.keys(rec).length) await L.apply(id, rec, {}, { by: 'assistant', keepStatus: true });

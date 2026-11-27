@@ -33,7 +33,7 @@ const GENRES = [
   ['Economics', 'nonfiction', /econom|finance|capitalism|business/i],
   ['Philosophy', 'nonfiction', /philosoph|ethics|existential/i],
   ['Religion', 'nonfiction', /religio|theolog|islam|christian|judaism|buddhis|bible|protestant/i],
-  ['Science', 'nonfiction', /\bscience\b(?! fiction)|physics|biology|chemistry|astronomy|mathematic/i],
+  ['Science', 'nonfiction', /(?<!(?:political|social|library|military|computer|information|health|cognitive|behavioral|behavioural) )\bscience\b(?! fiction)|physics|biology|chemistry|astronomy|mathematic/i],
   ['Nature & Environment', 'nonfiction', /nature|environment|ecolog|climate|natural history/i],
   ['Technology', 'nonfiction', /technolog|computer|engineering|internet|artificial intelligence/i],
   ['Biography & Memoir', 'nonfiction', /biograph|memoir|autobiograph/i],
@@ -46,6 +46,7 @@ const GENRES = [
   ['Reference', 'nonfiction', /reference|dictionar|encyclopedi|handbook/i],
 ];
 const NAMES = new Set(GENRES.map(g => g[0]));
+const NAME_OF = new Map(GENRES.map(g => [g[0].toLowerCase(), g[0]]));   // "Epic fantasy" → "Epic Fantasy"
 // Subjects that say fiction or nonfiction outright.
 const FICTION = /\bfiction\b|\bnovels?\b/i, NONFICTION = /non-?fiction/i;
 const AUDIENCE = [['children', /juvenile|children'?s|picture book/i], ['young adult', /young adult|\bya\b|teen/i]];
@@ -62,13 +63,21 @@ function mapSubjects(subjects, { max = 4 } = {}) {
     if (!s || NOISE.test(s)) continue;
     // "Fiction", "Nonfiction", "General": they say the kind, nothing more (not a tag).
     if (KIND_ONLY.test(s)) { if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++; continue; }
-    if (NAMES.has(s)) { hits.set(s, (hits.get(s) || 0) + 3); continue; }
+    const named = NAME_OF.get(s.toLowerCase());
+    if (named) { hits.set(named, (hits.get(named) || 0) + 3); continue; }
     if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++;
     for (const [a, re] of AUDIENCE) if (!audience && re.test(s)) audience = a;
     let mapped = false;
-    for (const [name, , re] of GENRES) if (re.test(s)) { hits.set(name, (hits.get(name) || 0) + 1); mapped = true; }
+    // A bookshop's combined shelf ("Science Fiction & Fantasy") says science fiction, not fantasy too.
+    const combined = /science[ -]?fiction/i.test(s) && /fantasy/i.test(s) && !/fantasy fiction|epic fantasy|urban fantasy/i.test(s);
+    for (const [name, , re] of GENRES) if (re.test(s) && !(combined && name === 'Fantasy')) { hits.set(name, (hits.get(name) || 0) + 1); mapped = true; }
     if (!mapped && tags.length < 15) tags.push(s);
   }
+  // Broad genres that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
+  // subdivision, "Philosophies" in a title): they need two mentions (a source's own genre name counts as three)
+  // when other genres have them (2026-11-26). Specific ones (Military History from "World War, 1939-1945") stay.
+  const BROAD = new Set(['Science', 'Philosophy', 'Psychology', 'Biography & Memoir', 'Art & Design', 'Fantasy', 'Adventure', 'Classics', 'Reference', 'Society & Culture', 'Literary Fiction']);
+  if ([...hits.values()].some(n => n >= 2)) for (const [name, n] of [...hits]) if (n < 2 && BROAD.has(name)) hits.delete(name);
   // A specific genre also implies its parent (Space Opera → Science Fiction); the specific one is listed first.
   const PARENT = { 'Space Opera': 'Science Fiction', 'Military SF': 'Science Fiction', 'Epic Fantasy': 'Fantasy', 'Urban Fantasy': 'Fantasy', 'Military History': 'History' };
   for (const [child, parent] of Object.entries(PARENT)) if (hits.has(child)) hits.set(parent, Math.max(hits.get(parent) || 0, hits.get(child)));

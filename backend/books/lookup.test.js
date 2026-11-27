@@ -109,7 +109,7 @@ test('by ISBN: all three sources sure; the record takes each field from the agre
   assert.match(r.record.description, /^Hardcover:/); assert.equal(r.from.description, 'hardcover');
   assert.equal(r.record.firstPublished, 2022); assert.equal(r.from.firstPublished, 'hardcover');
   assert.equal(r.record.publisher, 'Tor', 'edition facts from the edition with this ISBN (Open Library before Hardcover)');
-  assert.equal(r.record.language, 'en'); assert.equal(r.record.isbn, '9781529087208');
+  assert.equal(r.record.language, 'en'); assert.equal(r.record.isbn, undefined, 'the book\'s own ISBN stays (its files gave it)');
   assert.deepEqual(r.record.genres.slice(0, 2), ['Space Opera', 'Science Fiction']); assert.equal(r.record.kind, 'fiction');
   assert.deepEqual(r.record.identifiers, { hardcover: '77', openlibrary_work: 'OL1W', openlibrary_edition: 'OL1M', google: 'g1' });
   // Hardcover refused the full query; the smaller one was asked and the refusal is kept for the metadata lab.
@@ -210,4 +210,20 @@ test('covers: thumbnails, photos and smaller pictures than the files\' own are n
   assert.equal(M.stripSeries("Dark Agent: Time's Shadow Book 2"), 'Dark Agent');
   assert.equal(M.stripSeries('Leviathan Wakes (The Expanse #1)'), 'Leviathan Wakes');
   assert.equal(M.stripSeries('Kant: A Very Short Introduction'), 'Kant: A Very Short Introduction');
+});
+
+test('merge (2026-11-26): Hardcover\'s publisher line is a line; the file\'s own edition facts win; junk descriptions lose to the file\'s; tags only from Hardcover and Google', () => {
+  const file = { title: 'Abolitionism', subtitle: 'A Very Short Introduction', publisher: 'Oxford University Press', pages: null, description: 'From early slave rebels to radical reformers, a full blurb of the book that the files carry with them.', field_sources: '{}', genres: [] };
+  const sure = [
+    { source: 'hardcover', title: 'Abolitionism', authors: [{ name: 'Richard S. Newman' }], series: [{ name: 'Very Short Introductions', position: '578' }], description: 'Publisher Description', subjects: ['History'], match: { byIsbn: true } },
+    { source: 'openlibrary', title: 'Abolitionism', publisher: 'Oxford University Press, Incorporated', pages: 144, editionDate: 'April 18, 2018', subjects: ['Werbung', 'series:Very Short Introductions', 'History'], match: { byIsbn: true } },
+    { source: 'google', title: 'Abolitionism: A Very Short Introduction', description: 'A fresh synthesis of the abolitionist movement.', subjects: ['History / United States', 'Social Science'], match: {} },
+  ];
+  const { record } = M.merge(file, sure);
+  assert.equal(record.series, undefined); assert.equal(record.line, 'Very Short Introductions'); assert.equal(record.lineIndex, '578');
+  assert.equal(record.subtitle, null, 'the subtitle was the line');
+  assert.equal(record.publisher, undefined, 'the file\'s own publisher stays'); assert.equal(record.pages, 144); assert.equal(record.editionDate, '2018-04-18');
+  assert.equal(record.description, undefined, 'no source description beats the file\'s own');
+  assert.ok(!record.tags.some(t => /werbung|series:/i.test(t)));
+  assert.deepEqual(M.cleanTags(['National characteristics, Chin', 'National characteristics, Chinese', 'nyt:bestseller', 'Fiction', 'China']), ['National characteristics, Chinese', 'China']);
 });
