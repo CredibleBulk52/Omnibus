@@ -9,23 +9,37 @@ function catalog(t) {
   const db = new Database(':memory:');
   t.after(() => db.close());
   initBooksSchema(db);
-  const addBook = db.prepare('INSERT INTO books (id, title, tags, line, line_index, library_id) VALUES (?, ?, ?, ?, ?, ?)');
+  const addBook = db.prepare('INSERT INTO books (id, title, tags, genres, line, line_index, library_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const addCredit = db.prepare('INSERT INTO book_credits (book_id, person_id, role) VALUES (?, ?, ?)');
   const addSeries = db.prepare('INSERT INTO book_series_entries (book_id, series_id) VALUES (?, ?)');
   const shelves = createDetailShelves(db, db.prepare('SELECT person_id AS id FROM book_credits WHERE book_id = ?'));
-  function book(id, { tags = [], line = null, number = null, library = 'local', authors = [], editors = [], series = [] } = {}) {
-    addBook.run(id, id, JSON.stringify(tags), line, number, library);
+  function book(id, { tags = [], genres = [], line = null, number = null, library = 'local', authors = [], editors = [], series = [] } = {}) {
+    addBook.run(id, id, JSON.stringify(tags), JSON.stringify(genres), line, number, library);
     for (const person of authors) addCredit.run(id, person, 'author');
     for (const person of editors) addCredit.run(id, person, 'editor');
     for (const group of series) addSeries.run(id, group);
   }
-  function detail(library = null) {
-    const source = db.prepare("SELECT * FROM books WHERE id = 'source'").get();
+  function detail(library = null, id = 'source') {
+    const source = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
     const hasSeries = !!db.prepare('SELECT 1 FROM book_series_entries WHERE book_id = ?').get(source.id);
     return shelves(source, hasSeries, library);
   }
   return { book, detail };
 }
+
+test('following a line volume can find genre matches when that volume has no author or tag matches', t => {
+  const { book, detail } = catalog(t);
+  book('source', { line: 'Guides', genres: ['History'] });
+  book('volume', { line: 'Guides', genres: ['History', 'Art'], tags: ['Painting'] });
+  book('art', { genres: ['Art'] });
+  book('both', { genres: ['ART', 'History'] });
+  book('elsewhere', { genres: ['Art'], library: 'away' });
+  const next = detail('local').lineBooks[0].id;
+  assert.deepEqual(detail('local', next).recommendations.map(b => [b.id, b.matchReason]),
+    [['both', '2 shared genres'], ['art', 'Shared genre']]);
+  book('tagged', { tags: ['Painting'] });
+  assert.deepEqual(detail('local', next).recommendations.map(b => b.id), ['tagged']);
+});
 
 test('a standalone book shows its publishing line in volume order within the active library', t => {
   const { book, detail } = catalog(t);

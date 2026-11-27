@@ -1,15 +1,22 @@
 'use strict';
 const { position } = require('./standard');
 
-function tagSet(raw) {
+function metadataSet(raw) {
   let values;
   try { values = JSON.parse(raw); } catch { return new Set(); }
   if (!Array.isArray(values)) return new Set();
   return new Set(values.filter(v => typeof v === 'string').map(v => v.trim().toLowerCase()).filter(Boolean));
 }
 
+function sharedCount(source, raw) {
+  if (!source.size) return 0;
+  let shared = 0;
+  for (const value of metadataSet(raw)) if (source.has(value)) shared++;
+  return shared;
+}
+
 function createDetailShelves(db, authorsOf) {
-  const candidates = db.prepare(`SELECT id, title, tags, line, line_index, cover_copy_id, cover_file FROM books
+  const candidates = db.prepare(`SELECT id, title, tags, genres, line, line_index, cover_copy_id, cover_file FROM books
     WHERE id <> @id AND (@library IS NULL OR library_id = @library)
     ORDER BY COALESCE(NULLIF(sort_title, ''), title) COLLATE NOCASE, id`);
   const byAuthor = db.prepare(`SELECT DISTINCT other.book_id FROM book_credits source JOIN book_credits other
@@ -21,10 +28,11 @@ function createDetailShelves(db, authorsOf) {
 
   return function detailShelves(book, hasSeries, library) {
     const line = book.line?.trim().toLowerCase();
-    const sourceTags = tagSet(book.tags);
+    const sourceTags = metadataSet(book.tags);
+    const sourceGenres = metadataSet(book.genres);
     const authorBooks = new Set(byAuthor.all(book.id));
     const seriesBooks = hasSeries ? new Set(inSeries.all(book.id)) : new Set();
-    const lineBooks = [], matches = [];
+    const lineBooks = [], matches = [], genreMatches = [];
     for (const candidate of candidates.iterate({ id: book.id, library })) {
       if (line && line === candidate.line?.trim().toLowerCase()) {
         if (!hasSeries) lineBooks.push(candidate);
@@ -32,23 +40,27 @@ function createDetailShelves(db, authorsOf) {
       }
       if (seriesBooks.has(candidate.id)) continue;
       const sameAuthor = authorBooks.has(candidate.id);
-      let shared = 0;
-      if (sourceTags.size) {
-        for (const tag of tagSet(candidate.tags)) if (sourceTags.has(tag)) shared++;
+      const shared = sharedCount(sourceTags, candidate.tags);
+      if (sameAuthor || shared) {
+        matches.push({ candidate, sameAuthor, shared });
+      } else if (!matches.length) {
+        const genres = sharedCount(sourceGenres, candidate.genres);
+        if (genres) genreMatches.push({ candidate, genres });
       }
-      if (sameAuthor || shared) matches.push({ candidate, sameAuthor, shared });
     }
-    // Both sorts are stable: within a tie keep the catalog title order from the query.
+    // Stable sorts keep catalog title order within a tie.
     lineBooks.sort((a, b) => numberInLine(a) - numberInLine(b));
     matches.sort((a, b) => b.sameAuthor - a.sameAuthor || b.shared - a.shared);
     return {
       lineBooks: lineBooks.map(b => ({ ...card(b), position: b.line_index })),
-      recommendations: matches.slice(0, 10).map(({ candidate, sameAuthor, shared }) => {
+      recommendations: matches.length ? matches.slice(0, 10).map(({ candidate, sameAuthor, shared }) => {
         let matchReason = shared === 1 ? '1 shared tag' : `${shared} shared tags`;
         if (sameAuthor) matchReason = 'Same author';
         else if (shared > 1 && shared === sourceTags.size) matchReason = `All ${shared} tags match`;
         return { ...card(candidate), matchReason };
-      }),
+      }) : genreMatches.sort((a, b) => b.genres - a.genres).slice(0, 10).map(({ candidate, genres }) => ({
+        ...card(candidate), matchReason: genres === 1 ? 'Shared genre' : `${genres} shared genres`,
+      })),
     };
   };
 }

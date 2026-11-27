@@ -15,7 +15,7 @@ The Books view has an always-visible shelf switch for All books, Fiction, Non-fi
 
 Book pages keep Overview, Metadata and Files below the cover. Admins can open the existing editor, lookup and writing tools from Manage book. Delete from library removes the catalog record and excludes its current copy paths from future scans. The ebook files stay on disk.
 
-Overview shows the book’s series shelves. For a book without a series, it shows other titles in its publishing line in volume order. More like this shows up to ten other books in the selected library, starting with shared authors and then the most shared tags. It skips books in the same series or publishing line.
+Overview shows the book’s series shelves. For a book without a series, it shows other titles in its publishing line in volume order. More like this shows up to ten other books in the selected library, starting with shared authors and then the most shared tags. When neither yields a match, it uses shared genres. It skips books in the same series or publishing line and displays a message if no related titles qualify.
 
 In the Library’s Books view, each jacket and its title form one link. A brass nameplate on the oak shelf face holds up to two lines of title at every width. The Series tab pairs an illustrated spread for the largest collection with an alphabetical index of jackets, contributors and local book counts. Filtering goes directly to matching index entries.
 
