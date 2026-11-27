@@ -145,3 +145,23 @@ test('the scan: a Kindle file\'s header and copyright page; an EPUB\'s copyright
   assert.deepEqual(da.genres, ['Science Fiction']); assert.deepEqual(da.tags.sort(), ['Military SF', 'Space Opera']);
   assert.equal(er.isbn, '9781250768711', 'the ebook ISBN from the copyright page at the back');
 });
+
+test('a reset book\'s own folders are read again, not the whole library; other books and their copies stay', async t => {
+  const Database = require('better-sqlite3');
+  const { createBookScanner } = require('./scanner');
+  const { initBooksSchema } = require('./schema');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-only-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const [a, b] of [['Neal Asher', 'Dark Agent'], ['Ann Leckie', 'Ancillary Justice']]) { fs.mkdirSync(path.join(root, a)); fs.writeFileSync(path.join(root, a, `${b}.mobi`), 'not a real kindle file'); }
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const S = createBookScanner({ db, logger: null, getRoot: () => root });
+  await S.scan();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_copies').get().n, 2);
+  db.prepare("UPDATE books SET publisher = 'Somebody', field_sources = '{}'").run();
+  const r = await S.scanFolders([path.join(root, 'Neal Asher')]);
+  assert.ok(!r.error);
+  const pub = title => db.prepare('SELECT publisher FROM books WHERE title = ?').get(title).publisher;
+  assert.equal(pub('Dark Agent'), null, 'read again from its files');
+  assert.equal(pub('Ancillary Justice'), 'Somebody', 'not read');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_copies').get().n, 2, 'the other book\'s copy stays');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_scan_runs').get().n, 1, 'no scan run recorded for a partial read');
+});

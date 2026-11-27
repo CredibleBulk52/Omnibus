@@ -28,7 +28,7 @@ const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d
 const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web'];
 const on = v => v === true || v === '1' || v === 'true';
 
-function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, ai = null, aiReady = () => false,
+function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, rescanFolders = null, ai = null, aiReady = () => false,
   callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null }) {
   // The genre and tag lists (genres.js): the saved ones, and books put on them once after a change.
   try { const n = G.initTaxonomy(db, getSetting, setSetting); if (n) logger?.info?.('books', `Genres and tags: ${n} book(s) moved onto the lists`); }
@@ -228,11 +228,16 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       db.prepare("UPDATE book_ai_answers SET status = 'reset' WHERE book_id = ? AND status IN ('applied', 'accepted', 'suggested')").run(id);
     })();
   }
-  async function reread() { if (rescan) { const r = await rescan(); if (r?.error) throw new Error(`Reset done, but the scan failed: ${r.error}`); } }
+  // The reset books' own folders are read again (rescanFolders), not the whole library (2026-11-27).
+  async function reread(ids = []) {
+    const dirs = ids.length ? db.prepare(`SELECT path FROM book_copies WHERE book_id IN (${ids.map(() => '?').join(', ')})`).all(...ids).map(r => path.dirname(r.path)) : [];
+    const r = rescanFolders && dirs.length ? await rescanFolders(dirs) : rescan ? await rescan() : null;
+    if (r?.error) throw new Error(`Reset done, but the files could not be read again: ${r.error}`);
+  }
   app.post('/api/admin/bookshelf/books/:id/reset', requireAdmin, async (req, res) => {
     if (job?.running) return res.status(409).json({ error: 'A metadata run is going; stop it first' });
     try {
-      resetBook(req.params.id); await reread();
+      resetBook(req.params.id); await reread([req.params.id]);
       logger?.info?.('books-metadata', 'Metadata reset to the files', { id: req.params.id });
       res.json({ ok: true, book: recordFor(db, req.params.id) });
     } catch (e) { fail(res, e); }
@@ -244,7 +249,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       const withEdits = !!req.body?.includeEdited;
       const ids = db.prepare(`SELECT id FROM books WHERE (metadata_status IS NOT NULL OR looked_up_at IS NOT NULL OR cover_file IS NOT NULL OR ai_enriched_at IS NOT NULL) ${withEdits ? '' : "AND COALESCE(metadata_status, '') <> 'edited'"}`).all().map(r => r.id);
       for (const id of ids) resetBook(id);
-      await reread();
+      await reread(ids);
       logger?.info?.('books-metadata', 'Metadata reset to the files', { books: ids.length, includeEdited: withEdits });
       res.json({ ok: true, reset: ids.length });
     } catch (e) { fail(res, e); }

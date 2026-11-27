@@ -55,13 +55,21 @@ async function walk(root, onFolder) {
 }
 
 // One scan. → { stats, books:Map, notes:[] } (the catalogue is written by applyCatalog).
-async function readLibrary(root, { logger = null } = {}) {
+// only: folders to read instead of the whole library (a reset book's own folders, 2026-11-27: a reset waited on a
+// full scan of every book, four minutes after a restart, and the lookup ran before the files were read again).
+async function readLibrary(root, { logger = null, only = null } = {}) {
   const pdfTools = await PDF.available();
   const notes = [];
   const note = (p, level, message) => notes.push({ path: p ? path.relative(root, p) || '.' : null, level, message });
   const stats = { files: 0, formats: {}, skipped: 0, audioFiles: 0, folders: 0, multiBookFolders: 0, identifiedBy: {}, unreadable: 0 };
   const folders = [];
-  await walk(root, (dir, files, err) => { if (err) { note(dir, 'error', `Folder could not be read: ${err.message}`); return; } stats.folders++; folders.push({ dir, files }); });
+  const onFolder = (dir, files, err) => { if (err) { note(dir, 'error', `Folder could not be read: ${err.message}`); return; } stats.folders++; folders.push({ dir, files }); };
+  if (only) {
+    for (const dir of only) {
+      try { onFolder(dir, (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && !SKIP(e.name)).map(e => e.name).sort(), null); }
+      catch (e) { onFolder(dir, null, e); }
+    }
+  } else await walk(root, onFolder);
   const books = new Map();   // id → { fields, copies:[] }
 
   for (const { dir, files } of folders) {
@@ -191,7 +199,7 @@ async function readLibrary(root, { logger = null } = {}) {
     const seen = {}; for (const c of b.copies) seen[c.format] = (seen[c.format] || 0) + 1;
     for (const [fmt, n] of Object.entries(seen)) if (n > 1) { stats.duplicates = (stats.duplicates || 0) + 1; note(b.copies.find(c => c.format === fmt).path, 'warning', `${n} ${fmt.toUpperCase()} files of "${b.fields.title}": ${b.copies.filter(c => c.format === fmt).map(c => path.relative(root, c.path)).join('; ')}`); }
   }
-  logger?.info?.('books', `Scanned ${root}: ${stats.files} book files, ${stats.books} books`);
+  if (!only) logger?.info?.('books', `Scanned ${root}: ${stats.files} book files, ${stats.books} books`);
   return { stats, books, notes };
 }
 const RANK = { 'metadata.opf': 0, 'metadata.json': 1, epub: 2, kindle: 3, pdf: 4, 'file name': 5 };
@@ -200,7 +208,9 @@ const rank = s => RANK[s] ?? 9;
 // Publisher lines (Very Short Introductions, Stanford Studies in …): a label on many unrelated books, not a
 // story read in order. Decided over the whole scan: a known line name, or several books by mostly different
 // first authors (standard.js isPublisherLine). Those books get line + line number instead of a series.
-function splitLines(books) {
+// db (a partial read): a series the catalogue already has as a line stays one, as one book alone cannot show it.
+function splitLines(books, db = null) {
+  const knownLine = db ? (() => { const q = db.prepare('SELECT 1 FROM books WHERE line = ? LIMIT 1'); return name => !!q.get(name); })() : () => false;
   const bySeries = new Map();
   for (const b of books.values()) if (b.fields.series) {
     const k = N.titleKey(b.fields.series), e = bySeries.get(k) || { books: 0, authors: new Set() };
@@ -209,7 +219,7 @@ function splitLines(books) {
   for (const b of books.values()) {
     const f = b.fields, e = f.series && bySeries.get(N.titleKey(f.series));
     if (f.line) continue;   // already a line (Omnibus wrote it)
-    if (e && STD.isPublisherLine(f.series, { books: e.books, firstAuthors: e.authors.size })) { f.line = f.series; f.lineIndex = f.seriesIndex; f.series = null; f.seriesIndex = null; }
+    if (e && (knownLine(f.series) || STD.isPublisherLine(f.series, { books: e.books, firstAuthors: e.authors.size }))) { f.line = f.series; f.lineIndex = f.seriesIndex; f.series = null; f.seriesIndex = null; }
   }
 }
 
@@ -219,9 +229,11 @@ const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d
 
 // Write a scan into the catalogue: upsert what was found, drop copies whose files are gone and books left
 // with no copy. → stats with people and series counts added.
-function applyCatalog(db, { stats, books, notes }, { root, runId }) {
+// only: the folders a partial read covered (readLibrary's only): copies elsewhere are left alone, and no notes are
+// kept (the scan report is the last full scan's).
+function applyCatalog(db, { stats, books, notes }, { root, runId, only = null }) {
   const now = new Date().toISOString();
-  splitLines(books);
+  splitLines(books, only ? db : null);
   // A book keeps the id it already has when one of its files is in the catalogue, so a title changed by a
   // lookup or an edit (and written to metadata.opf) does not make it a new book.
   const known = db.prepare('SELECT book_id FROM book_copies WHERE id = ?');
@@ -297,7 +309,7 @@ function applyCatalog(db, { stats, books, notes }, { root, runId }) {
     // Copies under this root not seen in this scan: their files are gone (or were renamed outside Omnibus).
     const seen = new Set([...books.values()].flatMap(b => b.copies.map(c => c.id)));
     for (const c of db.prepare('SELECT id, path FROM book_copies').all()) {
-      if (!seen.has(c.id) && path.resolve(c.path).startsWith(rootPrefix)) db.prepare('DELETE FROM book_copies WHERE id = ?').run(c.id);
+      if (!seen.has(c.id) && path.resolve(c.path).startsWith(rootPrefix) && (!only || only.includes(path.dirname(path.resolve(c.path))))) db.prepare('DELETE FROM book_copies WHERE id = ?').run(c.id);
     }
     db.exec(`DELETE FROM books WHERE id NOT IN (SELECT DISTINCT book_id FROM book_copies);
       DELETE FROM book_credits WHERE book_id NOT IN (SELECT id FROM books);
@@ -307,7 +319,7 @@ function applyCatalog(db, { stats, books, notes }, { root, runId }) {
       DELETE FROM book_identifiers WHERE book_id NOT IN (SELECT id FROM books);
       DELETE FROM book_candidates WHERE book_id NOT IN (SELECT id FROM books);`);
     const addNote = db.prepare('INSERT INTO book_scan_notes (run_id, path, level, message) VALUES (?, ?, ?, ?)');
-    for (const n of notes) addNote.run(runId, n.path, n.level, n.message);
+    if (!only) for (const n of notes) addNote.run(runId, n.path, n.level, n.message);
   })();
   return { ...stats, people: db.prepare('SELECT COUNT(*) AS n FROM book_people').get().n, series: db.prepare('SELECT COUNT(*) AS n FROM book_series').get().n,
     notes: notes.length, conflicts: notes.filter(n => n.level === 'conflict').length };
@@ -336,7 +348,19 @@ function createBookScanner({ db, logger, getRoot }) {
     })().finally(() => { running = null; });
     return running;
   }
-  return { scan, isRunning: () => !!running };
+  // A few folders only (a reset book's): after any full scan going, then on their own (no scan run recorded).
+  async function scanFolders(dirs) {
+    if (running) await running;
+    const root = getRoot();
+    const rootPrefix = path.resolve(root) + path.sep;
+    const only = [...new Set(dirs.map(d => path.resolve(d)))].filter(d => (d + path.sep).startsWith(rootPrefix) && fs.existsSync(d));
+    if (!only.length) return scan();
+    try {
+      const result = await readLibrary(root, { logger, only });
+      return { stats: applyCatalog(db, result, { root, runId: null, only }) };
+    } catch (e) { logger?.warn?.('books', 'Re-reading the files failed', e.message); return { error: e.message }; }
+  }
+  return { scan, scanFolders, isRunning: () => !!running };
 }
 
 module.exports = { readLibrary, applyCatalog, createBookScanner, bookIdFor, personIdFor, seriesIdFor };
