@@ -214,8 +214,10 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         // of the author's books are in. A single series (an edit, an AI answer) replaces the main one; the others stay.
         let main = record.series ? { name: record.series, position: record.seriesIndex ?? null } : null, also = main ? (by === 'lookup' ? [] : null) : [];
         if (record.seriesList?.length) {
-          // No main series when none numbers the book and its series number the author's other books (series.js).
-          main = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId));
+          // An admin's list: the main series is theirs. A source's: no main series when none numbers the book and its
+          // series number the author's other books (series.js).
+          main = by === 'edit' ? record.seriesList.find(s => N.titleKey(s.name) === N.titleKey(record.series || '')) || null
+            : SER.pickMain(record.seriesList, SER.authorCounts(db, bookId));
           also = record.seriesList.filter(s => s !== main);
         }
         SER.writeSeries(db, bookId, main, also);

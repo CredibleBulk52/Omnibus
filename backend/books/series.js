@@ -251,8 +251,10 @@ function classify(db) {
       else if (n === 1 && echoes) { kind = 'none'; why = 'only the files name it, and it is the book\'s own title'; }
       else why = dup ? 'only the files name it, and its books share one number' : 'only the files or the AI name it; no book source lists it';
     }
+    // A name an admin put on a book by hand is a series (or a world), never set aside or flagged.
+    if (books.some(b => b.src === 'edit') && (kind === 'line' || kind === 'none' || !sure)) { kind = 'series'; sure = 1; why = 'put on a book by you'; }
     const twin = list.find(o => o !== x && same(o, x));
-    if (twin && kind !== 'line' && kind !== 'none') { sure = 0; why = `the same books as ${twin.name}: one of the two may be the better name`; }
+    if (twin && kind !== 'line' && kind !== 'none' && why !== 'put on a book by you') { sure = 0; why = `the same books as ${twin.name}: one of the two may be the better name`; }
     decided.set(x.id, kind);
     if (!r || r.kind !== kind || r.sure !== sure || r.why !== why) changed++;
     putRule(db, { id: x.id, name: x.name, kind, parent_id: null, display: r?.display || null, by: 'auto', sure, why, removed: r?.removed || null });

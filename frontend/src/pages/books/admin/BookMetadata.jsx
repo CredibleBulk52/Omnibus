@@ -30,7 +30,11 @@ function CurrentCover({ id, v }) {
 const srcLabel = v => (v ? String(v).split('+').map(x => SOURCE[x] || x).join(' + ') : '');
 function valueOf(r, k) {
   if (k === 'authors') return (r.people || r.authors || []).map(p => `${p.name}${p.role && p.role !== 'author' ? ` (${p.role})` : ''}`);
-  if (k === 'series') return r.series ? `${r.series}${r.seriesIndex ? ` #${r.seriesIndex}` : ''}` : null;
+  // Every series the book is in, the main one first (2026-11-27).
+  if (k === 'series') {
+    const all = r.seriesAll?.length ? r.seriesAll : r.series ? [{ name: r.series, position: r.seriesIndex, main: true }, ...(r.seriesAlso || [])] : [];
+    return all.length ? all.map(s => `${s.name}${s.position ? ` #${s.position}` : ''}${all.length > 1 && s.main ? ' (main)' : ''}`).join('; ') : null;
+  }
   if (k === 'line') return r.line ? `${r.line}${r.lineIndex ? ` #${r.lineIndex}` : ''}` : null;
   return r[k];
 }
@@ -250,12 +254,39 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
   );
 }
 
+// A book's series for the editor: main first. → [{ name, position, main }]
+const seriesListOf = rec => (rec.seriesAll?.length ? rec.seriesAll : rec.series ? [{ name: rec.series, position: rec.seriesIndex, main: true }, ...(rec.seriesAlso || [])] : [])
+  .map(s => ({ name: s.name, position: s.position || '', main: !!s.main }));
+
+// Every series a book is in (2026-11-27, user: show all of them, add and remove): name, number, which one is the main
+// series (its folder and the series written into its files), remove; add another.
+function SeriesRows({ list, onChange }) {
+  const [names, setNames] = useState([]);
+  useEffect(() => { getJson('/api/bookshelf/series?library=all').then(d => setNames((d.series || []).map(s => s.name)), () => {}); }, []);
+  const set = (i, patch) => onChange(list.map((x, j) => (j === i ? { ...x, ...patch } : patch.main ? { ...x, main: false } : x)));
+  const remove = i => { const next = list.filter((_, j) => j !== i); if (list[i].main && next.length) next[0] = { ...next[0], main: true }; onChange(next); };
+  return (
+    <fieldset className="bka-field bka-span2 bka-series-rows"><legend>Series ({list.length ? 'the main one names its folder' : 'none'})</legend>
+      <datalist id="bka-series-names">{names.map(n => <option key={n} value={n} />)}</datalist>
+      {list.map((x, i) => (
+        <div className="bka-series-row" key={i}>
+          <input aria-label="Series name" list="bka-series-names" value={x.name} onChange={e => set(i, { name: e.target.value })} placeholder="Series name" />
+          <input aria-label="Number in series" className="bka-series-num" inputMode="decimal" value={x.position} onChange={e => set(i, { position: e.target.value })} placeholder="#" />
+          <label className="bka-series-main" title="The series its folder and files are under"><input type="radio" name="bka-series-main" checked={!!x.main} onChange={() => set(i, { main: true })} />Main</label>
+          <button type="button" className="bks-btn bka-small" onClick={() => remove(i)} aria-label={`Remove ${x.name || 'this series'}`}>Remove</button>
+        </div>
+      ))}
+      <button type="button" className="bks-btn bka-small" onClick={() => onChange([...list, { name: '', position: '', main: !list.length }])}>Add a series</button>
+    </fieldset>
+  );
+}
+
 // Edit by hand. Only changed fields are sent; they become locked.
 function Editor({ rec, onSaved }) {
   const [lists, setLists] = useState({ genres: [], tags: [] });
   const [f, setF] = useState(() => ({
     title: rec.title || '', subtitle: rec.subtitle || '', people: (rec.people || []).map(p => `${p.name}${p.role !== 'author' ? ` (${p.role})` : ''}`).join('; '),
-    series: rec.series || '', seriesIndex: rec.seriesIndex || '', line: rec.line || '', lineIndex: rec.lineIndex || '', firstPublished: rec.firstPublished || '',
+    seriesList: seriesListOf(rec), line: rec.line || '', lineIndex: rec.lineIndex || '', firstPublished: rec.firstPublished || '',
     publisher: rec.publisher || '', editionDate: rec.editionDate || '', language: rec.language || '', isbn: rec.isbn || '', pages: rec.pages || '',
     description: rec.description || '', genres: rec.genres || [], tags: rec.tags || [], kind: rec.kind || '', audience: rec.audience || '',
   }));
@@ -270,7 +301,8 @@ function Editor({ rec, onSaved }) {
     for (const k of ['title', 'subtitle', 'publisher', 'editionDate', 'language', 'isbn', 'description', 'kind', 'audience']) if (!same(f[k], rec[k] || '')) fields[k] = f[k].trim() || null;
     if (!same(f.firstPublished, rec.firstPublished || '')) fields.firstPublished = Number(f.firstPublished) || null;
     if (!same(f.pages, rec.pages || '')) fields.pages = Number(f.pages) || null;
-    if (f.series !== (rec.series || '') || f.seriesIndex !== (rec.seriesIndex || '')) { fields.series = f.series.trim() || null; fields.seriesIndex = f.seriesIndex.trim() || null; }
+    const list = f.seriesList.filter(x => x.name.trim()).map(x => ({ name: x.name.trim(), position: String(x.position || '').trim() || null, main: !!x.main }));
+    if (!same(list, seriesListOf(rec).map(x => ({ ...x, position: x.position || null })))) fields.seriesList = list;
     if (f.line !== (rec.line || '') || f.lineIndex !== (rec.lineIndex || '')) { fields.line = f.line.trim() || null; fields.lineIndex = f.lineIndex.trim() || null; }
     if (!same(f.genres, rec.genres || [])) fields.genres = f.genres;
     if (!same(f.tags, rec.tags || [])) fields.tags = f.tags;
@@ -287,7 +319,7 @@ function Editor({ rec, onSaved }) {
       <div className="bka-editor-grid">
         {input('title', 'Title', { required: true })}{input('subtitle', 'Subtitle')}
         <label className="bka-field bka-span2"><span>People (separate with ";", add (editor), (translator) or (illustrator) after a name)</span><input value={f.people} onChange={set('people')} /></label>
-        {input('series', 'Series')}{input('seriesIndex', 'Number in series', { inputMode: 'decimal' })}
+        <SeriesRows list={f.seriesList} onChange={seriesList => setF(x => ({ ...x, seriesList }))} />
         {input('line', 'Publisher line')}{input('lineIndex', 'Number in line')}
         {input('firstPublished', 'First published (year)', { inputMode: 'numeric' })}{input('editionDate', 'Edition date')}
         {input('publisher', 'Publisher')}{input('language', 'Language (en, fr …)')}

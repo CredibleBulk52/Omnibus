@@ -200,3 +200,17 @@ test('what each series is (2026-11-27): worlds, lines, not-series and files-only
   const v = SER.view(db, SER.seriesId('Pern'));
   assert.equal(v.kind, 'world'); assert.deepEqual(v.children.map(c => c.name), ['Dragonriders of Pern']);
 });
+
+test('an admin edits a book\'s series: every series with its number, the main one theirs, kept by the checks and lookups', async t => {
+  const { db, L, book, shelves } = setup(t);
+  for (const id of ['wd', 'df']) { book(id); const { record, from } = merge(L.facts(id), [{ source: 'hardcover', sourceId: id, title: TITLE[id], authors: [{ name: 'Anne McCaffrey' }], series: HC[id], match: { score: 1 }, sure: true }]); delete record.authors; await L.apply(id, record, from, { by: 'lookup' }); }
+  SER.refresh(db);
+  await L.apply('wd', { series: 'Dragonriders of Pern', seriesIndex: '3', seriesList: [{ name: 'Dragonriders of Pern', position: '3' }, { name: 'Pern', position: '5' }, { name: 'The Pern Omnibus', position: null }] }, {}, { by: 'edit' });
+  SER.refresh(db);
+  const wd = shelves().filter(x => /White Dragon/.test(x));
+  assert.deepEqual(wd.sort(), ['Dragonriders of Pern #3 The White Dragon', 'Pern #5 The White Dragon (also)', 'The Pern Omnibus #null The White Dragon (also)']);
+  assert.ok(JSON.parse(db.prepare("SELECT locked FROM books WHERE id = 'wd'").get().locked).includes('series'));
+  // Removing all of them.
+  await L.apply('wd', { series: null, seriesIndex: null, seriesList: [] }, {}, { by: 'edit' });
+  assert.deepEqual(shelves().filter(x => /White Dragon/.test(x)), []);
+});

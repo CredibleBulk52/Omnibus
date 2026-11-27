@@ -19,6 +19,7 @@
 // A sure match is applied and the book settled; unsure books wait in the review list. Settled and edited books are
 // written when their record changed, only when books_auto_write is on or on a click.
 const N = require('./names');
+const STD = require('./standard');
 const { createLookupLane } = require('./sources/lane');
 const { createBookLookup } = require('./lookup');
 const { createBookWriter, recordFor, recordHash } = require('./writer');
@@ -122,7 +123,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     } catch (e) { fail(res, e); }
   });
   // An edit: only the fields sent; they are locked so no lookup or scan replaces them.
-  const EDITABLE = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'line', 'lineIndex', 'firstPublished', 'year', 'editionDate', 'publisher', 'language', 'isbn',
+  const EDITABLE = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'seriesList', 'line', 'lineIndex', 'firstPublished', 'year', 'editionDate', 'publisher', 'language', 'isbn',
     'pages', 'description', 'genres', 'tags', 'kind', 'audience'];
   app.get('/api/admin/bookshelf/genres', requireAdmin, (req, res) => res.json(G.lists()));
   // A review pick: one candidate (from the last lookup) becomes the book's record, with its full details.
@@ -151,6 +152,21 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       const record = Object.fromEntries(Object.entries(f).filter(([k]) => EDITABLE.includes(k)));
       if (record.title !== undefined && !String(record.title).trim()) return res.status(400).json({ error: 'A title is required' });
       if (record.authors) record.authors = record.authors.filter(a => a?.name?.trim()).map(a => ({ name: a.name.trim(), role: a.role || 'author' }));
+      // Every series the book is in, each with its number; one is the main series (2026-11-27, user: show all, add and remove).
+      if (record.seriesList !== undefined) {
+        if (!Array.isArray(record.seriesList)) return res.status(400).json({ error: 'seriesList is a list' });
+        const seen = new Set(), list = [];
+        for (const s of record.seriesList) {
+          const name = N.tidy(String(s?.name || '')), k = N.titleKey(name);
+          if (!name || !k || seen.has(k)) continue;
+          seen.add(k); list.push({ name, position: STD.position(s.position), main: !!s.main });
+        }
+        const main = list.find(s => s.main) || list[0] || null;
+        record.series = main?.name || null; record.seriesIndex = main?.position ?? null;
+        record.seriesList = list.map(({ name, position }) => ({ name, position }));
+        // A name set aside earlier (a line, not a series) that an admin puts on a book is a series again.
+        for (const s of list) { const r = SER.rules(db).get(SER.seriesId(s.name)); if (r && ['line', 'none'].includes(r.kind)) SER.decide(db, r.id, { kind: 'series' }); }
+      }
       await L.apply(req.params.id, record, {}, { by: 'edit' });
       res.json({ ok: true, book: recordFor(db, req.params.id) });
     } catch (e) { fail(res, e); }
@@ -161,7 +177,11 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     if (!r) return res.status(404).json({ error: 'Book not found' });
     const b = db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id);
     const libs = LIB.list();
-    res.json({ ...r, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
+    // Every series it is in (main first), with what each is (series.js).
+    const R = SER.rules(db);
+    const seriesAll = db.prepare(`SELECT s.id, s.name, e.position, e.main FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC, s.name`)
+      .all(req.params.id).map(s => ({ ...s, main: !!s.main, kind: R.get(s.id)?.kind || 'series' }));
+    res.json({ ...r, seriesAll, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
       library: libs.length ? { now: b.library_id, pin: b.library_pin, target: LIB.target(b)?.id || null, options: libs.map(l => ({ id: l.id, name: l.name, kind: l.kind })) } : null });
   });
   app.get('/api/admin/bookshelf/books/:id/write-plan', requireAdmin, (req, res) => {
