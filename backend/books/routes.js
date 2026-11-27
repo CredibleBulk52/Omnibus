@@ -15,6 +15,7 @@ const { registerMetadataRoutes } = require('./metadataRoutes');
 const { registerCareRoutes } = require('./careRoutes');
 const G = require('./genres');
 const SER = require('./series');
+const { createDetailShelves } = require('./detailShelves');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -49,6 +50,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const authorsOf = db.prepare(`SELECT p.id, p.name, p.sort_name AS sortName, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id
     WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`);
   const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC`);
+  const detailShelves = createDetailShelves(db, authorsOf);
   // A book's main series (series.js): its card and folder. A book no series numbers has none (still on its shelves).
   const mainSeriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1`);
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
@@ -110,6 +112,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
       kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date,
+      ...detailShelves(b, series.length > 0, libOf(req)),
       isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
       // The standard record's other fields (2026-11-26).

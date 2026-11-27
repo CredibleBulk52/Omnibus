@@ -133,6 +133,14 @@ function BookPage({ id, toolsOpen }) {
               {shelves[s.id] && <WoodShelf books={shelves[s.id]} tags currentId={book.id} label={`${s.name}, in reading order`} />}
             </section>
           ))}
+          {!!book.lineBooks?.length && <section className="bks-book-series" aria-labelledby="book-line">
+            <h2 className="bks-h2" id="book-line">More in {book.line.name}</h2>
+            <WoodShelf books={book.lineBooks} tags label={`Other books in the ${book.line.name} publishing line`} />
+          </section>}
+          {!!book.recommendations?.length && <section className="bks-book-series" aria-labelledby="book-recommendations">
+            <h2 className="bks-h2" id="book-recommendations">More like this</h2>
+            <WoodShelf books={book.recommendations} label="Recommended books" />
+          </section>}
         </>}
         {tab === 'metadata' && <section aria-labelledby="book-metadata">
           <h2 className="bks-h2" id="book-metadata">Book metadata</h2>

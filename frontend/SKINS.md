@@ -15,6 +15,8 @@ The Books view has an always-visible shelf switch for All books, Fiction, Non-fi
 
 Book pages keep Overview, Metadata and Files below the cover. Admins can open the existing editor, lookup and writing tools from Manage book. Delete from library removes the catalog record and excludes its current copy paths from future scans. The ebook files stay on disk.
 
+Overview shows the book’s series shelves. For a book without a series, it shows other titles in its publishing line in volume order. More like this shows up to ten other books in the selected library, starting with shared authors and then the most shared tags. It skips books in the same series or publishing line.
+
 In the Library’s Books view, each jacket and its title form one link. A brass nameplate on the oak shelf face holds up to two lines of title at every width. The Series tab pairs an illustrated spread for the largest collection with an alphabetical index of jackets, contributors and local book counts. Filtering goes directly to matching index entries.
 
 The ebook routes under `/books` use the Reading Room's green cloth, cream paper and brass rule. Use `BkTitle` from `src/pages/books/ui.jsx` for section and catalog headings. Its optional back link, note and section icon sit inside the binding. In the Library, the seal sits beside the title. In Books, the three view links sit beside the title and the shelf choices occupy the lower edge. At narrow widths the search and sort controls move below the binding. The homepage and book detail use the same binding colors around their featured artwork. Reserve wooden shelves for browsable books and use paper cards for planned collections.

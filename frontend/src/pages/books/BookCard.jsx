@@ -43,11 +43,12 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
     <>
       <BookCover book={book} />
       {tag != null && tag !== '' && <span className="bks-tag" aria-hidden="true">{tag}</span>}
-      <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}</span>
+      <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}{book.matchReason && <span>{book.matchReason}</span>}</span>
     </>
   );
   return (
-    <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} aria-label={`${title}${by ? ` by ${by}` : ''}${tag ? `, book ${tag}` : ''}`}
+    <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={book.matchReason}
+      aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, book.matchReason].filter(Boolean).join(', ')}
       aria-current={current ? 'page' : undefined}>
       {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
       {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
