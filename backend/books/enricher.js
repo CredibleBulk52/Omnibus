@@ -129,7 +129,7 @@ const SYSTEM = 'You review the records of a home book library. You are given the
   + 'the source records (name it as C1, C2…) or in the book\'s own pages (name it "page"). Do not use memory for facts. Reply with one JSON object and nothing else.';
 
 function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m,
-  getSetting = () => null, setSetting = () => {}, logger = null, webLookup = null }) {
+  getSetting = () => null, setSetting = () => {}, logger = null, webLookup = null, afterRun = null }) {
 
   // A title only the file name gave, which no source has confirmed since.
   const unidentified = b => !!b.junk_title || (b.identified_by === 'file name' && [undefined, 'file'].includes(parse(b.field_sources, {}).title));
@@ -210,7 +210,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     (c.authors || []).map(a => a.name).join(', ') || null, c.firstPublished ? `first published ${String(c.firstPublished).slice(0, 10)}` : null,
     c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
     c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : null,
-    c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
+    c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description && !STD.isPlaceholderDescription(c.description) ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
   // The two lists, as the AI sees them: genres by kind, and each genre's tags; then the tags for any genre.
   const genreList = () => {
     const T = G.taxonomy();
@@ -249,7 +249,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
         + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
-        + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
+        + 'action "clean" with "from" the record it came from (C1… or "current"); "write" only when no record and no current description exists: from the pages when they make clear what it is about ("from": "page"), else from what you know of this book ("from": "knowledge"; only when you are sure which book it is) — 2-4 plain, factual sentences, no spoilers, no praise; or "keep".',
       '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 6 tags from the lists for what kind of book it is within them (subgenre, form) — a tag\'s genre must be among the genres; '
         + '"newTags": only when an important, well-known subgenre of this book is missing from the tag lists, up to 2 as {"name", "genre"} (an admin decides); usually []. '
         + 'Judge the book itself, not its catalogue subjects word for word. "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").',
@@ -282,7 +282,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     if (a.description && typeof a.description === 'object') {
       const act = ['keep', 'clean', 'write'].includes(a.description.action) ? a.description.action : 'keep';
-      out.description = { action: act, from: s(a.description.from), text: s(a.description.text) };
+      out.description = { action: act, from: s(a.description.from), text: s(a.description.text) };   // from: C1… | current | page | knowledge
     }
     const T = G.taxonomy();
     const named = (list, of) => [...new Set((Array.isArray(list) ? list : []).map(s).map(n => n && of.get(n.toLowerCase())?.name).filter(Boolean))];
@@ -449,14 +449,26 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       b = row(id);
       const locked = new Set(parse(b.locked, [])), srcOf = parse(b.field_sources, {});
       const rec = {};
-      let editionFrom = null;
+      let editionFrom = null, lineFromSeries = false;
       // Pages last: a page count may come from the print edition of the same publisher (below), once the
       // publisher is settled.
       const ordered = [...answer.changes].sort((x, y) => (x.field === 'pages') - (y.field === 'pages'));
       for (const ch of ordered) {
         const field = ch.field, col = COL[field] || field;
         if (locked.has(col) || (field === 'seriesIndex' && locked.has('series'))) { log.push({ ...ch, status: 'locked' }); continue; }
-        if (field === 'series' && STD.isPublisherLine(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a series' }); continue; }
+        // A publisher's line given as the series (2026-11-27: China and the Great War's "Studies in the Social and
+        // Cultural History of Modern Warfare", from its series page): it becomes the book's line, on the same evidence.
+        if (field === 'series' && STD.isPublisherLine(ch.value)) {
+          const name = STD.seriesName(ch.value), had = row(id).line;
+          if (locked.has('line')) { log.push({ ...ch, field: 'line', status: 'locked' }); continue; }
+          if (had && N.titleKey(had) === N.titleKey(name)) continue;   // already the line
+          const held = (ch.evidence.some(e => /^page$/i.test(e)) && pageHolds(text, 'series', ch.value)) || ch.evidence.map(label).some(c => c && candHolds(c, 'series', ch.value));
+          if (!held) { log.push({ ...ch, field: 'line', status: 'rejected', why: 'no record or page holds it' }); continue; }
+          if (had && !['file', undefined].includes(srcOf.line)) { log.push({ ...ch, field: 'line', status: 'rejected', why: `the book's line is already ${had}` }); continue; }
+          rec.line = name; lineFromSeries = true;
+          log.push({ ...ch, field: 'line', was: had || null, status: had ? 'corrected' : 'filled', why: 'a publisher\'s line, not a series' });
+          markAs('line'); continue;
+        }
         if (field === 'subtitle' && STD.lineFromSubtitle(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a subtitle' }); continue; }
         const now = current(id, field);
         if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
@@ -489,6 +501,14 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         log.push({ ...ch, was: now ?? null, status: empty ? 'filled' : 'corrected' });
         markAs(field);
       }
+      // A number given with a series that was a line is the line's number; a number with no series at all (the
+      // book has a line and no series) is the line's too.
+      if (rec.seriesIndex != null && !rec.series && (lineFromSeries || (!L.facts(id)?.series && row(id).line))) {
+        if (!rec.line) rec.line = row(id).line;
+        rec.lineIndex = rec.seriesIndex; delete rec.seriesIndex;
+        const i = applied.indexOf('seriesIndex'); if (i >= 0) applied.splice(i, 1, 'line');
+      }
+      if (rec.line && rec.lineIndex === undefined) rec.lineIndex = lineFromSeries ? null : row(id).line_index;
       if (rec.seriesIndex && !rec.series) rec.series = L.facts(id)?.series || undefined;
       if (rec.series && rec.seriesIndex === undefined) rec.seriesIndex = L.facts(id)?.seriesIndex ?? null;
       if (rec.series === undefined) delete rec.series;
@@ -499,10 +519,20 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const fromC = d.from && /^c\d+$/i.test(d.from) ? label(d.from) : null;
         // The words are checked against the description it names, the book's own and every record's: the AI names
         // the wrong record now and then (2026-11-27: Dark Agent's tidy of Google's text said "C1", Hardcover's).
-        const texts = [fromC?.description, b.description, ...cands.map(c => c.description)].filter(Boolean);
+        const real = v => v && !STD.isPlaceholderDescription(v);
+        const texts = [fromC?.description, b.description, ...cands.map(c => c.description)].filter(real);
         const source = texts.length ? texts.reduce((best, t) => (overlap(d.text, t) > overlap(d.text, best) ? t : best)) : null;
         if (d.action === 'clean' && source && overlap(d.text, source) >= 0.8 && N.titleKey(d.text) !== N.titleKey(b.description)) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
-        else if (d.action === 'write' && !b.description && !cands.some(c => c.description) && text.length > 400) { rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: 'written from the pages' }); }
+        // No record has a real description ("Publisher Description" is none, 2026-11-27): one written from the pages,
+        // or the book's own blurb taken word for word from them (the AI may call that a tidy).
+        else if (!real(b.description) && !cands.some(c => real(c.description)) && text.length > 400 && (d.action === 'write' || overlap(d.text, text) >= 0.8)) {
+          rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: overlap(d.text, text) >= 0.8 ? 'taken from the book\'s pages' : 'written from the pages' });
+        }
+        // Nothing anywhere and no pages to read: written from what the AI knows of the book (user, 2026-11-27: "okay
+        // that it falls back to writing a description from memory"), only for a book whose identity is settled.
+        else if (d.action === 'write' && !real(b.description) && !cands.some(c => real(c.description)) && ['settled', 'edited'].includes(b.metadata_status) && !unidentified(b)) {
+          rec.description = d.text.slice(0, 1200); markAs('description'); log.push({ field: 'description', status: 'written by the AI from what it knows of the book' });
+        }
         // A description the review already tidied is not tidied again: no "rejected" line for that (2026-11-27).
         else if (!(d.action === 'clean' && srcOf.description === 'assistant')) log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
       }
@@ -607,6 +637,9 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     finally {
       Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() });
       logger?.info?.('books-enricher', `${label2} finished`, { applied: job.applied, suggested: job.suggested, nothing: job.nothing, failed: job.failed, cost: Math.round(job.cost * 10000) / 100 + '¢' });
+      // The books it changed are written when writing is on (metadataRoutes.js; 2026-11-27: a whole-library run
+      // finished after the lookup run had written, and 294 books' files kept the lookup's record).
+      if (afterRun && job.applied) { try { afterRun(job); } catch (e) { logger?.warn?.('books-enricher', 'After the run', e.message); } }
     }
     return job;
   }

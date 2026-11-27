@@ -159,9 +159,17 @@ export function BooksLibraryAdmin() {
         {group('writing', 'Writing metadata', 'metadata.opf beside each book, and inside EPUB and PDF files', (
           <div className="bka-group-body">
             <p className="bka-hint">A book is written once it is settled: a sure match, a pick from the review list, or an edit. Writing puts the standard record in metadata.opf beside the book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ' and inside the book file' : ''}. Each book's metadata page shows exactly what will change before you write it.</p>
+            {pipe?.due && (
+              <div className="bka-actions">
+                <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || !pipe.due.write}
+                  onClick={async () => { try { await post('/api/admin/bookshelf/metadata/run', { lookup: false, write: true }); setTimeout(load, 300); } catch (e) { setError(e.message); } }}>
+                  {job?.running && job.writing ? `Writing… ${job.written} of ${pipe.due.write + job.written}` : pipe.due.write ? `Write ${pipe.due.write.toLocaleString()} changed book${pipe.due.write === 1 ? '' : 's'} now` : 'Every settled book is written'}
+                </button>
+              </div>
+            )}
             <div className="bka-switches">
               <Switch label="Look up new books after each scan" hint="Only the books the scan found new; then the book enricher reviews each once. The rest of the library is looked up overnight." checked={flag('books_auto_lookup', true)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
-              <Switch label="Write settled books after each scan" hint="Also when a settled book's record changes." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
+              <Switch label="Write settled books automatically" hint="After each scan, after the overnight lookups, and after an AI review run: every book whose record changed since it was last written." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
               <Switch label="Write inside EPUB files" hint="Rewrites the EPUB's own metadata. Protected (DRM) files are skipped." checked={flag('books_embed_epub', true)} onChange={v => set('books_embed_epub', v ? '1' : '0')} />
               <Switch label="Write inside PDF files" hint="Title, author, subject, keywords and ISBN. Encrypted PDFs are skipped." checked={flag('books_embed_pdf', true)} onChange={v => set('books_embed_pdf', v ? '1' : '0')} />
               <Switch label="Delete old Calibre and Audiobookshelf files" hint="metadata.json and an old metadata.opf describing the book, once the new one is written and reads back. Cannot be undone." checked={flag('books_delete_old_sidecars', true)} onChange={v => set('books_delete_old_sidecars', v ? '1' : '0')} />

@@ -23,7 +23,7 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   const app = express(); app.use(express.json());
   const admin = (req, res, next) => { req.user = { role: 'admin' }; next(); };
   const rescan = async () => { applyCatalog(db, await readLibrary(root), { root, runId: 2 }); return {}; };
-  registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting: (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v), logger: null, requireAdmin: admin, getRoot: () => root, rescan });
+  const M = registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting: (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v), logger: null, requireAdmin: admin, getRoot: () => root, rescan, timers: false });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
   const call = async (u, method = 'GET', body) => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
 
@@ -49,6 +49,17 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   await call('/api/admin/bookshelf/metadata/run', 'POST', { lookup: false, write: true });
   for (let i = 0; i < 50 && (await call('/api/admin/bookshelf/metadata/job')).body.job?.running; i++) await new Promise(r => setTimeout(r, 20));
   assert.equal((await call('/api/admin/bookshelf/metadata/job')).body.job.written, 0, 'unchanged record: not written again');
+
+  // A change after the write (the AI review, 2026-11-27): due again; written when asked, also while a run without
+  // writing is going (after it).
+  await call(`/api/admin/bookshelf/books/${id}`, 'PUT', { fields: { description: 'A tide-bound archive and the woman who reads it, in a city that floods by the calendar.' } });
+  assert.equal((await call('/api/admin/bookshelf/metadata/job')).body.due.write, 1);
+  const slow = M.runFlow({ lookup: false, write: false, reason: 'test' });   // a run that will not write
+  M.requestWrite('after the AI review');
+  await slow;
+  for (let i = 0; i < 100 && (M.dueWrites().length || (await call('/api/admin/bookshelf/metadata/job')).body.job?.running); i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(M.dueWrites().length, 0);
+  assert.equal((await call('/api/admin/bookshelf/metadata/job')).body.job.reason, 'after the AI review');
 
   const rv = (await call('/api/admin/bookshelf/review')).body;
   assert.deepEqual(rv.counts, { edited: 1 }); assert.deepEqual(rv.books, []);

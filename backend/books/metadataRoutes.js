@@ -46,7 +46,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
-    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup });
+    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup,
+    afterRun: () => { if (on(getSetting('books_auto_write'))) requestWrite('after the AI review'); } });
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : code).json({ error: e.message });
 
   app.get('/api/admin/bookshelf/settings', requireAdmin, (req, res) => {
@@ -159,6 +160,16 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
 
   // ── The flow ─────────────────────────────────────────────────────
   let job = null;
+  // Settled and edited books whose record differs from what was last written (or was never written).
+  function dueWrites() {
+    return db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
+      .filter(b => { const r = recordFor(db, b.id); return r && r.copies.length && recordHash(r) !== b.written_hash; });
+  }
+  // Write what changed: now, or after the run going (when that run will not write after this point itself).
+  function requestWrite(reason) {
+    if (job?.running) { if (!(job.willWrite && !job.writing)) job.writeAgain = reason; return null; }
+    return runFlow({ lookup: false, write: true, reason }).catch(e => logger?.warn?.('books-metadata', 'Writing failed', e.message));
+  }
   // What the code backfill would look up: books never looked up, and unmatched ones due again.
   function dueLookups() {
     const never = db.prepare('SELECT id FROM books WHERE metadata_status IS NULL ORDER BY created_at').all().map(r => r.id);
@@ -174,7 +185,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     if (job?.running) return job;
     const due = lookup && scope === 'backlog' ? dueLookups() : null;
     const needLookup = !lookup ? [] : scope === 'new' ? newLookups() : [...due.never, ...due.recheck];
-    job = { running: true, reason, scope, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, rechecked: 0,
+    job = { running: true, reason, scope, willWrite: !!write, writing: false, writeAgain: null, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, rechecked: 0,
       errors: [], current: null, stop: false };
     const recheckSet = new Set(due?.recheck || []);
     const list = limit ? needLookup.slice(0, limit) : needLookup;
@@ -206,9 +217,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
         }
       }
       if (write && !job.stop && !job.stoppedEarly) {
-        // Settled and edited books whose record differs from what was last written.
-        const due = db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
-          .filter(b => { const r = recordFor(db, b.id); return r && r.copies.length && recordHash(r) !== b.written_hash; });
+        job.writing = true;
+        const due = dueWrites();
         job.total += due.length;
         for (const b of limit ? due.slice(0, limit) : due) {
           if (job.stop) break;
@@ -220,7 +230,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       }
     } finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); }
     logger?.info?.('books-metadata', 'Metadata run finished', { reason, scope, looked: job.looked, applied: job.applied, review: job.review, written: job.written, errors: job.errors.length });
-    if (reason === 'nightly' || reason === 'manual') setSetting('books_lookup_last', JSON.stringify({ reason, at: job.finishedAt, looked: job.looked, applied: job.applied, review: job.review,
+    if (job.writeAgain) { const again = job.writeAgain; setImmediate(() => requestWrite(again)); }
+    if ((reason === 'nightly' || reason === 'manual') && lookup) setSetting('books_lookup_last', JSON.stringify({ reason, at: job.finishedAt, looked: job.looked, applied: job.applied, review: job.review,
       none: job.none, rechecked: job.rechecked, stoppedEarly: job.stoppedEarly || null, errors: job.errors.length }));
     return job;
   }
@@ -250,7 +261,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   });
   app.get('/api/admin/bookshelf/metadata/job', requireAdmin, (req, res) => {
     const due = dueLookups();
-    res.json({ job, due: { never: due.never.length, recheck: due.recheck.length, recheckDays: RECHECK_DAYS }, nightly: getSetting('books_lookup_nightly') !== '0',
+    res.json({ job, due: { never: due.never.length, recheck: due.recheck.length, recheckDays: RECHECK_DAYS, write: dueWrites().length }, nightly: getSetting('books_lookup_nightly') !== '0',
       window: NIGHT, last: parse(getSetting('books_lookup_last'), null) });
   });
   app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
@@ -317,7 +328,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
     if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, nightly, dueLookups, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, dueWrites, requestWrite, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

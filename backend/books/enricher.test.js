@@ -33,7 +33,7 @@ async function epub(file, html) {
   z.finalize(); await done;
 }
 
-async function setup(t, answer, { web = null, wrap = L => L } = {}) {
+async function setup(t, answer, { web = null, wrap = L => L, afterRun = null } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-enr-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -48,7 +48,7 @@ async function setup(t, answer, { web = null, wrap = L => L } = {}) {
   const ai = { complete: async o => { prompts.push(o.prompt); const a = answer(o.prompt, prompts.length); return { text: typeof a === 'string' ? a : JSON.stringify(a), model: 'claude-haiku-5-5', usage: { input_tokens: 1000, output_tokens: 200 } }; } };
   let ready = true;
   const E = createBookEnricher({ db, lookup: wrap(L), ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
-    getSetting, setSetting, webLookup: web });
+    getSetting, setSetting, webLookup: web, afterRun });
   const book = async (id, title, author, { status = 'settled', junk = 0, by = 'epub', genres = '["Science Fiction"]', description = null, kind = 'fiction', created = '2026-01-01 00:00:00',
     page = null, year = null, sources = '{}', cover = 'k' } = {}) => {
     db.prepare(`INSERT INTO books (id, title, sort_title, genres, junk_title, identified_by, metadata_status, field_sources, locked, description, kind, created_at, year, cover_copy_id)
@@ -305,4 +305,41 @@ test('a book looked up in the last fortnight: the review reads its saved records
   db.prepare("UPDATE books SET looked_up_at = datetime('now', '-20 days') WHERE id = 'ab'").run();
   await E.enrichBook('ab');
   assert.equal(asked, 1, 'an older lookup is asked again');
+});
+
+test('after a run that changed books, afterRun is told (metadataRoutes writes them when writing is on)', async t => {
+  const seen = [];
+  const { E, book, cand } = await setup(t, () => ({ changes: [{ field: 'firstPublished', value: '2013', evidence: ['C1', 'C2'] }], description: { action: 'keep' } }), { afterRun: j => seen.push(j.applied) });
+  await book('ag', 'Abaddon\'s Gate', 'James S. A. Corey');
+  cand('ag', 'hardcover', 'h1', { title: 'Abaddon\'s Gate', authors: [{ name: 'James S. A. Corey' }], firstPublished: 2013, sure: true }, 0.97);
+  cand('ag', 'google', 'g1', { title: 'Abaddon\'s Gate', authors: [{ name: 'James S. A. Corey' }], editionDate: '2013-06-04', sure: true }, 0.95);
+  await E.run(['ag'], { reason: 'backlog' });
+  assert.deepEqual(seen, [1]);
+});
+
+test('China and the Great War (2026-11-27): a series that is a publisher\'s line becomes the line; a blurb from its own pages when the records only say "Publisher Description"', async t => {
+  const BLURB2 = 'This book is the first full-length study of China\'s involvement in the First World War from perspectives of international history, using largely unknown archival materials from China, France, Germany, the UK, and the USA. It explains why China wanted to join the war, what its contributions were to the war effort and the emerging postwar world order.';
+  const { db, E, book, cand } = await setup(t, () => ({ changes: [
+    { field: 'series', value: 'Studies in the Social and Cultural History of Modern Warfare', evidence: ['page', 'C1'] }, { field: 'seriesIndex', value: '21', evidence: ['page'] }],
+    description: { action: 'clean', from: 'C1', text: BLURB2 } }));
+  await book('cg', 'China and the Great War', 'Guoqi Xu', { page: `<p>Studies in the Social and Cultural History of Modern Warfare</p><p>General Editor Jay Winter</p><p>${BLURB2}</p><p>Cambridge University Press 2005. ${'The war years. '.repeat(30)}</p>` });
+  cand('cg', 'hardcover', 'h1', { title: 'China and the Great War', authors: [{ name: 'Guoqi Xu' }], description: 'Publisher Description', sure: true }, 0.97);
+  const r = await E.enrichBook('cg');
+  const b = fields(db, 'cg');
+  assert.equal(b.line, 'Studies in the Social and Cultural History of Modern Warfare');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_series_entries WHERE book_id = 'cg'").get().n, 0, 'not a series');
+  assert.ok(r.log.some(l => l.field === 'line' && l.status === 'filled'));
+  assert.equal(b.description, BLURB2);
+  assert.ok(r.log.some(l => l.field === 'description' && /pages/.test(l.status)));
+});
+
+test('no description anywhere and no pages: written from what the AI knows, for a settled book only (user, 2026-11-27)', async t => {
+  const TEXT = 'A study of how China took part in the First World War, sending labourers to France and seeking a place in the postwar order.';
+  const { db, E, book } = await setup(t, () => ({ changes: [], description: { action: 'write', from: 'knowledge', text: TEXT } }));
+  await book('kn', 'China and the Great War', 'Guoqi Xu');
+  await E.enrichBook('kn');
+  assert.equal(fields(db, 'kn').description, TEXT);
+  await book('un', 'scan_0042', null, { status: 'none', junk: 1, by: 'file name' });
+  await E.enrichBook('un');
+  assert.equal(fields(db, 'un').description, null, 'not for a book no source has identified');
 });
