@@ -264,3 +264,30 @@ test('genres and tags (2026-11-27): both from the lists, a tag brings its genre,
   b = fields(db, 'g2');
   assert.deepEqual(JSON.parse(b.genres), ['Fantasy']); assert.deepEqual(JSON.parse(b.tags || '[]'), []);
 });
+
+test('Dark Agent, second run (2026-11-27): pages from the same publisher\'s print record; a tidy checked against every record\'s text; no Undo after a later lookup', async t => {
+  const tidy = `Neal Asher's second suspenseful space opera returns. ${BLURB}`;
+  const { db, E, book, cand } = await setup(t, () => ({ changes: [
+    { field: 'pages', value: '610', evidence: ['C2'] }, { field: 'pages', value: '618', evidence: ['C3'] }, { field: 'publisher', value: 'Tor', evidence: ['page', 'C3'] }],
+    description: { action: 'clean', from: 'C1', text: tidy } }));
+  await book('da', 'Dark Agent', 'Neal Asher', { page: '<p>First published 2026 by Tor, an imprint of Pan Macmillan</p><p>ISBN 978-1-0350-3791-9</p>', description: GOOGLE_DESC });
+  cand('da', 'hardcover', 'h1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], isbn13: '9781035037919' }, 0.97);
+  cand('da', 'google', 'g2', { title: 'Dark Agent: Time\'s Shadow Book 2', authors: [{ name: 'Neal Asher' }], isbn13: '9781761900860', publisher: 'Tor UK', pages: 618 });
+  cand('da', 'google', 'g1', { title: 'Dark Agent', authors: [{ name: 'Neal Asher' }], isbn13: '9781645061007', publisher: 'Simon and Schuster', pages: 610, description: GOOGLE_DESC });
+  const r = await E.enrichBook('da');
+  const b = fields(db, 'da');
+  assert.equal(b.publisher, 'Tor');
+  assert.equal(b.pages, 618, 'the Tor print record\'s count, not the US edition\'s');
+  assert.ok(r.log.some(l => l.field === 'pages' && l.value === '610' && l.status === 'rejected'));
+  assert.equal(b.description, tidy, 'checked against Google\'s text though the AI named C1');
+  // A later lookup: this review's Undo would bring back older data.
+  const a = E.answersOf('da')[0];
+  assert.equal(a.undoable, true);
+  db.prepare("UPDATE books SET looked_up_at = datetime('now', '+1 minute') WHERE id = 'da'").run();
+  assert.equal(E.answersOf('da')[0].undoable, false);
+  assert.throws(() => E.undoAnswer(a.id), /looked up since/);
+  assert.equal(fields(db, 'da').publisher, 'Tor');
+  // After a reset its reviews are history: not listed.
+  db.prepare("UPDATE book_ai_answers SET status = 'reset' WHERE book_id = 'da'").run();
+  assert.equal(E.answersOf('da').length, 0);
+});

@@ -224,6 +224,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       db.prepare("UPDATE books SET field_sources = '{}', locked = '[]', metadata_status = NULL, looked_up_at = NULL, cover_file = NULL, edition_date = NULL, ai_enriched_at = NULL, ai_version = NULL, updated_at = datetime('now') WHERE id = ?").run(id);
       db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(id);
       db.prepare('DELETE FROM book_identifiers WHERE book_id = ?').run(id);   // the scan puts the files' own back
+      // Its earlier AI reviews become history: their Undo would put back the data from before the reset (2026-11-27).
+      db.prepare("UPDATE book_ai_answers SET status = 'reset' WHERE book_id = ? AND status IN ('applied', 'accepted', 'suggested')").run(id);
     })();
   }
   async function reread() { if (rescan) { const r = await rescan(); if (r?.error) throw new Error(`Reset done, but the scan failed: ${r.error}`); } }

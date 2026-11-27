@@ -64,6 +64,15 @@ function overlap(cleaned, source) {
   return w.length ? w.filter(x => src.has(x)).length / w.length : 0;
 }
 
+// The same publisher, by name: "Tor UK" and "Tor", "Pan Macmillan" and "Macmillan Publishers" (country, company and
+// imprint words aside).
+const PUB_NOISE = /\b(?:uk|us|usa|au|nz|ltd|limited|inc|incorporated|llc|plc|co|books?|publishing|publishers?|press|group|imprint|an|of|the|and)\b/g;
+function samePublisher(a, b) {
+  const k = v => N.titleKey(String(v || '')).replace(PUB_NOISE, ' ').replace(/\s+/g, ' ').trim();
+  const x = k(a), y = k(b);
+  return !!x && !!y && (x === y || x.split(' ')[0] === y.split(' ')[0]);
+}
+
 // The value a field has, comparable across records.
 function norm(field, v) {
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
@@ -241,7 +250,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     parts.push(`The genres and tags (names only from these lists):\n${genreList()}`);
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
-        + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition. '
+        + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
         + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
@@ -441,7 +450,10 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       const locked = new Set(parse(b.locked, [])), srcOf = parse(b.field_sources, {});
       const rec = {};
       let editionFrom = null;
-      for (const ch of answer.changes) {
+      // Pages last: a page count may come from the print edition of the same publisher (below), once the
+      // publisher is settled.
+      const ordered = [...answer.changes].sort((x, y) => (x.field === 'pages') - (y.field === 'pages'));
+      for (const ch of ordered) {
         const field = ch.field, col = COL[field] || field;
         if (locked.has(col) || (field === 'seriesIndex' && locked.has('series'))) { log.push({ ...ch, status: 'locked' }); continue; }
         if (field === 'series' && STD.isPublisherLine(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a series' }); continue; }
@@ -454,11 +466,15 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         // from that one record. An ISBN is never taken from a record.
         const edition = EDITION.has(field);
         if (field === 'isbn' && !onPage) { log.push({ ...ch, status: 'rejected', why: 'an ISBN only from the book\'s own pages or file name' }); continue; }
-        const usable = c => c && candHolds(c, field, ch.value) && (!edition || (ownEdition(c) && (!editionFrom || editionFrom === c)));
+        // An ebook has no page count of its own: its print twin's counts, the record of the same publisher as this
+        // file's (confirmed by its pages or its own record) (2026-11-27: Dark Agent's Tor UK record, 618 pages).
+        const pub = rec.publisher || (['file', 'assistant', 'edit'].includes(srcOf.publisher) ? b.publisher : null);
+        const twin = c => field === 'pages' && pub && samePublisher(c.publisher, pub);
+        const usable = c => c && candHolds(c, field, ch.value) && (!edition || twin(c) || (ownEdition(c) && (!editionFrom || editionFrom === c)));
         const backing = ch.evidence.map(label).filter(usable);
         const backers = new Set(backing.map(c => c.source));
         if (edition && !onPage && !backing.length) { log.push({ ...ch, status: 'rejected', why: 'another edition\'s, not this file\'s' }); continue; }
-        if (edition && !onPage) editionFrom = backing[0];
+        if (edition && !onPage && field !== 'pages') editionFrom = backing[0];
         const empty = norm(field, now) == null;
         const ok = empty ? (onPage || backers.size >= 1) : (onPage || backers.size >= 2 || (backers.size >= 1 && WEAK.has(srcOf[col])));
         if (!onPage && !backers.size) { log.push({ ...ch, status: 'rejected', why: 'no record or page holds it' }); continue; }
@@ -481,7 +497,10 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       const d = answer.description;
       if (d && d.text && d.text.length >= 80 && d.action !== 'keep' && !locked.has('description')) {
         const fromC = d.from && /^c\d+$/i.test(d.from) ? label(d.from) : null;
-        const source = fromC?.description || (/^current$/i.test(d.from || '') ? b.description : null);
+        // The words are checked against the description it names, the book's own and every record's: the AI names
+        // the wrong record now and then (2026-11-27: Dark Agent's tidy of Google's text said "C1", Hardcover's).
+        const texts = [fromC?.description, b.description, ...cands.map(c => c.description)].filter(Boolean);
+        const source = texts.length ? texts.reduce((best, t) => (overlap(d.text, t) > overlap(d.text, best) ? t : best)) : null;
         if (d.action === 'clean' && source && overlap(d.text, source) >= 0.8 && N.titleKey(d.text) !== N.titleKey(b.description)) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
         else if (d.action === 'write' && !b.description && !cands.some(c => c.description) && text.length > 400) { rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: 'written from the pages' }); }
         else log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
@@ -630,6 +649,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     if (a.status !== 'applied' && a.status !== 'accepted') return false;
     const snap = parse(a.snapshot, null);
     if (!snap?.book) return false;
+    // Undo puts back the book as it was before this review. Once a lookup, an Apply or a reset has changed the
+    // book since, that would bring back older data over the newer (2026-11-27: Dark Agent's review from before a
+    // reset was undone after the new lookup, and its ISBN and publisher from the files went with it).
+    const later = db.prepare("SELECT looked_up_at FROM books WHERE id = ?").get(a.book_id)?.looked_up_at;
+    if (later && a.asked_at && later > a.asked_at) throw new Error('The book has been looked up since this review; Undo would bring back older data. Review it again instead.');
     restore(a.book_id, snap);
     db.prepare("UPDATE book_ai_answers SET status = 'undone' WHERE id = ?").run(answerId);
     return true;
@@ -637,7 +661,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   function undoRun(runId) {
     const rows = db.prepare("SELECT id FROM book_ai_answers WHERE run_id = ? AND status IN ('applied', 'accepted') ORDER BY id DESC").all(runId);
     let n = 0;
-    for (const r of rows) if (undoAnswer(r.id)) n++;
+    for (const r of rows) { try { if (undoAnswer(r.id)) n++; } catch { /* changed since: left as it is */ } }
     logger?.info?.('books-enricher', 'Book enricher run undone', { run: runId, books: n });
     return n;
   }
@@ -697,7 +721,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   }
   // The latest answers about a book (Metadata page) and the suggestions waiting (Metadata review).
   function answersOf(bookId, limit = 5) {
-    return db.prepare('SELECT * FROM book_ai_answers WHERE book_id = ? ORDER BY id DESC LIMIT ?').all(bookId, limit).map(viewOf);
+    // Reviews from before a reset are history only (status 'reset'): not shown, not undoable.
+    return db.prepare("SELECT a.*, b.looked_up_at FROM book_ai_answers a JOIN books b ON b.id = a.book_id WHERE a.book_id = ? AND a.status <> 'reset' ORDER BY a.id DESC LIMIT ?").all(bookId, limit).map(viewOf);
   }
   function suggestions() {
     return db.prepare("SELECT a.*, b.title FROM book_ai_answers a JOIN books b ON b.id = a.book_id WHERE a.suggestion IS NOT NULL AND a.status = 'suggested' ORDER BY a.id DESC LIMIT 300").all().map(viewOf);
@@ -706,7 +731,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const ans = parse(a.answer, null);
     return { id: a.id, bookId: a.book_id, title: a.title, runId: a.run_id, jobId: a.job_id, kind: a.kind, reason: a.reason, model: a.model ? modelName(a.model) : null, at: a.asked_at,
       status: a.status, applied: parse(a.applied, []), suggestion: parse(a.suggestion, null), log: ans?.log || [], web: ans?.web || null, cost: a.cost, error: a.error,
-      undoable: !!a.snapshot && ['applied', 'accepted'].includes(a.status) };
+      undoable: !!a.snapshot && ['applied', 'accepted'].includes(a.status) && !(a.looked_up_at && a.asked_at && a.looked_up_at > a.asked_at) };
   };
   function runs(limit = 8) {
     return db.prepare(`SELECT run_id, MIN(asked_at) AS at, COUNT(*) AS books, SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) AS applied, SUM(CASE WHEN status = 'suggested' THEN 1 ELSE 0 END) AS suggested,
@@ -721,4 +746,4 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     version: REVIEW_VERSION };
 }
 
-module.exports = { createBookEnricher, parseAnswer, verifiedIsbn, candHolds, pageHolds, overlap, TASK, REVIEW_VERSION };
+module.exports = { samePublisher, createBookEnricher, parseAnswer, verifiedIsbn, candHolds, pageHolds, overlap, TASK, REVIEW_VERSION };
