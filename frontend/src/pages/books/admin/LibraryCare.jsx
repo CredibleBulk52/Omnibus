@@ -426,3 +426,83 @@ export function FilingPanel({ onChanged }) {
     </div>
   );
 }
+
+// ── Authors: one name per person (2026-11-27) ─────────────────────────
+// Spellings of one author are joined on their own when Omnibus is sure ("J.R.R." / "J. R. R.", accents, "Last,
+// First") or nearly so (a middle initial left out, with a publisher, series or source record in common); the
+// rest wait here. Joined books are written and filed under the kept name.
+export function AuthorsPanel({ onChanged }) {
+  const [d, setD] = useState(null), [error, setError] = useState('');
+  const [choice, setChoice] = useState({});
+  const [busy, setBusy] = useState('');
+  const [notice, setNotice] = useState('');
+  const load = useCallback(() => getJson('/api/admin/bookshelf/people/same').then(setD, e => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const act = async (key, fn) => { setBusy(key); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(''); load(); onChanged?.(); };
+  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
+  const join = g => {
+    const to = choice[g.key] || g.keep, from = g.people.find(p => p.id !== to);
+    return act(g.key, async () => { const r = await post('/api/admin/bookshelf/people/merge', { from: from.id, to }); setNotice(`"${r.from}" is now "${r.to}" on ${plural(r.books, 'book')}.`); });
+  };
+  return (
+    <div className="bka-authors">
+      <p className="bka-hint">Books are filed by author, so one person spelled two ways makes two folders. Omnibus joins the spellings it is sure of on its own
+        (the same name written differently) and the near-certain ones (a middle initial left out or written out, with a publisher, series or source record in common).
+        The rest wait below. The kept spelling goes on every book, which is then written and filed under it; a join can be undone.</p>
+      <label className="bka-switch">
+        <input type="checkbox" checked={d.on} onChange={e => act('switch', () => getJson('/api/admin/bookshelf/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ books_auto_merge_people: e.target.checked ? '1' : '0' }) }))} />
+        <span className="bka-switch-ui" aria-hidden="true" />
+        <span><strong>Join spellings of one author on their own</strong><small>After each scan and each lookup or writing run.</small></span>
+      </label>
+      {d.sure.length > 0 && (
+        <div className="bka-actions">
+          <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={() => act('auto', async () => { const r = await post('/api/admin/bookshelf/people/auto'); setNotice(`${plural(r.joined, 'spelling')} joined.`); })}>
+            Join the {plural(d.sure.length, 'sure pair')} now
+          </button>
+        </div>
+      )}
+      {notice && <p className="bka-job" role="status">{notice}</p>}
+
+      <h3 className="bka-sub">To check</h3>
+      {!d.check.length ? <p className="bka-hint">Nothing to check.</p> : (
+        <ul className="bka-booklist">
+          {d.check.map(g => {
+            const picked = choice[g.key] || g.keep;
+            return (
+              <li key={g.key} className="bka-author-pair">
+                <span className="bka-author-names" role="radiogroup" aria-label="The spelling to keep">
+                  {g.people.map(p => (
+                    <label key={p.id} className={picked === p.id ? 'is-kept' : ''}>
+                      <input type="radio" name={`a-${g.key}`} checked={picked === p.id} onChange={() => setChoice(c => ({ ...c, [g.key]: p.id }))} />
+                      <Link to={`/books/author/${p.id}`}>{p.name}</Link> <span className="bks-muted">{plural(p.books, 'book')}</span>
+                    </label>
+                  ))}
+                  <small className="bks-muted">{g.why}</small>
+                </span>
+                <span className="bka-actions">
+                  <button type="button" className="bks-btn bka-small bks-btn-primary" disabled={!!busy} onClick={() => join(g)}>{busy === g.key ? 'Joining…' : 'Same person: join'}</button>
+                  <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(g.key, () => post('/api/admin/bookshelf/people/dismiss', { key: g.key }))}>Two people</button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {d.history.length > 0 && (
+        <>
+          <h3 className="bka-sub">Joined</h3>
+          <ul className="bka-runs">
+            {d.history.map(h => (
+              <li key={h.id}>
+                <span>"{h.from}" → "{h.to}" · {plural(h.books, 'book')} · {h.auto ? 'on its own' : 'by you'}{h.why && h.auto ? ` (${h.why})` : ''} · {sqlTime(h.at)}{h.undone ? ' · undone' : ''}</span>
+                {!h.undone && <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={() => act(`u${h.id}`, async () => { const r = await post(`/api/admin/bookshelf/people/merges/${h.id}/undo`); setNotice(`"${r.name}" is its own name again.`); })}>Undo</button>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && <p className="bka-error" role="alert">{error}</p>}
+    </div>
+  );
+}

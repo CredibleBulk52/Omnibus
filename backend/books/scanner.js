@@ -26,6 +26,7 @@ const PDF = require('./pdf');
 const M = require('./mobi');
 const G = require('./genres');
 const { ownIsbn } = require('./copyright');
+const { resolvePerson } = require('./people');
 
 const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
 // A book with no author is keyed by its folder too, so two unrelated "Untitled" PDFs stay apart.
@@ -165,6 +166,7 @@ async function readLibrary(root, { logger = null, only = null } = {}) {
       // The files' subjects (or the genres and tags Omnibus wrote) onto the two lists.
       const mapped = G.mapSubjects([...(fields.genres || []), ...(fields.tags || [])]);
       fields.genres = mapped.genres; fields.tags = mapped.tags;
+      fields.kind ||= mapped.kind;
       // Disagreements worth a look.
       const titles = sources.filter(([n, s]) => n !== 'file name' && s.title).map(([n, s]) => [n, s.title]);
       for (let i = 1; i < titles.length; i++) if (!N.sameTitle(titles[0][1], titles[i][1])) fields.notes.push(`${titles[0][0]} says "${titles[0][1]}" but ${titles[i][0]} says "${titles[i][1]}"`);
@@ -236,6 +238,15 @@ const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d
 // kept (the scan report is the last full scan's).
 function applyCatalog(db, { stats, books, notes }, { root, runId, only = null }) {
   const now = new Date().toISOString();
+  // Read exclusions at commit time so deletion also wins against an in-flight full or partial scan.
+  const excluded = new Set(db.prepare('SELECT id FROM book_excluded_copies').all().map(row => row.id));
+  if (excluded.size) {
+    for (const [id, book] of books) {
+      book.copies = book.copies.filter(copy => !excluded.has(copy.id));
+      if (!book.copies.length) books.delete(id);
+    }
+    stats.books = books.size;
+  }
   splitLines(books, only ? db : null);
   // A book keeps the id it already has when one of its files is in the catalogue, so a title changed by a
   // lookup or an edit (and written to metadata.opf) does not make it a new book.
@@ -296,8 +307,9 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
       if (!keep('authors')) {
         db.prepare('DELETE FROM book_credits WHERE book_id = ?').run(b.id);
         f.authors.forEach((a, i) => {
-          const pid = personIdFor(a.name);
-          up.person.run(pid, a.name, a.sort || N.sortName(a.name));
+          // A spelling joined to another (people.js) comes in as the kept one.
+          const r = resolvePerson(db, a.name), pid = r.id;
+          up.person.run(pid, r.name, r.name === a.name ? a.sort || N.sortName(a.name) : N.sortName(r.name));
           db.prepare('INSERT OR IGNORE INTO book_credits (book_id, person_id, role, position) VALUES (?, ?, ?, ?)').run(b.id, pid, a.role || 'author', i);
         });
       }

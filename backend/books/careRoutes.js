@@ -40,7 +40,8 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     let due = { never: [], recheck: [] }, unwritten = 0;
     try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); unwritten = pipeline?.dueWriteCount ? pipeline.dueWriteCount() : pipeline?.dueWrites ? pipeline.dueWrites().length : 0; } catch { /* not ready */ }
     const reviewed = n('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?', REVIEW_VERSION);
-    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
+    let sameAuthors = 0; try { sameAuthors = pipeline?.people ? pipeline.people.groups().filter(g => !g.auto).length : 0; } catch { /* none */ }
+    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, sameAuthors, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
     const info = { notLookedUp: due.never.length, recheck: due.recheck.length, noMatch: status.none || 0, notReviewed: total - reviewed,
       noDescription: n("SELECT COUNT(*) AS n FROM books WHERE description IS NULL OR TRIM(description) = ''"), noCover: n('SELECT COUNT(*) AS n FROM books WHERE cover_copy_id IS NULL AND cover_file IS NULL'),
       scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0 };
@@ -50,7 +51,8 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
         ai: { reviewed, backlog: total - reviewed, failed: failedAi, suggestions, running: !!enricher.job()?.running },
         writing: { due: unwritten, written: n('SELECT COUNT(*) AS n FROM books WHERE written_hash IS NOT NULL'), auto: autoWrite } },
       groups: { scan: run ? { finishedAt: run.finished_at, books: total, errors: notes.error || 0, conflicts: notes.conflict || 0, warnings: notes.warning || 0 } : null,
-        genres: { genres: (T.genres || []).length, tags: (T.tags || []).length }, duplicates,
+        genres: { genres: (T.genres || []).length, tags: (T.tags || []).length }, duplicates, sameAuthors,
+        authors: n('SELECT COUNT(*) AS n FROM book_people'),
         withoutDetails: n(`SELECT COUNT(*) AS n FROM books WHERE metadata_status IS NULL OR description IS NULL OR TRIM(description) = '' OR (cover_copy_id IS NULL AND cover_file IS NULL)
           OR genres IS NULL OR genres = '[]' OR NOT EXISTS (SELECT 1 FROM book_credits c WHERE c.book_id = books.id)`) } };
   }
@@ -225,6 +227,18 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
         DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
     })();
   }
+  app.delete('/api/admin/bookshelf/books/:id', requireAdmin, (req, res) => {
+    const id = req.params.id;
+    try {
+      if (!db.prepare('SELECT 1 FROM books WHERE id = ?').get(id)) return res.status(404).json({ error: 'Book not found' });
+      db.transaction(() => {
+        db.prepare('INSERT OR IGNORE INTO book_excluded_copies SELECT id FROM book_copies WHERE book_id = ?').run(id);
+        forgetBook(id);
+      })();
+      res.json({ removed: true });
+    } catch (error) { fail(res, error); }
+  });
+
   function keepOne(key, keepId) {
     if (!holdingRoot) throw new Error('No holding folder is set up');
     const g = duplicateGroups().find(x => x.key === key);

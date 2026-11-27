@@ -294,3 +294,10 @@
 .bka-filing-list a { color: var(--bk-head); text-decoration: none; }
 .bka-move { display: block; margin-top: 3px; color: var(--bk-muted); overflow-wrap: anywhere; }
 .bka-move code { font-size: 12px; color: var(--bk-soft); }
+/* Authors: one name per person */
+.bka-author-pair { align-items: flex-start !important; }
+.bka-author-names { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bka-author-names label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.bka-author-names label.is-kept a { color: var(--bk-accent-hi); }
+.bka-author-names input { accent-color: var(--bk-accent); }
+.bka-author-names a { color: var(--bk-head); text-decoration: none; }

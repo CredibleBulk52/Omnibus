@@ -29,10 +29,11 @@ const path = require('path');
 const G = require('./genres');
 const { createBookEnricher } = require('./enricher');
 const { createBookOrganizer, DEFAULTS: NAMING, TOKENS } = require('./organizer');
+const { createPeople } = require('./people');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web',
-  'books_lookup_nightly', 'books_auto_rename', 'books_folder_series', 'books_file_series', 'books_folder_single', 'books_file_single'];
+  'books_lookup_nightly', 'books_auto_rename', 'books_auto_merge_people', 'books_folder_series', 'books_file_series', 'books_folder_single', 'books_file_single'];
 const RECHECK_DAYS = 30;                 // an unmatched book is looked up again after this long
 const NIGHT = { from: 1, until: 6 };     // the overnight window, server time (like the comic sweeper)
 const on = v => v === true || v === '1' || v === 'true';
@@ -52,6 +53,10 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // Post-processing (organizer.js, 2026-11-27): settled books' files renamed and filed, on unless switched off.
   const O = createBookOrganizer({ db, getRoot, getSetting, logger, holdingRoot, coverDir: path.join(dbDir, 'book-covers') });
   const renameOn = () => getSetting('books_auto_rename') !== '0';
+  // One name per author (people.js): the sure and likely spellings joined on their own, unless switched off.
+  const P = createPeople({ db, logger });
+  const joinOn = () => getSetting('books_auto_merge_people') !== '0';
+  const joinNames = () => { if (!joinOn()) return 0; try { const n = P.autoMerge(); if (n) dueCache = null; return n; } catch (e) { logger?.warn?.('books-people', 'Joining names failed', e.message); return 0; } };
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
     callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup,
@@ -243,6 +248,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
           catch (e) { job.errors.push(`Book enricher: ${e.message}`); }
         }
       }
+      // Spellings of one author joined before writing, so the files are written and filed under one name.
+      const joined = joinNames(); if (joined) job.joined = joined;
       if (write && !job.stop && !job.stoppedEarly) {
         job.writing = true;
         const due = dueWrites({ rename });
@@ -319,6 +326,25 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   app.post('/api/admin/bookshelf/organize/batches/:batch/undo', requireAdmin, (req, res) => {
     if (job?.running) return res.status(409).json({ error: 'A metadata run is going; wait for it or stop it first' });
     try { const r = O.undo(req.params.batch); dueCache = null; res.json(r); } catch (e) { fail(res, e); }
+  });
+
+  // ── Authors: one name per person (Manage library › Authors) ──
+  app.get('/api/admin/bookshelf/people/same', requireAdmin, (req, res) => {
+    try { const g = P.groups(); res.json({ on: joinOn(), check: g.filter(x => !x.auto), sure: g.filter(x => x.auto), history: P.history() }); } catch (e) { fail(res, e); }
+  });
+  const afterNames = () => { dueCache = null; if (on(getSetting('books_auto_write'))) requestWrite('after joining author names'); };
+  app.post('/api/admin/bookshelf/people/merge', requireAdmin, (req, res) => {
+    try { const r = P.merge(String(req.body?.from || ''), String(req.body?.to || ''), { why: 'joined by an admin' }); afterNames(); res.json(r); } catch (e) { fail(res, e, 400); }
+  });
+  app.post('/api/admin/bookshelf/people/auto', requireAdmin, (req, res) => {
+    try { const n = P.autoMerge(); if (n) afterNames(); res.json({ joined: n }); } catch (e) { fail(res, e); }
+  });
+  app.post('/api/admin/bookshelf/people/dismiss', requireAdmin, (req, res) => {
+    const key = String(req.body?.key || ''); if (!key) return res.status(400).json({ error: 'key required' });
+    P.dismiss(key); res.json({ ok: true });
+  });
+  app.post('/api/admin/bookshelf/people/merges/:id/undo', requireAdmin, (req, res) => {
+    try { const r = P.undo(Number(req.params.id)); afterNames(); res.json(r); } catch (e) { fail(res, e, 400); }
   });
 
   // ── Book sources usage (Settings › Connections, 2026-11-27; like the comics' Comic Vine usage) ──
@@ -413,6 +439,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     // The enricher is on unless switched off (like the comic enricher); the first scan only marks where "new" starts.
     const autoEnrich = getSetting('books_auto_enrich') !== '0';
     const first = !getSetting('books_enricher_since');
+    joinNames();
     if (first) { try { enricher.newImports(); } catch (e) { logger?.warn?.('books-enricher', 'Could not mark where new books start', e.message); } }
     const enrich = autoEnrich && !first && enricher.ready();
     // Only when there is something new (or writing is on): an empty run would hide the last real one.
@@ -421,7 +448,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
     if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, people: P, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

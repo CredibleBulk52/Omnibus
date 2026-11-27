@@ -165,3 +165,49 @@ test('a reset book\'s own folders are read again, not the whole library; other b
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_copies').get().n, 2, 'the other book\'s copy stays');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_scan_runs').get().n, 1, 'no scan run recorded for a partial read');
 });
+
+test('filing: a publisher line kept as a series is not a series folder; university press series are lines (2026-11-27)', () => {
+  const Database = require('better-sqlite3');
+  const { initBooksSchema } = require('./schema');
+  const { createBookOrganizer } = require('./organizer');
+  const STD = require('./standard');
+  assert.equal(STD.isPublisherLine('Yale Agrarian Studies'), true);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.prepare("INSERT INTO books (id, title, sort_title, metadata_status, first_published, line, line_index) VALUES ('rr', 'The Russian Revolution', 'russian revolution', 'settled', 2002, 'Very Short Introductions', '124')").run();
+  db.prepare("INSERT INTO book_people (id, name) VALUES ('p', 'S. A. Smith')").run(); db.prepare("INSERT INTO book_credits VALUES ('rr', 'p', 'author', 0)").run();
+  db.prepare("INSERT INTO book_series (id, name) VALUES ('s', 'Very Short Introductions')").run(); db.prepare("INSERT INTO book_series_entries (book_id, series_id, position) VALUES ('rr', 's', '124')").run();
+  const O = createBookOrganizer({ db, getRoot: () => '/books' });
+  assert.deepEqual(O.target(db.prepare("SELECT * FROM books WHERE id = 'rr'").get()), { dir: 'S. A. Smith', base: 'The Russian Revolution (2002)' });
+});
+
+test('one name per author (2026-11-27): the same name joined on its own, a likely one with something in common too, an initial-only one waits; a scan keeps the joined name; Undo', async () => {
+  const Database = require('better-sqlite3');
+  const { initBooksSchema } = require('./schema');
+  const { createPeople, resolvePerson } = require('./people');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const book = (id, title, author, publisher = null) => {
+    db.prepare("INSERT INTO books (id, title, sort_title, metadata_status, publisher) VALUES (?, ?, ?, 'settled', ?)").run(id, title, title.toLowerCase(), publisher);
+    const pid = resolvePerson(db, author).id;
+    db.prepare('INSERT OR IGNORE INTO book_people (id, name) VALUES (?, ?)').run(pid, author);
+    db.prepare("INSERT INTO book_credits VALUES (?, ?, 'author', 0)").run(id, pid);
+  };
+  book('t1', 'The Silmarillion', 'Tolkien, J. R. R.'); book('t2', 'Unfinished Tales', 'J. R. R. Tolkien'); book('t3', 'The Hobbit', 'J.R.R. Tolkien');
+  book('k1', 'Crisis', 'Henry A. Kissinger', 'Simon & Schuster'); book('k2', 'World Order', 'Henry Kissinger', 'Simon and Schuster'); book('k3', 'Diplomacy', 'Henry Kissinger', 'Simon & Schuster');
+  book('p1', 'Kuwait', 'Joanne K. Price'); book('p2', 'Bahrain', 'Joanne Kirkpatrick Price'); book('p3', 'Qatar', 'Joanne Kirkpatrick Price');
+  book('s1', 'The Russian Revolution', 'S. A. Smith'); book('s2', 'Atlas', 'Stephen Smith');
+  const P = createPeople({ db });
+  const g = P.groups();
+  assert.equal(g.filter(x => x.auto).length, 3);
+  assert.deepEqual(g.filter(x => !x.auto).map(x => x.people.map(p => p.name).sort()), [['S. A. Smith', 'Stephen Smith']]);
+  assert.equal(P.autoMerge(), 3);
+  const names = () => db.prepare('SELECT p.name FROM book_people p ORDER BY p.name').all().map(r => r.name);
+  assert.deepEqual(names(), ['Henry Kissinger', 'J. R. R. Tolkien', 'Joanne Kirkpatrick Price', 'S. A. Smith', 'Stephen Smith']);
+  // A scan or lookup bringing the other spelling back gets the kept one.
+  assert.deepEqual(resolvePerson(db, 'Tolkien, J. R. R.'), { id: resolvePerson(db, 'J. R. R. Tolkien').id, name: 'J. R. R. Tolkien' });
+  assert.equal(resolvePerson(db, 'Henry A. Kissinger').name, 'Henry Kissinger');
+  // Undo: the name comes back with its book, and is not joined again on its own.
+  const h = P.history().find(x => x.from === 'Henry A. Kissinger');
+  P.undo(h.id);
+  assert.ok(names().includes('Henry A. Kissinger'));
+  assert.equal(P.autoMerge(), 0);
+});

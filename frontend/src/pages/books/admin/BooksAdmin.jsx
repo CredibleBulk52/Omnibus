@@ -8,7 +8,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel } from './LibraryCare';
+import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -55,6 +55,7 @@ function NeedsYou({ ov, onOpen, onReload }) {
     ['AI suggestions', n.suggestions, 'Answers the book enricher was not sure enough to apply: accept or dismiss them.', () => navigate('/books/admin/review')],
     ['AI reviews that failed', n.failedAi, 'The AI\'s answer could not be used. Review those books again from their metadata page.', () => onOpen('metadata', 'ai')],
     ['Possible duplicates', n.duplicates, 'The same book under more than one record.', () => onOpen('duplicates')],
+    ['Authors to check', n.sameAuthors || 0, 'Two spellings that may be one person: join them or keep them apart.', () => onOpen('authors')],
     ['Unreadable files', n.scanErrors, 'Files the last scan could not read.', () => navigate('/books/report')],
     ['Changed, not written', n.unwritten, 'Settled books whose record changed since it was last written (automatic writing is off).', () => onOpen('metadata', 'writing')],
   ];
@@ -297,6 +298,8 @@ export function BooksLibraryAdmin() {
 
         {group('duplicates', 'Duplicate copies', 'The same book under more than one record', <div className="bka-group-body"><DuplicatesPanel /></div>,
           g ? (g.duplicates ? `${plural(g.duplicates, 'group')} flagged` : 'None flagged') : null)}
+        {group('authors', 'Authors', 'One name per person: spellings of one author joined, so their books share a folder', <div className="bka-group-body"><AuthorsPanel onChanged={load} /></div>,
+          g ? `${plural(g.authors || 0, 'author')}${g.sameAuthors ? ` · ${g.sameAuthors} to check` : ''}` : null)}
         {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>,
           g ? plural(g.withoutDetails, 'book') : null)}
         {group('genres', 'Genres & tags', 'The two lists, and retagging books with them (AI)', <div className="bka-group-body"><GenresPanel /></div>,

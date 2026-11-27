@@ -199,7 +199,7 @@ test('care: duplicate copies and books without details', async t => {
   await book('d4', 'Calibans War (2012)', 'Someone Else', { status: null, genres: '[]' });
   db.prepare("INSERT INTO book_identifiers VALUES ('d3', 'isbn', '9780316129060'), ('d4', 'isbn', '9780316129060')").run();
   const routes = {};
-  const app = { get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); }, put: (p, ...h) => { routes[`PUT ${p}`] = h.pop(); } };
+  const app = { delete() {}, get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); }, put: (p, ...h) => { routes[`PUT ${p}`] = h.pop(); } };
   const care = registerCareRoutes({ app, db, requireAdmin: (q, s, n) => n(), enricher: E });
   const groups = care.duplicateGroups();
   assert.equal(groups.length, 2);
@@ -216,7 +216,7 @@ test('care: duplicate copies and books without details', async t => {
   db.prepare("UPDATE books SET metadata_status = 'review' WHERE id = 'd3'").run();
   routes['GET /api/admin/bookshelf/overview']({}, res);
   const o = res.body;
-  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, scanErrors: 0, unwritten: 0 });
+  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, sameAuthors: 0, scanErrors: 0, unwritten: 0 });
   assert.equal(o.badge, 3); assert.equal(o.total, 4); assert.equal(o.info.noDescription, 4);
   assert.equal(o.pipeline.lookups.review, 1); assert.equal(o.groups.duplicates, 1); assert.ok(o.groups.genres.genres > 10);
   routes['GET /api/admin/bookshelf/attention']({}, res);
@@ -378,7 +378,7 @@ test('duplicates (2026-11-27): Omnibus suggests one to keep; keeping it moves th
   await book('k2', 'Leviathan Wakes', 'James S. A. Corey', { status: null });
   const hold = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-hold-')); t.after(() => fs.rmSync(hold, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'k2.opf'), '<package/>');
-  const app = { get() {}, post() {}, put() {} };
+  const app = { get() {}, post() {}, put() {}, delete() {} };
   const care = registerCareRoutes({ app, db, requireAdmin: (q, s, n) => n(), enricher: E, getRoot: () => dir, holdingRoot: hold });
   const [g] = care.duplicateGroups();
   assert.equal(g.suggest, 'k1'); assert.equal(g.suggestWhy, 'its record is settled');

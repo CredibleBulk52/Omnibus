@@ -60,7 +60,10 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
   // Where a book's files belong. → { dir (relative), base } or null when it cannot be named.
   function target(b) {
     const authors = q.authors.all(b.id).map(a => a.name);
-    const s = q.series.get(b.id);
+    // A publisher's line is not a series folder, even when a record still has it as one (2026-11-27: "S. A.
+    // Smith/Very Short Introductions/124 - The Russian Revolution").
+    const raw = q.series.get(b.id);
+    const s = raw && !STD.isPublisherLine(raw.name) && N.titleKey(raw.name) !== N.titleKey(b.line || '') ? raw : null;
     const values = {
       Author: authors[0] || 'Unknown Author', Authors: authors.length > 3 ? `${authors[0]} et al` : authors.join(', ') || 'Unknown Author',
       Series: s?.name || '', Index: pad(s?.position), Title: b.title, Subtitle: b.subtitle || '', Year: String(b.first_published || b.year || ''),

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { BkTitle, BkBack, BkLoading, BkError } from '../ui';
+import { Link, useParams, useSearchParams, useLocation } from 'react-router-dom';
+import { BkLoading, BkError } from '../ui';
 import { getJson, sqlTime } from '../booksApi';
 import { SOURCE } from './BooksAdmin';
 import { AiInfo, fmtCost } from '../../../components/AiInfo';
@@ -35,18 +35,21 @@ function valueOf(r, k) {
   return r[k];
 }
 
-export default function BookMetadata() {
+export default function BookMetadata({ onRecordLoaded }) {
   const { id } = useParams();
   const [rec, setRec] = useState(null);
   const [error, setError] = useState(null);
   const [lab, setLab] = useState(null);
   const [busy, setBusy] = useState('');
-  const [editing, setEditing] = useState(false);
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const editing = params.get('edit') === '1';
+  const setEditing = open => setParams(open ? { edit: '1' } : {}, { replace: true, state: location.state });
   const [plan, setPlan] = useState(null);
   const [result, setResult] = useState(null);
   const [confirmWrite, setConfirmWrite] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-  const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/record`).then(r => { setRec(r); setError(null); }, e => setError(e.message)), [id]);
+  const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/record`).then(r => { setRec(r); setError(null); onRecordLoaded(); }, e => setError(e.message)), [id, onRecordLoaded]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (rec) document.title = `Metadata · ${rec.title} · Omnibus`; }, [rec]);
   const act = async (name, fn) => { setBusy(name); setError(null); try { await fn(); } catch (e) { setError(e.message); } setBusy(''); };
@@ -59,13 +62,12 @@ export default function BookMetadata() {
   const reset = () => act('reset', async () => { await post(`/api/admin/bookshelf/books/${id}/reset`); setConfirmReset(false); setLab(null); setPlan(null); setResult(null); setEditing(false); await load(); });
   const write = () => act('write', async () => { setResult(await post(`/api/admin/bookshelf/books/${id}/write`)); setConfirmWrite(false); await load(); setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); });
 
-  if (error && !rec) return <div className="bks-wrap"><BkError onRetry={load}>{error}</BkError></div>;
-  if (!rec) return <div className="bks-wrap"><BkLoading /></div>;
+  if (error && !rec) return <div className="bka-page"><BkError onRetry={load}>{error}</BkError></div>;
+  if (!rec) return <div className="bka-page"><BkLoading /></div>;
   const locked = new Set(rec.locked || []);
   return (
-    <div className="bks-wrap bka-page">
-      <BkTitle back={<BkBack to={`/books/book/${id}`} label="Book" />} eyebrow="Metadata" title={rec.title} icon="metadata"
-        note={`${STATUS_TEXT[rec.status || 'new']}${rec.lookedUpAt ? ` · looked up ${sqlTime(rec.lookedUpAt)}` : ''}${rec.written.at ? ` · written ${sqlTime(rec.written.at)}${rec.written.current ? '' : ' (changed since)'}` : ' · never written'}`} />
+    <div className="bka-page">
+      <p className="bks-muted">{STATUS_TEXT[rec.status || 'new']}{rec.lookedUpAt && ` · looked up ${sqlTime(rec.lookedUpAt)}`}{rec.written.at && ` · written ${sqlTime(rec.written.at)}${rec.written.current ? '' : ' (changed since)'}`}</p>
       {error && <p className="bka-error" role="alert">{error}</p>}
 
       <section className="bka-card">
@@ -73,7 +75,7 @@ export default function BookMetadata() {
           <h2>Record</h2>
           <div className="bka-actions">
             <button type="button" className="bks-btn" disabled={!!busy} onClick={() => setConfirmReset(c => !c)}>Reset</button>
-            <button type="button" className="bks-btn" onClick={() => setEditing(e => !e)}>{editing ? 'Close editor' : 'Edit'}</button>
+            <button type="button" className="bks-btn" onClick={() => setEditing(!editing)}>{editing ? 'Close editor' : 'Edit'}</button>
             <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={lookup}>{busy === 'lookup' ? 'Looking up…' : 'Look up'}</button>
           </div>
         </div>

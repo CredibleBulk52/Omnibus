@@ -175,7 +175,7 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   const as = role => (req, res, next) => { req.user = { sub: 'u', role }; next(); };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookdata-')); t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   require('./routes').registerBookRoutes({ app, db, dbDir: dataDir, getSetting: k => (k === 'books_path' ? root : null), logger: { info() {}, warn() {} },
-    requireAdmin: as('admin'), requireAuth: as('admin'), sharp });
+    requireAdmin: (req, res, next) => req.headers['x-test-role'] === 'reader' ? res.sendStatus(403) : as('admin')(req, res, next), requireAuth: as('admin'), sharp });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
   const get = async (u, m = 'GET') => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method: m }); return { status: r.status, type: r.headers.get('content-type'), body: /json/.test(r.headers.get('content-type') || '') ? await r.json() : await r.arrayBuffer() }; };
   const sum = (await get('/api/bookshelf/summary')).body;
@@ -184,6 +184,12 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.deepEqual(list.map(b => b.authors[0]?.name ?? null), ['Malcolm David Evans', 'Diana Gabaldon', 'Diana Gabaldon', 'Some One', 'Adrian Tchaikovsky', 'Andy Weir', 'Andy Weir', null, null, null], 'by sort name, no author last');
   assert.deepEqual((await get('/api/bookshelf/books?q=outlander')).body.books.map(b => b.title).sort(), ['A Fugitive Green', 'Outlander']);
   const book = (await get(`/api/bookshelf/books/${com}`)).body;
+  assert.equal(list.find(b => b.id === com).kind, 'fiction');
+  assert.equal(book.kind, 'fiction');
+  db.prepare('UPDATE books SET kind = NULL WHERE id = ?').run(com);
+  assert.equal((await get(`/api/bookshelf/books/${com}`)).body.kind, 'fiction', 'legacy genre-only record');
+  db.prepare("UPDATE books SET locked = '[\"kind\"]' WHERE id = ?").run(com);
+  assert.equal((await get(`/api/bookshelf/books/${com}`)).body.kind, null, 'an explicitly cleared shelf stays unclassified');
   assert.equal(book.series[0].name, 'Children of Time'); assert.equal(book.series[0].position, '3');
   assert.equal(book.copies[0].folder, path.join('CalibreLibrary', 'Adrian Tchaikovsky', 'Children of Memory (10)'));
   const outlander = (await get('/api/bookshelf/series')).body.series.find(s => s.name === 'Outlander');
@@ -211,6 +217,19 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   for (let i = 0; i < 50 && (await get('/api/admin/bookshelf/scan')).body.running; i++) await new Promise(r => setTimeout(r, 50));
   const report = (await get('/api/admin/bookshelf/scan')).body;
   assert.equal(report.run.stats.books, 10); assert.ok(report.notes.error.length >= 1);
+  const copies = db.prepare('SELECT path FROM book_copies WHERE book_id = ?').all(com);
+  const pendingScan = await readLibrary(root);
+  const deletion = `/api/admin/bookshelf/books/${com}`;
+  const denied = await fetch(`http://127.0.0.1:${server.address().port}${deletion}`, { method: 'DELETE', headers: { 'x-test-role': 'reader' } });
+  assert.equal(denied.status, 403);
+  assert.equal((await get(deletion, 'DELETE')).status, 200);
+  assert.equal((await get(deletion, 'DELETE')).status, 404);
+  for (const copy of copies) assert.ok(fs.existsSync(copy.path));
+  applyCatalog(db, pendingScan, { root, runId: 4 });
+  const only = [...new Set(copies.map(copy => path.dirname(copy.path)))];
+  applyCatalog(db, await readLibrary(root, { only }), { root, only });
+  assert.equal((await get(`/api/bookshelf/books/${com}`)).status, 404);
+  assert.equal((await get('/api/bookshelf/summary')).body.books, 9);
 });
 
 test('a missing books folder is reported, not thrown', async () => {

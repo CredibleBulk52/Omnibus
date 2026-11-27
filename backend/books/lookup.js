@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const N = require('./names');
+const { resolvePerson } = require('./people');
 const STD = require('./standard');
 const { rank, merge, fill, corroborates, sameWork } = require('./match');
 const { readZipEntry } = require('./sidecars');
@@ -197,8 +198,9 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       if (record.authors && can('authors')) {
         db.prepare('DELETE FROM book_credits WHERE book_id = ?').run(bookId);
         record.authors.forEach((a, i) => {
-          const pid = 'bp_' + sha(N.personKey(a.name));
-          db.prepare('INSERT INTO book_people (id, name, sort_name) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING').run(pid, a.name, N.sortName(a.name));
+          // A spelling joined to another (people.js) is credited as the kept one.
+          const r = resolvePerson(db, a.name), pid = r.id;
+          db.prepare('INSERT INTO book_people (id, name, sort_name) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING').run(pid, r.name, N.sortName(r.name));
           db.prepare('INSERT OR IGNORE INTO book_credits (book_id, person_id, role, position) VALUES (?, ?, ?, ?)').run(bookId, pid, a.role || 'author', i);
         });
         sources.authors = src('authors'); if (lockEdited) locked.add('authors');

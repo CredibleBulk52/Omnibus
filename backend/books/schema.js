@@ -38,6 +38,8 @@ function initBooksSchema(db) {
       cover_entry   TEXT,                            -- the cover image inside the EPUB
       seen_at       TEXT
     );
+    -- Catalog deletions keep source files; these copy IDs identify the paths to skip on rescans.
+    CREATE TABLE IF NOT EXISTS book_excluded_copies (id TEXT PRIMARY KEY);
     CREATE INDEX IF NOT EXISTS book_copies_book ON book_copies(book_id);
     CREATE TABLE IF NOT EXISTS book_people (
       id        TEXT PRIMARY KEY,
@@ -128,6 +130,27 @@ function initBooksSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS book_ai_answers_book ON book_ai_answers(book_id);
     CREATE INDEX IF NOT EXISTS book_ai_answers_run ON book_ai_answers(run_id);
+    -- One name per author (people.js, 2026-11-27): spellings joined to another, the joins (for Undo), and
+    -- pairs an admin said are two people.
+    CREATE TABLE IF NOT EXISTS book_person_aliases (
+      alias_key  TEXT PRIMARY KEY,                   -- names.personKey of the spelling that was joined
+      person_id  TEXT NOT NULL,
+      name       TEXT NOT NULL                       -- the spelling kept
+    );
+    CREATE TABLE IF NOT EXISTS book_person_merges (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_id    TEXT, from_name TEXT, from_sort TEXT,
+      to_id      TEXT, to_name TEXT,
+      credits    TEXT,                               -- JSON [{ book_id, role, position }] moved
+      auto       INTEGER DEFAULT 0,
+      why        TEXT,
+      at         TEXT DEFAULT (datetime('now')),
+      undone     INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS book_person_dismissed (
+      key        TEXT PRIMARY KEY,                   -- the two person ids, sorted, joined by |
+      at         TEXT DEFAULT (datetime('now'))
+    );
     -- Files Omnibus moved (post-processing: renaming and filing, 2026-11-27), so a batch can be undone.
     CREATE TABLE IF NOT EXISTS book_moves (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,

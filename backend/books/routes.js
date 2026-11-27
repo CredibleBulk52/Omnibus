@@ -49,7 +49,15 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`);
   const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?`);
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
-  const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
+  // Older scans saved genres without a kind. Use an unambiguous shelf from the current taxonomy.
+  function shelfKind(book) {
+    if (book.kind === 'fiction' || book.kind === 'nonfiction') return book.kind;
+    if (json(book.locked).includes('kind')) return null;
+    const taxonomy = G.taxonomy();
+    const kinds = new Set(json(book.genres).map(name => taxonomy.genreOf.get(String(name).toLowerCase())?.kind).filter(Boolean));
+    return kinds.size === 1 ? [...kinds][0] : null;
+  }
+  const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
     formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
 
@@ -85,6 +93,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
+      kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date,
       isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
       // The standard record's other fields (2026-11-26).

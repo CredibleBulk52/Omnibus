@@ -219,8 +219,10 @@ function seriesName(raw) {
 // Publisher lines: a label on many unrelated books, not a story read in order. Known names, or (from the
 // catalogue's counts) several books by mostly different first authors.
 const KNOWN_LINES = /\b(very short introductions?|penguin (modern )?classics|oxford world'?s classics|everyman'?s library|modern library|vintage (international|classics)|penguin great ideas|for dummies|cambridge companions?|studies in|handbooks? (of|in)|readers? in|library of)\b/i;
+// A university press's monograph series: "Yale Agrarian Studies", "Princeton Studies in …" (2026-11-27).
+const PRESS_LINE = /^(yale|harvard|oxford|cambridge|princeton|stanford|chicago|columbia|cornell|california|toronto|manchester|edinburgh|routledge|palgrave)\b.*\b(studies|series|monographs|library)$/i;
 function isPublisherLine(name, { books = 0, firstAuthors = 0 } = {}) {
-  if (KNOWN_LINES.test(String(name || ''))) return true;
+  if (KNOWN_LINES.test(String(name || '')) || PRESS_LINE.test(String(name || '').trim())) return true;
   return books >= 4 && firstAuthors >= 3 && firstAuthors / books >= 0.5;
 }
 
