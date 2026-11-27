@@ -11,6 +11,7 @@
 const N = require('./names');
 const STD = require('./standard');
 const { mapSubjects } = require('./genres');
+const SER = require('./series');
 
 const words = s => new Set(N.titleKey(s).split(' ').filter(w => w.length > 1));
 // A series named inside the title ("Dark Agent: Time's Shadow Book 2", "Leviathan Wakes (The Expanse #1)",
@@ -129,7 +130,8 @@ function merge(file, sure) {
 
   // Story series vs publisher's lines (2026-11-26: Hardcover lists "Very Short Introductions #578" as a series).
   const entries = sure.flatMap(c => (c.series || []).map(x => ({ ...x, source: c.source })));
-  const story = ORDER.series.map(src => entries.find(x => x.source === src && x.name && !STD.isPublisherLine(x.name))).find(Boolean) || null;
+  // Reading-order variants ("Pern (Chronological Order)") are another order of a series, not a series (series.js).
+  const story = ORDER.series.map(src => entries.find(x => x.source === src && x.name && !STD.isPublisherLine(x.name) && !SER.isOrderVariant(x.name))).find(Boolean) || null;
   const lineEntry = ['hardcover', 'openlibrary', 'google'].map(src => entries.find(x => x.source === src && x.name && STD.isPublisherLine(x.name) && x.position))
     .find(Boolean) || entries.find(x => x.name && STD.isPublisherLine(x.name)) || null;
   const fileSeriesIsLine = file.series && STD.isPublisherLine(file.series);
@@ -152,7 +154,13 @@ function merge(file, sure) {
   const au = firstWith(sure, ORDER.authors, c => c.authors?.length);
   // Authors, editors, translators and illustrators; narrators belong to audiobooks, "other" roles are left out.
   if (au) set('authors', STD.normalizePeople(au.authors.filter(p => !['other', 'narrator'].includes(p.role)).map(p => (p.role && p.role !== 'author' ? `${p.name} (${p.role})` : p.name))), au.source);
-  if (story) { set('series', seriesName, story.source); set('seriesIndex', STD.position(story.position), story.source); }
+  if (story) {
+    set('series', seriesName, story.source); set('seriesIndex', STD.position(story.position), story.source);
+    // Every series the record lists, each with its own number (2026-11-27: The White Dragon is Dragonriders of Pern #3
+    // and Pern #5). lookup.apply keeps them all and makes the author's widest one the main series.
+    const list = SER.storySeries(entries.filter(x => x.source === story.source));
+    if (list.length > 1) rec.seriesList = list;
+  }
   else if (fileSeriesIsLine) { rec.series = null; from.series = lineFrom || 'file'; }   // the files called a line a series
   if (lineName) {
     set('line', lineName, lineFrom);

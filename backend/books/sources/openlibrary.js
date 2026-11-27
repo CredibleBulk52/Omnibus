@@ -50,9 +50,9 @@ function createOpenLibrary({ lane, contact = () => '' }) {
   return { byIsbn, search, details };
 }
 
-// "Very short introductions ; 87" → { name, position }
+// "Very short introductions ; 87" or "Dragonriders of Pern (7)" → { name, position }
 function seriesFromEdition(list) {
-  return (list || []).map(s => { const m = /^(.*?)\s*[;,#]\s*(?:no\.?\s*)?(\d+(?:\.\d+)?)\s*$/i.exec(String(s)); return m ? { name: m[1].trim(), position: m[2] } : { name: String(s).trim(), position: null }; })
+  return (list || []).map(s => { const m = /^(.*?)\s*(?:[;,#]\s*(?:no\.?\s*)?(\d+(?:\.\d+)?)|\(\s*(?:no\.?\s*|#\s*)?(\d+(?:\.\d+)?)\s*\))\s*$/i.exec(String(s)); return m ? { name: m[1].trim(), position: m[2] || m[3] } : { name: String(s).trim(), position: null }; })
     .filter(s => s.name);
 }
 

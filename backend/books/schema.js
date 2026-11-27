@@ -199,5 +199,8 @@ function initBooksSchema(db) {
     ['genre_version', 'TEXT'],                         // genres.js GENRE_VERSION the AI last tagged it with
     ['ai_version', 'INTEGER'],                         // enricher.js REVIEW_VERSION of its last review (older: backlog again, on a click)
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
+  // A book in several series (series.js, 2026-11-27): main = 1 for the one it is filed under, 0 for the others.
+  const ecols = new Set(db.prepare('PRAGMA table_info(book_series_entries)').all().map(c => c.name));
+  if (!ecols.has('main')) db.exec('ALTER TABLE book_series_entries ADD COLUMN main INTEGER NOT NULL DEFAULT 1');
 }
 module.exports = { initBooksSchema };

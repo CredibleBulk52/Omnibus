@@ -74,6 +74,8 @@ async function parseOpf(xml) {
   out.firstPublished = Number(om('omnibus:first_published')) || null; out.pages = Number(om('omnibus:pages')) || null;
   out.kind = om('omnibus:kind') || null; out.audience = om('omnibus:audience') || null;
   try { out.tags = JSON.parse(om('omnibus:tags') || '[]'); } catch { out.tags = []; }
+  // The book's other series (series.js, 2026-11-27): [{ name, position }].
+  try { const a = JSON.parse(om('omnibus:series_also') || '[]'); out.seriesAlso = Array.isArray(a) ? a.filter(x => x && x.name) : []; } catch { out.seriesAlso = []; }
   out.omnibus = !!om('omnibus:version');
   for (const id of md.identifier || []) {
     const scheme = String(attr([id], 'scheme') || '').toUpperCase(), v = text([id]);

@@ -29,6 +29,7 @@ const { merge, fill } = require('./match');
 const { epubText } = require('./sidecars');
 const { pdfText } = require('./pdf');
 const { mobiText, KINDLE } = require('./mobi');
+const SER = require('./series');
 
 const TASK = 'book_enricher';
 // 3 (2026-11-27): Kindle files and copyright pages at the back are read; genres and tags are two lists.
@@ -41,6 +42,7 @@ const SRC = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Goog
 // Fields the AI may fill or correct (book record names).
 const FIELDS = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'firstPublished', 'year', 'publisher', 'language', 'pages', 'isbn'];
 const WEAK = new Set(['file', 'assistant', undefined, null, '']);
+const LOOKED_UP = new Set(['hardcover', 'openlibrary', 'google', 'review', 'edit']);   // series sources the AI does not replace
 const EDITION = new Set(['isbn', 'publisher', 'pages', 'year']);   // facts of one edition, not of the work   // where a value came from when one source may correct it
 
 // The first JSON object in a reply (models sometimes wrap it in a code fence or a sentence).
@@ -84,12 +86,25 @@ function norm(field, v) {
     default: return N.titleKey(v) || null;
   }
 }
+// A record's series, lines and reading-order variants left out. → [{ name, position }]
+const storyList = c => (c?.series || []).filter(s => s?.name && !SER.isOrderVariant(s.name) && !STD.isPublisherLine(s.name));
+// A series and its number as ONE entry of one record (2026-11-27: Moreta got Open Library's "Dragonriders of Pern" with
+// Hardcover's "Pern" number 7, and Pern split over two shelves).
+// → the record's entry, or null. With no number given, the record's own number for that series is used.
+function seriesPairHeld(cands, name, index) {
+  const k = N.titleKey(STD.seriesName(name)), p = STD.position(index);
+  if (!k) return null;
+  const all = cands.flatMap(c => storyList(c)).filter(s => N.titleKey(STD.seriesName(s.name)) === k);
+  return all.find(s => STD.position(s.position) === p) || (p == null ? all.find(s => STD.position(s.position)) || all[0] : null) || null;
+}
 // What a source record says for a field.
 function candValue(c, field) {
   switch (field) {
     case 'title': return c.title; case 'subtitle': return c.subtitle;
     case 'authors': return (c.authors || []).filter(a => !a.role || a.role === 'author').map(a => a.name);
-    case 'series': return c.series?.[0]?.name; case 'seriesIndex': return c.series?.[0]?.position;
+    // Every series the record lists (2026-11-27: Hardcover gives three for The White Dragon); reading-order variants
+    // are not series. Name and number are checked as a pair after the changes (seriesPairHeld).
+    case 'series': return storyList(c).map(s => s.name); case 'seriesIndex': return storyList(c).map(s => s.position);
     case 'firstPublished': return [c.firstPublished, c.editionDate];   // an edition's date can show the first year
     case 'year': return c.editionDate;
     case 'publisher': return c.publisher; case 'language': return c.language; case 'pages': return c.pages;
@@ -101,7 +116,7 @@ function candHolds(c, field, value) {
   const want = norm(field, value);
   if (want == null) return false;
   const got = candValue(c, field);
-  const list = (field === 'firstPublished' || field === 'isbn') ? got.filter(Boolean) : [got];
+  const list = Array.isArray(got) ? got.filter(Boolean) : [got];
   return list.some(g => {
     const n = norm(field, g);
     if (n == null) return false;
@@ -161,7 +176,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     return {
       book: db.prepare(`SELECT ${COLS.join(', ')} FROM books WHERE id = ?`).get(id),
       credits: db.prepare('SELECT c.person_id, c.role, c.position, p.name, p.sort_name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position').all(id),
-      series: db.prepare('SELECT e.series_id, e.position, e.sort, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').all(id),
+      series: db.prepare('SELECT e.series_id, e.position, e.sort, e.main, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').all(id),
       identifiers: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ?').all(id),
     };
   }
@@ -176,7 +191,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       db.prepare('DELETE FROM book_series_entries WHERE book_id = ?').run(id);
       for (const s of snap.series) {
         db.prepare('INSERT INTO book_series (id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING').run(s.series_id, s.name);
-        db.prepare('INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort) VALUES (?, ?, ?, ?)').run(id, s.series_id, s.position, s.sort);
+        db.prepare('INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort, main) VALUES (?, ?, ?, ?, ?)').run(id, s.series_id, s.position, s.sort, s.main ?? 1);
       }
       db.prepare('DELETE FROM book_identifiers WHERE book_id = ?').run(id);
       for (const i of snap.identifiers) db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)').run(id, i.scheme, i.value);
@@ -213,7 +228,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   const candLine = (c, i, isOwn = () => false) => [`C${i + 1}. ${SRC[c.source] || c.source}${c.sure ? ' (matched)' : ''}${isOwn(c) ? ' (same ISBN: this file\'s edition)' : ''}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
     (c.authors || []).map(a => a.name).join(', ') || null, c.firstPublished ? `first published ${String(c.firstPublished).slice(0, 10)}` : null,
     c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
-    c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : null,
+    c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series.map(x => `${x.name}${x.position ? ` #${x.position}` : ''}`).join('; ')}` : null,
     c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description && !STD.isPlaceholderDescription(c.description) ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
   // The two lists, as the AI sees them: genres by kind, and each genre's tags; then the tags for any genre.
   const genreList = () => {
@@ -253,7 +268,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page), its file name (evidence "file") or the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
-        + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
+        + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. '
+        + 'A record may list several series, each with its own numbers: series and seriesIndex must be one name with its own number from one record, never a name from one list and a number from another; a reading order ("… (Chronological Order)") is not a series. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"); "write" only when no record and no current description exists: from the pages when they make clear what it is about ("from": "page"), else from what you know of this book ("from": "knowledge"; only when you are sure which book it is) — 2-4 plain, factual sentences, no spoilers, no praise; or "keep".',
       '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 6 tags from the lists for what kind of book it is within them (subgenre, form) — a tag\'s genre must be among the genres; '
@@ -475,6 +491,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
           log.push({ ...ch, field: 'line', was: had || null, status: had ? 'corrected' : 'filled', why: 'a publisher\'s line, not a series' });
           markAs('line'); continue;
         }
+        // The series comes from the matched records (series.js keeps all of them, each with its own number): the AI
+        // fills a series only for a book that has none from a lookup (2026-11-27, user: tighten the AI review).
+        if ((field === 'series' || field === 'seriesIndex') && LOOKED_UP.has(srcOf.series) && L.facts(id)?.series) {
+          log.push({ ...ch, status: 'rejected', why: 'the series comes from the matched records' }); continue;
+        }
         if (field === 'subtitle' && STD.lineFromSubtitle(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a subtitle' }); continue; }
         const now = current(id, field);
         if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
@@ -521,6 +542,18 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       if (rec.seriesIndex && !rec.series) rec.series = L.facts(id)?.series || undefined;
       if (rec.series && rec.seriesIndex === undefined) rec.seriesIndex = L.facts(id)?.seriesIndex ?? null;
       if (rec.series === undefined) delete rec.series;
+      // A series and its number from one entry of one record (or a series with no number the record gives none for).
+      if (rec.series !== undefined && rec.series && (applied.includes('series') || applied.includes('seriesIndex'))) {
+        const held = seriesPairHeld(cands, rec.series, rec.seriesIndex);
+        if (held) rec.seriesIndex = STD.position(held.position);
+        else if (rec.seriesIndex == null && pageHolds(text, 'series', rec.series)) { /* named on the book's own pages, with no number */ }
+        else {
+          const how = `${rec.series}${rec.seriesIndex ? ` #${rec.seriesIndex}` : ''}`;
+          log.push({ field: 'series', value: how, status: 'rejected', why: 'no record lists this series with this number' });
+          delete rec.series; delete rec.seriesIndex;
+          for (const f of ['series', 'seriesIndex']) { const i = applied.indexOf(f); if (i >= 0) applied.splice(i, 1); }
+        }
+      }
 
       // The description: tidied from a record (or the current one), or written from the pages when there is none anywhere.
       const d = answer.description;

@@ -158,7 +158,7 @@ async function readLibrary(root, { logger = null, only = null, libraryDirs = [] 
       const raw = {
         title, subtitle: pick('subtitle'), description: pick('description'), language: pick('language'), year: pick('year'),
         publisher: pick('publisher'), isbn: pick('isbn'), asin: pick('asin'), genres: [...new Set(pick('subjects') || [])].slice(0, 12),
-        authors, series: pick('series'), seriesIndex: pick('series') ? (sources.find(([, s]) => s.series)?.[1].seriesIndex ?? null) : null,
+        authors, seriesAlso: pick('seriesAlso') || [], series: pick('series'), seriesIndex: pick('series') ? (sources.find(([, s]) => s.series)?.[1].seriesIndex ?? null) : null,
         identifiedBy: titleFrom, notes: [], pages: pick('pages') || pdf?.pages || null,
         // Written by Omnibus into metadata.opf (writer.js): kept when the catalogue is rebuilt from the files.
         line: pick('line'), lineIndex: pick('lineIndex'), firstPublished: pick('firstPublished'), kind: pick('kind'), audience: pick('audience'), tags: pick('tags') || [],
@@ -320,7 +320,14 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
       if (f.series) {
         const sid = seriesIdFor(f.series);
         up.series.run(sid, N.tidy(f.series));
-        db.prepare('INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort) VALUES (?, ?, ?, ?)').run(b.id, sid, f.seriesIndex ?? null, sortNum(f.seriesIndex));
+        db.prepare('INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort, main) VALUES (?, ?, ?, ?, 1)').run(b.id, sid, f.seriesIndex ?? null, sortNum(f.seriesIndex));
+      }
+      // The other series Omnibus wrote (omnibus:series_also, series.js).
+      for (const s of f.seriesAlso || []) {
+        const name = N.tidy(s.name), sid = seriesIdFor(name);
+        if (!name || (f.series && sid === seriesIdFor(f.series))) continue;
+        up.series.run(sid, name);
+        db.prepare('INSERT OR IGNORE INTO book_series_entries (book_id, series_id, position, sort, main) VALUES (?, ?, ?, ?, 0)').run(b.id, sid, s.position ?? null, sortNum(s.position));
       }
     }
     // Copies under this root not seen in this scan: their files are gone (or were renamed outside Omnibus).

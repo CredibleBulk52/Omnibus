@@ -47,7 +47,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // Authors, or editors when a book has no author (collections, handbooks); role says which.
   const authorsOf = db.prepare(`SELECT p.id, p.name, p.sort_name AS sortName, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id
     WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`);
-  const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?`);
+  const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC`);
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
   // Older scans saved genres without a kind. Use an unambiguous shelf from the current taxonomy.
   function shelfKind(book) {

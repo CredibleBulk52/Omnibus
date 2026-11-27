@@ -37,7 +37,8 @@ function stmts(db) {
   if (!s) {
     s = { book: db.prepare('SELECT * FROM books WHERE id = ?'),
       people: db.prepare('SELECT p.name, p.sort_name AS sort, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position'),
-      series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?'),
+      series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC'),
+      also: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 0 ORDER BY s.name'),
       ids: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme'),
       copies: db.prepare('SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? ORDER BY format') };
     STMTS.set(db, s);
@@ -50,9 +51,11 @@ function recordFor(db, bookId) {
   if (!b) return null;
   const people = q.people.all(bookId);
   const series = q.series.get(bookId);
+  // Other series (series.js): only when there are some, so the hash of a book in one series is as before.
+  const also = q.also.all(bookId);
   const ids = q.ids.all(bookId);
   const copies = q.copies.all(bookId);
-  return { id: b.id, title: b.title, subtitle: b.subtitle, sortTitle: b.sort_title, people, series: series?.name || null, seriesIndex: series?.position || null,
+  return { id: b.id, title: b.title, subtitle: b.subtitle, sortTitle: b.sort_title, people, series: series?.name || null, seriesIndex: series?.position || null, seriesAlso: also.length ? also : undefined,
     line: b.line, lineIndex: b.line_index, firstPublished: b.first_published, year: b.year, editionDate: b.edition_date, publisher: b.publisher, language: b.language,
     pages: b.pages, description: b.description, genres: parse(b.genres, []), tags: parse(b.tags, []), kind: b.kind, audience: b.audience,
     isbn: b.isbn, identifiers: ids, status: b.metadata_status, sources: parse(b.field_sources, {}), locked: parse(b.locked, []), copies };
@@ -90,7 +93,7 @@ function metadataElements(r, { epub3 = false, keepIds = [] } = {}) {
   }
   out.push(meta('omnibus:version', '1'), meta('omnibus:subtitle', r.subtitle), meta('omnibus:line', r.line), meta('omnibus:line_index', r.lineIndex),
     meta('omnibus:first_published', r.firstPublished), meta('omnibus:pages', r.pages), meta('omnibus:kind', r.kind), meta('omnibus:audience', r.audience),
-    meta('omnibus:tags', r.tags.length ? JSON.stringify(r.tags) : null), meta('omnibus:status', r.status), meta('omnibus:sources', JSON.stringify(r.sources)),
+    meta('omnibus:tags', r.tags.length ? JSON.stringify(r.tags) : null), meta('omnibus:series_also', r.seriesAlso?.length ? JSON.stringify(r.seriesAlso) : null), meta('omnibus:status', r.status), meta('omnibus:sources', JSON.stringify(r.sources)),
     meta('omnibus:locked', r.locked.length ? JSON.stringify(r.locked) : null));
   return { elements: out.filter(Boolean), uid };
 }

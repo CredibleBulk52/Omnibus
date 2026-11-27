@@ -54,7 +54,7 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
   const q = {
     book: db.prepare('SELECT * FROM books WHERE id = ?'),
     authors: db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`),
-    series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?'),
+    series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC'),
     copies: db.prepare('SELECT * FROM book_copies WHERE book_id = ? ORDER BY format'),
   };
 

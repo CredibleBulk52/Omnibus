@@ -90,7 +90,7 @@ function createPeople({ db, logger = null }) {
   // Something more two names have in common: a publisher, a series or line, or a saved source record of one
   // name's book that names the other spelling.
   function sharedContext(a, b) {
-    const facts = id => db.prepare(`SELECT b.publisher, b.line, (SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = b.id) AS series
+    const facts = id => db.prepare(`SELECT b.publisher, b.line, (SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = b.id ORDER BY e.main DESC LIMIT 1) AS series
       FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ?`).all(id);
     const fa = facts(a.id), fb = facts(b.id);
     const set = (rows, k) => new Set(rows.map(r => N.titleKey(r[k] || '')).filter(Boolean));

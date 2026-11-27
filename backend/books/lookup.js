@@ -13,6 +13,7 @@ const { resolvePerson } = require('./people');
 const STD = require('./standard');
 const { rank, merge, fill, corroborates, sameWork } = require('./match');
 const { readZipEntry } = require('./sidecars');
+const SER = require('./series');
 const { createOpenLibrary } = require('./sources/openlibrary');
 const { createGoogleBooks } = require('./sources/google');
 const { createHardcover } = require('./sources/hardcover');
@@ -42,7 +43,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     if (!b) return null;
     const authors = db.prepare(`SELECT p.name, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position`).all(bookId);
     const isbns = [...new Set([b.isbn, ...db.prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn'").all(bookId).map(r => r.value)].filter(Boolean))];
-    const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(bookId);
+    const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC').get(bookId);
     return { ...b, authors, isbns, junkTitle: !!b.junk_title, series: series?.name || null, seriesIndex: series?.position || null, genres: parse(b.genres, []), tags: parse(b.tags, []) };
   }
 
@@ -103,6 +104,8 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       c.editionYears = list.filter(o => o === c || sameWork(o, c)).map(o => STD.validYear(o.editionDate) || STD.validYear(o.firstPublished)).filter(Boolean);
     }
     const { record, from } = merge(book, sure);
+    // The main series as apply will choose it (series.js), so the lab shows what will be kept.
+    if (record.seriesList?.length) { const m = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId)); record.series = m.name; record.seriesIndex = m.position; }
     // Keep the possible matches for the review list (the best five per source: the AI review reads them).
     // When no source could be reached, the candidates saved last time stay (the book enricher and review use them).
     if (status !== 'unavailable') db.transaction(() => {
@@ -206,13 +209,14 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         sources.authors = src('authors'); if (lockEdited) locked.add('authors');
       }
       if (record.series !== undefined && can('series')) {
-        db.prepare('DELETE FROM book_series_entries WHERE book_id = ?').run(bookId);
-        if (record.series) {
-          const sid = 'bs_' + sha(N.titleKey(record.series));
-          db.prepare('INSERT INTO book_series (id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING').run(sid, record.series);
-          const n = parseFloat(record.seriesIndex);
-          db.prepare('INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort) VALUES (?, ?, ?, ?)').run(bookId, sid, record.seriesIndex ?? null, Number.isFinite(n) ? n : null);
+        // A record listing several series (series.js): all kept, each with its own number; the main one is the one most
+        // of the author's books are in. A single series (an edit, an AI answer) replaces the main one; the others stay.
+        let main = record.series ? { name: record.series, position: record.seriesIndex ?? null } : null, also = main ? (by === 'lookup' ? [] : null) : [];
+        if (main && record.seriesList?.length) {
+          main = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId));
+          also = record.seriesList.filter(s => s !== main);
         }
+        SER.writeSeries(db, bookId, main, also);
         sources.series = src('series'); if (lockEdited) locked.add('series');
       }
       for (const [scheme, value] of Object.entries(record.identifiers || {})) if (value) db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)').run(bookId, scheme, String(value));

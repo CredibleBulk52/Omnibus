@@ -391,3 +391,31 @@ test('duplicates (2026-11-27): Omnibus suggests one to keep; keeping it moves th
   assert.equal(care.duplicateGroups().length, 0);
   assert.throws(() => care.keepOne(g.key, 'k1'), /no longer there/);
 });
+
+test('Moreta (2026-11-27): a series name from one list and a number from another is rejected; a name with its own number is taken; a series from the matched records is not replaced', async t => {
+  const { db, E, book, cand } = await setup(t, p => (/"Moreta/.test(p)
+    ? { changes: [{ field: 'series', value: 'Dragonriders of Pern', evidence: ['C2'] }, { field: 'seriesIndex', value: '7', evidence: ['C1'] }] }
+    : /"Dragondrums/.test(p) ? { changes: [{ field: 'series', value: 'Harper Hall of Pern', evidence: ['C1'] }] }
+      : { changes: [{ field: 'series', value: 'Dragonriders of Pern', evidence: ['C1'] }, { field: 'seriesIndex', value: '3', evidence: ['C1'] }] }));
+  const PERN = [{ name: 'Pern', position: '7' }, { name: 'Pern (Chronological Order)', position: '12' }];
+  await book('mo', 'Moreta', 'Anne McCaffrey');
+  cand('mo', 'hardcover', 'h1', { title: 'Moreta', authors: [{ name: 'Anne McCaffrey' }], series: PERN, sure: true }, 0.97);
+  cand('mo', 'openlibrary', 'o1', { title: 'Moreta', authors: [{ name: 'Anne McCaffrey' }], series: [{ name: 'Dragonriders of Pern', position: '21' }] }, 0.95);
+  // Its prompt shows every series a record lists.
+  const r = await E.enrichBook('mo');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_series_entries WHERE book_id = 'mo'").get().n, 0);
+  assert.ok(r.log.some(l => l.field === 'series' && l.status === 'rejected' && /this number/.test(l.why)), JSON.stringify(r.log));
+  // A name with no number: the record's own number for it.
+  await book('dd', 'Dragondrums', 'Anne McCaffrey');
+  cand('dd', 'hardcover', 'h2', { title: 'Dragondrums', authors: [{ name: 'Anne McCaffrey' }], series: [{ name: 'Pern', position: '6' }, { name: 'Harper Hall of Pern', position: '3' }], sure: true }, 0.97);
+  await E.enrichBook('dd');
+  assert.deepEqual(db.prepare("SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = 'dd'").get(), { name: 'Harper Hall of Pern', position: '3' });
+  // A book whose series came from a lookup keeps it.
+  await book('wd', 'The White Dragon', 'Anne McCaffrey', { sources: '{"series":"hardcover"}' });
+  db.prepare("INSERT INTO book_series (id, name) VALUES ('s_pern', 'Pern')").run();
+  db.prepare("INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('wd', 's_pern', '5', 5)").run();
+  cand('wd', 'hardcover', 'h3', { title: 'The White Dragon', authors: [{ name: 'Anne McCaffrey' }], series: [{ name: 'Dragonriders of Pern', position: '3' }, { name: 'Pern', position: '5' }], sure: true }, 0.97);
+  const w = await E.enrichBook('wd');
+  assert.ok(w.log.some(l => l.field === 'series' && /matched records/.test(l.why)));
+  assert.equal(db.prepare("SELECT position FROM book_series_entries WHERE book_id = 'wd'").get().position, '5');
+});

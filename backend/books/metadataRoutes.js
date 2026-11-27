@@ -45,6 +45,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // The genre and tag lists (genres.js): the saved ones, and books put on them once after a change.
   try { const n = G.initTaxonomy(db, getSetting, setSetting); if (n) logger?.info?.('books', `Genres and tags: ${n} book(s) moved onto the lists`); }
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
+  // Once: each book in every series its record lists, an author's books sharing a main series (series.js, 2026-11-27).
+  try { require('./series').applySeriesOnce(db, getSetting, setSetting, logger); } catch (e) { logger?.warn?.('books', 'Series rebuild failed', { error: e.message }); }
   const lane = createLookupLane({ db, logger, version });
   const L = lookupImpl || createBookLookup({ db, lane, getSetting, dbDir, logger });
   // Any change to a record (a lookup, an edit, the AI) clears the cached count of books to write (below).

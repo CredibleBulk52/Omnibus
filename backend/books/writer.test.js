@@ -63,7 +63,7 @@ test('write: sidecar, inside the EPUB and PDF, old files deleted, read back by t
     kind = 'fiction', audience = 'adult', metadata_status = 'settled', isbn = '9781529087208', field_sources = json_set(field_sources, '$.subtitle', 'hardcover') WHERE id = ?`).run(com);
   db.prepare("INSERT INTO book_identifiers VALUES (?, 'isbn', '9781529087208'), (?, 'hardcover', '77')").run(com, com);
   db.prepare('INSERT INTO book_series (id, name) VALUES (?, ?)').run('s1', 'Children of Time');
-  db.prepare("INSERT OR REPLACE INTO book_series_entries VALUES (?, 's1', '3', 3)").run(com);
+  db.prepare("INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort) VALUES (?, 's1', '3', 3)").run(com);
   db.prepare("UPDATE book_series_entries SET series_id = 's1' WHERE book_id = ?").run(com);
 
   const W = createBookWriter({ db, getRoot: () => root });
