@@ -152,3 +152,22 @@ test("a book alone in an author's folder gets <file>.opf, not metadata.opf; a ti
   assert.doesNotMatch(da.opf, /cover\.jpg/, "the author folder's cover.jpg is not this book's");
   assert.equal(path.basename(plan('The Salt Archive').sidecar), 'metadata.opf');
 });
+
+test('a write already going for a book is shared, not started twice (2026-11-27)', async t => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const Database = require('better-sqlite3');
+  const { initBooksSchema } = require('./schema');
+  const { readLibrary, applyCatalog } = require('./scanner');
+  const { createBookWriter } = require('./writer');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-w2-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'Ann Leckie')); fs.writeFileSync(path.join(root, 'Ann Leckie', 'Ancillary Justice.mobi'), 'not a real kindle file');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  applyCatalog(db, await readLibrary(root), { root, runId: 1 });
+  const id = db.prepare('SELECT id FROM books').get().id;
+  let logged = 0;
+  const W = createBookWriter({ db, getRoot: () => root, logger: { info: (a, m) => { if (/Metadata written/.test(m)) logged++; }, warn() {} } });
+  const [a, b] = await Promise.all([W.write(id), W.write(id)]);
+  assert.equal(a, b); assert.equal(logged, 1);
+  await W.write(id);
+  assert.equal(logged, 2, 'a later write is a new one');
+});

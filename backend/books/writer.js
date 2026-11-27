@@ -29,13 +29,29 @@ const SCHEME = { isbn: 'ISBN', asin: 'AMAZON', google: 'GOOGLE', openlibrary_wor
 const run = (cmd, args) => new Promise(resolve => execFile(cmd, args, { timeout: 60000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || err?.message || '') })));
 
 // The book's record from the catalogue, in the shape the writer uses.
+// The statements, prepared once per database (2026-11-27: the status of every book is worked out on each status
+// refresh; preparing five statements per book each time kept the server busy enough to stall a write).
+const STMTS = new WeakMap();
+function stmts(db) {
+  let s = STMTS.get(db);
+  if (!s) {
+    s = { book: db.prepare('SELECT * FROM books WHERE id = ?'),
+      people: db.prepare('SELECT p.name, p.sort_name AS sort, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position'),
+      series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?'),
+      ids: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme'),
+      copies: db.prepare('SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? ORDER BY format') };
+    STMTS.set(db, s);
+  }
+  return s;
+}
 function recordFor(db, bookId) {
-  const b = db.prepare('SELECT * FROM books WHERE id = ?').get(bookId);
+  const q = stmts(db);
+  const b = q.book.get(bookId);
   if (!b) return null;
-  const people = db.prepare('SELECT p.name, p.sort_name AS sort, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position').all(bookId);
-  const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(bookId);
-  const ids = db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme').all(bookId);
-  const copies = db.prepare('SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? ORDER BY format').all(bookId);
+  const people = q.people.all(bookId);
+  const series = q.series.get(bookId);
+  const ids = q.ids.all(bookId);
+  const copies = q.copies.all(bookId);
   return { id: b.id, title: b.title, subtitle: b.subtitle, sortTitle: b.sort_title, people, series: series?.name || null, seriesIndex: series?.position || null,
     line: b.line, lineIndex: b.line_index, firstPublished: b.first_published, year: b.year, editionDate: b.edition_date, publisher: b.publisher, language: b.language,
     pages: b.pages, description: b.description, genres: parse(b.genres, []), tags: parse(b.tags, []), kind: b.kind, audience: b.audience,
@@ -168,7 +184,8 @@ function rewritePackage(opfText, r) {
   return opfText.slice(0, m.index) + `<${m[1]}${open}>${body}</${m[1]}>` + opfText.slice(m.index + m[0].length);
 }
 
-async function writeEpub(file, r) {
+async function writeEpub(file, r, progress = {}) {
+  progress.step = 'opening the EPUB';
   const zip = await openZip(file);
   let list;
   try {
@@ -183,6 +200,7 @@ async function writeEpub(file, r) {
     if (!opfEntry) return { skipped: 'no package document' };
     const newOpf = rewritePackage(await readText(zip, opfEntry), r);
     const tmp = `${file}.omnibus-tmp`;
+    progress.step = 'writing the new copy';
     const out = fs.createWriteStream(tmp), a = archiver('zip', { zlib: { level: 9 } });
     const closed = new Promise((resolve, reject) => { out.on('close', resolve); out.on('error', reject); a.on('error', reject); });
     a.pipe(out);
@@ -194,14 +212,17 @@ async function writeEpub(file, r) {
       const s = await streamOf(zip, e); const parts = []; for await (const c of s) parts.push(c);
       a.append(Buffer.concat(parts), { name: e.fileName, store: e.compressionMethod === 0, date: e.getLastModDate() });
     }
+    progress.step = 'finishing the new copy';
     await a.finalize();
     await closed;
+    progress.step = 'reading the new copy back';
     // Read the new file back before it replaces the old one.
     const check = await S.readEpub(tmp);
     if (N.titleKey(check.title) !== N.titleKey(r.title)) { fs.rmSync(tmp, { force: true }); throw new Error('The rewritten EPUB did not read back correctly'); }
     const z2 = await openZip(tmp); const n2 = (await entries(z2)).filter(e => !/\/$/.test(e.fileName)).length; z2.close();
     if (n2 !== list.filter(e => !/\/$/.test(e.fileName)).length + (list.some(e => e.fileName === 'mimetype') ? 0 : 1)) { fs.rmSync(tmp, { force: true }); throw new Error('The rewritten EPUB lost files'); }
     zip.close();
+    progress.step = 'putting the new copy in place';
     await fs.promises.rename(tmp, file);
     return { written: true };
   } finally { try { zip.close(); } catch {} }
@@ -226,6 +247,11 @@ async function writePdf(file, r) {
 }
 
 // ── The plan and the write ─────────────────────────────────────────
+const FILE_TIMEOUT_MS = 120000;
+function withTimeout(promise, ms, message) {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(typeof message === 'function' ? message() : message)), ms); t.unref?.(); })]).finally(() => clearTimeout(t));
+}
 function createBookWriter({ db, getRoot, logger = null, embed = { epub: true, pdf: true }, cleanup = () => true }) {
   // What write() would do for this book. → { sidecar, opf, files: [{ path, format, action }], delete: [paths], record }
   function plan(bookId) {
@@ -241,13 +267,25 @@ function createBookWriter({ db, getRoot, logger = null, embed = { epub: true, pd
   }
 
   // Write it. Stops before touching anything when a path is outside the books folder.
-  async function write(bookId) {
+  // One write per book at a time: a second ask while one is going gets the same result (2026-11-27: Between
+  // Muslims sat on "Writing" with its rewritten copy finished but never put in place). A file that takes longer
+  // than FILE_TIMEOUT_MS is left as it was and reported, so one file cannot hold up the whole run.
+  const writing = new Map();
+  function write(bookId) {
+    if (writing.has(bookId)) return writing.get(bookId);
+    const w = writeOnce(bookId).finally(() => writing.delete(bookId));
+    writing.set(bookId, w);
+    return w;
+  }
+  async function writeOnce(bookId) {
     const p = plan(bookId);
     if (p.outside.length) throw new Error(`Refused: outside the books folder: ${p.outside.join(', ')}`);
     const done = { sidecar: null, files: [], deleted: [], skipped: [], errors: [] };
     for (const f of p.files) {
       try {
-        const res = f.format === 'epub' && embed.epub ? await writeEpub(f.path, p.record) : f.format === 'pdf' && embed.pdf ? await writePdf(f.path, p.record) : null;
+        const progress = { step: 'starting' };
+        const work = f.format === 'epub' && embed.epub ? writeEpub(f.path, p.record, progress) : f.format === 'pdf' && embed.pdf ? writePdf(f.path, p.record) : null;
+        const res = work && await withTimeout(work, FILE_TIMEOUT_MS, () => `took longer than ${FILE_TIMEOUT_MS / 1000} s (${progress.step}); the file was left as it was`);
         if (res?.written) done.files.push(f.path); else if (res?.skipped) done.skipped.push(`${path.basename(f.path)}: ${res.skipped}`);
       } catch (e) { done.errors.push(`${path.basename(f.path)}: ${e.message}`); }
     }

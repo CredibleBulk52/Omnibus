@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
 import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
@@ -123,20 +123,31 @@ export function BooksLibraryAdmin() {
   const [part, setPart] = useState(null);   // the run controls opened from the pipeline or Needs you
   // Every group starts closed so all of them are visible at once (like the comics Library page, 2026-11-27).
   const [open, toggle, openGroup] = useOpenGroups([]);
-  const load = useCallback(async () => {
+  const [loadedAt, setLoadedAt] = useState(0);
+  // light: only the scan and the run (while something is going); the rest every fifth time.
+  const load = useCallback(async ({ light = false } = {}) => {
     try {
-      const [st, rv, sc, jb, o] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'),
-        getJson('/api/admin/bookshelf/metadata/job'), getJson('/api/admin/bookshelf/overview').catch(() => null)]);
-      setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setPipe(jb); setOv(o); setError(null);
+      if (light) {
+        const [sc, jb] = await Promise.all([getJson('/api/admin/bookshelf/scan'), getJson('/api/admin/bookshelf/metadata/job')]);
+        setScan(sc); setJob(jb.job); setPipe(jb); setError(null);
+      } else {
+        const [st, rv, sc, jb, o] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'),
+          getJson('/api/admin/bookshelf/metadata/job'), getJson('/api/admin/bookshelf/overview').catch(() => null)]);
+        setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setPipe(jb); setOv(o); setError(null);
+      }
     } catch (e) { setError(e.message); }
+    setLoadedAt(Date.now());
   }, []);
   useEffect(() => { load(); document.title = 'Library · Books admin · Omnibus'; }, [load]);
-  // Poll while a scan or a run is going; otherwise every minute.
+  // Refresh one request round at a time (2026-11-27: overlapping two-second polls kept the server too busy to
+  // finish a write): every 3 s while a scan or a run is going, the whole page every fifth time; else every minute.
   const busy = scan?.running || job?.running || ov?.pipeline?.ai?.running;
+  const polls = useRef(0);
   useEffect(() => {
-    const t = setInterval(load, busy ? 2000 : 60000);
-    return () => clearInterval(t);
-  }, [busy, load]);
+    if (!loadedAt) return undefined;
+    const t = setTimeout(() => { polls.current += 1; load({ light: busy && polls.current % 5 !== 0 }); }, busy ? 3000 : 60000);
+    return () => clearTimeout(t);
+  }, [loadedAt, busy, load]);
   const set = async (k, v) => { setS(x => ({ ...x, [k]: v })); try { await post('/api/admin/bookshelf/settings', { [k]: v }, 'PUT'); } catch (e) { setError(e.message); } };
   const flag = (k, def) => (s?.[k] == null || s[k] === '' ? def : s[k] === '1' || s[k] === 'true');
   const resetAll = async () => {

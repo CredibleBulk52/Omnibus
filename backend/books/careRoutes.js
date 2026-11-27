@@ -36,7 +36,7 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     let duplicates = 0; try { duplicates = duplicateGroups().length; } catch { /* none */ }
     const autoWrite = ['1', 'true'].includes(String(settingOf('books_auto_write')));
     let due = { never: [], recheck: [] }, unwritten = 0;
-    try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); if (pipeline?.dueWrites) unwritten = pipeline.dueWrites().length; } catch { /* not ready */ }
+    try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); unwritten = pipeline?.dueWriteCount ? pipeline.dueWriteCount() : pipeline?.dueWrites ? pipeline.dueWrites().length : 0; } catch { /* not ready */ }
     const reviewed = n('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?', REVIEW_VERSION);
     const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
     const info = { notLookedUp: due.never.length, recheck: due.recheck.length, noMatch: status.none || 0, notReviewed: total - reviewed,

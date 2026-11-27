@@ -42,6 +42,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
   const lane = createLookupLane({ db, logger, version });
   const L = lookupImpl || createBookLookup({ db, lane, getSetting, dbDir, logger });
+  // Any change to a record (a lookup, an edit, the AI) clears the cached count of books to write (below).
+  { const apply = L.apply; L.apply = async (...a) => { try { return await apply(...a); } finally { dueCache = null; } }; }
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
     cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
@@ -145,7 +147,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     catch (e) { fail(res, e); }
   });
   app.post('/api/admin/bookshelf/books/:id/write', requireAdmin, async (req, res) => {
-    try { res.json(await W.write(req.params.id)); } catch (e) { fail(res, e, 400); }
+    try { res.json(await W.write(req.params.id)); } catch (e) { fail(res, e, 400); } finally { dueCache = null; }
   });
 
   app.get('/api/admin/bookshelf/review', requireAdmin, (req, res) => {
@@ -165,6 +167,12 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     return db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
       .filter(b => { const r = recordFor(db, b.id); return r && r.copies.length && recordHash(r) !== b.written_hash; });
   }
+  // The count for the status endpoints (Manage library polls them): kept for 20 seconds, cleared when a run ends.
+  let dueCache = null;
+  const dueWriteCount = () => {
+    if (!dueCache || Date.now() - dueCache.at > 20000) dueCache = { at: Date.now(), n: dueWrites().length };
+    return dueCache.n;
+  };
   // Write what changed: now, or after the run going (when that run will not write after this point itself).
   function requestWrite(reason) {
     if (job?.running) { if (!(job.willWrite && !job.writing)) job.writeAgain = reason; return null; }
@@ -219,6 +227,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       if (write && !job.stop && !job.stoppedEarly) {
         job.writing = true;
         const due = dueWrites();
+        job.writeTotal = (limit ? Math.min(limit, due.length) : due.length);
         job.total += due.length;
         for (const b of limit ? due.slice(0, limit) : due) {
           if (job.stop) break;
@@ -228,7 +237,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
           job.done++;
         }
       }
-    } finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); }
+    } finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); dueCache = null; }
     logger?.info?.('books-metadata', 'Metadata run finished', { reason, scope, looked: job.looked, applied: job.applied, review: job.review, written: job.written, errors: job.errors.length });
     if (job.writeAgain) { const again = job.writeAgain; setImmediate(() => requestWrite(again)); }
     if ((reason === 'nightly' || reason === 'manual') && lookup) setSetting('books_lookup_last', JSON.stringify({ reason, at: job.finishedAt, looked: job.looked, applied: job.applied, review: job.review,
@@ -261,7 +270,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   });
   app.get('/api/admin/bookshelf/metadata/job', requireAdmin, (req, res) => {
     const due = dueLookups();
-    res.json({ job, due: { never: due.never.length, recheck: due.recheck.length, recheckDays: RECHECK_DAYS, write: dueWrites().length }, nightly: getSetting('books_lookup_nightly') !== '0',
+    res.json({ job, due: { never: due.never.length, recheck: due.recheck.length, recheckDays: RECHECK_DAYS, write: job?.running && job.writing ? Math.max(0, (job.writeTotal || 0) - job.written) : dueWriteCount() }, nightly: getSetting('books_lookup_nightly') !== '0',
       window: NIGHT, last: parse(getSetting('books_lookup_last'), null) });
   });
   app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
@@ -309,6 +318,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // the automatic flow). Files already written are not changed.
   const coverDir = path.resolve(dbDir, 'book-covers');
   function resetBook(id) {
+    dueCache = null;
     const b = db.prepare('SELECT id, cover_file FROM books WHERE id = ?').get(id);
     if (!b) throw new Error('Book not found');
     if (b.cover_file && path.dirname(path.resolve(b.cover_file)) === coverDir && path.basename(b.cover_file).startsWith('src-')) {
@@ -365,7 +375,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
     if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, nightly, dueLookups, dueWrites, requestWrite, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

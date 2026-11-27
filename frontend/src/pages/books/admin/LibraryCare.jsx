@@ -22,9 +22,10 @@ function usePolled(url, running) {
   const load = useCallback(() => getJson(url).then(d => { setData(d); setError(''); }, e => setError(e.message)), [url]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
+    // One request at a time: the next is asked 2.5 s after the last answer (2026-11-27: overlapping polls slowed a write).
     if (!running(data)) return undefined;
-    const t = setInterval(load, 2000);
-    return () => clearInterval(t);
+    const t = setTimeout(load, 2500);
+    return () => clearTimeout(t);
   }, [data, load, running]);
   return [data, error, load, setError];
 }
