@@ -91,7 +91,7 @@ test('review: gaps filled, errors corrected, only with checked evidence; edition
   assert.match(why.year, /another edition/); assert.match(why.isbn, /only from the book's own pages/); assert.match(why.series, /no record/);
   assert.equal(r.suggestion.changes.subtitle.value, 'Time\'s Shadow Book Two');
   assert.doesNotMatch(b.description, /Locus|FORGE/); assert.match(b.description, /Captain Blite/);
-  assert.equal(JSON.parse(b.field_sources).firstPublished, 'assistant'); assert.equal(b.ai_version, 2);
+  assert.equal(JSON.parse(b.field_sources).firstPublished, 'assistant'); assert.equal(b.ai_version, 3);
   await E.accept(r.answerId, 'change:subtitle');
   assert.equal(fields(db, 'da').subtitle, 'Time\'s Shadow Book Two');
   assert.equal(E.undoAnswer(r.answerId), true);
@@ -199,7 +199,7 @@ test('care: duplicate copies and books without details', async t => {
   await book('d4', 'Calibans War (2012)', 'Someone Else', { status: null, genres: '[]' });
   db.prepare("INSERT INTO book_identifiers VALUES ('d3', 'isbn', '9780316129060'), ('d4', 'isbn', '9780316129060')").run();
   const routes = {};
-  const app = { get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); } };
+  const app = { get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); }, put: (p, ...h) => { routes[`PUT ${p}`] = h.pop(); } };
   const care = registerCareRoutes({ app, db, requireAdmin: (q, s, n) => n(), enricher: E });
   const groups = care.duplicateGroups();
   assert.equal(groups.length, 2);
@@ -239,3 +239,28 @@ test('a settled book: the fresh lookup refreshes what a lookup gave (old tags go
   assert.equal(b.metadata_status, 'settled'); assert.ok(r.applied.includes('refresh'));
 });
 
+
+test('genres and tags (2026-11-27): both from the lists, a tag brings its genre, an edited list stays, a new tag waits for an admin; Apply this record keeps them', async t => {
+  const G = require('./genres');
+  G.setTaxonomy(null); t.after(() => G.setTaxonomy(null));
+  const { db, E, L, book, prompts, settings } = await setup(t, () => ({ changes: [], description: { action: 'keep' }, genres: ['Adventure', 'Science Fiction'],
+    tags: ['Space Opera', 'Military SF', 'Made Up'], newTags: [{ name: 'Biopunk', genre: 'Science Fiction' }, { name: 'Space Opera', genre: 'Science Fiction' }] }));
+  await book('g1', 'Dark Agent', 'Neal Asher', { genres: '["Space Opera","Adventure"]' });
+  const r = await E.enrichBook('g1');
+  assert.match(prompts[0], /Science Fiction \[tags: Space Opera, Military SF/); assert.match(prompts[0], /tags for any genre: .*Short Stories/);
+  let b = fields(db, 'g1');
+  assert.deepEqual(JSON.parse(b.genres), ['Science Fiction']); assert.deepEqual(JSON.parse(b.tags), ['Space Opera', 'Military SF']);
+  assert.deepEqual(r.suggestion.tags, [{ name: 'Biopunk', genre: 'Science Fiction' }], 'only a tag not on the lists');
+  await E.accept(r.answerId, 'tag:Biopunk');
+  assert.deepEqual(JSON.parse(fields(db, 'g1').tags), ['Space Opera', 'Military SF', 'Biopunk']);
+  assert.ok(G.lists().tags.some(x => x.name === 'Biopunk' && x.genre === 'Science Fiction')); assert.ok(settings.get('books_taxonomy'));
+  // Apply this record (an admin's pick) leaves what the enricher set.
+  await L.apply('g1', { genres: ['Fantasy'], tags: [], language: 'en' }, {}, { by: 'review', keepFrom: ['assistant', 'web'] });
+  b = fields(db, 'g1');
+  assert.deepEqual(JSON.parse(b.genres), ['Science Fiction']); assert.equal(b.language, 'en');
+  // Genres an admin edited stay; tags are fitted to them.
+  await book('g2', 'A Fantasy', 'B Writer', { genres: '["Fantasy"]', sources: '{"genres":"edit"}' });
+  await E.enrichBook('g2');
+  b = fields(db, 'g2');
+  assert.deepEqual(JSON.parse(b.genres), ['Fantasy']); assert.deepEqual(JSON.parse(b.tags || '[]'), []);
+});

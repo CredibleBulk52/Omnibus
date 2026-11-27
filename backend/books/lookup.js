@@ -42,7 +42,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     const authors = db.prepare(`SELECT p.name, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position`).all(bookId);
     const isbns = [...new Set([b.isbn, ...db.prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn'").all(bookId).map(r => r.value)].filter(Boolean))];
     const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(bookId);
-    return { ...b, authors, isbns, junkTitle: !!b.junk_title, series: series?.name || null, seriesIndex: series?.position || null, genres: parse(b.genres, []) };
+    return { ...b, authors, isbns, junkTitle: !!b.junk_title, series: series?.name || null, seriesIndex: series?.position || null, genres: parse(b.genres, []), tags: parse(b.tags, []) };
   }
 
   // A candidate with its full details; what the search had stays when the details call has less (match.fill).
@@ -156,11 +156,13 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
   // Locked fields are kept; an edit locks the fields it changes.
   // by 'assistant' (the book enricher): fields the AI gave are marked 'assistant'; keepStatus leaves the
   // book's status as it is (genres or a description added to a book not yet settled).
-  async function apply(bookId, record, from, { by = 'lookup', lockEdited = by === 'edit', keepStatus = false } = {}) {
+  // keepFrom: sources whose fields stay (Apply this record keeps what the book enricher and the web set).
+  async function apply(bookId, record, from, { by = 'lookup', lockEdited = by === 'edit', keepStatus = false, keepFrom = [] } = {}) {
     const old = db.prepare('SELECT * FROM books WHERE id = ?').get(bookId);
     if (!old) throw new Error('Book not found');
     const locked = new Set(parse(old.locked, [])), sources = parse(old.field_sources, {});
-    const can = k => by === 'edit' || !locked.has(k);
+    const kept = new Set(Object.keys(sources).filter(k => keepFrom.includes(sources[k])));
+    const can = k => by === 'edit' || (!locked.has(k) && !kept.has(k));
     const src = k => (by === 'edit' ? 'edit' : from[k] || by);
     const cols = {};
     const col = (k, column, value) => { if (record[k] === undefined || !can(k)) return; cols[column] = value; sources[k] = src(k); if (lockEdited) locked.add(k); };

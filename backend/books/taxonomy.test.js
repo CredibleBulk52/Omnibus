@@ -1,0 +1,147 @@
+'use strict';
+// Genres and tags as two lists (genres.js), the copyright page (copyright.js) and Kindle files (mobi.js), 2026-11-27.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'), os = require('os'), path = require('path');
+const Database = require('better-sqlite3');
+const G = require('./genres');
+const C = require('./copyright');
+const M = require('./mobi');
+const { initBooksSchema } = require('./schema');
+
+// A Kindle file, built the way Kindle and Calibre write one: a Palm database whose record 0 holds the PalmDOC and
+// MOBI headers and an EXTH block, then text records of 4096 bytes, each followed by its trailing entries.
+function kindle({ name = 'Dark Agent', exth = {}, html, compress = false, extraFlags = 3 }) {
+  const text = Buffer.from(html, 'utf8');
+  const recs = [];
+  for (let i = 0; i < text.length; i += 4096) {
+    const chunk = text.subarray(i, i + 4096);
+    let data = chunk;
+    if (compress) { const out = []; for (const b of chunk) { if ((b >= 1 && b <= 8) || b >= 0x80) out.push(1, b); else out.push(b); } data = Buffer.from(out); }
+    const tail = [];
+    if (extraFlags & 1) tail.push(0x00);           // multibyte: (0 & 3) + 1 = this one byte
+    if (extraFlags & 2) tail.push(0x81);           // an indexing entry of one byte (its size, read backwards)
+    recs.push(Buffer.concat([data, Buffer.from(tail)]));
+  }
+  const exthRecs = Object.entries(exth).flatMap(([type, vals]) => [].concat(vals).map(v => { const b = Buffer.from(v, 'utf8'); const h = Buffer.alloc(8); h.writeUInt32BE(Number(type)); h.writeUInt32BE(b.length + 8, 4); return Buffer.concat([h, b]); }));
+  const exthBody = Buffer.concat(exthRecs);
+  const exthHead = Buffer.alloc(12); exthHead.write('EXTH', 0, 'latin1'); exthHead.writeUInt32BE(12 + exthBody.length, 4); exthHead.writeUInt32BE(exthRecs.length, 8);
+  const r0 = Buffer.alloc(16 + 232);
+  r0.writeUInt16BE(compress ? 2 : 1, 0); r0.writeUInt32BE(text.length, 4); r0.writeUInt16BE(recs.length, 8); r0.writeUInt16BE(4096, 10);
+  r0.write('MOBI', 16, 'latin1'); r0.writeUInt32BE(232, 20); r0.writeUInt32BE(2, 24); r0.writeUInt32BE(65001, 28);
+  const nameBuf = Buffer.from(name, 'utf8');
+  r0.writeUInt32BE(r0.length + exthHead.length + exthBody.length, 84); r0.writeUInt32BE(nameBuf.length, 88);
+  r0.writeUInt32BE(0x40, 0x80); r0.writeUInt16BE(extraFlags, 0xF2);
+  const record0 = Buffer.concat([r0, exthHead, exthBody, nameBuf, Buffer.alloc(4)]);
+  const all = [record0, ...recs];
+  const head = Buffer.alloc(78 + 8 * all.length + 2);
+  head.write(name.replace(/ /g, '_').slice(0, 31), 0, 'latin1'); head.write('BOOKMOBI', 60, 'latin1'); head.writeUInt16BE(all.length, 76);
+  let off = head.length;
+  all.forEach((r, i) => { head.writeUInt32BE(off, 78 + 8 * i); off += r.length; });
+  return Buffer.concat([head, ...all]);
+}
+
+const COPYRIGHT = '<p>Also by Neal Asher</p><p>First published 2026 by Tor</p><p>This electronic edition published 2026 by Tor an imprint of Pan Macmillan</p><p>ISBN 978-1-0350-3791-9</p><p>Copyright © Neal Asher 2026</p>';
+
+test('Kindle files: the header\'s metadata, the text (plain and PalmDOC), the copyright page at the back', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-mobi-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const html = `<html><body><h1>DARK AGENT</h1><p>Contents</p>${'<p>Blite and Cormac ran — through the ship’s hold.</p>'.repeat(300)}${COPYRIGHT}</body></html>`;
+  for (const compress of [false, true]) {
+    const file = path.join(dir, `da${compress ? 'c' : ''}.mobi`);
+    fs.writeFileSync(file, kindle({ html, compress, exth: { 100: 'Asher, Neal', 101: 'Macmillan', 106: '2026-09-01', 524: 'en', 503: 'Dark Agent' } }));
+    const m = await M.readMobi(file);
+    assert.equal(m.title, 'Dark Agent'); assert.deepEqual(m.authors.map(a => a.name), ['Neal Asher']);
+    assert.equal(m.publisher, 'Macmillan'); assert.equal(m.language, 'en');
+    assert.equal(m.year, null, 'the header\'s date is when the file was made, not the edition');
+    assert.equal(m.isbn, '9781035037919', 'from the copyright page at the back');
+    const t2 = await M.mobiText(file, { maxChars: 3000 });
+    assert.match(t2, /^DARK AGENT/); assert.match(t2, /ship’s hold/, 'UTF-8 text survives the records\' trailing bytes');
+    assert.match(t2, /\[The copyright page, from further in the book\][\s\S]*First published 2026 by Tor[\s\S]*978-1-0350-3791-9/);
+    assert.ok(t2.length <= 3000);
+  }
+  assert.equal(M.palmdoc(Buffer.from([0x61, 0x62, 0x63, 0x80, 0x18, 0xC2])).toString(), 'abcabc B', 'a copy back and a space pair');
+  fs.writeFileSync(path.join(dir, 'x.mobi'), 'not a book');
+  await assert.rejects(M.readMobi(path.join(dir, 'x.mobi')), /not a Kindle book/);
+});
+
+test('the copyright page: found anywhere; the ebook\'s ISBN when several are listed', () => {
+  const back = `${'Chapter text. '.repeat(400)}Tor is a registered trademark.\nISBN 978-1-250-76871-1 (ebook)\nISBN 978 - 1 - 250 - 76872 - 8 (trade paperback)\nFirst Edition: November 2021\nCopyright © 2021`;
+  assert.equal(C.ownIsbn(back), '9781250768711');
+  assert.equal(C.ownIsbn('ISBN 978-1-250-38829-2 (hardcover)\nISBN 978-1-250-38830-8 (ebook)\nAll rights reserved'), '9781250388308');
+  assert.equal(C.ownIsbn('A novel that mentions ISBN 978-1-250-38829-2 once.'), null, 'one mark is not a copyright page');
+  assert.equal(C.withCopyright('Title page. First published 2020 by Orbit. ISBN 9780316129084', 'x'), 'Title page. First published 2020 by Orbit. ISBN 9780316129084');
+});
+
+test('two lists: broad genres, tags that bring their genre; old one-level names converted', () => {
+  G.setTaxonomy(null);
+  let m = G.mapSubjects(['Fiction / Science Fiction / Military', 'Fiction / Science Fiction / Space Opera', 'Science Fiction']);
+  assert.deepEqual(m.genres, ['Science Fiction']); assert.deepEqual(m.tags.sort(), ['Military SF', 'Space Opera']);
+  m = G.mapSubjects(['Space opera']);
+  assert.deepEqual(m.genres, ['Science Fiction'], 'a tag alone still puts the book on its shelf');
+  m = G.mapSubjects(['History', 'World War, 1939-1945', 'Iraq']);
+  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Military History']);
+  assert.deepEqual(G.relabel(['Space Opera', 'Military SF', 'Adventure'], []), { genres: ['Science Fiction'], tags: ['Space Opera', 'Military SF', 'Adventure'] });
+  assert.deepEqual(G.relabel(['Mystery', 'Crime', 'Economics'], ['kindle-import']).genres, ['Mystery & Crime', 'Economics & Business']);
+  // At most 3 genres; a tag's genre is never the one dropped.
+  assert.deepEqual(G.settle(['History', 'Science', 'Philosophy', 'Law'], ['Cold War']), { genres: ['History', 'Science', 'Philosophy'], tags: ['Cold War'] });
+  assert.deepEqual(G.settle(['Science', 'Philosophy', 'Law'], ['Cold War']).genres, ['Science', 'Philosophy', 'History']);
+  assert.equal(G.mapSubjects(['Political science', 'History', 'History']).genres.includes('Science'), false);
+});
+
+test('editing the lists: renames follow on every book, removed names go, edited genres are converted', () => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const settings = new Map(), set = (k, v) => settings.set(k, v), get = k => settings.get(k) ?? null;
+  G.setTaxonomy(null);
+  const add = (id, genres, tags, src = '{}') => db.prepare("INSERT INTO books (id, title, sort_title, genres, tags, field_sources) VALUES (?, ?, ?, ?, ?, ?)").run(id, id, id, JSON.stringify(genres), JSON.stringify(tags), src);
+  add('a', ['Space Opera', 'Military SF', 'Adventure'], [], '{"genres":"assistant"}');
+  add('b', ['Fiction / Science Fiction / Cyberpunk'], ['kindle-import']);
+  add('c', ['Mystery', 'Thriller'], [], '{"genres":"edit"}');
+  assert.equal(G.initTaxonomy(db, get, set), 3, 'the split, once');
+  assert.equal(G.initTaxonomy(db, get, set), 0);
+  const row = id => { const r = db.prepare('SELECT genres, tags FROM books WHERE id = ?').get(id); return { genres: JSON.parse(r.genres), tags: JSON.parse(r.tags) }; };
+  assert.deepEqual(row('a'), { genres: ['Science Fiction'], tags: ['Space Opera', 'Military SF', 'Adventure'] });
+  assert.deepEqual(row('b'), { genres: ['Science Fiction'], tags: ['Cyberpunk'] });
+  assert.deepEqual(row('c'), { genres: ['Mystery & Crime', 'Thriller'], tags: [] });
+  // Rename Science Fiction, drop Adventure, add a tag.
+  const L = G.lists();
+  const next = { genres: L.genres.map(g => (g.name === 'Science Fiction' ? { ...g, name: 'SF' } : g)),
+    tags: [...L.tags.filter(t => t.name !== 'Adventure').map(t => (t.genre === 'Science Fiction' ? { ...t, genre: 'SF' } : t)), { name: 'Solarpunk', genre: 'SF', words: ['solar punk'] }] };
+  const r = G.saveLists(db, set, next);
+  assert.ok(r.changed >= 2); assert.notEqual(r.version, '2026-11-27');
+  assert.deepEqual(row('a'), { genres: ['SF'], tags: ['Space Opera', 'Military SF'] });
+  assert.deepEqual(G.mapSubjects(['Solar punk']), { genres: ['SF'], tags: ['Solarpunk'], kind: 'fiction', audience: 'adult' }, 'an added tag\'s words map');
+  assert.throws(() => G.saveLists(db, set, { genres: [{ name: 'A' }, { name: 'a' }], tags: [] }), /twice/);
+  G.saveLists(db, set, G.defaults());
+  assert.equal(settings.get('books_taxonomy'), '', 'back to the built-in lists');
+  assert.deepEqual(row('a').genres, ['Science Fiction']);
+  G.setTaxonomy(null);
+});
+
+test('the scan: a Kindle file\'s header and copyright page; an EPUB\'s copyright page at the back; subjects onto the lists', async t => {
+  const archiver = require('archiver');
+  const { readLibrary } = require('./scanner');
+  G.setTaxonomy(null);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-scan-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'Neal Asher'));
+  fs.writeFileSync(path.join(root, 'Neal Asher', 'Dark Agent.mobi'), kindle({ html: `<p>DARK AGENT</p>${'<p>Text.</p>'.repeat(50)}${COPYRIGHT}`,
+    exth: { 100: 'Neal Asher', 101: 'Macmillan', 105: ['Fiction / Science Fiction / Space Opera', 'Fiction / Science Fiction / Military'], 524: 'en' } }));
+  // An EPUB whose package gives no ISBN; its copyright page is the last document.
+  fs.mkdirSync(path.join(root, 'Adrian Tchaikovsky'));
+  const file = path.join(root, 'Adrian Tchaikovsky', 'Elder Race.epub');
+  await new Promise((res, rej) => {
+    const out = fs.createWriteStream(file), z = archiver('zip'); out.on('close', res); z.on('error', rej); z.pipe(out);
+    z.append('application/epub+zip', { name: 'mimetype', store: true });
+    z.append('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', { name: 'META-INF/container.xml' });
+    const docs = Array.from({ length: 14 }, (_, i) => i);
+    z.append(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0"><metadata><dc:title>Elder Race</dc:title><dc:creator>Adrian Tchaikovsky</dc:creator></metadata>
+      <manifest>${docs.map(i => `<item id="d${i}" href="d${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine>${docs.map(i => `<itemref idref="d${i}"/>`).join('')}</spine></package>`, { name: 'c.opf' });
+    for (const i of docs) z.append(`<html><body><p>${i === 13 ? 'ISBN 978-1-250-76871-1 (ebook)<br/>ISBN 978-1-250-76872-8 (trade paperback)<br/>First Edition: November 2021' : `Chapter ${i}. ${'Words. '.repeat(200)}`}</p></body></html>`, { name: `d${i}.xhtml` });
+    z.finalize();
+  });
+  const { books } = await readLibrary(root);
+  const all = [...books.values()].map(b => b.fields);
+  const da = all.find(f => f.title === 'Dark Agent'), er = all.find(f => f.title === 'Elder Race');
+  assert.equal(da.publisher, 'Macmillan'); assert.equal(da.isbn, '9781035037919'); assert.equal(da.identifiedBy, 'kindle');
+  assert.deepEqual(da.genres, ['Science Fiction']); assert.deepEqual(da.tags.sort(), ['Military SF', 'Space Opera']);
+  assert.equal(er.isbn, '9781250768711', 'the ebook ISBN from the copyright page at the back');
+});

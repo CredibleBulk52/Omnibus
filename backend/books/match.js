@@ -190,13 +190,12 @@ function merge(file, sure) {
   const covers = [];
   for (const s of ORDER.cover) for (const c of sure.filter(x => x.source === s)) for (const url of [...(c.coverUrls || []), c.coverUrl]) if (url && !covers.some(x => x.url === url)) covers.push({ url, source: s });
   if (covers.length) { set('coverUrl', covers[0].url, covers[0].source); rec.coverUrls = covers; }
-  // Genres (up to 4) from every sure source's subjects together, the files' subjects too. Tags only from
-  // Hardcover's genres and Google's categories (English, curated): Open Library's subjects are many languages
-  // and catalogue markup ("Werbung", "series:The Expanse"), used for the genres only (2026-11-26).
-  const subjects = [...sure.flatMap(c => c.subjects || []), ...(file.genres || [])];
+  // Genres (1-3) and tags (up to 6) from every sure source's subjects together, the files' own genres and tags
+  // too, mapped onto the two lists (genres.js, 2026-11-27). Subjects that map to neither are dropped: Open
+  // Library's are many languages and catalogue markup ("Werbung", "series:The Expanse").
+  const subjects = [...sure.flatMap(c => c.subjects || []), ...(file.genres || []), ...(file.tags || [])];
   const g = mapSubjects(subjects);
-  const tagSubjects = sure.filter(c => c.source !== 'openlibrary').flatMap(c => c.subjects || []);
-  const tags = cleanTags(mapSubjects(tagSubjects).tags, g.genres);
+  const tags = g.tags;
   const subjectSources = [...new Set(sure.filter(c => c.subjects?.length).map(c => c.source))].join('+') || 'file';
   set('genres', g.genres, subjectSources); set('kind', g.kind, subjectSources); set('audience', g.audience, subjectSources);
   // A source answered about subjects: its genres and tags replace earlier ones even when empty (an old

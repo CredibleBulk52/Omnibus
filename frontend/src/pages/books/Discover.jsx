@@ -122,7 +122,7 @@ export function MyShelvesPage() {
           <div className="bks-series-shelves">
             {byGenre.map(([g, list]) => (
               <section key={g} className="bks-series-shelf" aria-label={g}>
-                <header className="bks-series-head"><span className="bks-plate">{g}</span><span className="bks-muted">{list.length} books</span></header>
+                <header className="bks-series-head"><Link className="bks-plate" to={`/books/genre/${encodeURIComponent(g)}`}>{g}</Link><span className="bks-muted">{list.length} books</span></header>
                 <WoodShelf books={list} label={g} />
               </section>
             ))}

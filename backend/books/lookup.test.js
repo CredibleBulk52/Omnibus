@@ -110,7 +110,7 @@ test('by ISBN: all three sources sure; the record takes each field from the agre
   assert.equal(r.record.firstPublished, 2022); assert.equal(r.from.firstPublished, 'hardcover');
   assert.equal(r.record.publisher, 'Tor', 'edition facts from the edition with this ISBN (Open Library before Hardcover)');
   assert.equal(r.record.language, 'en'); assert.equal(r.record.isbn, undefined, 'the book\'s own ISBN stays (its files gave it)');
-  assert.deepEqual(r.record.genres.slice(0, 2), ['Space Opera', 'Science Fiction']); assert.equal(r.record.kind, 'fiction');
+  assert.deepEqual(r.record.genres, ['Science Fiction']); assert.ok(r.record.tags.includes('Space Opera'), 'the specific one is a tag'); assert.equal(r.record.kind, 'fiction');
   assert.deepEqual(r.record.identifiers, { hardcover: '77', openlibrary_work: 'OL1W', openlibrary_edition: 'OL1M', google: 'g1' });
   // Hardcover refused the full query; the smaller one was asked and the refusal is kept for the metadata lab.
   assert.match(r.bySource.hardcover.problems[0], /cached_contributors/);
@@ -142,7 +142,7 @@ test('by title and author: one clear match is sure (details fetched); a junk tit
   const r = await L.lookup('b2');
   const ol = r.bySource.openlibrary.candidates;
   assert.equal(ol[0].sure, true); assert.equal(ol[1].sure, false);
-  assert.match(ol[0].description, /tidewright/, 'details fetched'); assert.deepEqual(r.record.genres, ['Epic Fantasy', 'Fantasy']);
+  assert.match(ol[0].description, /tidewright/, 'details fetched'); assert.deepEqual(r.record.genres, ['Fantasy']); assert.deepEqual(r.record.tags, ['Epic Fantasy']);
   book('b3', 'admin', null, { junk: 1 });
   const j = await L.lookup('b3');
   assert.equal(j.status, 'none'); assert.deepEqual(j.bySource.openlibrary.asked, []);
@@ -152,8 +152,8 @@ test('matching and genres', () => {
   assert.equal(M.titleScore('Kant', 'Kant: A Very Short Introduction'), 0.85);
   assert.equal(M.authorScore([{ name: 'J.R.R. Tolkien' }], [{ name: 'J. R. R. Tolkien' }]), 1);
   const g = mapSubjects(['History', 'Politics and government', 'Iraq', 'World War, 1939-1945']);
-  assert.equal(g.kind, 'nonfiction'); assert.ok(g.genres.includes('Military History') && g.genres.includes('History'));
-  assert.ok(g.tags.includes('Iraq'));
+  assert.equal(g.kind, 'nonfiction'); assert.ok(g.genres.includes('History') && g.tags.includes('Military History'));
+  assert.ok(!g.tags.includes('Iraq'), 'subjects off the lists are dropped');
 });
 
 test('Dark Agent (first real run): the fuller Hardcover copy; Google sure despite a series-titled edition; dates and covers kept right', async t => {

@@ -466,6 +466,9 @@ body[data-side="books"] { background: #121417; }
 .bks-shell .bks-detail-authors a { text-decoration: none; }
 .bks-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .bks-chip { font-size: 12px; padding: 3px 11px; border-radius: 11px; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); background: rgba(0,0,0,.2); }
+a.bks-chip { text-decoration: none; }
+a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); color: var(--bk-head); }
+.bks-chip-tag { border-style: dashed; background: transparent; }
 .bks-formats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 22px; }
 .bks-format { display: inline-flex; align-items: baseline; gap: 8px; padding: 7px 13px; border-radius: 8px; background: rgba(0,0,0,.3); border: 1px solid var(--bk-line-strong); font-size: 13px; color: var(--bk-soft); }
 .bks-format strong { color: var(--bk-head); letter-spacing: .06em; }

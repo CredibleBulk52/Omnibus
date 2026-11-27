@@ -21,7 +21,7 @@ const { createBookWriter, recordFor, recordHash } = require('./writer');
 const { merge, fill } = require('./match');
 const fs = require('fs');
 const path = require('path');
-const { GENRES, GENRE_VERSION } = require('./genres');
+const G = require('./genres');
 const { createBookEnricher } = require('./enricher');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -30,6 +30,9 @@ const on = v => v === true || v === '1' || v === 'true';
 
 function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, ai = null, aiReady = () => false,
   callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null }) {
+  // The genre and tag lists (genres.js): the saved ones, and books put on them once after a change.
+  try { const n = G.initTaxonomy(db, getSetting, setSetting); if (n) logger?.info?.('books', `Genres and tags: ${n} book(s) moved onto the lists`); }
+  catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
   const lane = createLookupLane({ db, logger, version });
   const L = createBookLookup({ db, lane, getSetting, dbDir, logger });
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
@@ -82,14 +85,16 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     try {
       const { record, from = {} } = req.body || {};
       if (!record || typeof record !== 'object') return res.status(400).json({ error: 'record required' });
-      await L.apply(req.params.id, record, from, { by: req.body.by === 'lookup' ? 'lookup' : 'review' });
+      // What the book enricher or the web set stays: an admin applying the lookup's record takes the sources'
+      // other fields, not a step back from the review (2026-11-27).
+      await L.apply(req.params.id, record, from, { by: req.body.by === 'lookup' ? 'lookup' : 'review', keepFrom: ['assistant', 'web'] });
       res.json({ ok: true, book: recordFor(db, req.params.id) });
     } catch (e) { fail(res, e); }
   });
   // An edit: only the fields sent; they are locked so no lookup or scan replaces them.
   const EDITABLE = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'line', 'lineIndex', 'firstPublished', 'year', 'editionDate', 'publisher', 'language', 'isbn',
     'pages', 'description', 'genres', 'tags', 'kind', 'audience'];
-  app.get('/api/admin/bookshelf/genres', requireAdmin, (req, res) => res.json({ version: GENRE_VERSION, genres: GENRES.map(([name, kind]) => ({ name, kind })) }));
+  app.get('/api/admin/bookshelf/genres', requireAdmin, (req, res) => res.json(G.lists()));
   // A review pick: one candidate (from the last lookup) becomes the book's record, with its full details.
   app.post('/api/admin/bookshelf/books/:id/pick', requireAdmin, async (req, res) => {
     try {
@@ -99,7 +104,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       const cand = parse(row.data, null);
       const full = fill(cand, await L.sources[source].details(cand).catch(() => null));
       const { record, from } = merge(L.facts(req.params.id), [{ ...full, match: cand.match, sure: true }]);
-      await L.apply(req.params.id, record, from, { by: 'review' });
+      await L.apply(req.params.id, record, from, { by: 'review', keepFrom: ['assistant', 'web'] });
       res.json({ ok: true, book: recordFor(db, req.params.id) });
     } catch (e) { fail(res, e); }
   });

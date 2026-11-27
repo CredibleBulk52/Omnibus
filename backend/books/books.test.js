@@ -192,6 +192,13 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.ok(Array.isArray((await get('/api/bookshelf/authors')).body.authors[0].covers));
   const weir = (await get('/api/bookshelf/authors')).body.authors.find(a => a.name === 'Andy Weir');
   assert.equal((await get(`/api/bookshelf/authors/${weir.id}`)).body.books.length, 2);
+  // Genres and tags (2026-11-27): the sidecar's "Space Opera, Science Fiction" is one genre and one tag; each has a page.
+  assert.deepEqual([book.genres, book.tags], [['Science Fiction'], ['Space Opera']]);
+  const sf = (await get('/api/bookshelf/genres/science%20fiction')).body;
+  assert.equal(sf.name, 'Science Fiction'); assert.ok(sf.books.some(b => b.id === com)); assert.deepEqual(sf.tags.find(x => x.name === 'Space Opera')?.books >= 1, true);
+  const so = (await get('/api/bookshelf/tags/Space%20Opera')).body;
+  assert.equal(so.genre, 'Science Fiction'); assert.ok(so.books.some(b => b.id === com));
+  assert.equal((await get('/api/bookshelf/tags/Nope')).status, 404);
   // Covers: cover.jpg beside the book (200×300 → kept small), and an EPUB's own cover.
   for (const id of [com, bookIdFor('Project Hail Mary', 'Andy Weir')]) {
     const c = await get(`/api/bookshelf/covers/${id}`);

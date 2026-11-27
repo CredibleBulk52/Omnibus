@@ -1,100 +1,262 @@
 'use strict';
-// ─── Books: the Omnibus genre list (2026-11-26; draft in the design doc's "Metadata standard" tab) ───
-// Like comics' 31 genres: one fixed list, up to 4 per book, each with words that sources use for it.
-// Subjects from Open Library, Hardcover, Google Books and the files are mapped onto it; what does not map
-// stays as a free tag. Kind (fiction / nonfiction) and audience are separate fields, not genres.
-// The list is a draft for the user to change; GENRE_VERSION changes with it so books can be mapped again.
-const GENRE_VERSION = '2026-11-26';
-const GENRES = [
-  // Fiction
-  ['Literary Fiction', 'fiction', /\bliterary fiction\b|\bliterature\b(?!.*(history|criticism))/i],
-  ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b/i],
-  ['Space Opera', 'fiction', /space opera/i],
-  ['Military SF', 'fiction', /military (science fiction|sf|sci-?fi)/i],
-  ['Dystopian & Post-Apocalyptic', 'fiction', /dystopi|post-?apocalyp|apocalyptic/i],
-  ['Fantasy', 'fiction', /\bfantasy\b/i],
-  ['Epic Fantasy', 'fiction', /epic fantasy|high fantasy/i],
-  ['Urban Fantasy', 'fiction', /urban fantasy|paranormal/i],
-  ['Horror', 'fiction', /\bhorror\b|ghost stor/i],
-  ['Mystery', 'fiction', /\bmyster(y|ies)\b|detective|whodunit|cozy/i],
-  ['Thriller', 'fiction', /thriller|suspense|espionage|spy (fiction|stories)/i],
-  ['Crime', 'fiction', /crime fiction|\bcrime\b.*fiction|noir/i],
-  ['Romance', 'fiction', /romance|love stories/i],
-  ['Historical Fiction', 'fiction', /historical fiction|fiction.*historical|historical novel/i],
-  ['Adventure', 'fiction', /adventure (stories|fiction)|action (&|and) adventure/i],
-  ['Humor', 'fiction', /\bhumou?r\b|comic (fiction|novel)|satire/i],
-  ['Short Stories', 'fiction', /short stories|anthologies/i],
-  ['Classics', 'fiction', /\bclassics?\b/i],
-  // Nonfiction
-  ['History', 'nonfiction', /\bhistory\b|historical(?! fiction)/i],
-  ['Military History', 'nonfiction', /military history|\bwarfare\b|world war|\bwars?\b.*history/i],
-  ['Politics & Government', 'nonfiction', /politic|government|public administration|democracy|nationalism|ideolog/i],
-  ['International Relations', 'nonfiction', /international relations|foreign (policy|relations)|international law|geopolitic|globali[sz]ation/i],
-  ['Economics', 'nonfiction', /econom|finance|capitalism|business/i],
-  ['Philosophy', 'nonfiction', /philosoph|ethics|existential/i],
-  ['Religion', 'nonfiction', /religio|theolog|islam|christian|judaism|buddhis|bible|protestant/i],
-  ['Science', 'nonfiction', /(?<!(?:political|social|library|military|computer|information|health|cognitive|behavioral|behavioural) )\bscience\b(?! fiction)|physics|biology|chemistry|astronomy|mathematic/i],
-  ['Nature & Environment', 'nonfiction', /nature|environment|ecolog|climate|natural history/i],
-  ['Technology', 'nonfiction', /technolog|computer|engineering|internet|artificial intelligence/i],
-  ['Biography & Memoir', 'nonfiction', /biograph|memoir|autobiograph/i],
-  ['Society & Culture', 'nonfiction', /social science|sociolog|anthropolog|cultur|gender|feminis|social movements/i],
-  ['Law', 'nonfiction', /\blaw\b|legal|jurisprudence/i],
-  ['Psychology', 'nonfiction', /psycholog|mental health|neuroscience/i],
-  ['Art & Design', 'nonfiction', /\bart\b|\barts\b|design|architecture|photograph|museum/i],
-  ['Travel', 'nonfiction', /\btravel\b|guidebook/i],
-  ['Self-Help', 'nonfiction', /self-help|self help|personal development|productivity/i],
-  ['Reference', 'nonfiction', /reference|dictionar|encyclopedi|handbook/i],
+// ─── Books: genres and tags (2026-11-27; user: "there is value with broad genres like Sci-Fi. Maybe more specific
+// ones should be tags") ───
+// Two levels, both fixed lists an admin can change (Manage library › Genres):
+//   genres  the shelves: broad (Science Fiction, History), 1 to 3 a book, every book at least one. Discover's
+//           rows, the library filters and the genre pages use them.
+//   tags    the specifics (Space Opera, Military History, Short Stories): up to 6 a book, each belonging to one
+//           genre (or to none: forms such as Short Stories). A tag brings its genre with it, so a Space Opera
+//           book is always on the Science Fiction shelf. Every tag is a link to the books that have it.
+// Subjects from Open Library, Hardcover, Google Books and the files are mapped onto the lists by the words the
+// sources use; what maps to nothing is dropped (free source tags were mostly noise: "Owned", other languages).
+// Kind (fiction / nonfiction) and audience are separate fields.
+// The lists are kept in code (the defaults) and, once an admin edits them, in the setting books_taxonomy (set
+// with setTaxonomy at start and on every save). genreVersion() changes with the lists, so books can be mapped again.
+const crypto = require('crypto');
+
+const BASE_VERSION = '2026-11-27';
+// [name, kind, words the sources use, what it covers]
+const DEFAULT_GENRES = [
+  ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b|speculative fiction/i, 'Futures, space, science and technology'],
+  ['Fantasy', 'fiction', /\bfantasy\b/i, 'Magic and invented worlds'],
+  ['Horror', 'fiction', /\bhorror\b|ghost stor/i, 'Fear, the supernatural, dread'],
+  ['Mystery & Crime', 'fiction', /\bmyster(y|ies)\b|detective|whodunit|crime fiction|\bcrime\b.*fiction|fiction.*\bcrime\b|\bnoir\b/i, 'A crime or puzzle, and those who solve or commit it'],
+  ['Thriller', 'fiction', /thriller|suspense|espionage|spy (fiction|stories)/i, 'Suspense, danger, espionage'],
+  ['Romance', 'fiction', /romance|love stories/i, 'A love story at the centre'],
+  ['Historical Fiction', 'fiction', /historical fiction|fiction.*historical|historical novel/i, 'Fiction set in a real past'],
+  ['Literary Fiction', 'fiction', /\bliterary fiction\b|\bliterature\b(?!.*(history|criticism))/i, 'Character- and style-driven novels'],
+  ['Humor', 'fiction', /\bhumou?r\b|comic (fiction|novel)|satire/i, 'Comic novels and satire'],
+  ['History', 'nonfiction', /(?<!alternat(?:e|ive) )\bhistory\b|historical(?! fiction| novel)/i, 'The past, from any period'],
+  ['Politics & Government', 'nonfiction', /politic|government|public administration|democracy|nationalism|ideolog/i, 'Political systems, ideas, parties and diplomacy'],
+  ['Economics & Business', 'nonfiction', /econom|finance|capitalism|business|management/i, 'Economies, money, business'],
+  ['Philosophy', 'nonfiction', /philosoph|ethics|existential/i, 'Ideas, ethics, thought'],
+  ['Religion', 'nonfiction', /religio|theolog|islam|christian|judaism|buddhis|bible|protestant/i, 'Faiths, theology, scripture'],
+  ['Science', 'nonfiction', /(?<!(?:political|social|library|military|computer|information|health|cognitive|behavioral|behavioural) )\bscience\b(?! fiction)|physics|biology|chemistry|astronomy|mathematic/i, 'The natural sciences and mathematics'],
+  ['Nature & Environment', 'nonfiction', /nature|environment|ecolog|climate|natural history/i, 'The natural world and climate'],
+  ['Technology', 'nonfiction', /technolog|computer|engineering|internet|artificial intelligence/i, 'Computing, engineering, the internet'],
+  ['Biography & Memoir', 'nonfiction', /biograph|memoir|autobiograph/i, 'Lives, told by others or themselves'],
+  ['Society & Culture', 'nonfiction', /social science|sociolog|anthropolog|cultur|gender|feminis|social movements/i, 'Sociology, anthropology, culture'],
+  ['Law', 'nonfiction', /\blaw\b|legal|jurisprudence/i, 'Legal systems and cases'],
+  ['Psychology', 'nonfiction', /psycholog|mental health|neuroscience/i, 'The mind and behaviour'],
+  ['Art & Design', 'nonfiction', /\bart\b|\barts\b|design|architecture|photograph|museum/i, 'Art, architecture, design, photography'],
+  ['Travel', 'nonfiction', /\btravel\b|guidebook/i, 'Places and journeys'],
+  ['Self-Help', 'nonfiction', /self-help|self help|personal development|productivity/i, 'Personal development'],
+  ['Reference', 'nonfiction', /reference|dictionar|encyclopedi|handbook/i, 'Dictionaries, handbooks, guides'],
 ];
-const NAMES = new Set(GENRES.map(g => g[0]));
-const NAME_OF = new Map(GENRES.map(g => [g[0].toLowerCase(), g[0]]));   // "Epic fantasy" → "Epic Fantasy"
-// Subjects that say fiction or nonfiction outright.
+// [name, genre (null: any genre), words the sources use]
+const DEFAULT_TAGS = [
+  ['Space Opera', 'Science Fiction', /space opera/i],
+  ['Military SF', 'Science Fiction', /military (science fiction|sf|sci-?fi)|science fiction\s*\/\s*military/i],
+  ['Hard SF', 'Science Fiction', /hard (science fiction|sf|sci-?fi)|science fiction\s*\/\s*hard/i],
+  ['Cyberpunk', 'Science Fiction', /cyberpunk/i],
+  ['Dystopian', 'Science Fiction', /dystopi/i],
+  ['Post-Apocalyptic', 'Science Fiction', /post-?apocalyp|apocalyptic/i],
+  ['First Contact', 'Science Fiction', /first contact|alien contact|human-alien encounters/i],
+  ['Alternate History', 'Science Fiction', /alternat(e|ive) histor/i],
+  ['Epic Fantasy', 'Fantasy', /epic fantasy|high fantasy|fantasy\s*\/\s*epic/i],
+  ['Urban Fantasy', 'Fantasy', /urban fantasy|paranormal|fantasy\s*\/\s*urban/i],
+  ['Grimdark', 'Fantasy', /grimdark|dark fantasy|fantasy\s*\/\s*dark/i],
+  ['Sword & Sorcery', 'Fantasy', /sword (&|and) sorcery/i],
+  ['Detective', 'Mystery & Crime', /detective|private investigator/i],
+  ['Police Procedural', 'Mystery & Crime', /police procedural|police (stories|fiction)/i],
+  ['Cozy', 'Mystery & Crime', /\bcozy\b|\bcosy\b/i],
+  ['Noir', 'Mystery & Crime', /\bnoir\b|hard-?boiled/i],
+  ['Espionage', 'Thriller', /espionage|spy (fiction|stories)|\bspies\b/i],
+  ['Techno-Thriller', 'Thriller', /techno-?thriller|thrillers?\s*\/\s*technological/i],
+  ['Psychological', 'Thriller', /psychological (thriller|suspense|fiction)/i],
+  ['Military History', 'History', /military history|\bwarfare\b|world war|\bwars?\b.*history|military art/i],
+  ['Ancient History', 'History', /ancient (history|world|greece|rome|egypt)|antiquity|classical civili[sz]ation/i],
+  ['Medieval History', 'History', /medieval|middle ages/i],
+  ['Cold War', 'History', /cold war/i],
+  ['International Relations', 'Politics & Government', /international relations|foreign (policy|relations)|international law|geopolitic|globali[sz]ation/i],
+  ['Political Theory', 'Politics & Government', /political (theory|philosophy|thought)/i],
+  // Forms and themes found in any genre (Time Travel: Outlander is romance, not science fiction).
+  ['Time Travel', null, /time travel/i],
+  ['Short Stories', null, /short stories/i],
+  ['Anthology', null, /antholog/i],
+  ['Classics', null, /\bclassics?\b/i],
+  ['Adventure', null, /adventure (stories|fiction)|action (&|and) adventure/i],
+];
+// Old one-level names (before 2026-11-27) → what they are now, for books tagged before the split.
+const RENAMED = { Mystery: 'Mystery & Crime', Crime: 'Mystery & Crime', Economics: 'Economics & Business', 'Dystopian & Post-Apocalyptic': 'Science Fiction' };
+
+const MAX_GENRES = 3, MAX_TAGS = 6;
+// Labels that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
+// subdivision, "Classics" on a reissue): they need two mentions (a source's own name counts as three) when
+// others have them (2026-11-26).
+const NOISY = new Set(['Science', 'Philosophy', 'Psychology', 'Biography & Memoir', 'Art & Design', 'Fantasy', 'Reference', 'Society & Culture', 'Literary Fiction', 'Thriller', 'Adventure', 'Classics']);
 const FICTION = /\bfiction\b|\bnovels?\b/i, NONFICTION = /non-?fiction/i;
 const AUDIENCE = [['children', /juvenile|children'?s|picture book/i], ['young adult', /young adult|\bya\b|teen/i]];
 // Shelf and reading-status labels readers give their own copies, from any source: never genres or tags.
 const KIND_ONLY = /^(?:fiction|non-?fiction|general|novels?|literature (?:&|and) fiction|fiction (?:&|and) literature)$/i;
 const NOISE = /^(?:to[- ]?read|currently[- ]?reading|read|owned|own|wish[- ]?list|tbr|favou?rites?|e-?books?|audio-?books?|kindle(?:[- ].*)?|.*[- ]import(?:ed)?|calibre|library|books?|default)$/i;
 
-// Source subjects → { genres (up to 4, most specific first), tags (the rest), kind, audience }.
-function mapSubjects(subjects, { max = 4 } = {}) {
-  const hits = new Map(), tags = [];
+// ── The lists in use ──────────────────────────────────────────────
+const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const tidyName = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+const wordsRe = words => { const w = (words || []).map(tidyName).filter(Boolean); return w.length ? new RegExp(`(?:^|\\b)(?:${w.map(esc).join('|')})(?:\\b|$)`, 'i') : null; };
+let saved = null, cache = null;
+function defaults() {
+  return {
+    genres: DEFAULT_GENRES.map(([name, kind, , note]) => ({ id: name, name, kind, note, words: [] })),
+    tags: DEFAULT_TAGS.map(([name, genre]) => ({ id: name, name, genre, words: [] })),
+  };
+}
+// The admin's lists, checked: names unique, every tag's genre on the list, kinds known.
+function check(s) {
+  if (!s || typeof s !== 'object' || !Array.isArray(s.genres) || !Array.isArray(s.tags)) throw new Error('The lists are not readable');
+  const seen = new Set();
+  const uniq = name => { const k = name.toLowerCase(); if (!name) throw new Error('Every genre and tag needs a name'); if (seen.has(k)) throw new Error(`"${name}" is on the lists twice`); seen.add(k); return name; };
+  const genres = s.genres.map(g => ({ id: tidyName(g.id) || tidyName(g.name), name: uniq(tidyName(g.name)), kind: g.kind === 'nonfiction' ? 'nonfiction' : 'fiction', note: String(g.note || '').trim().slice(0, 120), words: (Array.isArray(g.words) ? g.words : []).map(tidyName).filter(Boolean).slice(0, 12) }));
+  if (!genres.length) throw new Error('Keep at least one genre');
+  const gnames = new Set(genres.map(g => g.name));
+  const tags = s.tags.map(t => ({ id: tidyName(t.id) || tidyName(t.name), name: uniq(tidyName(t.name)), genre: t.genre && gnames.has(t.genre) ? t.genre : null, words: (Array.isArray(t.words) ? t.words : []).map(tidyName).filter(Boolean).slice(0, 12) }));
+  return { genres, tags };
+}
+function setTaxonomy(s) { try { saved = s ? check(typeof s === 'string' ? JSON.parse(s) : s) : null; } catch { saved = null; } cache = null; }
+function taxonomy() {
+  if (cache) return cache;
+  const lists = saved || defaults();
+  const builtinG = new Map(DEFAULT_GENRES.map(g => [g[0], g[2]])), builtinT = new Map(DEFAULT_TAGS.map(t => [t[0], t[2]]));
+  const matcher = (entry, builtin) => { const a = builtin.get(entry.id) || null, b = wordsRe(entry.words); return s => (a && a.test(s)) || (b && b.test(s)) || false; };
+  const genres = lists.genres.map(g => ({ ...g, test: matcher(g, builtinG) }));
+  const tags = lists.tags.map(t => ({ ...t, test: matcher(t, builtinT) }));
+  const version = saved ? `${BASE_VERSION}+${crypto.createHash('sha1').update(JSON.stringify(saved)).digest('hex').slice(0, 8)}` : BASE_VERSION;
+  cache = { genres, tags, version, genreOf: new Map(genres.map(g => [g.name.toLowerCase(), g])), tagOf: new Map(tags.map(t => [t.name.toLowerCase(), t])) };
+  return cache;
+}
+const genreVersion = () => taxonomy().version;
+const lists = () => { const T = taxonomy(); return { genres: T.genres.map(({ test, ...g }) => g), tags: T.tags.map(({ test, ...t }) => t), version: T.version, edited: !!saved }; };
+
+// A genre list and a tag list made consistent: names from the lists (any case), every tag's genre on the book,
+// at most 3 genres (a tag's genre is never the one dropped) and 6 tags.
+function settle(genres, tags, { maxGenres = MAX_GENRES, maxTags = MAX_TAGS } = {}) {
+  const T = taxonomy();
+  const g = [...new Set((genres || []).map(n => T.genreOf.get(String(n || '').toLowerCase())?.name).filter(Boolean))];
+  let t = [...new Set((tags || []).map(n => T.tagOf.get(String(n || '').toLowerCase())?.name).filter(Boolean))].slice(0, maxTags);
+  const parent = n => T.tagOf.get(n.toLowerCase())?.genre || null;
+  for (;;) {
+    const need = [...new Set(t.map(parent).filter(Boolean))];
+    // The order: the genres as given, with any a tag brings added after them.
+    const ordered = [...g, ...need.filter(x => !g.includes(x))];
+    if (ordered.length <= maxGenres) return { genres: ordered, tags: t };
+    const spare = [...ordered].reverse().find(x => !need.includes(x));
+    if (spare) { g.splice(g.indexOf(spare), 1); continue; }
+    t = t.slice(0, -1);   // every genre is a tag's: the last tag goes
+  }
+}
+
+// Source subjects → { genres (1-3, best first), tags (up to 6), kind, audience }.
+function mapSubjects(subjects, { maxGenres = MAX_GENRES, maxTags = MAX_TAGS } = {}) {
+  const T = taxonomy();
+  const gh = new Map(), th = new Map();
   let fiction = 0, nonfiction = 0, audience = null;
+  const add = (m, k, n) => m.set(k, (m.get(k) || 0) + n);
   for (const raw of subjects || []) {
     const s = String(raw || '').trim();
     if (!s || NOISE.test(s)) continue;
-    // "Fiction", "Nonfiction", "General": they say the kind, nothing more (not a tag).
+    // "Fiction", "Nonfiction", "General": they say the kind, nothing more.
     if (KIND_ONLY.test(s)) { if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++; continue; }
-    const named = NAME_OF.get(s.toLowerCase());
-    if (named) { hits.set(named, (hits.get(named) || 0) + 3); continue; }
+    // A name on the lists, as it is ("Epic fantasy", or a book's own genres read back): counts as three.
+    const ng = T.genreOf.get(s.toLowerCase()), nt = T.tagOf.get(s.toLowerCase());
+    const old = RENAMED[s] && T.genreOf.get(RENAMED[s].toLowerCase());
+    if (ng || nt || old) { if (ng) add(gh, ng.name, 3); if (nt) add(th, nt.name, 3); if (old) add(gh, old.name, 3); continue; }
     if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++;
     for (const [a, re] of AUDIENCE) if (!audience && re.test(s)) audience = a;
-    let mapped = false;
     // A bookshop's combined shelf ("Science Fiction & Fantasy") says science fiction, not fantasy too.
     const combined = /science[ -]?fiction/i.test(s) && /fantasy/i.test(s) && !/fantasy fiction|epic fantasy|urban fantasy/i.test(s);
-    for (const [name, , re] of GENRES) if (re.test(s) && !(combined && name === 'Fantasy')) { hits.set(name, (hits.get(name) || 0) + 1); mapped = true; }
-    if (!mapped && tags.length < 15) tags.push(s);
+    for (const g of T.genres) if (g.test(s) && !(combined && g.name === 'Fantasy')) add(gh, g.name, 1);
+    for (const t of T.tags) if (t.test(s)) add(th, t.name, 1);
   }
-  // Broad genres that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
-  // subdivision, "Philosophies" in a title): they need two mentions (a source's own genre name counts as three)
-  // when other genres have them (2026-11-26). Specific ones (Military History from "World War, 1939-1945") stay.
-  const BROAD = new Set(['Science', 'Philosophy', 'Psychology', 'Biography & Memoir', 'Art & Design', 'Fantasy', 'Adventure', 'Classics', 'Reference', 'Society & Culture', 'Literary Fiction']);
-  if ([...hits.values()].some(n => n >= 2)) for (const [name, n] of [...hits]) if (n < 2 && BROAD.has(name)) hits.delete(name);
-  // A specific genre also implies its parent (Space Opera → Science Fiction); the specific one is listed first.
-  const PARENT = { 'Space Opera': 'Science Fiction', 'Military SF': 'Science Fiction', 'Epic Fantasy': 'Fantasy', 'Urban Fantasy': 'Fantasy', 'Military History': 'History' };
-  for (const [child, parent] of Object.entries(PARENT)) if (hits.has(child)) hits.set(parent, Math.max(hits.get(parent) || 0, hits.get(child)));
-  const kindOf = name => GENRES.find(g => g[0] === name)?.[1];
-  let ranked = [...hits.entries()].sort((a, b) => b[1] - a[1]);
+  if ([...gh.values(), ...th.values()].some(n => n >= 2)) {
+    for (const [k, n] of [...gh]) if (n < 2 && NOISY.has(k)) gh.delete(k);
+    for (const [k, n] of [...th]) if (n < 2 && NOISY.has(k)) th.delete(k);
+  }
+  // A tag brings its genre with it, as strongly as it was named.
+  const parentOf = n => T.tagOf.get(n.toLowerCase())?.genre || null;
+  for (const [t, n] of th) { const p = parentOf(t); if (p) gh.set(p, Math.max(gh.get(p) || 0, n)); }
+  const kindOf = name => T.genreOf.get(name.toLowerCase())?.kind;
   // Fiction and nonfiction genres do not mix: the side with more evidence wins.
-  const fic = ranked.filter(([n]) => kindOf(n) === 'fiction').reduce((s, [, c]) => s + c, 0) + fiction;
-  const non = ranked.filter(([n]) => kindOf(n) === 'nonfiction').reduce((s, [, c]) => s + c, 0) + nonfiction;
+  const sum = k => [...gh].filter(([n]) => kindOf(n) === k).reduce((s, [, c]) => s + c, 0);
+  const fic = sum('fiction') + fiction, non = sum('nonfiction') + nonfiction;
   const kind = fic || non ? (fic >= non ? 'fiction' : 'nonfiction') : null;
-  if (kind) ranked = ranked.filter(([n]) => kindOf(n) === kind);
-  // The specific genre goes just before its parent: Epic Fantasy, Fantasy.
-  let names = ranked.map(([n]) => n);
-  for (const [child, parent] of Object.entries(PARENT)) {
-    const c = names.indexOf(child), p = names.indexOf(parent);
-    if (c > p && p >= 0) { names.splice(c, 1); names.splice(p, 0, child); }
-  }
-  return { genres: names.slice(0, max), tags, kind, audience: audience || (kind ? 'adult' : null) };
+  const genres = [...gh].filter(([n]) => !kind || kindOf(n) === kind).sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, maxGenres);
+  // Tags of the genres the book has (a stray "Space Opera" does not put a romance on the science-fiction shelf).
+  const tags = [...th].filter(([n]) => { const p = parentOf(n); return !p || genres.includes(p); }).sort((a, b) => b[1] - a[1]).map(([n]) => n);
+  const out = settle(genres, tags, { maxGenres, maxTags });
+  return { ...out, kind, audience: audience || (kind ? 'adult' : null) };
 }
 
-module.exports = { GENRES, GENRE_VERSION, mapSubjects };
+// A book's labels on the current lists (after the split, or after an admin renamed or removed a name).
+// renames: { old name: new name } from the edit; old one-level names are converted too. Anything off the lists is dropped.
+function relabel(genres, tags, renames = {}) {
+  const T = taxonomy();
+  const g = [], t = [];
+  for (const raw of [...(genres || []), ...(tags || [])]) {
+    const n = renames[raw] ?? raw;
+    if (!n) continue;
+    const k = String(n).toLowerCase();
+    if (T.tagOf.has(k)) t.push(T.tagOf.get(k).name);
+    else if (T.genreOf.has(k)) g.push(T.genreOf.get(k).name);
+    else if (RENAMED[n] && T.genreOf.has(RENAMED[n].toLowerCase())) g.push(RENAMED[n]);
+  }
+  // "Dystopian & Post-Apocalyptic" said both; the tags it named come back from the subjects on the next lookup.
+  return settle(g, t);
+}
+
+// A rename map from the old lists to new ones (same id, new name) and the names that went.
+function changesBetween(before, after) {
+  const renames = {};
+  const byId = new Map([...after.genres, ...after.tags].map(x => [x.id, x.name]));
+  for (const x of [...before.genres, ...before.tags]) {
+    const now = byId.get(x.id);
+    if (now === undefined) renames[x.name] = null; else if (now !== x.name) renames[x.name] = now;
+  }
+  return renames;
+}
+
+// ── Changing the lists (Manage library › Genres, and a new tag accepted from a review) ──
+// Saves them, and puts every book on them: renamed names follow, removed ones go. Books whose genres came from
+// the sources or the files are mapped again from their labels (so a genre that became a tag moves); genres an
+// admin set keep what they were, converted. → the number of books changed
+function relabelBooks(db, renames = {}) {
+  const rows = db.prepare('SELECT id, genres, tags, field_sources FROM books').all();
+  const up = db.prepare('UPDATE books SET genres = ?, tags = ? WHERE id = ?');
+  const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
+  let n = 0;
+  db.transaction(() => {
+    for (const r of rows) {
+      const g = parse(r.genres, []), t = parse(r.tags, []), src = parse(r.field_sources, {});
+      const ren = x => (x in renames ? renames[x] : x);
+      const labels = [...g, ...t].map(ren).filter(Boolean);
+      const out = src.genres === 'edit' || src.tags === 'edit' ? relabel(labels, []) : mapSubjects(labels);
+      if (JSON.stringify(out.genres) !== JSON.stringify(g) || JSON.stringify(out.tags) !== JSON.stringify(t)) { up.run(JSON.stringify(out.genres), JSON.stringify(out.tags), r.id); n++; }
+    }
+  })();
+  return n;
+}
+function saveLists(db, setSetting, next) {
+  const before = lists(), checked = check(next);
+  const renames = changesBetween(before, checked);
+  // Back to the built-in lists when they are the same again.
+  const same = JSON.stringify(checked) === JSON.stringify(check(defaults()));
+  setSetting('books_taxonomy', same ? '' : JSON.stringify(checked));
+  setTaxonomy(same ? null : checked);
+  const changed = relabelBooks(db, renames);
+  setSetting('books_taxonomy_applied', genreVersion());
+  return { changed, version: genreVersion() };
+}
+// At start: the saved lists, and books put on them once after the lists changed (the 2026-11-27 split too).
+function initTaxonomy(db, getSetting, setSetting) {
+  setTaxonomy(getSetting('books_taxonomy') || null);
+  if (getSetting('books_taxonomy_applied') === genreVersion()) return 0;
+  const n = relabelBooks(db);
+  setSetting('books_taxonomy_applied', genreVersion());
+  return n;
+}
+
+// The old flat list's shape [name, kind, re] for callers that list genres (kept: name and kind).
+const GENRES = DEFAULT_GENRES.map(([name, kind, re]) => [name, kind, re]);
+const GENRE_VERSION = BASE_VERSION;
+
+module.exports = { relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };

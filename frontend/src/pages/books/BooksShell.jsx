@@ -59,6 +59,8 @@ export default function BooksShell() {
             <Route path="book/:id" element={<BookDetail />} />
             <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
             <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
+            <Route path="genre/:id" element={<BookGroupPage key="genre" kind="genre" />} />
+            <Route path="tag/:id" element={<BookGroupPage key="tag" kind="tag" />} />
             <Route path="top-shelf" element={<TopShelfPage />} />
             <Route path="reading-orders" element={<ReadingOrdersPage />} />
             <Route path="shelves" element={<MyShelvesPage />} />

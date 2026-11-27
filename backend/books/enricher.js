@@ -24,16 +24,17 @@ const crypto = require('crypto');
 const path = require('path');
 const N = require('./names');
 const STD = require('./standard');
-const { GENRES, GENRE_VERSION } = require('./genres');
+const G = require('./genres');
 const { merge, fill } = require('./match');
 const { epubText } = require('./sidecars');
 const { pdfText } = require('./pdf');
+const { mobiText, KINDLE } = require('./mobi');
 
 const TASK = 'book_enricher';
-const REVIEW_VERSION = 2;      // books reviewed by an older version are backlog again (on a click only)
+// 3 (2026-11-27): Kindle files and copyright pages at the back are read; genres and tags are two lists.
+const REVIEW_VERSION = 3;      // books reviewed by an older version are backlog again (on a click only)
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-const GENRE_NAMES = new Set(GENRES.map(g => g[0]));
 const KINDS = new Set(['fiction', 'nonfiction']), AUDIENCES = new Set(['adult', 'young adult', 'children']);
 const CONF = new Set(['sure', 'likely', 'none', 'unsure']);
 const SRC = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books' };
@@ -113,7 +114,8 @@ function pageHolds(text, field, value) {
     case 'isbn': return !!verifiedIsbn(value, T);
     case 'authors': { const names = Array.isArray(value) ? value : [value]; const k = N.titleKey(T); return names.length > 0 && names.every(n => { const last = N.personKey(n).split(' ').pop(); return last && k.includes(last); }); }
     case 'language': case 'pages': case 'seriesIndex': return false;
-    default: { const v = N.titleKey(value); return !!v && N.titleKey(T).includes(v); }
+    // Whole words: "Tor" is not in "history".
+    default: { const v = N.titleKey(value); return !!v && ` ${N.titleKey(T)} `.includes(` ${v} `); }
   }
 }
 
@@ -181,6 +183,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       try {
         if (c.format === 'epub') { const t = await epubText(c.path); if (t) return t; }
         if (c.format === 'pdf') { const t = await pdfText(c.path); if (t) return t; }
+        if (KINDLE.has(c.format)) { const t = await mobiText(c.path); if (t) return t; }
       } catch { /* the next copy */ }
     }
     return '';
@@ -203,7 +206,15 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
     c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series[0].name}${c.series[0].position ? ` #${c.series[0].position}` : ''}` : null,
     c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
-  const genreList = () => ['fiction', 'nonfiction'].map(k => `${k}: ${GENRES.filter(g => g[1] === k).map(g => g[0]).join(', ')}`).join('\n');
+  // The two lists, as the AI sees them: genres by kind, and each genre's tags; then the tags for any genre.
+  const genreList = () => {
+    const T = G.taxonomy();
+    const tagsOf = g => T.tags.filter(t => t.genre === g).map(t => t.name);
+    const lines = ['fiction', 'nonfiction'].map(k => `${k} genres: ${T.genres.filter(g => g.kind === k).map(g => `${g.name}${tagsOf(g.name).length ? ` [tags: ${tagsOf(g.name).join(', ')}]` : ''}`).join('; ')}`);
+    const any = T.tags.filter(t => !t.genre).map(t => t.name);
+    if (any.length) lines.push(`tags for any genre: ${any.join(', ')}`);
+    return lines.join('\n');
+  };
 
   function recordBlock(id, b) {
     const f = L.facts(id) || {};
@@ -217,7 +228,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       `series: ${f.series || '—'}${f.series && f.seriesIndex ? ` #${f.seriesIndex}` : ''}${at('series')}`,
       `firstPublished: ${b.first_published || '—'}${at('firstPublished')}`, `year (this edition): ${b.year || '—'}${at('year')}`,
       `publisher: ${b.publisher || '—'}${at('publisher')}`, `language: ${b.language || '—'}${at('language')}`, `pages: ${b.pages || '—'}${at('pages')}`,
-      `isbn: ${b.isbn || '—'}${at('isbn')}`, `genres: ${parse(b.genres, []).join(', ') || '—'}`, `kind: ${b.kind || '—'}`, `audience: ${b.audience || '—'}`,
+      `isbn: ${b.isbn || '—'}${at('isbn')}`, `genres: ${parse(b.genres, []).join(', ') || '—'}`, `tags: ${parse(b.tags, []).join(', ') || '—'}`, `kind: ${b.kind || '—'}`, `audience: ${b.audience || '—'}`,
       `description: ${b.description ? `"${clip(b.description, 1200)}"` : '—'}${at('description')}`,
       `files: ${files.join(' · ') || '—'}`,
     ].join('\n');
@@ -226,15 +237,17 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   function reviewPrompt(id, b, cands, text, { pick, isOwn = () => false }) {
     const parts = [`The record as it stands:\n${recordBlock(id, b)}`];
     parts.push(cands.length ? `Records the book sources returned (the same book; other editions too):\n${cands.map((c, i) => candLine(c, i, isOwn)).join('\n')}` : 'The book sources returned no records for it.');
-    if (text) parts.push(`Text from the first pages of the book's own file (title page, copyright page, opening; may be cut off):\n<<<\n${text}\n>>>`);
-    parts.push(`The genre list (names only from this list, at most 4, most specific first):\n${genreList()}`);
+    if (text) parts.push(`Text from the book's own file (its first pages, and its copyright page when that is further in; may be cut off):\n<<<\n${text}\n>>>`);
+    parts.push(`The genres and tags (names only from these lists):\n${genreList()}`);
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition. '
         + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
-      '"genres": up to 4 from the genre list that best describe the book itself (not its catalogue subjects word for word), most specific first; "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").',
+      '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 6 tags from the lists for what kind of book it is within them (subgenre, form) — a tag\'s genre must be among the genres; '
+        + '"newTags": only when an important, well-known subgenre of this book is missing from the tag lists, up to 2 as {"name", "genre"} (an admin decides); usually []. '
+        + 'Judge the book itself, not its catalogue subjects word for word. "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").',
     ];
     if (pick) ask.unshift('"pick": which record (C1, C2…) is this same book, or null if none is. confidence "sure" only when title and author clearly agree and nothing contradicts it; "likely" when probable.');
     if (unidentified(b)) ask.push('"identity": the real title, subtitle and authors as printed on the title page above, confidence "sure" only when printed plainly; null when the record is already right.');
@@ -243,7 +256,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       + ' "identity": {"title": "…", "subtitle": null, "authors": ["…"], "confidence": "sure|likely|unsure"} | null,\n'
       + ' "changes": [{"field": "firstPublished", "value": "2025", "evidence": ["page", "C3"], "reason": "…"}],\n'
       + ' "description": {"action": "keep|clean|write", "from": "C1|current|page", "text": "…"},\n'
-      + ' "genres": ["…"], "kind": "fiction|nonfiction", "audience": "adult|young adult|children"}');
+      + ' "genres": ["…"], "tags": ["…"], "newTags": [], "kind": "fiction|nonfiction", "audience": "adult|young adult|children"}');
     return parts.join('\n\n');
   }
 
@@ -266,7 +279,12 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       const act = ['keep', 'clean', 'write'].includes(a.description.action) ? a.description.action : 'keep';
       out.description = { action: act, from: s(a.description.from), text: s(a.description.text) };
     }
-    out.genres = [...new Set((Array.isArray(a.genres) ? a.genres : []).map(s).filter(g => g && GENRE_NAMES.has(g)))].slice(0, 4);
+    const T = G.taxonomy();
+    const named = (list, of) => [...new Set((Array.isArray(list) ? list : []).map(s).map(n => n && of.get(n.toLowerCase())?.name).filter(Boolean))];
+    out.genres = named(a.genres, T.genreOf).slice(0, G.MAX_GENRES);
+    out.tags = named(a.tags, T.tagOf).slice(0, G.MAX_TAGS);
+    out.newTags = (Array.isArray(a.newTags) ? a.newTags : []).filter(t => t && typeof t === 'object').map(t => ({ name: clip(s(t.name), 40), genre: T.genreOf.get(String(s(t.genre) || '').toLowerCase())?.name || null }))
+      .filter(t => t.name && !T.tagOf.has(t.name.toLowerCase()) && !T.genreOf.has(t.name.toLowerCase())).slice(0, 2);
     out.kind = KINDS.has(a.kind) ? a.kind : null;
     out.audience = AUDIENCES.has(a.audience) ? a.audience : null;
     return out;
@@ -284,6 +302,23 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       year: b.year, publisher: b.publisher, language: b.language, pages: b.pages, isbn: b.isbn }[field];
   }
   const COL = { firstPublished: 'firstPublished', year: 'year', seriesIndex: 'series', authors: 'authors' };
+
+  // The genres and tags to write from an answer: what changed, kept consistent (a tag brings its genre). A list an
+  // admin edited (or locked) stays; the other is fitted to it. → { genres?: {value, was}, tags?: {value, was} }
+  function labelsFor(b, answer, locked, srcOf) {
+    const fixedG = locked.has('genres') || srcOf.genres === 'edit', fixedT = locked.has('tags') || srcOf.tags === 'edit';
+    const oldG = parse(b.genres, []), oldT = parse(b.tags, []);
+    if ((fixedG && fixedT) || (!answer.genres.length && !answer.tags.length)) return {};
+    const T = G.taxonomy();
+    let g = fixedG ? oldG : answer.genres.length ? answer.genres : oldG, t = fixedT ? oldT : answer.tags;
+    if (fixedG) t = t.filter(n => { const p = T.tagOf.get(n.toLowerCase())?.genre; return !p || g.includes(p); });
+    const out = G.settle(g, t);
+    if (fixedG) out.genres = oldG;
+    const r = {};
+    if (!fixedG && out.genres.length && out.genres.join('|') !== oldG.join('|')) r.genres = { value: out.genres, was: oldG };
+    if (!fixedT && out.tags.join('|') !== oldT.join('|')) r.tags = { value: out.tags, was: oldT };
+    return r;
+  }
 
   // ── Covers, no AI: other editions, Open Library by ISBN, Google's large image ──
   function coverList(b, cands) {
@@ -451,11 +486,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         else if (d.action === 'write' && !b.description && !cands.some(c => c.description) && text.length > 400) { rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: 'written from the pages' }); }
         else log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
       }
-      // Genres: the AI's (from the list) are the final ones over the word-matching of the lookup (user, 2026-11-26),
-      // unless an admin set them.
-      if (answer.genres.length && !locked.has('genres') && srcOf.genres !== 'edit' && answer.genres.join('|') !== parse(b.genres, []).join('|')) {
-        rec.genres = answer.genres; markAs('genres'); log.push({ field: 'genres', value: answer.genres, was: parse(b.genres, []), status: parse(b.genres, []).length ? 'corrected' : 'filled' });
-      }
+      // Genres and tags: the AI's (from the lists) are the final ones over the word-matching of the lookup (user,
+      // 2026-11-26), unless an admin set them. New tags it proposes wait for an admin (Metadata review).
+      const labels = labelsFor(b, answer, locked, srcOf);
+      for (const k of ['genres', 'tags']) if (labels[k]) { rec[k] = labels[k].value; markAs(k); log.push({ field: k, value: labels[k].value, was: labels[k].was, status: labels[k].was.length ? 'corrected' : 'filled' }); }
+      if (answer.newTags.length) suggestion.tags = answer.newTags;
       if (!b.kind && answer.kind && !locked.has('kind')) { rec.kind = answer.kind; markAs('kind'); }
       if (!b.audience && answer.audience && !locked.has('audience')) { rec.audience = answer.audience; markAs('audience'); }
       if (Object.keys(rec).length) await L.apply(id, rec, {}, { by: 'assistant', keepStatus: true });
@@ -499,24 +534,25 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     if (!b) throw new Error('Book not found');
     const snap = snapshot(id), jobId = crypto.randomUUID();
     let cost = 0, model = null, answer = null, error = null, status = 'nothing';
-    const tags = parse(b.tags, []);
     try {
       if (!aiReady()) throw new Error('No AI key for the Book Enricher\'s model (Settings › AI)');
-      const prompt = [`A book in the library:\n${recordBlock(id, b)}${tags.length ? `\nSubjects from the sources: ${tags.slice(0, 15).join(', ')}` : ''}`,
-        `The genre list:\n${genreList()}`,
-        'Choose up to 4 genres from the list for this book, most specific first, and say whether it is fiction or nonfiction and who it is for.',
-        'Reply with JSON: {"genres": ["…"], "kind": "fiction" | "nonfiction", "audience": "adult" | "young adult" | "children"}'].join('\n\n');
+      const prompt = [`A book in the library:\n${recordBlock(id, b)}`,
+        `The genres and tags:\n${genreList()}`,
+        'Choose 1 to 3 broad genres from the list for this book (the main one first) and up to 6 tags from the lists (a tag\'s genre must be among the genres), and say whether it is fiction or nonfiction and who it is for.',
+        'Reply with JSON: {"genres": ["…"], "tags": ["…"], "kind": "fiction" | "nonfiction", "audience": "adult" | "young adult" | "children"}'].join('\n\n');
       const r = await ai.complete({ task: TASK, prompt, maxTokens: 400, thinking: 'off', source: 'books', jobId, timeout: 60000 });
       answer = clean(parseAnswer(r.text)); model = r.model; cost = callCost(r) || 0;
       if (!answer) throw new Error('The AI\'s reply could not be read');
-      if (answer.genres.length) {
-        await L.apply(id, { genres: answer.genres, ...(answer.kind ? { kind: answer.kind } : {}), ...(answer.audience && !b.audience ? { audience: answer.audience } : {}) }, {}, { by: 'assistant', keepStatus: true });
-        status = parse(row(id).genres, []).join() === parse(snap.book.genres, []).join() ? 'nothing' : 'applied';
+      const labels = labelsFor(b, answer, new Set(parse(b.locked, [])), parse(b.field_sources, {}));
+      if (labels.genres || labels.tags) {
+        await L.apply(id, { ...(labels.genres ? { genres: labels.genres.value } : {}), ...(labels.tags ? { tags: labels.tags.value } : {}), ...(answer.kind && !parse(b.locked, []).includes('kind') ? { kind: answer.kind } : {}),
+          ...(answer.audience && !b.audience ? { audience: answer.audience } : {}) }, {}, { by: 'assistant', keepStatus: true });
+        status = 'applied';
       }
-      db.prepare('UPDATE books SET genre_version = ? WHERE id = ?').run(GENRE_VERSION, id);
+      db.prepare('UPDATE books SET genre_version = ? WHERE id = ?').run(G.genreVersion(), id);
     } catch (e) { error = e.message; status = 'failed'; }
     const info = db.prepare(`INSERT INTO book_ai_answers (book_id, run_id, job_id, kind, reason, model, answer, applied, snapshot, status, cost, error)
-      VALUES (?, ?, ?, 'genres', 'backlog', ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, model, answer ? JSON.stringify({ genres: answer.genres, kind: answer.kind, audience: answer.audience }) : null,
+      VALUES (?, ?, ?, 'genres', 'backlog', ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, model, answer ? JSON.stringify({ genres: answer.genres, tags: answer.tags, kind: answer.kind, audience: answer.audience }) : null,
       JSON.stringify(status === 'applied' ? ['genres'] : []), status === 'applied' ? JSON.stringify(snap) : null, status, cost || null, error);
     return { status, applied: status === 'applied' ? ['genres'] : [], cost, answerId: Number(info.lastInsertRowid), jobId, error };
   }
@@ -573,7 +609,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     return { ids, total: ids.length, counts, perBook: perBook('enrich'), reviewed: db.prepare('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?').get(REVIEW_VERSION).n };
   }
-  const genresPending = () => db.prepare('SELECT id FROM books WHERE genre_version IS NULL OR genre_version <> ? ORDER BY sort_title').all(GENRE_VERSION).map(r => r.id);
+  const genresPending = () => db.prepare('SELECT id FROM books WHERE genre_version IS NULL OR genre_version <> ? ORDER BY sort_title').all(G.genreVersion()).map(r => r.id);
 
   // New imports (on their own, once): books added since the enricher first saw the library.
   function sinceMark() {
@@ -632,9 +668,18 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       await L.apply(a.book_id, rec, {}, { by: 'assistant', keepStatus: true });
       delete sug.changes[field];
       if (!Object.keys(sug.changes).length) delete sug.changes;
+    } else if (part.startsWith('tag:') && (sug.tags || []).some(t => t.name === part.slice(4))) {
+      // A new tag the AI proposed: onto the tag list, and onto this book.
+      const t = sug.tags.find(x => x.name === part.slice(4));
+      const T = G.lists();
+      if (!T.tags.some(x => x.name.toLowerCase() === t.name.toLowerCase())) G.saveLists(db, setSetting, { genres: T.genres, tags: [...T.tags, { id: t.name, name: t.name, genre: t.genre, words: [] }] });
+      const b = row(a.book_id), out = G.settle(parse(b.genres, []), [...parse(b.tags, []), t.name]);
+      await L.apply(a.book_id, { genres: out.genres, tags: out.tags }, {}, { by: 'assistant', keepStatus: true });
+      sug.tags = sug.tags.filter(x => x !== t);
+      if (!sug.tags.length) delete sug.tags;
     } else throw new Error('Nothing to accept');
     db.prepare(`INSERT INTO book_ai_answers (book_id, run_id, job_id, kind, reason, model, answer, applied, snapshot, status) VALUES (?, ?, ?, 'enrich', 'accepted', ?, ?, ?, ?, 'accepted')`)
-      .run(a.book_id, a.run_id, a.job_id, a.model, null, JSON.stringify([part.replace(/^change:/, '')]), JSON.stringify(snap));
+      .run(a.book_id, a.run_id, a.job_id, a.model, null, JSON.stringify([part.replace(/^(change|tag):/, '')]), JSON.stringify(snap));
     const left = Object.keys(sug).length;
     db.prepare('UPDATE book_ai_answers SET suggestion = ?, status = ? WHERE id = ?').run(left ? JSON.stringify(sug) : null, left ? a.status : 'accepted', answerId);
     return true;
@@ -645,6 +690,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const sug = parse(a.suggestion, {});
     if (!part) for (const k of Object.keys(sug)) delete sug[k];
     else if (part.startsWith('change:')) { if (sug.changes) delete sug.changes[part.slice(7)]; if (sug.changes && !Object.keys(sug.changes).length) delete sug.changes; }
+    else if (part.startsWith('tag:')) { sug.tags = (sug.tags || []).filter(t => t.name !== part.slice(4)); if (!sug.tags.length) delete sug.tags; }
     else delete sug[part];
     const left = Object.keys(sug).length;
     db.prepare('UPDATE book_ai_answers SET suggestion = ?, status = ? WHERE id = ?').run(left ? JSON.stringify(sug) : null, left ? a.status : 'dismissed', answerId);

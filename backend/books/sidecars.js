@@ -11,6 +11,7 @@ const path = require('path');
 const yauzl = require('yauzl');
 const xml2js = require('xml2js');
 const { splitPeople, tidy } = require('./names');
+const { copyrightBlock, withCopyright } = require('./copyright');
 
 const MAX_XML = 2 * 1024 * 1024, MAX_IMAGE = 25 * 1024 * 1024;
 const strip = xml2js.processors.stripPrefix;
@@ -183,18 +184,28 @@ async function epubText(file, { maxChars = 8000, maxDocs = 12 } = {}) {
     const pkg = (await xml2js.parseStringPromise((await readEntry(zip, entries.get(opfPath), MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] })).package || {};
     const items = new Map(((pkg.manifest || [])[0]?.item || []).map(i => i.$ || {}).map(i => [i.id, i]));
     const order = ((pkg.spine || [])[0]?.itemref || []).map(r => r.$?.idref).filter(Boolean);
-    let out = '';
-    for (const id of order.slice(0, 40)) {
-      if (out.length >= maxChars || maxDocs-- <= 0) break;
+    const docText = async id => {
       const item = items.get(id);
       const name = item?.href && resolveIn(opfPath, decodeURIComponent(item.href));
       const e = name && entries.get(name);
-      if (!e || e.uncompressedSize > MAX_XML) continue;
+      if (!e || e.uncompressedSize > MAX_XML) return '';
       const html = (await readEntry(zip, e, MAX_XML)).toString('utf8').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
-      const t = htmlToText(html.replace(/<\/(h\d|div|li|tr)>/gi, '\n')).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#?\w+;/g, ' ')
+      return htmlToText(html.replace(/<\/(h\d|div|li|tr)>/gi, '\n')).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#?\w+;/g, ' ')
         .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+    };
+    let out = '';
+    for (const id of order.slice(0, 40)) {
+      if (out.length >= maxChars || maxDocs-- <= 0) break;
+      const t = await docText(id);
       if (t.length < 15) { maxDocs++; continue; }   // a cover image page; a title page is short but kept
       out += (out ? '\n\n' : '') + t;
+    }
+    // No copyright page at the front: many ebooks keep it at the back (2026-11-27). The last documents are read for it.
+    if (!copyrightBlock(out)) {
+      for (const id of order.slice(-8).reverse()) {
+        const t = await docText(id);
+        if (copyrightBlock(t)) return withCopyright(out, t, { maxChars });
+      }
     }
     return out.slice(0, maxChars);
   } catch { return ''; } finally { zip.close(); }

@@ -4,8 +4,11 @@
 // For each book file the evidence is read in this order and the first source that has a field wins
 // (claude/BOOKS_DESIGN.md "Reading files and identifying books"):
 //   1. metadata.opf beside it (Calibre)      2. metadata.json beside it (Audiobookshelf)
-//   3. the EPUB's own package metadata       4. a PDF's own info and the ISBN on its first pages (pdf.js)
-//   5. the file and folder names
+//   3. the EPUB's own package metadata       4. a Kindle file's own header (mobi.js, 2026-11-27)
+//   5. a PDF's own info and the ISBN on its first pages (pdf.js)
+//   6. the copyright page, for an ISBN none of the above gave (copyright.js; often at the back of an ebook)
+//   7. the file and folder names
+// Subjects are mapped onto the genre and tag lists (genres.js) as they are read.
 // What they say is then put into the standard record shape (standard.js; design doc "Metadata standard").
 // Rescans keep what a lookup or an edit set: a field whose source is not the files, or that is locked, is not
 // replaced, and a book keeps its id when its title changes (its files say which book it is).
@@ -20,6 +23,9 @@ const N = require('./names');
 const S = require('./sidecars');
 const STD = require('./standard');
 const PDF = require('./pdf');
+const M = require('./mobi');
+const G = require('./genres');
+const { ownIsbn } = require('./copyright');
 
 const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
 // A book with no author is keyed by its folder too, so two unrelated "Untitled" PDFs stay apart.
@@ -100,6 +106,13 @@ async function readLibrary(root, { logger = null } = {}) {
         try { epub = await S.readEpub(path.join(dir, epubFile)); if (epub.title) sources.push(['epub', epub]); }
         catch (e) { stats.unreadable++; note(path.join(dir, epubFile), 'error', `EPUB could not be read: ${e.message}`); }
       }
+      // A Kindle file (.mobi, .azw3): its header's title, authors, publisher, language, and an ISBN (the header's,
+      // else its copyright page's), when no EPUB of the same book said them.
+      const kindleFile = groupFiles.find(f => M.KINDLE.has(N.extOf(f)));
+      if (kindleFile) {
+        try { const k = await M.readMobi(path.join(dir, kindleFile), { wantIsbn: !sources.some(([, s]) => s.isbn) }); if (k.title) sources.push(['kindle', k]); }
+        catch (e) { note(path.join(dir, kindleFile), 'warning', `Kindle file could not be read: ${e.message}`); }
+      }
       // Names: the author comes from the file name, else the author folder (the Calibre book folder's parent,
       // or the folder holding the file when it is not the library root and not a numbered series folder).
       const authorFolder = calibreFolder ? parentName : named.position ? parentName : (!atRoot ? folderName : null);
@@ -118,6 +131,10 @@ async function readLibrary(root, { logger = null } = {}) {
         try { pdf = await PDF.readPdf(path.join(dir, pdfFile)); } catch { pdf = null; }
         if (pdf && (pdf.title || pdf.isbns.length)) sources.push(['pdf', { title: pdf.title, authors: pdf.authors.map(name => ({ name, sort: null })), isbn: pdf.isbns[0] || null, subjects: [] }]);
       }
+      // An EPUB that gave no ISBN: the one on its copyright page (front or back).
+      if (epubFile && !sources.some(([, s]) => s.isbn) && !fromNames.isbn) {
+        try { const isbn = ownIsbn(await S.epubText(path.join(dir, epubFile))); if (isbn) sources.push(['copyright page', { isbn, subjects: [] }]); } catch { /* none */ }
+      }
       sources.push(['file name', fromNames]);
 
       const pick = k => { for (const [, s] of sources) { const v = s[k]; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) return v; } return null; };
@@ -134,6 +151,9 @@ async function readLibrary(root, { logger = null } = {}) {
         identifiers: pick('identifiers') || {},
       };
       const fields = STD.standardize(raw);
+      // The files' subjects (or the genres and tags Omnibus wrote) onto the two lists.
+      const mapped = G.mapSubjects([...(fields.genres || []), ...(fields.tags || [])]);
+      fields.genres = mapped.genres; fields.tags = mapped.tags;
       // Disagreements worth a look.
       const titles = sources.filter(([n, s]) => n !== 'file name' && s.title).map(([n, s]) => [n, s.title]);
       for (let i = 1; i < titles.length; i++) if (!N.sameTitle(titles[0][1], titles[i][1])) fields.notes.push(`${titles[0][0]} says "${titles[0][1]}" but ${titles[i][0]} says "${titles[i][1]}"`);
@@ -174,7 +194,7 @@ async function readLibrary(root, { logger = null } = {}) {
   logger?.info?.('books', `Scanned ${root}: ${stats.files} book files, ${stats.books} books`);
   return { stats, books, notes };
 }
-const RANK = { 'metadata.opf': 0, 'metadata.json': 1, epub: 2, pdf: 3, 'file name': 4 };
+const RANK = { 'metadata.opf': 0, 'metadata.json': 1, epub: 2, kindle: 3, pdf: 4, 'file name': 5 };
 const rank = s => RANK[s] ?? 9;
 
 // Publisher lines (Very Short Introductions, Stanford Studies in …): a label on many unrelated books, not a

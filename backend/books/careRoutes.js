@@ -6,23 +6,14 @@
 //   Books without details                  /api/admin/bookshelf/checks
 //   Duplicate copies                       /api/admin/bookshelf/duplicates
 const N = require('./names');
-const { GENRES, GENRE_VERSION } = require('./genres');
+const G = require('./genres');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
-const GENRE_NOTES = {
-  'Literary Fiction': 'Character- and style-driven novels', 'Science Fiction': 'Futures, space, science and technology', 'Space Opera': 'Large-scale adventure across space',
-  'Military SF': 'War and soldiers in science-fiction settings', 'Dystopian & Post-Apocalyptic': 'Broken or oppressive futures', Fantasy: 'Magic and invented worlds',
-  'Epic Fantasy': 'Large invented worlds and quests', 'Urban Fantasy': 'Magic in the modern world, the paranormal', Horror: 'Fear, the supernatural, dread',
-  Mystery: 'A puzzle or crime to solve', Thriller: 'Suspense, danger, espionage', Crime: 'Criminals and investigators, noir', Romance: 'A love story at the centre',
-  'Historical Fiction': 'Fiction set in a real past', Adventure: 'Journeys and action', Humor: 'Comic novels and satire', 'Short Stories': 'Collections and anthologies',
-  Classics: 'Long-established literature', History: 'The past, from any period', 'Military History': 'Wars, armies and battles', 'Politics & Government': 'Political systems, ideas and parties',
-  'International Relations': 'Foreign policy, diplomacy, international law', Economics: 'Economies, money, business', Philosophy: 'Ideas, ethics, thought', Religion: 'Faiths, theology, scripture',
-  Science: 'The natural sciences and mathematics', 'Nature & Environment': 'The natural world and climate', Technology: 'Computing, engineering, the internet',
-  'Biography & Memoir': 'Lives, told by others or themselves', 'Society & Culture': 'Sociology, anthropology, culture', Law: 'Legal systems and cases', Psychology: 'The mind and behaviour',
-  'Art & Design': 'Art, architecture, design, photography', Travel: 'Places and journeys', 'Self-Help': 'Personal development', Reference: 'Dictionaries, handbooks, guides',
-};
+// What each genre covers: in genres.js now (the lists can be edited); kept here for older callers.
+const GENRE_NOTES = Object.fromEntries(G.DEFAULT_GENRES.map(g => [g[0], g[3]]));
 
 function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null }) {
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : /already running|stop it first/i.test(e.message) ? 409 : code).json({ error: e.message });
   const authorsOf = db.prepare('SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position');
   const brief = b => ({ id: b.id, title: b.title, authors: authorsOf.all(b.id).map(a => a.name), status: b.metadata_status || null });
@@ -84,8 +75,21 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null }) 
   const TEST_SIZE = 30;
   app.get('/api/admin/bookshelf/genres/status', requireAdmin, (req, res) => {
     const job = enricher.job();
-    res.json({ version: GENRE_VERSION, genres: GENRES.map(([name, kind]) => ({ name, kind, definition: GENRE_NOTES[name] || '' })), pending: enricher.genresPending().length,
-      ready: enricher.ready(), model: enricher.model(), perBook: enricher.perBook('genres'), job: job?.kind === 'genres' ? job : null });
+    const L = G.lists();
+    // How many books have each genre and tag.
+    const count = new Map();
+    for (const r of db.prepare('SELECT genres, tags FROM books').all()) for (const n of [...parse(r.genres, []), ...parse(r.tags, [])]) count.set(n, (count.get(n) || 0) + 1);
+    res.json({ ...L, genres: L.genres.map(g => ({ ...g, definition: g.note || '', books: count.get(g.name) || 0 })), tags: L.tags.map(t => ({ ...t, books: count.get(t.name) || 0 })),
+      pending: enricher.genresPending().length, ready: enricher.ready(), model: enricher.model(), perBook: enricher.perBook('genres'), job: job?.kind === 'genres' ? job : null });
+  });
+  // The lists, edited: renamed names follow on every book, removed ones go (genres.js saveLists).
+  app.put('/api/admin/bookshelf/genres', requireAdmin, (req, res) => {
+    try {
+      if (enricher.busy()) return res.status(409).json({ error: 'The book enricher is running; stop it first' });
+      const r = G.saveLists(db, setSetting, req.body?.reset ? G.defaults() : req.body || {});
+      logger?.info?.('books', 'Genre and tag lists saved', r);
+      res.json({ ok: true, ...r });
+    } catch (e) { fail(res, e, 400); }
   });
   app.post('/api/admin/bookshelf/genres/retag', requireAdmin, (req, res) => {
     try {

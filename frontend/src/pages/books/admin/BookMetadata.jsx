@@ -110,7 +110,7 @@ export default function BookMetadata() {
         )}
       </section>
 
-      <BookAi id={id} onChanged={async () => { setPlan(null); await load(); }} />
+      <BookAi id={id} rec={rec} onChanged={async () => { setPlan(null); await load(); }} />
 
       {lab && <Lab lab={lab} rec={rec} busy={busy} onApply={applyLab} onPick={pick} />}
 
@@ -159,14 +159,15 @@ const STATUS_TEXT = { new: 'Not looked up yet', matched: 'Matched, not applied',
 
 // The lookup lab: per source, what was asked, any refusal, the candidates (with their raw answer), then the
 // record the sure ones make, beside the current one.
+// A settled book (2026-11-27): the comparison is folded away under "What the sources said"; applying it keeps
+// what the AI review, the web and an admin set.
+const KEPT = { assistant: 'set by the AI review, kept', web: 'found on the web, kept' };
 function Lab({ lab, rec, busy, onApply, onPick }) {
   const changed = ROWS.filter(([k]) => lab.record[k] !== undefined || (k === 'authors' && lab.record.authors) || (k === 'series' && lab.record.series !== undefined) || (k === 'line' && lab.record.line !== undefined));
-  return (
-    <section className="bka-card">
-      <div className="bka-card-head">
-        <h2>Lookup: {lab.status === 'matched' ? `sure match from ${lab.sure.map(s => SOURCE[s]).join(', ')}` : lab.status === 'review' ? 'possible matches, none sure' : lab.status === 'unavailable' ? 'no source could be reached (the book stays not looked up)' : 'nothing found'}</h2>
-        {lab.status === 'matched' && <div className="bka-actions"><button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={onApply}>{busy === 'apply' ? 'Applying…' : 'Apply this record'}</button></div>}
-      </div>
+  const settled = ['settled', 'edited'].includes(rec.status);
+  const reviewed = Object.values(rec.sources || {}).some(v => KEPT[v]);
+  const body = (
+    <>
       {lab.status === 'matched' && (
         <table className="bka-record bka-diff">
           <thead><tr><th /><th>Now</th><th>From the lookup</th><th /></tr></thead>
@@ -176,7 +177,7 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
               return (
                 <tr key={k} className={now !== next ? 'is-changed' : ''}>
                   <th scope="row">{label}</th><td className={k === 'description' ? 'bka-desc' : ''}>{now}</td><td className={k === 'description' ? 'bka-desc' : ''}>{next}</td>
-                  <td className="bka-src">{srcLabel(lab.from[k])}{(rec.locked || []).includes(k) && ' · locked, kept'}</td>
+                  <td className="bka-src">{srcLabel(lab.from[k])}{(rec.locked || []).includes(k) ? ' · locked, kept' : KEPT[rec.sources?.[k]] ? ` · ${KEPT[rec.sources[k]]}` : ''}</td>
                 </tr>
               );
             })}
@@ -221,22 +222,32 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
           </div>
         ))}
       </div>
+    </>
+  );
+  return (
+    <section className="bka-card">
+      <div className="bka-card-head">
+        <h2>Lookup: {lab.status === 'matched' ? `sure match from ${lab.sure.map(s => SOURCE[s]).join(', ')}` : lab.status === 'review' ? 'possible matches, none sure' : lab.status === 'unavailable' ? 'no source could be reached (the book stays not looked up)' : 'nothing found'}</h2>
+        {lab.status === 'matched' && <div className="bka-actions"><button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={onApply}>{busy === 'apply' ? 'Applying…' : 'Apply this record'}</button></div>}
+      </div>
+      {lab.status === 'matched' && reviewed && <p className="bka-hint">Applying keeps what the AI review and the web set, and what you edited.</p>}
+      {settled ? <details className="bka-lab-fold"><summary>What the sources said</summary>{body}</details> : body}
     </section>
   );
 }
 
 // Edit by hand. Only changed fields are sent; they become locked.
 function Editor({ rec, onSaved }) {
-  const [genres, setGenres] = useState([]);
+  const [lists, setLists] = useState({ genres: [], tags: [] });
   const [f, setF] = useState(() => ({
     title: rec.title || '', subtitle: rec.subtitle || '', people: (rec.people || []).map(p => `${p.name}${p.role !== 'author' ? ` (${p.role})` : ''}`).join('; '),
     series: rec.series || '', seriesIndex: rec.seriesIndex || '', line: rec.line || '', lineIndex: rec.lineIndex || '', firstPublished: rec.firstPublished || '',
     publisher: rec.publisher || '', editionDate: rec.editionDate || '', language: rec.language || '', isbn: rec.isbn || '', pages: rec.pages || '',
-    description: rec.description || '', genres: rec.genres || [], kind: rec.kind || '', audience: rec.audience || '',
+    description: rec.description || '', genres: rec.genres || [], tags: rec.tags || [], kind: rec.kind || '', audience: rec.audience || '',
   }));
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { getJson('/api/admin/bookshelf/genres').then(d => setGenres(d.genres), () => {}); }, []);
+  useEffect(() => { getJson('/api/admin/bookshelf/genres').then(d => setLists({ genres: d.genres || [], tags: d.tags || [] }), () => {}); }, []);
   const set = k => e => setF(x => ({ ...x, [k]: e.target.value }));
   const save = async e => {
     e.preventDefault(); setSaving(true); setError(null);
@@ -248,6 +259,7 @@ function Editor({ rec, onSaved }) {
     if (f.series !== (rec.series || '') || f.seriesIndex !== (rec.seriesIndex || '')) { fields.series = f.series.trim() || null; fields.seriesIndex = f.seriesIndex.trim() || null; }
     if (f.line !== (rec.line || '') || f.lineIndex !== (rec.lineIndex || '')) { fields.line = f.line.trim() || null; fields.lineIndex = f.lineIndex.trim() || null; }
     if (!same(f.genres, rec.genres || [])) fields.genres = f.genres;
+    if (!same(f.tags, rec.tags || [])) fields.tags = f.tags;
     const people = f.people.split(';').map(s => s.trim()).filter(Boolean).map(s => { const m = /^(.*?)\s*\((editor|translator|illustrator)\)$/i.exec(s); return m ? { name: m[1], role: m[2].toLowerCase() } : { name: s, role: 'author' }; });
     if (!same(people, (rec.people || []).map(p => ({ name: p.name, role: p.role })))) fields.authors = people;
     if (!Object.keys(fields).length) { setSaving(false); return onSaved(); }
@@ -269,11 +281,23 @@ function Editor({ rec, onSaved }) {
         <label className="bka-field"><span>Kind</span><select value={f.kind} onChange={set('kind')}><option value="">—</option><option value="fiction">Fiction</option><option value="nonfiction">Nonfiction</option></select></label>
         <label className="bka-field"><span>Audience</span><select value={f.audience} onChange={set('audience')}><option value="">—</option><option value="adult">Adult</option><option value="young adult">Young adult</option><option value="children">Children</option></select></label>
         <label className="bka-field bka-span2"><span>Description</span><textarea rows={7} value={f.description} onChange={set('description')} /></label>
-        <fieldset className="bka-field bka-span2 bka-genres"><legend>Genres (up to 4)</legend>
-          {genres.filter(g => !f.kind || g.kind === f.kind || f.genres.includes(g.name)).map(g => (
+        <fieldset className="bka-field bka-span2 bka-genres"><legend>Genres (1 to 3)</legend>
+          {lists.genres.filter(g => !f.kind || g.kind === f.kind || f.genres.includes(g.name)).map(g => (
             <label key={g.name} className={f.genres.includes(g.name) ? 'on' : ''}>
-              <input type="checkbox" checked={f.genres.includes(g.name)} disabled={!f.genres.includes(g.name) && f.genres.length >= 4}
-                onChange={e => setF(x => ({ ...x, genres: e.target.checked ? [...x.genres, g.name] : x.genres.filter(n => n !== g.name) }))} />{g.name}
+              <input type="checkbox" checked={f.genres.includes(g.name)} disabled={!f.genres.includes(g.name) && f.genres.length >= 3}
+                onChange={e => setF(x => {
+                  const genres = e.target.checked ? [...x.genres, g.name] : x.genres.filter(n => n !== g.name);
+                  // A tag goes with its genre.
+                  return { ...x, genres, tags: x.tags.filter(t => { const p = lists.tags.find(y => y.name === t)?.genre; return !p || genres.includes(p); }) };
+                })} />{g.name}
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="bka-field bka-span2 bka-genres"><legend>Tags (up to 6; the tags of the genres above, and those for any genre)</legend>
+          {lists.tags.filter(t => !t.genre || f.genres.includes(t.genre) || f.tags.includes(t.name)).map(t => (
+            <label key={t.name} className={f.tags.includes(t.name) ? 'on' : ''}>
+              <input type="checkbox" checked={f.tags.includes(t.name)} disabled={!f.tags.includes(t.name) && f.tags.length >= 6}
+                onChange={e => setF(x => ({ ...x, tags: e.target.checked ? [...x.tags, t.name] : x.tags.filter(n => n !== t.name) }))} />{t.name}
             </label>
           ))}
         </fieldset>
@@ -288,11 +312,14 @@ function Editor({ rec, onSaved }) {
 // Undo (applied) or Accept / Dismiss (suggested). The same steps as a run, for one book.
 const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', genres: 'genres', series: 'a series', description: 'a description', cover: 'a cover', firstPublished: 'the first-published year' };
 const ANSWER_STATUS = { applied: 'Applied', suggested: 'Suggested', nothing: 'Nothing to add', failed: 'Failed', undone: 'Undone', accepted: 'Accepted', dismissed: 'Dismissed' };
-const FIELD_TEXT = { refresh: 'refreshed from the sources', lookup: 'lookup', pick: 'picked record', identity: 'title from its pages', genres: 'genres', kind: 'kind', audience: 'audience', series: 'series', seriesIndex: 'series number',
+const FIELD_TEXT = { refresh: 'refreshed from the sources', lookup: 'lookup', pick: 'picked record', identity: 'title from its pages', genres: 'genres', tags: 'tags', kind: 'kind', audience: 'audience', series: 'series', seriesIndex: 'series number',
   description: 'description', cover: 'cover', firstPublished: 'first published', year: 'year', publisher: 'publisher', language: 'language', pages: 'pages', isbn: 'ISBN', title: 'title', subtitle: 'subtitle', authors: 'authors' };
 const showVal = v => (Array.isArray(v) ? v.join(', ') : v == null || v === '' ? '—' : String(v));
 const LOG_SHOWN = new Set(['filled', 'corrected', 'suggested', 'rejected', 'tidied', 'written from the pages', 'filled from the web', 'found on the web', 'locked', 'refreshed']);
-function BookAi({ id, onChanged }) {
+// Edition facts the review leaves empty when it cannot tell this file's edition (2026-11-27: Dark Agent's showed
+// "Nothing missing" with four of them empty).
+const EDITION_FACTS = [['publisher', 'publisher'], ['year', 'year'], ['isbn', 'ISBN'], ['pages', 'pages']];
+function BookAi({ id, rec, onChanged }) {
   const [d, setD] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState('');
   const load = useCallback(() => getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/ai`).then(setD, e => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
@@ -300,6 +327,10 @@ function BookAi({ id, onChanged }) {
   const send = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   if (!d) return null;
   const missing = Object.entries(d.needs || {}).filter(([, v]) => v).map(([k]) => NEED_TEXT[k]).filter(Boolean);
+  const emptyEdition = rec ? EDITION_FACTS.filter(([k]) => rec[k] == null || rec[k] === '').map(([, t]) => t) : [];
+  // Only the latest review is shown (2026-11-27), with any suggestions accepted from it since.
+  const last = d.answers.findIndex(a => a.reason !== 'accepted');
+  const shown = last >= 0 ? d.answers.slice(0, last + 1) : d.answers.slice(0, 1);
   return (
     <section className="bka-card bka-bookai">
       <div className="bka-card-head">
@@ -309,11 +340,13 @@ function BookAi({ id, onChanged }) {
             onClick={() => act('ask', () => send(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/enrich`))}>{busy === 'ask' ? 'Reviewing…' : 'Review with the AI'}</button>
         </div>
       </div>
-      <p className="bka-hint">{missing.length ? `Still missing: ${missing.join(', ')}.` : 'Nothing missing that the AI fills.'} Model: {d.model || 'none'}.
+      <p className="bka-hint">{missing.length ? `Still missing: ${missing.join(', ')}.` : 'Nothing missing that the AI fills.'}
+        {d.answers.length > 0 && emptyEdition.length > 0 && ` Edition facts left empty (${emptyEdition.join(', ')}): this file's edition could not be confirmed from its own pages or a record with its ISBN.`}
+        {' '}Model: {d.model || 'none'}.
         {!d.ready && <> No AI key for it: <Link to="/books/settings?group=ai">Settings › AI</Link>.</>}</p>
-      {d.answers.length > 0 && (
+      {shown.length > 0 && (
         <ul className="bka-answers">
-          {d.answers.map(a => (
+          {shown.map(a => (
             <li key={a.id}>
               <span className="bka-answer-head">{sqlTime(a.at)} · {a.kind === 'genres' ? 'genres retag' : a.reason} · <strong>{ANSWER_STATUS[a.status] || a.status}</strong>
                 {a.applied?.length ? `: ${a.applied.map(f => FIELD_TEXT[f] || f).join(', ')}` : ''}{a.cost ? ` · ${fmtCost(a.cost)}` : ''}{a.error ? ` · ${a.error}` : ''}<AiInfo job={a.jobId} /></span>
@@ -333,6 +366,7 @@ function BookAi({ id, onChanged }) {
                 ...(a.suggestion.pick ? [['pick', `Probably the ${SOURCE[a.suggestion.pick.source] || a.suggestion.pick.source} record "${a.suggestion.pick.title}"`]] : []),
                 ...(a.suggestion.identity ? [['identity', `Title from its pages: "${a.suggestion.identity.title}"`]] : []),
                 ...Object.entries(a.suggestion.changes || {}).map(([f, v]) => [`change:${f}`, `${FIELD_TEXT[f] || f}: ${showVal(v.was)} → ${showVal(v.value)} (${(v.evidence || []).join(', ')})`]),
+                ...(a.suggestion.tags || []).map(t => [`tag:${t.name}`, `New tag "${t.name}"${t.genre ? ` under ${t.genre}` : ''}: add it to the tag list and to this book`]),
               ].map(([part, text]) => (
                 <span key={part} className="bka-sug-inline">
                   {text}

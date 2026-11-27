@@ -13,6 +13,7 @@ const { readZipEntry } = require('./sidecars');
 const { firstPageImage } = require('./pdf');
 const { registerMetadataRoutes } = require('./metadataRoutes');
 const { registerCareRoutes } = require('./careRoutes');
+const G = require('./genres');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -46,7 +47,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
   const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
-    formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), hasCover: !!(b.cover_copy_id || b.cover_file) });
+    formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
 
   app.get('/api/bookshelf/summary', requireAuth, (req, res) => {
     const n = sql => db.prepare(sql).get().n;
@@ -80,7 +81,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
-      isbn: b.isbn, asin: b.asin, genres: json(b.genres), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
+      isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
       // The standard record's other fields (2026-11-26).
       line: b.line ? { name: b.line, number: b.line_index || null } : null, firstPublished: b.first_published || null, pages: b.pages || null,
@@ -101,6 +102,27 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     if (!p) return res.status(404).json({ error: 'Author not found' });
     const books = db.prepare(`SELECT b.* FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? ORDER BY b.sort_title`).all(p.id).map(card);
     res.json({ ...p, books });
+  });
+
+  // A genre or a tag: its books (2026-11-27: every genre and tag on a book is a link). A genre lists its tags that
+  // books have; a tag names its genre.
+  const withLabel = col => db.prepare(`SELECT b.* FROM books b WHERE EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(b.${col}) THEN b.${col} ELSE '[]' END) WHERE value = ?) ORDER BY b.sort_title`);
+  const byGenre = withLabel('genres'), byTag = withLabel('tags');
+  app.get('/api/bookshelf/genres/:name', requireAuth, (req, res) => {
+    const T = G.taxonomy(), g = T.genreOf.get(String(req.params.name).toLowerCase());
+    const name = g?.name || req.params.name;
+    const books = byGenre.all(name).map(card);
+    if (!g && !books.length) return res.status(404).json({ error: 'Genre not found' });
+    const counts = new Map();
+    for (const b of books) for (const t of b.tags) counts.set(t, (counts.get(t) || 0) + 1);
+    res.json({ name, kind: g?.kind || null, note: g?.note || null, books, tags: [...counts].filter(([t]) => T.tagOf.get(t.toLowerCase())?.genre === name).sort((a, b) => b[1] - a[1]).map(([t, n]) => ({ name: t, books: n })) });
+  });
+  app.get('/api/bookshelf/tags/:name', requireAuth, (req, res) => {
+    const T = G.taxonomy(), t = T.tagOf.get(String(req.params.name).toLowerCase());
+    const name = t?.name || req.params.name;
+    const books = byTag.all(name).map(card);
+    if (!t && !books.length) return res.status(404).json({ error: 'Tag not found' });
+    res.json({ name, genre: t?.genre || null, books });
   });
 
   const entriesOf = db.prepare(`SELECT b.id, b.title, b.cover_copy_id, b.cover_file, e.position, (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id

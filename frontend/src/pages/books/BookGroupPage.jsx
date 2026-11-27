@@ -4,20 +4,25 @@ import { BkTitle, BkBack, BkLoading, BkError } from './ui';
 import { Bookcase, WoodShelf } from './shelves';
 import { getJson } from './booksApi';
 
-// A series in reading order on a bookcase, or an author's books: one shelf per series, then the rest
-// (2026-11-25 visual pass).
+// A series in reading order on a bookcase, or an author's, a genre's or a tag's books: one shelf per series, then
+// the rest (2026-11-25 visual pass; genres and tags 2026-11-27).
+const API = { author: 'authors', series: 'series', genre: 'genres', tag: 'tags' };
+const BACK = { author: ['/books/authors', 'Authors'], series: ['/books/series', 'Series'], genre: ['/books/shelves', 'My Shelves'], tag: ['/books/shelves', 'My Shelves'] };
 export default function BookGroupPage({ kind }) {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  useEffect(() => { setData(null); setError(null); getJson(`/api/bookshelf/${kind === 'author' ? 'authors' : 'series'}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id]);
+  useEffect(() => { setData(null); setError(null); getJson(`/api/bookshelf/${API[kind]}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id]);
   useEffect(() => { if (data) document.title = `${data.name} · Books · Omnibus`; }, [data]);
-  const back = <BkBack to={kind === 'author' ? '/books/authors' : '/books/series'} label={kind === 'author' ? 'Authors' : 'Series'} />;
+  const back = <BkBack to={BACK[kind][0]} label={BACK[kind][1]} />;
   if (error) return <div className="bks-wrap">{back}<BkError>{error}</BkError></div>;
   if (!data) return <div className="bks-wrap"><BkLoading /></div>;
 
   let body;
   let note = `${data.books.length} book${data.books.length === 1 ? '' : 's'} here`;
+  // A genre: its tags as links; a tag: its genre.
+  if (kind === 'genre' && data.tags?.length) note = <>{note} · {data.tags.map((t, i) => <React.Fragment key={t.name}>{i > 0 && ', '}<Link to={`/books/tag/${encodeURIComponent(t.name)}`}>{t.name}</Link> ({t.books})</React.Fragment>)}</>;
+  if (kind === 'tag' && data.genre) note = <>{note} · in <Link to={`/books/genre/${encodeURIComponent(data.genre)}`}>{data.genre}</Link></>;
   if (kind === 'series') {
     const who = [...new Map(data.books.flatMap(b => b.authors).map(a => [a.id, a])).values()];
     if (who.length) note = <>by {who.map((a, i) => <React.Fragment key={a.id}>{i > 0 && ', '}<Link to={`/books/author/${a.id}`}>{a.name}</Link></React.Fragment>)} · {note}, in reading order</>;
@@ -56,7 +61,7 @@ export default function BookGroupPage({ kind }) {
   }
   return (
     <div className="bks-wrap">
-      <BkTitle icon={kind === 'author' ? 'authors' : 'series'} back={back} title={data.name} note={note} />
+      <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : undefined} back={back} title={data.name} note={note} />
       {body}
     </div>
   );

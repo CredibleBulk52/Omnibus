@@ -42,7 +42,12 @@ export default function BookDetail() {
               )}
             </div>
             <div className="bks-detail-meta">
-              {book.genres.length > 0 && <div className="bks-chips">{book.genres.map(g => <span key={g} className="bks-chip">{g}</span>)}</div>}
+              {(book.genres.length > 0 || book.tags?.length > 0) && (
+                <div className="bks-chips">
+                  {book.genres.map(g => <Link key={g} className="bks-chip" to={`/books/genre/${encodeURIComponent(g)}`}>{g}</Link>)}
+                  {(book.tags || []).map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}
+                </div>
+              )}
               <div className="bks-formats" aria-label="Formats on hand">
                 {book.copies.map(c => <span key={c.id} className="bks-format"><strong>{c.format.toUpperCase()}</strong>{fileSize(c.size)}</span>)}
                 <span className="bks-muted">Reading in Omnibus comes in the next step.</span>
