@@ -67,6 +67,7 @@ function overlap(cleaned, source) {
 // The same publisher, by name: "Tor UK" and "Tor", "Pan Macmillan" and "Macmillan Publishers" (country, company and
 // imprint words aside).
 const samePublisher = (a, b) => STD.samePublisher(a, b);   // standard.js
+const RECENT_LOOKUP_MS = 14 * 24 * 3600 * 1000;   // a lookup this recent is not repeated by the review
 
 // The value a field has, comparable across records.
 function norm(field, v) {
@@ -192,7 +193,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     return '';
   }
-  const savedCandidates = id => db.prepare('SELECT source, source_id, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC LIMIT 12').all(id)
+  const savedCandidates = id => db.prepare('SELECT source, source_id, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC LIMIT 15').all(id)
     .map(r => ({ ...parse(r.data, {}), source: r.source, sourceId: r.source_id }));
   // The records worth showing: same book (sure, or title and author agree), best first, at most 4 per source.
   // For a book waiting for review (loose): every possible match, so the AI can pick one.
@@ -376,7 +377,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     try {
       // 1. Evidence: ask the sources again (cached answers); a book not settled yet takes a sure match.
       let lk = null;
-      try {
+      // A book looked up in the last fortnight (the overnight code pass, or Look up just before): its saved records
+      // are the evidence, with no new requests (2026-11-27: the code pass and the AI pass are separate).
+      const lookedAt = row(id).looked_up_at, saved = savedCandidates(id);
+      const recent = lookedAt && saved.length && Date.parse(`${lookedAt.replace(' ', 'T')}Z`) > Date.now() - RECENT_LOOKUP_MS;
+      if (!recent) try {
         lk = await L.lookup(id);
         if (lk.status === 'matched' && !['settled', 'edited'].includes(snap.book.metadata_status)) { await L.apply(id, lk.record, lk.from, { by: 'lookup' }); markAs('lookup'); }
         else if (lk.status === 'matched') {
@@ -393,7 +398,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       } catch (e) { log.push({ field: 'lookup', status: 'skipped', reason: e.message }); }
       let b = row(id);
       const loose = ['review', 'none'].includes(b.metadata_status);
-      const cands = evidenceOf(lk && lk.status !== 'unavailable' ? Object.values(lk.bySource).flatMap(s => s.candidates || []) : savedCandidates(id), { loose });
+      const cands = evidenceOf(lk && lk.status !== 'unavailable' ? Object.values(lk.bySource).flatMap(s => s.candidates || []) : recent ? saved : savedCandidates(id), { loose });
       const text = await bookText(id);
       const fileNames = copiesOf(id).map(c => path.basename(c.path)).join(' ');
       // The book's own ISBNs: printed in it or in its file names, or one a lookup took from the files (not one an

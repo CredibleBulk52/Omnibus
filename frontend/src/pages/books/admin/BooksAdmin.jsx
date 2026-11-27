@@ -39,9 +39,11 @@ export function BooksLibraryAdmin() {
   const [counts, setCounts] = useState(null);
   const [scan, setScan] = useState(null);
   const [job, setJob] = useState(null);
+  const [pipe, setPipe] = useState(null);   // the code backfill: what is due, the overnight switch, the last run
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState(null);
   const [path, setPath] = useState('');
-  const [opts, setOpts] = useState({ lookup: true, write: true });
+  const [opts, setOpts] = useState({ lookup: true, write: false });   // writing to the files only when asked
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetNote, setResetNote] = useState(null);
   // Groups like the comics Library page (2026-11-26): Metadata checks open first.
@@ -49,7 +51,7 @@ export function BooksLibraryAdmin() {
   const load = useCallback(async () => {
     try {
       const [st, rv, sc, jb] = await Promise.all([getJson('/api/admin/bookshelf/settings'), getJson('/api/admin/bookshelf/review'), getJson('/api/admin/bookshelf/scan'), getJson('/api/admin/bookshelf/metadata/job')]);
-      setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setError(null);
+      setS(st); setPath(st.books_path || ''); setCounts(rv.counts); setScan(sc); setJob(jb.job); setPipe(jb); setError(null);
     } catch (e) { setError(e.message); }
   }, []);
   useEffect(() => { load(); document.title = 'Library · Books admin · Omnibus'; }, [load]);
@@ -62,8 +64,10 @@ export function BooksLibraryAdmin() {
   const set = async (k, v) => { setS(x => ({ ...x, [k]: v })); try { await post('/api/admin/bookshelf/settings', { [k]: v }, 'PUT'); } catch (e) { setError(e.message); } };
   const flag = (k, def) => (s?.[k] == null || s[k] === '' ? def : s[k] === '1' || s[k] === 'true');
   const resetAll = async () => {
-    try { const r = await post('/api/admin/bookshelf/metadata/reset', {}); setResetNote(`Reset ${r.reset} book${r.reset === 1 ? '' : 's'} to their files.`); setConfirmReset(false); load(); }
+    setResetting(true);
+    try { const r = await post('/api/admin/bookshelf/metadata/reset', {}); setResetNote(`Reset ${r.reset} book${r.reset === 1 ? '' : 's'} to their files, and read their files again.`); setConfirmReset(false); load(); }
     catch (e) { setError(e.message); }
+    finally { setResetting(false); }
   };
   const run = async limit => { try { await post('/api/admin/bookshelf/metadata/run', { ...opts, limit }); setTimeout(load, 300); } catch (e) { setError(e.message); } };
 
@@ -104,37 +108,47 @@ export function BooksLibraryAdmin() {
               Sources: Open Library (no key){s.keys.hardcover ? ', Hardcover' : ''}{s.keys.google ? ', Google Books (your key)' : ', Google Books (no key, low quota)'}.
               {!s.keys.hardcover && <> Hardcover is not set up: series come only from the files.</>} <Link to="/books/settings?group=connections">Keys and tests</Link></p>
 
-            <h3 className="bka-sub">Look up and write over the library</h3>
-            <div className="bka-switches bka-inline">
-              <Switch label="Look up books not looked up yet" checked={opts.lookup} onChange={v => setOpts(o => ({ ...o, lookup: v }))} />
-              <Switch label="Write settled books that changed" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
+            <h3 className="bka-sub">1. Lookups (code, no AI)</h3>
+            <p className="bka-hint">Open Library, Hardcover and Google Books are asked for each book; a sure match is applied and the book is settled, the rest wait for review.
+              New books are looked up after each scan. The rest of the library is looked up overnight, or now with the buttons below. Books with no match, or waiting for review, are asked again after {pipe?.due?.recheckDays || 30} days.</p>
+            {pipe?.due && (
+              <p className="bka-hint"><strong>{(pipe.due.never + pipe.due.recheck).toLocaleString()}</strong> to look up
+                {pipe.due.never + pipe.due.recheck ? ` (${pipe.due.never.toLocaleString()} never looked up${pipe.due.recheck ? `, ${pipe.due.recheck.toLocaleString()} unmatched and due again` : ''})` : ''}.
+                {pipe.last && <> Last run ({pipe.last.reason === 'nightly' ? 'overnight' : 'started here'}, {new Date(pipe.last.at).toLocaleString()}): looked up {pipe.last.looked}, applied {pipe.last.applied}, to review {pipe.last.review}, no match {pipe.last.none}{pipe.last.stoppedEarly ? '; stopped at 06:00, goes on tonight' : ''}.</>}</p>
+            )}
+            <div className="bka-switches">
+              <Switch label={`Look up overnight (${String(pipe?.window?.from ?? 1).padStart(2, '0')}:00–${String(pipe?.window?.until ?? 6).padStart(2, '0')}:00)`}
+                hint="Once a night, like the comic sweeper; stops at the end of the window and goes on the next night. Writing to the files follows the Writing switch below."
+                checked={pipe?.nightly !== false} onChange={async v => { await set('books_lookup_nightly', v ? '1' : '0'); load(); }} />
+              <Switch label="Also write settled books that changed (buttons below)" checked={opts.write} onChange={v => setOpts(o => ({ ...o, write: v }))} />
             </div>
             <div className="bka-actions">
-              <button type="button" className="bks-btn" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(1)}>Try one book</button>
-              <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || (!opts.lookup && !opts.write)} onClick={() => run(0)}>Run on the whole library</button>
+              <button type="button" className="bks-btn" disabled={job?.running} onClick={() => run(1)}>Try one book</button>
+              <button type="button" className="bks-btn bks-btn-primary" disabled={job?.running || !(pipe?.due?.never + pipe?.due?.recheck)} onClick={() => run(0)}>Look up now</button>
               {job?.running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/metadata/job/stop').then(load)}>Stop</button>}
             </div>
             {job && (
               <div className="bka-job" role="status">
                 {job.running && <progress max={job.total || 1} value={job.done} />}
-                <p>{job.running ? `Working: ${job.current || '…'} (${job.done} of ${job.total})` : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}`}:
+                <p>{job.running ? `${job.reason === 'nightly' ? 'Overnight: ' : job.reason === 'scan' ? 'New books: ' : ''}${job.current || '…'} (${job.done} of ${job.total})` : `Last run ${new Date(job.finishedAt || job.startedAt).toLocaleString()}${job.reason === 'scan' ? ' (new books after a scan)' : job.reason === 'nightly' ? ' (overnight)' : ''}`}:
                   {' '}looked up {job.looked}, matched and applied {job.applied}, to review {job.review}, no match {job.none}{job.unavailable ? `, sources unreachable ${job.unavailable}` : ''}{job.enriched ? `, enriched ${job.enriched.applied} (suggested ${job.enriched.suggested})` : ''}, written {job.written}{job.errors.length ? `, ${job.errors.length} problem${job.errors.length === 1 ? '' : 's'}` : ''}.</p>
                 {job.errors.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
               </div>
             )}
 
-            <h3 className="bka-sub">The book enricher (AI)</h3>
+            <h3 className="bka-sub">2. Review with the AI (the book enricher)</h3>
+            <p className="bka-hint">Best after the lookups: a book looked up in the last fortnight is reviewed from the records saved then, with no new requests.</p>
             <EnricherPanel onChanged={load} />
 
             <h3 className="bka-sub">Start over</h3>
             <div className="bka-reset">
               <p className="bka-hint">{looked} book{looked === 1 ? '' : 's'} looked up so far{counts?.edited ? `; ${counts.edited} edited by hand are kept` : ''}. Resetting returns them to their files so they can be looked up again. Files on disk are not changed.</p>
               {!confirmReset ? (
-                <button type="button" className="bks-btn" disabled={job?.running || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
+                <button type="button" className="bks-btn" disabled={job?.running || resetting || !looked} onClick={() => { setConfirmReset(true); setResetNote(null); }}>Reset looked-up books</button>
               ) : (
                 <div className="bka-actions">
-                  <button type="button" className="bks-btn bks-btn-primary" onClick={resetAll}>Yes, reset {looked} book{looked === 1 ? '' : 's'}</button>
-                  <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
+                  <button type="button" className="bks-btn bks-btn-primary" disabled={resetting} onClick={resetAll}>{resetting ? 'Resetting and reading the files again…' : `Yes, reset ${looked} book${looked === 1 ? '' : 's'}`}</button>
+                  <button type="button" className="bks-btn" disabled={resetting} onClick={() => setConfirmReset(false)}>Cancel</button>
                 </div>
               )}
               {resetNote && <p className="bka-hint" role="status">{resetNote}</p>}
@@ -146,7 +160,7 @@ export function BooksLibraryAdmin() {
           <div className="bka-group-body">
             <p className="bka-hint">A book is written once it is settled: a sure match, a pick from the review list, or an edit. Writing puts the standard record in metadata.opf beside the book{flag('books_embed_epub', true) || flag('books_embed_pdf', true) ? ' and inside the book file' : ''}. Each book's metadata page shows exactly what will change before you write it.</p>
             <div className="bka-switches">
-              <Switch label="Look up new books after each scan" hint="Open Library, Hardcover and Google Books; sure matches are applied, the rest go to review." checked={flag('books_auto_lookup', false)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
+              <Switch label="Look up new books after each scan" hint="Only the books the scan found new; then the book enricher reviews each once. The rest of the library is looked up overnight." checked={flag('books_auto_lookup', true)} onChange={v => set('books_auto_lookup', v ? '1' : '0')} />
               <Switch label="Write settled books after each scan" hint="Also when a settled book's record changes." checked={flag('books_auto_write', false)} onChange={v => set('books_auto_write', v ? '1' : '0')} />
               <Switch label="Write inside EPUB files" hint="Rewrites the EPUB's own metadata. Protected (DRM) files are skipped." checked={flag('books_embed_epub', true)} onChange={v => set('books_embed_epub', v ? '1' : '0')} />
               <Switch label="Write inside PDF files" hint="Title, author, subject, keywords and ISBN. Encrypted PDFs are skipped." checked={flag('books_embed_pdf', true)} onChange={v => set('books_embed_pdf', v ? '1' : '0')} />

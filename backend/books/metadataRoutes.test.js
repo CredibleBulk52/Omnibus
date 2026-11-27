@@ -69,3 +69,41 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_candidates WHERE book_id = ?').get(id).n, 0);
   assert.equal(db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(id)?.name, 'The Tidewright Cycle', 'from the written metadata.opf, now as a file value');
 });
+
+test('the pipeline (2026-11-27): the code backfill is never-looked-up + unmatched after 30 days, overnight once between 01:00 and 06:00, stopping at 06:00; a scan looks up new imports only', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v);
+  const add = (id, status, lookedDaysAgo = null, created = '2026-01-01 00:00:00') => db.prepare(`INSERT INTO books (id, title, sort_title, metadata_status, looked_up_at, created_at, field_sources, locked)
+    VALUES (?, ?, ?, ?, ${lookedDaysAgo == null ? 'NULL' : `datetime('now', '-${lookedDaysAgo} days')`}, ?, '{}', '[]')`).run(id, id, id, status, created);
+  add('never', null); add('old-miss', 'none', 40); add('new-miss', 'review', 5); add('done', 'settled', 40);
+  let now = new Date(2026, 10, 27, 3, 0, 0);
+  const calls = [];
+  const L = { lookup: async id => { calls.push(id); now = new Date(now.getTime() + 2000); return { status: 'none', bySource: {}, record: {}, from: {} }; }, apply: async () => {}, facts: () => null, sources: {} };
+  const app = express(); app.use(express.json());
+  const M = registerMetadataRoutes({ app, db, dbDir: os.tmpdir(), getSetting, setSetting, logger: null, requireAdmin: (q, s, n) => n(), getRoot: () => os.tmpdir(), lookupImpl: L, clock: () => now, timers: false });
+
+  assert.deepEqual(M.dueLookups(), { never: ['never'], recheck: ['old-miss'] });
+  const j = await M.nightly();
+  assert.deepEqual(calls, ['never', 'old-miss']); assert.equal(j.reason, 'nightly'); assert.equal(j.rechecked, 1);
+  assert.equal(JSON.parse(getSetting('books_lookup_last')).looked, 2);
+  assert.equal(await M.nightly(), null, 'once a night');
+  now = new Date(2026, 10, 28, 7, 0, 0); assert.equal(await M.nightly(), null, 'not after 06:00');
+  setSetting('books_lookup_nightly', '0'); now = new Date(2026, 10, 28, 2, 0, 0); assert.equal(await M.nightly(), null, 'switched off');
+  setSetting('books_lookup_nightly', '1');
+  // The window ends during the run: it stops, and says so.
+  calls.length = 0; now = new Date(2026, 10, 29, 5, 59, 59);
+  const k = await M.nightly();
+  assert.deepEqual(calls, ['never']); assert.match(k.stoppedEarly, /overnight window ended/);
+
+  // A scan: new imports only (after the mark the first scan sets), not the backlog.
+  calls.length = 0;
+  M.afterScan();   // the first scan: marks where "new" starts
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(calls, []);
+  add('arrived', null, null, '2099-01-01 00:00:00');
+  M.afterScan();
+  for (let i = 0; i < 50 && !calls.length; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(calls, ['arrived']);
+});

@@ -291,3 +291,18 @@ test('Dark Agent, second run (2026-11-27): pages from the same publisher\'s prin
   db.prepare("UPDATE book_ai_answers SET status = 'reset' WHERE book_id = 'da'").run();
   assert.equal(E.answersOf('da').length, 0);
 });
+
+test('a book looked up in the last fortnight: the review reads its saved records and asks no source (2026-11-27)', async t => {
+  let asked = 0;
+  const { db, E, book, cand, prompts } = await setup(t, () => ({ changes: [], description: { action: 'keep' } }),
+    { wrap: L => ({ ...L, lookup: async (...a) => { asked++; return L.lookup(...a); } }) });
+  await book('ab', 'Abaddon\'s Gate', 'James S. A. Corey');
+  cand('ab', 'hardcover', 'h1', { title: 'Abaddon\'s Gate', authors: [{ name: 'James S. A. Corey' }], publisher: 'Orbit', isbn13: '9780316129077', sure: true }, 0.97);
+  db.prepare("UPDATE books SET looked_up_at = datetime('now', '-2 days') WHERE id = 'ab'").run();
+  await E.enrichBook('ab');
+  assert.equal(asked, 0);
+  assert.match(prompts[0], /C1\. Hardcover/);
+  db.prepare("UPDATE books SET looked_up_at = datetime('now', '-20 days') WHERE id = 'ab'").run();
+  await E.enrichBook('ab');
+  assert.equal(asked, 1, 'an older lookup is asked again');
+});

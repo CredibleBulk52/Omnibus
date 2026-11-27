@@ -102,12 +102,12 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       c.editionYears = list.filter(o => o === c || sameWork(o, c)).map(o => STD.validYear(o.editionDate) || STD.validYear(o.firstPublished)).filter(Boolean);
     }
     const { record, from } = merge(book, sure);
-    // Keep the possible matches for the review list (the best three per source).
+    // Keep the possible matches for the review list (the best five per source: the AI review reads them).
     // When no source could be reached, the candidates saved last time stay (the book enricher and review use them).
     if (status !== 'unavailable') db.transaction(() => {
       db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(bookId);
       const put = db.prepare('INSERT OR REPLACE INTO book_candidates (book_id, source, source_id, score, data) VALUES (?, ?, ?, ?, ?)');
-      for (const [name, s] of Object.entries(bySource)) for (const c of s.candidates.slice(0, 3)) {
+      for (const [name, s] of Object.entries(bySource)) for (const c of s.candidates.slice(0, 5)) {
         const { raw, ...data } = c;
         put.run(bookId, name, c.sourceId || sha(c.title || ''), c.match.score, JSON.stringify(data));
       }

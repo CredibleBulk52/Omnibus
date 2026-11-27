@@ -8,12 +8,16 @@
 //   GET  /api/admin/bookshelf/books/:id/write-plan      what writing would do (files, old files to delete, the OPF)
 //   POST /api/admin/bookshelf/books/:id/write           write it
 //   GET  /api/admin/bookshelf/review                    books waiting for a pick, with their candidates
-//   POST /api/admin/bookshelf/metadata/run              { lookup, write, limit } the flow over the library
-//   GET  /api/admin/bookshelf/metadata/job               its progress;  POST …/job/stop
-// The flow (after each scan when switched on, or on demand): new books are looked up; a sure match is applied
-// and the book is then settled; settled and edited books are written when their record differs from what was
-// last written. Unsure books wait in the review list. Both switches start off (user, 2026-11-26: one book
-// first, then the library).
+//   POST /api/admin/bookshelf/metadata/run              { lookup, write, limit } the code backfill (lookups) + writing
+//   GET  /api/admin/bookshelf/metadata/job               its progress, what is due, the overnight switch;  POST …/job/stop
+// The pipeline (user, 2026-11-27; like the comics side):
+//   new imports   after each scan: looked up (code), then the book enricher once (AI) — books_auto_lookup and
+//                 books_auto_enrich, both on unless switched off
+//   code backfill books never looked up, and unmatched ones (no match / to review) again after 30 days: overnight
+//                 between 01:00 and 06:00 (books_lookup_nightly, on unless switched off), or on a click
+//   AI backfill   the enricher's backlog, only on a click (careRoutes.js)
+// A sure match is applied and the book settled; unsure books wait in the review list. Settled and edited books are
+// written when their record changed, only when books_auto_write is on or on a click.
 const N = require('./names');
 const { createLookupLane } = require('./sources/lane');
 const { createBookLookup } = require('./lookup');
@@ -25,16 +29,19 @@ const G = require('./genres');
 const { createBookEnricher } = require('./enricher');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
-const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web'];
+const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web',
+  'books_lookup_nightly'];
+const RECHECK_DAYS = 30;                 // an unmatched book is looked up again after this long
+const NIGHT = { from: 1, until: 6 };     // the overnight window, server time (like the comic sweeper)
 const on = v => v === true || v === '1' || v === 'true';
 
 function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger, requireAdmin, getRoot, version = '', rescan = null, rescanFolders = null, ai = null, aiReady = () => false,
-  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null }) {
+  callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, webLookup = null, lookupImpl = null, clock = () => new Date(), timers = true }) {
   // The genre and tag lists (genres.js): the saved ones, and books put on them once after a change.
   try { const n = G.initTaxonomy(db, getSetting, setSetting); if (n) logger?.info?.('books', `Genres and tags: ${n} book(s) moved onto the lists`); }
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
   const lane = createLookupLane({ db, logger, version });
-  const L = createBookLookup({ db, lane, getSetting, dbDir, logger });
+  const L = lookupImpl || createBookLookup({ db, lane, getSetting, dbDir, logger });
   const W = createBookWriter({ db, getRoot, logger, embed: { get epub() { return getSetting('books_embed_epub') !== '0'; }, get pdf() { return getSetting('books_embed_pdf') !== '0'; } },
     cleanup: () => getSetting('books_delete_old_sidecars') !== '0' });
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
@@ -152,20 +159,35 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
 
   // ── The flow ─────────────────────────────────────────────────────
   let job = null;
-  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual' } = {}) {
+  // What the code backfill would look up: books never looked up, and unmatched ones due again.
+  function dueLookups() {
+    const never = db.prepare('SELECT id FROM books WHERE metadata_status IS NULL ORDER BY created_at').all().map(r => r.id);
+    const recheck = db.prepare(`SELECT id FROM books WHERE metadata_status IN ('none', 'review') AND (looked_up_at IS NULL OR looked_up_at < datetime('now', ?)) ORDER BY looked_up_at`)
+      .all(`-${RECHECK_DAYS} days`).map(r => r.id);
+    return { never, recheck };
+  }
+  // New imports not looked up yet (added after the first scan's mark, like the enricher's new imports).
+  const newLookups = () => { const ids = new Set(enricher.newImports()); return ids.size ? dueLookups().never.filter(id => ids.has(id)) : []; };
+  // scope: 'backlog' (never looked up + unmatched due again) or 'new' (new imports only). deadline: ms; the run
+  // stops there (the overnight window's end) and goes on the next night.
+  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null } = {}) {
     if (job?.running) return job;
-    const needLookup = lookup ? db.prepare("SELECT id FROM books WHERE metadata_status IS NULL ORDER BY created_at").all().map(r => r.id) : [];
-    job = { running: true, reason, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, errors: [], current: null, stop: false };
+    const due = lookup && scope === 'backlog' ? dueLookups() : null;
+    const needLookup = !lookup ? [] : scope === 'new' ? newLookups() : [...due.never, ...due.recheck];
+    job = { running: true, reason, scope, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, rechecked: 0,
+      errors: [], current: null, stop: false };
+    const recheckSet = new Set(due?.recheck || []);
     const list = limit ? needLookup.slice(0, limit) : needLookup;
     let unreachable = 0;
     job.total = list.length;
     try {
       for (const id of list) {
         if (job.stop) break;
+        if (deadline && clock().getTime() >= deadline) { job.stoppedEarly = 'The overnight window ended; the rest goes on tomorrow night.'; break; }
         job.current = db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title || id;
         try {
           const r = await L.lookup(id);
-          job.looked++;
+          job.looked++; if (recheckSet.has(id)) job.rechecked++;
           if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); job.applied++; }
           else job[r.status]++;
           // No source reachable: stop rather than ask for every book (the books stay "not looked up").
@@ -183,7 +205,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
           catch (e) { job.errors.push(`Book enricher: ${e.message}`); }
         }
       }
-      if (write && !job.stop) {
+      if (write && !job.stop && !job.stoppedEarly) {
         // Settled and edited books whose record differs from what was last written.
         const due = db.prepare("SELECT id, written_hash FROM books WHERE metadata_status IN ('settled', 'edited')").all()
           .filter(b => { const r = recordFor(db, b.id); return r && r.copies.length && recordHash(r) !== b.written_hash; });
@@ -197,16 +219,40 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
         }
       }
     } finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); }
-    logger?.info?.('books-metadata', 'Metadata run finished', { reason, looked: job.looked, applied: job.applied, review: job.review, written: job.written, errors: job.errors.length });
+    logger?.info?.('books-metadata', 'Metadata run finished', { reason, scope, looked: job.looked, applied: job.applied, review: job.review, written: job.written, errors: job.errors.length });
+    if (reason === 'nightly' || reason === 'manual') setSetting('books_lookup_last', JSON.stringify({ reason, at: job.finishedAt, looked: job.looked, applied: job.applied, review: job.review,
+      none: job.none, rechecked: job.rechecked, stoppedEarly: job.stoppedEarly || null, errors: job.errors.length }));
     return job;
   }
+
+  // ── Overnight: the code backfill between 01:00 and 06:00 (server time), once a night ──
+  const dayOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  async function nightly() {
+    const now = clock();
+    if (getSetting('books_lookup_nightly') === '0') return null;
+    if (now.getHours() < NIGHT.from || now.getHours() >= NIGHT.until) return null;
+    if (getSetting('books_lookup_night') === dayOf(now)) return null;   // already ran tonight
+    if (job?.running || enricher.busy()) return null;
+    setSetting('books_lookup_night', dayOf(now));
+    const due = dueLookups();
+    if (!due.never.length && !due.recheck.length) return null;
+    const end = new Date(now); end.setHours(NIGHT.until, 0, 0, 0);
+    logger?.info?.('books-metadata', 'Overnight lookups starting', { never: due.never.length, recheck: due.recheck.length });
+    return runFlow({ lookup: true, write: on(getSetting('books_auto_write')), reason: 'nightly', scope: 'backlog', deadline: end.getTime() });
+  }
+  // Checked every ten minutes; the timer does not keep the process alive (tests).
+  if (timers) { const t = setInterval(() => { nightly().catch(e => logger?.warn?.('books-metadata', 'Overnight lookups failed', e.message)); }, 10 * 60 * 1000); t.unref?.(); }
   app.post('/api/admin/bookshelf/metadata/run', requireAdmin, (req, res) => {
     if (job?.running) return res.json({ job });
     const { lookup = true, write = true, limit = 0 } = req.body || {};
-    runFlow({ lookup: !!lookup, write: !!write, limit: Math.max(0, Number(limit) || 0) }).catch(e => logger?.warn?.('books-metadata', 'Metadata run failed', e.message));
+    runFlow({ lookup: !!lookup, write: !!write, limit: Math.max(0, Number(limit) || 0), reason: 'manual', scope: 'backlog' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run failed', e.message));
     res.json({ started: true });
   });
-  app.get('/api/admin/bookshelf/metadata/job', requireAdmin, (req, res) => res.json({ job }));
+  app.get('/api/admin/bookshelf/metadata/job', requireAdmin, (req, res) => {
+    const due = dueLookups();
+    res.json({ job, due: { never: due.never.length, recheck: due.recheck.length, recheckDays: RECHECK_DAYS }, nightly: getSetting('books_lookup_nightly') !== '0',
+      window: NIGHT, last: parse(getSetting('books_lookup_last'), null) });
+  });
   app.post('/api/admin/bookshelf/metadata/job/stop', requireAdmin, (req, res) => { if (job) job.stop = true; res.json({ job }); });
 
   // ── Reset: a book back to what its files say, as if never looked up ──
@@ -257,15 +303,21 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
 
   // After a scan: the switched-on parts of the flow.
   function afterScan() {
-    const lookup = on(getSetting('books_auto_lookup')), write = on(getSetting('books_auto_write'));
+    // New imports are looked up unless switched off (2026-11-27; it was the whole not-looked-up backlog, off by
+    // default: the backlog is now the overnight code backfill's).
+    const lookup = getSetting('books_auto_lookup') !== '0', write = on(getSetting('books_auto_write'));
     // The enricher is on unless switched off (like the comic enricher); the first scan only marks where "new" starts.
     const autoEnrich = getSetting('books_auto_enrich') !== '0';
     const first = !getSetting('books_enricher_since');
     if (first) { try { enricher.newImports(); } catch (e) { logger?.warn?.('books-enricher', 'Could not mark where new books start', e.message); } }
     const enrich = autoEnrich && !first && enricher.ready();
-    if (lookup || write || enrich) runFlow({ lookup, write, enrich, reason: 'scan' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
+    // Only when there is something new (or writing is on): an empty run would hide the last real one.
+    let pending = false;
+    try { pending = (lookup && newLookups().length) || (enrich && enricher.newImports().length); }
+    catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
+    if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };
