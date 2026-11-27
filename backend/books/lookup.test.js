@@ -227,3 +227,19 @@ test('merge (2026-11-26): Hardcover\'s publisher line is a line; the file\'s own
   assert.ok(!record.tags.some(t => /werbung|series:/i.test(t)));
   assert.deepEqual(M.cleanTags(['National characteristics, Chin', 'National characteristics, Chinese', 'nyt:bestseller', 'Fiction', 'China']), ['National characteristics, Chinese', 'China']);
 });
+
+test('a file with no ISBN: the publisher and year all sure sources agree on; none when they differ; series blurbs cut (2026-11-27)', () => {
+  const { merge } = require('./match');
+  const STD = require('./standard');
+  const file = { title: 'Crisis', field_sources: '{}', isbns: [], genres: [], tags: [] };
+  const c = (source, publisher, editionDate) => ({ source, title: 'Crisis', authors: [{ name: 'Henry Kissinger' }], publisher, editionDate, match: { score: 1, byIsbn: false }, sure: true });
+  let r = merge(file, [c('hardcover', null, '2003'), c('openlibrary', 'Simon & Schuster', '2003'), c('google', 'Simon and Schuster', '2003-01-01')]);
+  assert.equal(r.record.publisher, 'Simon & Schuster'); assert.equal(r.from.publisher, 'openlibrary+google');
+  assert.equal(r.record.year, 2003);
+  r = merge(file, [c('openlibrary', 'Macmillan Publishers New Zealand Ltd', '2026'), c('google', 'Simon and Schuster', '2026')]);
+  assert.equal(r.record.publisher, undefined, 'sources disagree');
+  r = merge({ ...file, isbns: ['9781035037919'] }, [c('openlibrary', 'Tor', '2026'), c('google', 'Tor UK', '2026')]);
+  assert.equal(r.record.publisher, undefined, 'a file with its own ISBN waits for the record of that ISBN');
+  assert.equal(STD.cleanDescription('Kant is arguably the most influential modern philosopher, and one of the most difficult; Scruton shows why. ABOUT THE SERIES: The Very Short Introductions series contains hundreds of titles.'),
+    'Kant is arguably the most influential modern philosopher, and one of the most difficult; Scruton shows why.');
+});

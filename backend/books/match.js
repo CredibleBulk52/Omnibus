@@ -169,6 +169,17 @@ function merge(file, sure) {
     if (!own('isbn', file.isbn)) set('isbn', STD.isbn13(ed.matchedIsbn || ed.isbn13 || ed.isbn10), ed.source);
     if (!rec.firstPublished && !own('year', file.year)) set('year', STD.validYear(ed.editionDate), ed.source);
   }
+  // A file with no ISBN of its own, whose edition no source can name: when every sure source gives the same
+  // publisher (and the same year), that is the book's (2026-11-27: Crisis, Simon & Schuster 2003 from all three,
+  // was left without either). Sources that disagree (Dark Agent: Tor, Simon & Schuster) leave them empty.
+  const noIsbn = !file.isbn && !(file.isbns || []).length;
+  if (!ed && noIsbn) {
+    const pubs = sure.filter(c => c.publisher);
+    if (pubs.length >= 2 && pubs.every(c => STD.samePublisher(c.publisher, pubs[0].publisher)) && !own('publisher', file.publisher))
+      set('publisher', STD.publisherName(pubs[0].publisher), pubs.map(c => c.source).join('+'));
+    const years = sure.map(c => STD.validYear(c.editionDate)).filter(Boolean);
+    if (years.length >= 2 && years.every(y => y === years[0]) && !own('year', file.year)) set('year', years[0], sure.filter(c => STD.validYear(c.editionDate)).map(c => c.source).join('+'));
+  }
   // Language belongs to the text more than the edition: any sure source's, when neither the files nor the edition gave one.
   if (!rec.language && !own('language', file.language)) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
   // No first publication from any source: the earliest edition any sure source lists stands in as the first

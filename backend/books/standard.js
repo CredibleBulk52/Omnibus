@@ -183,9 +183,22 @@ function cleanDescription(raw, max = 3000) {
   s = s.replace(/^\s*(product description|description|from the publisher|book description|synopsis)\s*:?\s*$/gim, '');
   const cut = /^\s*(about the author|about the authors|praise for\b|reviews?\s*:?$|editorial reviews)/im.exec(s);
   if (cut && cut.index > 20) s = s.slice(0, cut.index);   // not when the whole text is about the author
+  // The same inside a paragraph, after a sentence (2026-11-27: every Very Short Introduction's Google text ends
+  // "… ABOUT THE SERIES: The Very Short Introductions series from Oxford University Press contains …").
+  const inline = /(?<=[.!?”"]\s+)(about the (?:series|authors?)\s*:)/i.exec(s);
+  if (inline && inline.index > 80) s = s.slice(0, inline.index);
   s = s.split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n\n');
   if (s.length > max) { const part = s.slice(0, max); const end = Math.max(part.lastIndexOf('. '), part.lastIndexOf('.\n')); s = (end > max * 0.6 ? part.slice(0, end + 1) : part.trim() + '…'); }
   return s || null;
+}
+
+// The same publisher, by name: "Tor UK" and "Tor", "Simon & Schuster" and "Simon and Schuster, Limited"
+// (country, company and imprint words aside).
+const PUB_NOISE = /\b(?:uk|us|usa|au|nz|ltd|limited|inc|incorporated|llc|plc|co|books?|publishing|publishers?|press|group|imprint|an|of|the|and)\b/g;
+function samePublisher(a, b) {
+  const k = v => titleKey(String(v || '').replace(/&/g, ' and ')).replace(PUB_NOISE, ' ').replace(/\s+/g, ' ').trim();
+  const x = k(a), y = k(b);
+  return !!x && !!y && (x === y || x.split(' ')[0] === y.split(' ')[0]);
 }
 
 // ── Series and publisher lines ─────────────────────────────────────
@@ -254,5 +267,5 @@ function standardize(f) {
   };
 }
 
-module.exports = { titleCase, fixCase, normalizeTitle, sortTitle, isJunkTitle, normalizePerson, normalizePeople, isbn13, isbnsInText, language, validYear,
+module.exports = { samePublisher, titleCase, fixCase, normalizeTitle, sortTitle, isJunkTitle, normalizePerson, normalizePeople, isbn13, isbnsInText, language, validYear,
   position, cleanDescription, seriesName, isPublisherLine, standardize, KNOWN_LINES, lineFromSubtitle, publisherName, isoDate, isPlaceholderDescription };

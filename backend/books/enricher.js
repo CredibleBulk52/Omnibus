@@ -66,12 +66,7 @@ function overlap(cleaned, source) {
 
 // The same publisher, by name: "Tor UK" and "Tor", "Pan Macmillan" and "Macmillan Publishers" (country, company and
 // imprint words aside).
-const PUB_NOISE = /\b(?:uk|us|usa|au|nz|ltd|limited|inc|incorporated|llc|plc|co|books?|publishing|publishers?|press|group|imprint|an|of|the|and)\b/g;
-function samePublisher(a, b) {
-  const k = v => N.titleKey(String(v || '')).replace(PUB_NOISE, ' ').replace(/\s+/g, ' ').trim();
-  const x = k(a), y = k(b);
-  return !!x && !!y && (x === y || x.split(' ')[0] === y.split(' ')[0]);
-}
+const samePublisher = (a, b) => STD.samePublisher(a, b);   // standard.js
 
 // The value a field has, comparable across records.
 function norm(field, v) {
@@ -252,7 +247,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page) or from the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
         + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. Leave out fields that are right.',
-      '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" text and links. '
+      '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"), "write" only when no record and no current description exists and the pages make clear what it is about (2-4 plain sentences, no spoilers), or "keep".',
       '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 6 tags from the lists for what kind of book it is within them (subgenre, form) — a tag\'s genre must be among the genres; '
         + '"newTags": only when an important, well-known subgenre of this book is missing from the tag lists, up to 2 as {"name", "genre"} (an admin decides); usually []. '
