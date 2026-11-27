@@ -233,7 +233,7 @@ test('a file with no ISBN: the publisher and year all sure sources agree on; non
   const STD = require('./standard');
   const file = { title: 'Crisis', field_sources: '{}', isbns: [], genres: [], tags: [] };
   const c = (source, publisher, editionDate) => ({ source, title: 'Crisis', authors: [{ name: 'Henry Kissinger' }], publisher, editionDate, match: { score: 1, byIsbn: false }, sure: true });
-  let r = merge(file, [c('hardcover', null, '2003'), c('openlibrary', 'Simon & Schuster', '2003'), c('google', 'Simon and Schuster', '2003-01-01')]);
+  let r = merge(file, [{ ...c('hardcover', null, null), firstPublished: 2003 }, c('openlibrary', 'Simon & Schuster', '2003'), c('google', 'Simon and Schuster', null)]);
   assert.equal(r.record.publisher, 'Simon & Schuster'); assert.equal(r.from.publisher, 'openlibrary+google');
   assert.equal(r.record.year, 2003);
   r = merge(file, [c('openlibrary', 'Macmillan Publishers New Zealand Ltd', '2026'), c('google', 'Simon and Schuster', '2026')]);

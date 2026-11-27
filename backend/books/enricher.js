@@ -498,7 +498,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const source = texts.length ? texts.reduce((best, t) => (overlap(d.text, t) > overlap(d.text, best) ? t : best)) : null;
         if (d.action === 'clean' && source && overlap(d.text, source) >= 0.8 && N.titleKey(d.text) !== N.titleKey(b.description)) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
         else if (d.action === 'write' && !b.description && !cands.some(c => c.description) && text.length > 400) { rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: 'written from the pages' }); }
-        else log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
+        // A description the review already tidied is not tidied again: no "rejected" line for that (2026-11-27).
+        else if (!(d.action === 'clean' && srcOf.description === 'assistant')) log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
       }
       // Genres and tags: the AI's (from the lists) are the final ones over the word-matching of the lookup (user,
       // 2026-11-26), unless an admin set them. New tags it proposes wait for an admin (Metadata review).
