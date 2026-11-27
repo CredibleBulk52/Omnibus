@@ -135,9 +135,9 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
 
   // Save the first acceptable cover of a list ([{ url, source }], best first) into <data>/book-covers (served by
   // the cover route before the files' own). → { file, source, width, height } or null (the cover stays as it is).
-  async function saveCover(bookId, list) {
+  async function saveCover(bookId, list, { chosen = false } = {}) {
     if (!sharp || !list.length) return null;
-    const own = await fileCoverHeight(bookId);
+    const own = chosen ? null : await fileCoverHeight(bookId);
     for (const { url, source } of list) {
       try {
         const r = await fetchImpl(url, { headers: { 'User-Agent': 'Omnibus' }, signal: AbortSignal.timeout(30000) });
@@ -145,7 +145,8 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         const buf = Buffer.from(await r.arrayBuffer());
         if (!buf.length) continue;          // (Open Library's 1×1 "no cover" image fails the size check below)
         const meta = await sharp(buf).metadata();
-        if (!coverShapeOk(meta) || (own && meta.height < own * 1.25)) continue;
+        // An admin's pick (chooseCover) only has to be a real picture; Omnibus's own choice must look like a good cover.
+        if (chosen ? !(meta.width >= 50 && meta.height >= 80) : (!coverShapeOk(meta) || (own && meta.height < own * 1.25))) continue;
         const dir = path.join(dbDir, 'book-covers');
         await fs.promises.mkdir(dir, { recursive: true });
         const file = path.join(dir, `src-${bookId.replace(/[^\w-]/g, '')}-${sha(url)}.img`);
@@ -237,7 +238,37 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     return facts(bookId);
   }
 
-  return { lookup, apply, facts, sources };
+  // The covers the book's lookups found (2026-11-27, user: pick one with a click; some books got bad covers): one per
+  // saved record, the matched ones first. → [{ url, source, title, matched }]
+  function coverChoices(bookId) {
+    const out = [];
+    for (const r of db.prepare('SELECT source, score, data FROM book_candidates WHERE book_id = ? ORDER BY score DESC').all(bookId)) {
+      const c = parse(r.data, {});
+      const url = (c.coverUrls || [])[0] || c.coverUrl;
+      if (url && /^https:\/\//.test(url) && !out.some(x => x.url === url)) out.push({ url, source: r.source, title: c.title || null, matched: r.score >= 0.9 });
+    }
+    return out.slice(0, 16);
+  }
+  // An admin's cover: one of the found ones (url), or null for the files' own. The cover is then locked.
+  async function chooseCover(bookId, url) {
+    const old = db.prepare('SELECT cover_file, locked, field_sources FROM books WHERE id = ?').get(bookId);
+    if (!old) throw new Error('Book not found');
+    let file = null;
+    if (url) {
+      if (!coverChoices(bookId).some(c => c.url === url)) throw new Error('That cover is not one the lookups found');
+      const got = await saveCover(bookId, [{ url, source: 'edit' }], { chosen: true });
+      if (!got) throw new Error('That picture could not be fetched or is not a cover');
+      file = got.file;
+    }
+    if (old.cover_file && old.cover_file !== file && path.basename(old.cover_file).startsWith('src-')) fs.promises.rm(old.cover_file, { force: true }).catch(() => {});
+    const locked = new Set(parse(old.locked, [])); locked.add('cover');
+    const sources = parse(old.field_sources, {}); sources.cover = 'edit';
+    db.prepare("UPDATE books SET cover_file = ?, locked = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?").run(file, JSON.stringify([...locked]), JSON.stringify(sources), bookId);
+    logger?.info?.('books-lookup', `Cover chosen by hand: ${file ? 'a found cover' : 'the files\' own'}`, { id: bookId });
+    return { file };
+  }
+
+  return { lookup, apply, facts, sources, coverChoices, chooseCover };
 }
 
 module.exports = { createBookLookup };

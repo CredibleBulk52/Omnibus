@@ -210,7 +210,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
         await fs.promises.mkdir(coverDir, { recursive: true });
         await fs.promises.writeFile(file, out);
       }
-      res.set('Cache-Control', 'private, max-age=86400');
+      // Asked again each time (an unchanged cover answers 304): a cover chosen by hand shows at once (2026-11-27).
+      res.set('Cache-Control', 'private, no-cache');
       res.type('jpeg').sendFile(file);
     } catch (e) {
       logger.warn('books', 'Book cover failed', { id: req.params.id, error: e.message });

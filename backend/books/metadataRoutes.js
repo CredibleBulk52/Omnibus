@@ -171,6 +171,11 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       res.json({ ok: true, book: recordFor(db, req.params.id) });
     } catch (e) { fail(res, e); }
   });
+  // Covers the lookups found, and an admin's pick (2026-11-27).
+  app.get('/api/admin/bookshelf/books/:id/covers', requireAdmin, (req, res) => { try { res.json({ covers: L.coverChoices(req.params.id) }); } catch (e) { fail(res, e); } });
+  app.put('/api/admin/bookshelf/books/:id/cover', requireAdmin, async (req, res) => {
+    try { await L.chooseCover(req.params.id, req.body?.url || null); res.json({ ok: true }); } catch (e) { fail(res, e, 400); }
+  });
   // The whole record as the writer sees it, with where each field came from and what is locked.
   app.get('/api/admin/bookshelf/books/:id/record', requireAdmin, (req, res) => {
     const r = recordFor(db, req.params.id);
@@ -181,7 +186,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     const R = SER.rules(db);
     const seriesAll = db.prepare(`SELECT s.id, s.name, e.position, e.main FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC, s.name`)
       .all(req.params.id).map(s => ({ ...s, main: !!s.main, kind: R.get(s.id)?.kind || 'series' }));
-    res.json({ ...r, seriesAll, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
+    res.json({ ...r, seriesAll, coverKey: b.cover_file ? path.basename(b.cover_file) : 'file', written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
       library: libs.length ? { now: b.library_id, pin: b.library_pin, target: LIB.target(b)?.id || null, options: libs.map(l => ({ id: l.id, name: l.name, kind: l.kind })) } : null });
   });
   app.get('/api/admin/bookshelf/books/:id/write-plan', requireAdmin, (req, res) => {

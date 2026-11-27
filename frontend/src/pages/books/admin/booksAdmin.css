@@ -329,3 +329,12 @@
 .bka-series-main { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--bk-soft); white-space: nowrap; }
 .bka-series-rows > .bks-btn { justify-self: start; }
 @media (max-width: 520px) { .bka-series-row { grid-template-columns: minmax(0, 1fr) 64px; } }
+/* Cover picker (2026-11-27) */
+.bka-cover-choose { margin-top: 8px; }
+.bka-cover-picker { margin-top: 10px; }
+.bka-cover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; max-width: 720px; }
+.bka-cover-option { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--bk-line-strong); border-radius: 8px; background: var(--bk-bg); color: var(--bk-soft); cursor: pointer; font: 12px var(--bk-sans); }
+.bka-cover-option:hover:not(:disabled), .bka-cover-option:focus-visible { border-color: var(--bk-accent); outline: none; }
+.bka-cover-option img, .bka-cover-none { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; display: grid; place-items: center; background: var(--bk-panel); }
+.bka-cover-cap { text-align: center; }
+.bka-cover { width: 96px; }

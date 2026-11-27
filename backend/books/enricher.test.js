@@ -432,3 +432,19 @@ test('an older series suggestion is refused when the series comes from the recor
   await assert.rejects(E.accept(ans, 'change:series'), /No record lists/);
   assert.equal(db.prepare("SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = 'dp'").get().name, 'Pern');
 });
+
+test('cover picked by hand (2026-11-27): one of the found covers, or the files\' own; locked', async t => {
+  const { db, L, book, cand } = await setup(t, () => ({ changes: [] }));
+  await book('bp', 'Bazaar Politics', 'Pierre Bourdieu');
+  cand('bp', 'hardcover', 'h1', { title: 'Bazaar Politics', coverUrl: 'https://img.example/good-1.jpg', sure: true }, 0.97);
+  cand('bp', 'google', 'g1', { title: 'Bazaar Politics', coverUrls: ['https://img.example/good-2.jpg', 'https://img.example/good-2-small.jpg'] }, 0.5);
+  cand('bp', 'openlibrary', 'o1', { title: 'Bazaar Politics', coverUrl: 'https://img.example/good-1.jpg' }, 0.4);
+  assert.deepEqual(L.coverChoices('bp').map(c => [c.url, c.source, c.matched]), [['https://img.example/good-1.jpg', 'hardcover', true], ['https://img.example/good-2.jpg', 'google', false]]);
+  await assert.rejects(L.chooseCover('bp', 'https://elsewhere.example/x.jpg'), /not one the lookups found/);
+  await L.chooseCover('bp', 'https://img.example/good-2.jpg');
+  let b = fields(db, 'bp');
+  assert.match(b.cover_file, /src-bp-/); assert.ok(JSON.parse(b.locked).includes('cover')); assert.equal(JSON.parse(b.field_sources).cover, 'edit');
+  await L.chooseCover('bp', null);
+  b = fields(db, 'bp');
+  assert.equal(b.cover_file, null, 'the files\' own cover');
+});

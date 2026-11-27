@@ -26,6 +26,44 @@ function CurrentCover({ id, v }) {
   if (failed) return <span className="bks-muted">None</span>;
   return <img className="bka-cover" src={`/api/bookshelf/covers/${encodeURIComponent(id)}?v=${encodeURIComponent(v)}`} alt="" onError={() => setFailed(true)} />;
 }
+// Pick a cover with a click (2026-11-27, user: some books grab bad covers): the covers the lookups found, bigger
+// thumbnails, and the files' own. The pick is locked (lookups leave it).
+function CoverPicker({ id, current, onChosen }) {
+  const [open, setOpen] = useState(false);
+  const [covers, setCovers] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { if (open && !covers) getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/covers`).then(d => setCovers(d.covers), e => setError(e.message)); }, [open, covers, id]);
+  useEffect(() => { setCovers(null); }, [id]);
+  const choose = async url => {
+    setBusy(url || 'file'); setError('');
+    try { await post(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/cover`, { url }, 'PUT'); setOpen(false); await onChosen(); }
+    catch (e) { setError(e.message); }
+    setBusy('');
+  };
+  if (!open) return <button type="button" className="bks-btn bka-small bka-cover-choose" onClick={() => setOpen(true)}>Choose a cover…</button>;
+  return (
+    <div className="bka-cover-picker">
+      {!covers && !error && <p className="bka-hint">Loading the covers the lookups found…</p>}
+      {covers && !covers.length && <p className="bka-hint">The lookups found no covers. Look the book up first.</p>}
+      <div className="bka-cover-grid">
+        {current && current !== 'file' && (
+          <button type="button" className="bka-cover-option" disabled={!!busy} onClick={() => choose(null)} title="Use the cover in the book's own files">
+            <span className="bka-cover-none">Files' own cover</span><span className="bka-cover-cap">{busy === 'file' ? 'Saving…' : 'Files'}</span>
+          </button>
+        )}
+        {(covers || []).map(c => (
+          <button key={c.url} type="button" className="bka-cover-option" disabled={!!busy} onClick={() => choose(c.url)} title={`${c.title || ''} · ${SOURCE[c.source] || c.source}${c.matched ? ' (matched)' : ''}`}>
+            <img src={c.url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.closest('button').hidden = true; }} />
+            <span className="bka-cover-cap">{busy === c.url ? 'Saving…' : `${SOURCE[c.source] || c.source}${c.matched ? ' ✓' : ''}`}</span>
+          </button>
+        ))}
+      </div>
+      <div className="bka-actions"><button type="button" className="bks-btn bka-small" onClick={() => setOpen(false)}>Close</button></div>
+      {error && <p className="bka-error" role="alert">{error}</p>}
+    </div>
+  );
+}
 // "hardcover+google" (genres and tags come from several sources) → "Hardcover + Google Books".
 const srcLabel = v => (v ? String(v).split('+').map(x => SOURCE[x] || x).join(' + ') : '');
 function valueOf(r, k) {
@@ -109,7 +147,8 @@ export default function BookMetadata({ onRecordLoaded }) {
               ))}
               <tr>
                 <th scope="row">Cover</th>
-                <td><CurrentCover id={id} v={rec.sources?.cover || 'file'} /></td>
+                <td><CurrentCover id={id} v={rec.coverKey || rec.sources?.cover || 'file'} />
+                  <CoverPicker id={id} current={rec.coverKey} onChosen={load} /></td>
                 <td className="bka-src">{rec.sources?.cover ? srcLabel(rec.sources.cover) : 'Files'}{locked.has('cover') && <button type="button" className="bka-lock" title="Locked: lookups leave it. Unlock?" onClick={() => unlock('cover')}>locked ✕</button>}</td>
               </tr>
               <tr><th scope="row">Identifiers</th><td colSpan={2}>{rec.identifiers.length ? rec.identifiers.map(i => `${i.scheme}: ${i.value}`).join(' · ') : '—'}</td></tr>
@@ -207,7 +246,7 @@ function Lab({ lab, rec, busy, onApply, onPick }) {
                   <span className="bka-cover-list">
                     {lab.record.coverUrls.slice(0, 4).map(c => <img key={c.url} className="bka-cover" src={c.url} alt="" title={SOURCE[c.source]} loading="lazy" referrerPolicy="no-referrer" />)}
                   </span>
-                  <span className="bka-hint">Tried in this order when applied. Taken only if book-shaped, at least 400 px tall, and clearly larger than the files' own cover; otherwise the cover stays.</span>
+                  <span className="bka-hint">Tried in this order when applied. Taken only if book-shaped, at least 400 px tall, and clearly larger than the files' own cover; otherwise the cover stays. To pick one yourself: Record › Cover › Choose a cover.</span>
                 </td>
                 <td className="bka-src">{lab.record.coverUrls.map(c => SOURCE[c.source]).filter((v, i, a) => a.indexOf(v) === i).join(', ')}</td>
               </tr>
