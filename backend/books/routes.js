@@ -62,10 +62,28 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const kinds = new Set(json(book.genres).map(name => taxonomy.genreOf.get(String(name).toLowerCase())?.kind).filter(Boolean));
     return kinds.size === 1 ? [...kinds][0] : null;
   }
-  const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors: authorsOf.all(b.id), series: mainSeriesOf.get(b.id) || null,
+  const catalogCard = (b, authors, series, formats) => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors, series,
     publisher: b.publisher, language: b.language, audience: b.audience, isbn: b.isbn,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
-    formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
+    formats, genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
+  const card = b => catalogCard(b, authorsOf.all(b.id), mainSeriesOf.get(b.id) || null, formatsOf.all(b.id).map(r => r.format));
+
+  const listedIds = 'IN (SELECT value FROM json_each(?))';
+  const listAuthors = db.prepare(`SELECT c.book_id, p.id, p.name, p.sort_name AS sortName, c.role
+    FROM book_credits c JOIN book_people p ON p.id = c.person_id
+    WHERE c.book_id ${listedIds} AND c.role IN ('author', 'editor') ORDER BY c.book_id, c.role = 'editor', c.position`);
+  const listSeries = db.prepare(`SELECT e.book_id, s.id, s.name, e.position FROM book_series_entries e
+    JOIN book_series s ON s.id = e.series_id WHERE e.book_id ${listedIds} AND e.main = 1`);
+  const listFormats = db.prepare(`SELECT DISTINCT book_id, format FROM book_copies WHERE book_id ${listedIds} ORDER BY book_id, format`);
+  function listCards(rows) {
+    const cards = rows.map(b => catalogCard(b, [], null, []));
+    const byId = new Map(cards.map(c => [c.id, c]));
+    const ids = JSON.stringify(cards.map(c => c.id));
+    for (const { book_id, ...author } of listAuthors.iterate(ids)) byId.get(book_id).authors.push(author);
+    for (const { book_id, ...series } of listSeries.iterate(ids)) byId.get(book_id).series ??= series;
+    for (const { book_id, format } of listFormats.iterate(ids)) byId.get(book_id).formats.push(format);
+    return cards;
+  }
 
   // Libraries (libraries.js, 2026-11-27): ?library=<id> narrows the browse routes to one ("all" or none: every book).
   const libsOf = () => { try { return db.prepare('SELECT id, name, folder, kind FROM book_libraries ORDER BY position, name').all(); } catch { return []; } };
@@ -89,9 +107,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
 
   app.get('/api/bookshelf/books', requireAuth, (req, res) => {
     const sort = req.query.sort === 'recent' ? 'b.created_at DESC, b.sort_title' : req.query.sort === 'year' ? 'b.year IS NULL, b.year DESC, b.sort_title' : 'b.sort_title';
-    const rows = inLib(req, db.prepare(`SELECT b.* FROM books b ORDER BY ${sort}`).all());
+    const library = libOf(req);
+    const rows = db.prepare(`SELECT b.id, b.title, b.subtitle, b.kind, b.locked, b.first_published, b.year,
+      b.publisher, b.language, b.audience, b.isbn, b.line, b.line_index, b.genres, b.tags, b.cover_copy_id, b.cover_file
+      FROM books b ${library ? 'WHERE b.library_id = ?' : ''} ORDER BY ${sort}`).all(...(library ? [library] : []));
     const q = String(req.query.q || '').trim().toLowerCase();
-    let out = rows.map(card);
+    let out = listCards(rows);
     if (q) out = out.filter(c => c.title.toLowerCase().includes(q) || c.authors.some(a => a.name.toLowerCase().includes(q)) || (c.series?.name || '').toLowerCase().includes(q));
     // By author's sort name ("Tchaikovsky, Adrian"); books with no author last.
     const by = c => c.authors[0]?.sortName || c.authors[0]?.name || '';

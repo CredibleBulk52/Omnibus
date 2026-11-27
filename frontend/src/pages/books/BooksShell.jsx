@@ -10,7 +10,7 @@ import BooksScanReport from './BooksScanReport';
 import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BkIcon from './icons';
-import { getJson, chosenLibrary, chooseLibrary } from './booksApi';
+import { getJson, chosenLibrary, chooseLibrary, BOOKS_ATTENTION_EVENT } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
 import OmnibusLogo from '../../components/OmnibusLogo';
 import './books.css';
@@ -98,8 +98,26 @@ function BooksSidebar({ onClose, library, onLibrary }) {
   const [waiting, setWaiting] = useState(0);
   useEffect(() => {
     if (!admin) return;
-    fetch('/api/admin/bookshelf/attention').then(r => (r.ok ? r.json() : null)).then(d => setWaiting(d?.total || 0)).catch(() => {});
-  }, [admin, location.pathname]);
+    let latest = 0;
+    function refresh(event) {
+      const request = ++latest;
+      if (Number.isFinite(event?.detail)) {
+        setWaiting(event.detail);
+        return;
+      }
+      getJson('/api/admin/bookshelf/attention').then(d => {
+        if (request === latest) setWaiting(d.total || 0);
+      }).catch(() => {});
+    }
+    refresh();
+    const timer = setInterval(refresh, 120000);
+    window.addEventListener(BOOKS_ATTENTION_EVENT, refresh);
+    return () => {
+      latest++;
+      clearInterval(timer);
+      window.removeEventListener(BOOKS_ATTENTION_EVENT, refresh);
+    };
+  }, [admin]);
   // Admins: the Books library tools and the settings both sides share (like the comics sidebar's admin items).
   const groups = admin ? [...GROUPS, ['Library care', [['/books/admin', 'Manage library', 'library', false, waiting], ['/books/settings', 'Settings', 'settings']]]] : GROUPS;
   return (

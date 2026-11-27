@@ -4,12 +4,16 @@ Current reference, reviewed October 26, 2026. Comic is the only supported skin. 
 
 ## Theme and styles
 
+The desktop and mobile comics navigation share the same admin Library badge. It refreshes on library fixes and every two minutes.
+
 - [theme.js](src/theme.js) keeps `data-theme="comic"` on the document for existing CSS selectors and removes the old browser skin preference. It is not a skin picker.
 - [App.css](src/App.css) defines shared colors and base styles. Prefer its CSS variables over repeated literal colors.
 - Page and component stylesheets live beside the other styles under `src/`. Scope page-specific rules to their page; shared changes affect all consumers.
 - Inline values remain appropriate for dynamic colors, positions and measurements. Repeated static styling belongs in reusable classes or components.
 
 ## Books pages
+
+The Manage library badge refreshes after catalog edits, on scan completion reported by the admin page, and every two minutes for background changes. Ordinary navigation reuses the current count.
 
 The Books view has an always-visible shelf switch for All books, Fiction, Non-fiction and Unclassified. An explicit classification takes precedence over a genre-derived shelf. Filters beside search opens an inline panel for genre, tag, format, language, publication year, publisher and audience. Active choices remain visible below the binding and can be removed individually. Each filter draws its choices from books matching the shelf, search and other filters. The URL retains these selections. Clear filters resets the search and metadata choices while keeping the shelf and sort order.
 

@@ -357,6 +357,7 @@ function Shell() {
   // Opened straight at a comics page (a bookmark): that counts as choosing Comics for this tab.
   React.useEffect(() => { if (shellLocation.pathname !== '/') chooseSide('comics'); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const [splashDone, setSplashDone] = React.useState(false);
+  const libraryBadge = useLibraryBadge(splashDone && isAdmin());
   React.useEffect(() => {
     // Show splash for minimum 1.2s then fade out
     const t = setTimeout(() => setSplashDone(true), 1200);
@@ -375,7 +376,7 @@ function Shell() {
   // Switching View as user remounts the shell so every page re-reads isAdmin().
   return (
     <div className="app" key={asUser ? 'as-user' : 'as-admin'}>
-      <Sidebar />
+      <Sidebar libraryBadge={libraryBadge} />
       <div className="app-body">
         <TopBar />
         <main className="main-content">
@@ -423,7 +424,7 @@ function Shell() {
           </Routes>
         </main>
       </div>
-      <BottomNav />
+      <BottomNav libraryBadge={libraryBadge} />
       {/* Global download progress panel — renders bottom-left toasts for any
           active download, regardless of which page the user is on. Only
           mounted for authenticated users so the EventSource doesn't fire
@@ -436,9 +437,8 @@ function Shell() {
   );
 }
 
-function Sidebar() {
+function Sidebar({ libraryBadge }) {
   const location = useLocation();
-  const libraryBadge = useLibraryBadge(isAdmin());
   const isActive = path => path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
   const appSettings = useAppSettings();
   const dlAdminOnly = appSettings.download_manager_admin_only === 'true';
@@ -643,9 +643,8 @@ function navigationGroups(dlAdminOnly, libraryBadge) {
   return {homeGroup,browseGroup,curatedGroup,myReadingGroup,toolsGroup};
 }
 
-function BottomNav() {
+function BottomNav({ libraryBadge }) {
   const location=useLocation();
-  const libraryBadge=useLibraryBadge(isAdmin());
   const settings=useAppSettings();
   const groups=navigationGroups(settings.download_manager_admin_only==='true',libraryBadge);
   const [open,setOpen]=useState(null);

@@ -200,7 +200,9 @@ test('care: duplicate copies and books without details', async t => {
   db.prepare("INSERT INTO book_identifiers VALUES ('d3', 'isbn', '9780316129060'), ('d4', 'isbn', '9780316129060')").run();
   const routes = {};
   const app = { delete() {}, get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); }, put: (p, ...h) => { routes[`PUT ${p}`] = h.pop(); } };
-  const care = registerCareRoutes({ app, db, requireAdmin: (q, s, n) => n(), enricher: E });
+  let writeChecks = 0;
+  const pipeline = { dueWriteCount() { writeChecks++; return 0; } };
+  const care = registerCareRoutes({ app, db, requireAdmin: (q, s, n) => n(), enricher: E, pipeline });
   const groups = care.duplicateGroups();
   assert.equal(groups.length, 2);
   assert.deepEqual(groups.map(g => g.reasons[0]).sort(), ['same ISBN 9780316129060', 'same title and author']);
@@ -221,6 +223,11 @@ test('care: duplicate copies and books without details', async t => {
   assert.equal(o.pipeline.lookups.review, 1); assert.equal(o.groups.duplicates, 1); assert.ok(o.groups.genres.genres > 10);
   routes['GET /api/admin/bookshelf/attention']({}, res);
   assert.equal(res.body.total, 3);
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('books_auto_write', '1')").run();
+  const checksBefore = writeChecks;
+  routes['GET /api/admin/bookshelf/attention']({}, res);
+  assert.equal(res.body.total, 3);
+  assert.equal(writeChecks, checksBefore, 'an automatic write never contributes to the sidebar count');
   db.prepare("INSERT INTO book_ai_answers (book_id, kind, reason, status) VALUES ('d1', 'enrich', 'manual', 'applied')").run();
   routes['GET /api/admin/bookshelf/overview']({}, res);
   assert.equal(res.body.needsYou.failedAi, 0, 'a later review that worked clears it');

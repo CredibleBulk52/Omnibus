@@ -27,9 +27,8 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
   // numbers on Manage library's group headers.
   const n = (sql, ...a) => db.prepare(sql).get(...a).n;
   const settingOf = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
-  function overview() {
+  function overview(badgeOnly = false) {
     const status = Object.fromEntries(db.prepare("SELECT COALESCE(metadata_status, 'new') AS s, COUNT(*) AS n FROM books GROUP BY 1").all().map(r => [r.s, r.n]));
-    const total = n('SELECT COUNT(*) AS n FROM books');
     const suggestions = n("SELECT COUNT(*) AS n FROM book_ai_answers WHERE suggestion IS NOT NULL AND status = 'suggested'");
     const failedAi = n(`SELECT COUNT(DISTINCT a.book_id) AS n FROM book_ai_answers a WHERE a.status = 'failed'
       AND NOT EXISTS (SELECT 1 FROM book_ai_answers b WHERE b.book_id = a.book_id AND b.id > a.id AND b.status <> 'reset')`);
@@ -37,18 +36,25 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     const notes = run ? Object.fromEntries(db.prepare('SELECT level, COUNT(*) AS n FROM book_scan_notes WHERE run_id = ? GROUP BY level').all(run.id).map(r => [r.level, r.n])) : {};
     let duplicates = 0; try { duplicates = duplicateGroups().length; } catch { /* none */ }
     const autoWrite = ['1', 'true'].includes(String(settingOf('books_auto_write')));
-    let due = { never: [], recheck: [] }, unwritten = 0;
-    try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); unwritten = pipeline?.dueWriteCount ? pipeline.dueWriteCount() : pipeline?.dueWrites ? pipeline.dueWrites().length : 0; } catch { /* not ready */ }
-    const reviewed = n('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?', REVIEW_VERSION);
+    let unwritten = 0;
+    if (!badgeOnly || !autoWrite) {
+      try { unwritten = pipeline?.dueWriteCount ? pipeline.dueWriteCount() : pipeline?.dueWrites?.().length || 0; } catch { /* not ready */ }
+    }
     let sameAuthors = 0; try { sameAuthors = pipeline?.people ? pipeline.people.groups().filter(g => !g.auto).length : 0; } catch { /* none */ }
     // Series Omnibus was not sure about, and names it set aside (series.js; each opens a series page).
     let series = { check: [], aside: [] }; try { series = require('./series').pending(db); } catch { /* none */ }
     const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, sameAuthors, seriesToCheck: series.check.length, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
+    const badge = Object.values(needsYou).reduce((sum, count) => sum + count, 0);
+    if (badgeOnly) return { ...needsYou, total: badge };
+    const total = n('SELECT COUNT(*) AS n FROM books');
+    const reviewed = n('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?', REVIEW_VERSION);
+    let due = { never: [], recheck: [] };
+    try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); } catch { /* not ready */ }
     const info = { notLookedUp: due.never.length, recheck: due.recheck.length, noMatch: status.none || 0, notReviewed: total - reviewed,
       noDescription: n("SELECT COUNT(*) AS n FROM books WHERE description IS NULL OR TRIM(description) = ''"), noCover: n('SELECT COUNT(*) AS n FROM books WHERE cover_copy_id IS NULL AND cover_file IS NULL'),
       scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0, seriesAside: series.aside.length };
     const T = G.lists();
-    return { total, needsYou, info, links: { seriesToCheck: series.check[0]?.id || null, seriesAside: series.aside[0]?.id || null }, badge: Object.values(needsYou).reduce((a, b) => a + b, 0),
+    return { total, needsYou, info, links: { seriesToCheck: series.check[0]?.id || null, seriesAside: series.aside[0]?.id || null }, badge,
       pipeline: { lookups: { settled: status.settled || 0, edited: status.edited || 0, review: status.review || 0, none: status.none || 0, never: due.never.length, recheck: due.recheck.length },
         ai: { reviewed, backlog: total - reviewed, failed: failedAi, suggestions, running: !!enricher.job()?.running },
         writing: { due: unwritten, written: n('SELECT COUNT(*) AS n FROM books WHERE written_hash IS NOT NULL'), auto: autoWrite } },
@@ -62,7 +68,7 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
   app.get('/api/admin/bookshelf/overview', requireAdmin, (req, res) => { try { res.json(overview()); } catch (e) { fail(res, e); } });
   // The sidebar's Manage library badge: the same "needs you" count.
   app.get('/api/admin/bookshelf/attention', requireAdmin, (req, res) => {
-    try { const o = overview(); res.json({ ...o.needsYou, total: o.badge }); } catch (e) { fail(res, e); }
+    try { res.json(overview(true)); } catch (e) { fail(res, e); }
   });
 
   // ── The book enricher ─────────────────────────────────────────────

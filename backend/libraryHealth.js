@@ -185,6 +185,7 @@ module.exports = function createLibraryHealth({ app, db, requireAdmin, logger, n
   // off by the retag job shortly after startup, one row removed per book done.
   db.exec(`CREATE TABLE IF NOT EXISTS library_health_reidentify (
     book_id TEXT PRIMARY KEY, note TEXT, added_at TEXT DEFAULT (datetime('now')))`);
+  let cachedHealth;
   const has = table => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
   const count = (sql, ...args) => { try { return db.prepare(sql).get(...args)?.n || 0; } catch { return 0; } };
 
@@ -317,6 +318,7 @@ module.exports = function createLibraryHealth({ app, db, requireAdmin, logger, n
       if (fileExists(live.path)) moveFile(live.path, holdingPath(live.path));
       if (keepId) carryOver(bookId, keepId);
       forgetBook(bookId, why);
+      cachedHealth = null;
     });
   }
   const publicGroup = g => ({ ...g, books: g.books.map(({ comicinfo, check, ...b }) => ({ ...b, check: { status: check.status, reason: check.reason, partial: check.partial, edition: check.edition } })) });
@@ -396,6 +398,7 @@ module.exports = function createLibraryHealth({ app, db, requireAdmin, logger, n
       job.done++;
     }
     Object.assign(job, { running: false, current: null, finishedAt: now() });
+    cachedHealth = null;
     logger?.info?.('library-health', 'Retag of ' + label + ' finished', { fixed: job.fixed, confirmed: job.confirmed, needHelp: job.needHelp, failed: job.failed });
   }
   function holdingPath(file) {
@@ -440,11 +443,21 @@ module.exports = function createLibraryHealth({ app, db, requireAdmin, logger, n
       await sleep(0);
     }
     Object.assign(job, { running: false, current: null, finishedAt: now() });
+    cachedHealth = null;
     logger?.info?.('library-health', 'Duplicate cleanup finished', { moved: job.moved, failed: job.failed });
   }
 
+  // The sidebar and admin page send the same refresh token after a fix. Ordinary
+  // requests reuse that result even while unrelated background writes are running.
   app.get('/api/admin/library-health', requireAdmin, (req, res) => {
-    try { res.json(summary()); } catch (e) { res.status(500).json({ error: e.message }); }
+    try {
+      const refresh = typeof req.query?.refresh === 'string' ? req.query.refresh : null;
+      if (!cachedHealth || now() >= cachedHealth.until || (refresh && refresh !== cachedHealth.refresh)) {
+        const data = summary();
+        cachedHealth = { refresh, data, until: now() + 15000 };
+      }
+      res.json(cachedHealth.data);
+    } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.get('/api/admin/library-health/duplicates', requireAdmin, (req, res) => {
     try {
@@ -467,6 +480,7 @@ module.exports = function createLibraryHealth({ app, db, requireAdmin, logger, n
       if (!book.cv_issue_id) return res.status(409).json({ error: 'This book has no Comic Vine match to keep; choose one instead' });
       db.prepare("INSERT OR IGNORE INTO library_health_dismissed (kind, key) VALUES ('mistag-confirmed', ?)").run(book.id);
       if (has('metadata_jobs')) db.prepare("UPDATE metadata_jobs SET state = 'queued', due_at = ?, last_error = NULL WHERE book_id = ?").run(IDLE, book.id);
+      cachedHealth = null;
       logger?.info?.('library-health', 'Current match kept', { bookId: book.id, cvIssueId: book.cv_issue_id, by: req.user?.username });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -528,12 +542,14 @@ module.exports = function createLibraryHealth({ app, db, requireAdmin, logger, n
       const started = !busy();
       if (started) runQueued().catch(e => { logger?.error?.('library-health', 'Queued re-identification failed', e.message); if (job) Object.assign(job, { running: false, error: e.message }); });
       logger?.info?.('library-health', 'Duplicate copy marked as the wrong match; identifying it again', { cvIssueId: cv, bookId: book.id, file: book.filename, by: req.user?.username });
+      cachedHealth = null;
       res.json({ ok: true, started });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/admin/library-health/duplicates/:cv/keep-all', requireAdmin, (req, res) => {
     try {
       db.prepare("INSERT OR IGNORE INTO library_health_dismissed (kind, key) VALUES ('duplicate', ?)").run(String(req.params.cv));
+      cachedHealth = null;
       logger?.info?.('library-health', 'Duplicate group kept (not duplicates)', { cvIssueId: req.params.cv });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }

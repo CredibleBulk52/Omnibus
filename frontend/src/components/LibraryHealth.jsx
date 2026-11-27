@@ -7,7 +7,10 @@ import { useNavigate } from 'react-router-dom';
 // review (claude/ADMIN_REORG.md, LIBRARY_HEALTH.md). "Needs you" rows add up
 // to the badge on the Library button; information rows do not.
 export const HEALTH_EVENT = 'omnibus:library-health';
-export const healthChanged = () => { try { window.dispatchEvent(new Event(HEALTH_EVENT)); } catch {} };
+export const healthChanged = () => { window.dispatchEvent(new CustomEvent(HEALTH_EVENT, { detail: Date.now() })); };
+function healthUrl(event) {
+  return event?.type === HEALTH_EVENT ? `/api/admin/library-health?refresh=${event.detail}` : '/api/admin/library-health';
+}
 
 // Badge for the Library nav button (admins only). Refreshes every 2 minutes
 // and after any fix made on the Library page.
@@ -16,7 +19,7 @@ export function useLibraryBadge(enabled) {
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
-    const load = () => fetch('/api/admin/library-health').then(r => r.ok ? r.json() : null)
+    const load = event => fetch(healthUrl(event)).then(r => r.ok ? r.json() : null)
       .then(d => { if (!stopped && d) setBadge(d.badge || 0); }).catch(() => {});
     load();
     const t = setInterval(load, 120000);
@@ -33,7 +36,7 @@ export function AttentionList({ onOpen, compact = false, onHealth }) {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const load = useCallback(() => fetch('/api/admin/library-health').then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+  const load = useCallback(event => fetch(healthUrl(event)).then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
     .then(d => { setData(d); setError(''); }).catch(e => setError(e.message)), []);
   useEffect(() => {
     load();
@@ -69,7 +72,7 @@ export function AttentionList({ onOpen, compact = false, onHealth }) {
     <div className={`health-box${compact ? ' health-compact' : ''}${data.badge ? ' health-attention' : ''}`}>
       <div className="health-head">
         <h3>{data.badge ? `Needs you · ${data.badge}` : compact ? '✓ No action required' : 'Nothing needs you right now'}</h3>
-        <button type="button" className="adm-btn adm-btn-ghost" onClick={load} title="Check again">{compact ? '↻ Check again' : '↻'}</button>
+        <button type="button" className="adm-btn adm-btn-ghost" onClick={healthChanged} title="Check again">{compact ? '↻ Check again' : '↻'}</button>
       </div>
       {compact ? <>
         {data.badge > 0 && <div className="health-grid">{needs.filter(x => x[1] > 0).map(row)}</div>}

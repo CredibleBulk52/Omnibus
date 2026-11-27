@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
 const createLibraryHealth = require('./libraryHealth');
 
-function setup() {
+function setup(clock = () => 1000) {
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE scanned_series(id TEXT PRIMARY KEY, name TEXT, metadata_status TEXT, series_json TEXT);
     CREATE TABLE scanned_books(id TEXT PRIMARY KEY, series_id TEXT, path TEXT, filename TEXT, cv_issue_id TEXT, comicinfo TEXT, file_size INTEGER, file_mtime INTEGER);
@@ -29,7 +29,7 @@ function setup() {
     INSERT INTO download_requests VALUES (1,'open'),(2,'added');`);
   const routes = {};
   const app = { get: (p, ...h) => { routes['GET ' + p] = h.at(-1); }, post: (p, ...h) => { routes['POST ' + p] = h.at(-1); } };
-  const health = createLibraryHealth({ app, db, requireAdmin: (q, r, n) => n(), now: () => 1000, fileExists: p => p === '/dl/pack.zip' });
+  const health = createLibraryHealth({ app, db, requireAdmin: (q, r, n) => n(), now: clock, fileExists: p => p === '/dl/pack.zip' });
   return { db, health, routes };
 }
 
@@ -41,6 +41,27 @@ test('needs-you counts feed the badge; information rows do not', () => {
   assert.deepEqual(s.needsYou, { stuck: 1, damaged: 1, unsafe: 1, duplicates: 1, failedDownloads: 2, heldDownloads: 1, requests: 1, seriesLinks: 0 });
   assert.equal(s.badge, 8);
   assert.deepEqual(s.info, { noCvId: 3, seriesWithoutDetails: 1, comicVinePausedUntil: 5000 });
+});
+
+test('health polls share one result until an explicit refresh or expiry', () => {
+  let time = 1000;
+  const { db, routes } = setup(() => time);
+  const read = refresh => {
+    let body;
+    routes['GET /api/admin/library-health']({ query: { refresh } }, { json: data => { body = data; } });
+    return body;
+  };
+  const first = read();
+  assert.strictEqual(read(), first);
+  db.prepare("UPDATE download_requests SET status = 'added' WHERE status = 'open'").run();
+  assert.strictEqual(read(), first);
+  const updated = read('fix-1');
+  assert.equal(updated.badge, first.badge - 1);
+  assert.strictEqual(read('fix-1'), updated);
+  assert.strictEqual(read(), updated);
+  time += 15001;
+  assert.notStrictEqual(read(), updated);
+  db.close();
 });
 
 test('duplicate groups list every copy; keep-all hides the group', () => {

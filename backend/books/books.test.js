@@ -181,6 +181,13 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   const sum = (await get('/api/bookshelf/summary')).body;
   assert.deepEqual([sum.books, sum.authors, sum.series, sum.rootFound], [10, 5, 2, true]);
   const list = (await get('/api/bookshelf/books?sort=author')).body.books;
+  const member = list.find(b => b.id === com);
+  const seriesCards = (await get(`/api/bookshelf/series/${member.series.id}`)).body.books;
+  const { position, ...individualCard } = seriesCards.find(b => b.id === com);
+  assert.deepEqual(member, individualCard, 'bulk loading preserves authors, series, formats and all card fields');
+  db.prepare("INSERT INTO book_libraries (id, folder, name) VALUES ('scope-test', 'scope-test', 'Test')").run();
+  db.prepare("UPDATE books SET library_id = 'scope-test' WHERE id = ?").run(com);
+  assert.deepEqual((await get('/api/bookshelf/books?library=scope-test')).body.books, [member]);
   assert.deepEqual(list.map(b => b.authors[0]?.name ?? null), ['Malcolm David Evans', 'Diana Gabaldon', 'Diana Gabaldon', 'Some One', 'Adrian Tchaikovsky', 'Andy Weir', 'Andy Weir', null, null, null], 'by sort name, no author last');
   assert.deepEqual((await get('/api/bookshelf/books?q=outlander')).body.books.map(b => b.title).sort(), ['A Fugitive Green', 'Outlander']);
   const book = (await get(`/api/bookshelf/books/${com}`)).body;
