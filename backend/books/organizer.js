@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const N = require('./names');
 const STD = require('./standard');
 const { copyIdFor, COVER_RE, SIDE_RE } = require('./scanner');
+const { targetLibrary, assignLibraries } = require('./libraries');
 
 const DEFAULTS = {
   books_folder_series: '$Author/$Series',
@@ -70,7 +71,9 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
       Edition: String(b.year || ''), Line: b.line || '', Publisher: b.publisher || '',
     };
     const series = !!s?.name;
-    const folder = render(tmpl(series ? 'books_folder_series' : 'books_folder_single'), values).split('/').map(safeName).filter(Boolean);
+    // Inside its library's folder (libraries.js): Fiction/Neal Asher/…, Nonfiction/Roger Scruton/…
+    const lib = targetLibrary(db, b);
+    const folder = (lib ? lib.folder.split('/') : []).concat(render(tmpl(series ? 'books_folder_series' : 'books_folder_single'), values).split('/')).map(safeName).filter(Boolean);
     const base = safeName(render(tmpl(series ? 'books_file_series' : 'books_file_single'), values)) || safeName(b.title);
     if (!base) return null;
     return { dir: folder.join('/'), base };
@@ -164,6 +167,7 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
       // Empty folders go, up to the books folder.
       for (let d = dir; path.resolve(d) !== root && d.startsWith(root); d = path.dirname(d)) { try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d); } catch { break; } }
     }
+    try { assignLibraries(db, getRoot(), [bookId]); } catch { /* no libraries */ }
     logger?.info?.('books-organize', `Filed "${b.title}"`, { moves: moved.map(m => `${path.relative(root, m.from)} → ${path.relative(root, m.to)}`) });
     return { moved, skipped: null, batch };
   }
@@ -189,6 +193,7 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
         for (let d = path.dirname(r.to_path), root = path.resolve(getRoot()); path.resolve(d) !== root && d.startsWith(root); d = path.dirname(d)) { try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d); } catch { break; } }
       } catch (e) { errors.push(e.message); }
     }
+    try { assignLibraries(db, getRoot(), [...new Set(rows.map(r => r.book_id).filter(Boolean))]); } catch { /* no libraries */ }
     logger?.info?.('books-organize', 'Filing undone', { batch, back, errors });
     return { back, errors };
   }

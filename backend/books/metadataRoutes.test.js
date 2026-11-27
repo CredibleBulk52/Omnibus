@@ -176,3 +176,43 @@ test('post-processing (2026-11-27): a settled book is filed as Author/Series/## 
   assert.equal(fs.existsSync(path.join(root, 'Roger Scruton', 'Kant (1982).opf')), false, 'the sidecar it wrote at the new place goes too');
   assert.equal(fs.existsSync(path.join(root, 'Neal Asher', "Time's Shadow")), false);
 });
+
+test('libraries (2026-11-27): Fiction and Nonfiction folders; books filed into the one their kind names; a pin overrides; a scan keeps them; browse narrows to one', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-lib-')), data = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-libd-'));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(data, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(root, 'Neal Asher')); fs.writeFileSync(path.join(root, 'Neal Asher', 'Dark Agent.mobi'), 'mobi');
+  fs.mkdirSync(path.join(root, 'Roger Scruton')); fs.writeFileSync(path.join(root, 'Roger Scruton', 'Kant.mobi'), 'mobi');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+  applyCatalog(db, await readLibrary(root), { root, runId: 1 });
+  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v);
+  const app = express(); app.use(express.json());
+  const M = registerMetadataRoutes({ app, db, dbDir: data, getSetting, setSetting, logger: null, requireAdmin: (q, s, n) => n(), getRoot: () => root, timers: false, holdingRoot: path.join(data, 'hold') });
+  const da = db.prepare("SELECT id FROM books WHERE title = 'Dark Agent'").get().id, ka = db.prepare("SELECT id FROM books WHERE title = 'Kant'").get().id;
+  await M.lookup.apply(da, { title: 'Dark Agent', kind: 'fiction', firstPublished: 2026, authors: [{ name: 'Neal Asher', role: 'author' }] }, {}, { by: 'review' });
+  await M.lookup.apply(ka, { title: 'Kant', kind: 'nonfiction', firstPublished: 1982, authors: [{ name: 'Roger Scruton', role: 'author' }] }, {}, { by: 'review' });
+  M.libraries.setupKinds();
+  const libs = Object.fromEntries(M.libraries.list().map(l => [l.name, l.id]));
+  assert.ok(fs.existsSync(path.join(root, 'Fiction')) && fs.existsSync(path.join(root, 'Nonfiction')));
+  await M.runFlow({ lookup: false, write: true, reason: 'filing' });
+  assert.ok(fs.existsSync(path.join(root, 'Fiction', 'Neal Asher', 'Dark Agent (2026).mobi')));
+  assert.ok(fs.existsSync(path.join(root, 'Nonfiction', 'Roger Scruton', 'Kant (1982).mobi')));
+  assert.equal(fs.existsSync(path.join(root, 'Neal Asher')), false, 'the old author folder emptied and removed');
+  const lib = id => db.prepare('SELECT library_id FROM books WHERE id = ?').get(id).library_id;
+  assert.equal(lib(da), libs.Fiction); assert.equal(lib(ka), libs.Nonfiction);
+  // A pin: Kant into Fiction, moved on the next pass.
+  M.libraries.pin(ka, libs.Fiction);
+  await M.runFlow({ lookup: false, write: true, reason: 'filing' });
+  assert.ok(fs.existsSync(path.join(root, 'Fiction', 'Roger Scruton', 'Kant (1982).mobi'))); assert.equal(lib(ka), libs.Fiction);
+  M.libraries.pin(ka, null);
+  await M.runFlow({ lookup: false, write: true, reason: 'filing' });
+  assert.equal(lib(ka), libs.Nonfiction);
+  // A scan keeps them, and a book dropped straight into a library folder is not by an author called "Fiction".
+  fs.writeFileSync(path.join(root, 'Fiction', 'Elder Race - Adrian Tchaikovsky.mobi'), 'mobi');
+  const { createBookScanner } = require('./scanner');
+  await createBookScanner({ db, logger: null, getRoot: () => root }).scan();
+  assert.equal(lib(da), libs.Fiction); assert.equal(db.prepare('SELECT COUNT(*) AS n FROM books').get().n, 3);
+  const er = db.prepare("SELECT b.library_id, p.name FROM books b JOIN book_credits c ON c.book_id = b.id JOIN book_people p ON p.id = c.person_id WHERE b.title = 'Elder Race'").get();
+  assert.equal(er.name, 'Adrian Tchaikovsky'); assert.equal(er.library_id, libs.Fiction);
+});

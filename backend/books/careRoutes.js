@@ -53,6 +53,7 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
       groups: { scan: run ? { finishedAt: run.finished_at, books: total, errors: notes.error || 0, conflicts: notes.conflict || 0, warnings: notes.warning || 0 } : null,
         genres: { genres: (T.genres || []).length, tags: (T.tags || []).length }, duplicates, sameAuthors,
         authors: n('SELECT COUNT(*) AS n FROM book_people'),
+        libraries: (() => { try { return n('SELECT COUNT(*) AS n FROM book_libraries'); } catch { return 0; } })(),
         withoutDetails: n(`SELECT COUNT(*) AS n FROM books WHERE metadata_status IS NULL OR description IS NULL OR TRIM(description) = '' OR (cover_copy_id IS NULL AND cover_file IS NULL)
           OR genres IS NULL OR genres = '[]' OR NOT EXISTS (SELECT 1 FROM book_credits c WHERE c.book_id = books.id)`) } };
   }

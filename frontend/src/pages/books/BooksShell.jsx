@@ -10,6 +10,7 @@ import BooksScanReport from './BooksScanReport';
 import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BkIcon from './icons';
+import { getJson, chosenLibrary, chooseLibrary } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
 import OmnibusLogo from '../../components/OmnibusLogo';
 import './books.css';
@@ -29,6 +30,9 @@ function BooksBrand({ mobile = false }) {
 export default function BooksShell() {
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
+  // The library being browsed (2026-11-27): changing it reloads the page shown (the routes remount).
+  const [library, setLibrary] = useState(chosenLibrary);
+  const pickLibrary = id => { chooseLibrary(id); setLibrary(id); };
   useEffect(() => {
     document.body.dataset.side = 'books';
     return () => { delete document.body.dataset.side; };
@@ -45,12 +49,12 @@ export default function BooksShell() {
   if (!chosenSide() && location.pathname.replace(/\/$/, '') === '/books') return <Navigate to="/start" replace />;
   return (
     <div className={`bks-shell${navOpen ? ' is-nav-open' : ''}`}>
-      <BooksSidebar onClose={() => setNavOpen(false)} />
+      <BooksSidebar onClose={() => setNavOpen(false)} library={library} onLibrary={pickLibrary} />
       {navOpen && <button type="button" className="bks-scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
       <div className="bks-body">
         <BooksTopbar onMenu={() => setNavOpen(true)} />
         <main className="bks-main" id="bks-main">
-          <Routes>
+          <Routes key={library || 'all'}>
             <Route index element={<BooksHomePage />} />
             <Route path="library" element={<BooksLibrary tab="books" />} />
             <Route path="authors" element={<BooksLibrary tab="authors" />} />
@@ -85,7 +89,7 @@ const GROUPS = [
   ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders'], ['/books/shelves', 'My Shelves', 'shelves']]],
 ];
 
-function BooksSidebar({ onClose }) {
+function BooksSidebar({ onClose, library, onLibrary }) {
   const location = useLocation();
   const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname);
   // Book management stays with its book in the Library.
@@ -108,6 +112,7 @@ function BooksSidebar({ onClose }) {
         <Link to="/" onClick={() => chooseSide('comics')}>Comics</Link>
         <span aria-current="page">Books</span>
       </nav>
+      <LibrarySwitch library={library} onLibrary={onLibrary} />
       <nav className="bks-sidenav" aria-label="Books sections">
         {groups.map(([label, items]) => (
           <div className="bks-sidegroup" key={label}>
@@ -123,6 +128,25 @@ function BooksSidebar({ onClose }) {
       </nav>
       <div className="bks-sidebar-foot" aria-hidden="true" />
     </aside>
+  );
+}
+
+// Libraries (2026-11-27, like comics): shown once there is more than one. "All libraries" browses every book.
+function LibrarySwitch({ library, onLibrary }) {
+  const location = useLocation();
+  const [libs, setLibs] = useState(null);
+  useEffect(() => { getJson('/api/bookshelf/libraries').then(d => setLibs(d), () => setLibs(null)); }, [location.pathname]);
+  // A library that has gone (removed in Manage library): back to all.
+  useEffect(() => { if (libs && library && !libs.libraries.some(l => l.id === library)) onLibrary(''); }, [libs, library]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!libs || libs.libraries.length < 2) return null;
+  return (
+    <label className="bks-libswitch">
+      <span>Library</span>
+      <select value={library || ''} onChange={e => onLibrary(e.target.value)} aria-label="Library">
+        <option value="">All libraries ({libs.total})</option>
+        {libs.libraries.map(l => <option key={l.id} value={l.id}>{l.name} ({l.books})</option>)}
+      </select>
+    </label>
   );
 }
 

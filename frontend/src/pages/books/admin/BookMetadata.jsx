@@ -60,6 +60,8 @@ export default function BookMetadata({ onRecordLoaded }) {
   const unlock = k => act(`unlock:${k}`, async () => { await post(`/api/admin/bookshelf/books/${id}`, { unlock: [k] }, 'PUT'); await load(); });
   const preview = () => act('plan', async () => { setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); setResult(null); setConfirmWrite(false); });
   const reset = () => act('reset', async () => { await post(`/api/admin/bookshelf/books/${id}/reset`); setConfirmReset(false); setLab(null); setPlan(null); setResult(null); setEditing(false); await load(); });
+  // Library (2026-11-27): automatic by kind, or pinned to one; the files move on the next write.
+  const pinLibrary = v => act('library', async () => { await post(`/api/admin/bookshelf/books/${id}/library`, { library: v || null }, 'PUT'); setPlan(null); await load(); });
   const write = () => act('write', async () => { setResult(await post(`/api/admin/bookshelf/books/${id}/write`)); setConfirmWrite(false); await load(); setPlan(await getJson(`/api/admin/bookshelf/books/${id}/write-plan`)); });
 
   if (error && !rec) return <div className="bka-page"><BkError onRetry={load}>{error}</BkError></div>;
@@ -123,6 +125,7 @@ export default function BookMetadata({ onRecordLoaded }) {
             <button type="button" className="bks-btn" disabled={!!busy} onClick={preview}>{busy === 'plan' ? 'Checking…' : 'Preview'}</button>
           </div>
         </div>
+        {rec.library && <LibraryPick lib={rec.library} busy={!!busy} onPick={pinLibrary} />}
         {!plan && <p className="bka-hint">Shows every file that will be written or deleted, and the metadata.opf text, before anything changes.</p>}
         {plan && (
           <>
@@ -395,3 +398,20 @@ function BookAi({ id, rec, onChanged }) {
   );
 }
 
+
+// Which library a book belongs to (2026-11-27): its kind's library unless pinned. Moving happens when it is written.
+function LibraryPick({ lib, busy, onPick }) {
+  const name = libId => lib.options.find(o => o.id === libId)?.name;
+  const auto = lib.pin ? null : lib.target;
+  return (
+    <div className="bka-libpick">
+      <label className="bka-field"><span>Library</span>
+        <select value={lib.pin || ''} disabled={busy} onChange={e => onPick(e.target.value)}>
+          <option value="">Automatic, by kind{auto ? ` (${name(auto)})` : ' (none fits: stays where it is)'}</option>
+          {lib.options.map(o => <option key={o.id} value={o.id}>Always {o.name}</option>)}
+        </select>
+      </label>
+      <p className="bka-hint">Now in {name(lib.now) || 'no library'}{lib.target && lib.target !== lib.now ? <>; moves to <strong>{name(lib.target)}</strong> when it is next written (settled books only)</> : ''}.</p>
+    </div>
+  );
+}

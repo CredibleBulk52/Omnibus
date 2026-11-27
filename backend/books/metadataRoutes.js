@@ -30,6 +30,7 @@ const G = require('./genres');
 const { createBookEnricher } = require('./enricher');
 const { createBookOrganizer, DEFAULTS: NAMING, TOKENS } = require('./organizer');
 const { createPeople } = require('./people');
+const { createLibraries } = require('./libraries');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web',
@@ -53,6 +54,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // Post-processing (organizer.js, 2026-11-27): settled books' files renamed and filed, on unless switched off.
   const O = createBookOrganizer({ db, getRoot, getSetting, logger, holdingRoot, coverDir: path.join(dbDir, 'book-covers') });
   const renameOn = () => getSetting('books_auto_rename') !== '0';
+  // Libraries (libraries.js): folders inside the books folder by kind; filing moves books into theirs.
+  const LIB = createLibraries({ db, getRoot, logger });
   // One name per author (people.js): the sure and likely spellings joined on their own, unless switched off.
   const P = createPeople({ db, logger });
   const joinOn = () => getSetting('books_auto_merge_people') !== '0';
@@ -150,8 +153,10 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   app.get('/api/admin/bookshelf/books/:id/record', requireAdmin, (req, res) => {
     const r = recordFor(db, req.params.id);
     if (!r) return res.status(404).json({ error: 'Book not found' });
-    const b = db.prepare('SELECT written_hash, written_at, looked_up_at, junk_title FROM books WHERE id = ?').get(req.params.id);
-    res.json({ ...r, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title });
+    const b = db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id);
+    const libs = LIB.list();
+    res.json({ ...r, written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
+      library: libs.length ? { now: b.library_id, pin: b.library_pin, target: LIB.target(b)?.id || null, options: libs.map(l => ({ id: l.id, name: l.name, kind: l.kind })) } : null });
   });
   app.get('/api/admin/bookshelf/books/:id/write-plan', requireAdmin, (req, res) => {
     try {
@@ -328,6 +333,26 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     try { const r = O.undo(req.params.batch); dueCache = null; res.json(r); } catch (e) { fail(res, e); }
   });
 
+  // ── Libraries (Manage library › Libraries) ──
+  // A change of libraries or of a book's pin moves books on the next write pass (with writing on), else from
+  // Renaming & folders.
+  const afterLibraries = () => { dueCache = null; if (on(getSetting('books_auto_write'))) requestWrite('after a library change'); };
+  app.get('/api/admin/bookshelf/libraries', requireAdmin, (req, res) => {
+    try { res.json({ libraries: LIB.list(), root: getRoot(), unplaced: db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id IS NULL').get().n, toMove: O.due().length }); } catch (e) { fail(res, e); }
+  });
+  app.post('/api/admin/bookshelf/libraries', requireAdmin, (req, res) => {
+    try { const id = req.body?.setup === 'kinds' ? LIB.setupKinds() : LIB.create(req.body || {}); afterLibraries(); res.json({ ok: true, id }); } catch (e) { fail(res, e, 400); }
+  });
+  app.put('/api/admin/bookshelf/libraries/:id', requireAdmin, (req, res) => {
+    try { LIB.update(req.params.id, { name: req.body?.name, kind: req.body?.kind }); afterLibraries(); res.json({ ok: true }); } catch (e) { fail(res, e, 400); }
+  });
+  app.delete('/api/admin/bookshelf/libraries/:id', requireAdmin, (req, res) => {
+    try { LIB.remove(req.params.id); dueCache = null; res.json({ ok: true }); } catch (e) { fail(res, e, 400); }
+  });
+  app.put('/api/admin/bookshelf/books/:id/library', requireAdmin, (req, res) => {
+    try { LIB.pin(req.params.id, req.body?.library || null); afterLibraries(); res.json({ ok: true, target: LIB.target(db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id))?.id || null }); } catch (e) { fail(res, e, 400); }
+  });
+
   // ── Authors: one name per person (Manage library › Authors) ──
   app.get('/api/admin/bookshelf/people/same', requireAdmin, (req, res) => {
     try { const g = P.groups(); res.json({ on: joinOn(), check: g.filter(x => !x.auto), sure: g.filter(x => x.auto), history: P.history() }); } catch (e) { fail(res, e); }
@@ -448,7 +473,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
     if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
   }
-  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, people: P, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, people: P, libraries: LIB, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

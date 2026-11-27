@@ -506,3 +506,85 @@ export function AuthorsPanel({ onChanged }) {
     </div>
   );
 }
+
+// ─── Libraries (2026-11-27; user: "like comics … fiction and non fiction libraries") ───
+// Each library is a folder inside the books folder, taking the fiction or nonfiction books (or none: only books
+// put there by hand). Filing moves settled books into their library's folder on the next write pass.
+const LIB_KIND = [['', 'By hand only'], ['fiction', 'Fiction books'], ['nonfiction', 'Nonfiction books']];
+const send = (url, method, body) => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+export function LibrariesPanel({ onChanged, onOpenFiling }) {
+  const [d, setD] = useState(null), [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [asking, setAsking] = useState('');
+  const [adding, setAdding] = useState(null);
+  const [names, setNames] = useState({});
+  const load = useCallback(() => getJson('/api/admin/bookshelf/libraries').then(x => { setD(x); setError(''); }, e => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const act = async (key, fn) => { setBusy(key); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(''); setAsking(''); load(); onChanged?.(); };
+  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
+  const libs = d.libraries;
+  const hasKind = k => libs.some(l => l.kind === k);
+  return (
+    <div className="bka-libraries">
+      <p className="bka-hint">Like the comics libraries: each library is a folder inside <code>{d.root}</code>. A book goes to the library that takes its kind
+        (fiction or nonfiction) unless you pin it to another on its metadata page. Settled books are moved on the next write pass, with the same log and Undo
+        as <button type="button" className="bka-linkbtn" onClick={onOpenFiling}>Renaming &amp; folders</button>; a book whose kind changes moves with it.
+        Books not yet settled stay where they are until they are. Readers pick a library in the sidebar, or browse all of them.</p>
+
+      {libs.length === 0 ? (
+        <div className="bka-empty-setup">
+          <p>The books folder is one library for now.</p>
+          {asking === 'kinds' ? (
+            <div className="bka-actions">
+              <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={() => act('kinds', () => send('/api/admin/bookshelf/libraries', 'POST', { setup: 'kinds' }))}>{busy === 'kinds' ? 'Setting up…' : 'Yes, make Fiction and Nonfiction'}</button>
+              <button type="button" className="bks-btn" onClick={() => setAsking('')}>Cancel</button>
+              <p className="bka-warn">This makes the folders <code>Fiction</code> and <code>Nonfiction</code>. With automatic writing and renaming on, every settled book is then moved into one of them.</p>
+            </div>
+          ) : <div className="bka-actions"><button type="button" className="bks-btn bks-btn-primary" onClick={() => setAsking('kinds')}>Set up Fiction and Nonfiction…</button></div>}
+        </div>
+      ) : (
+        <ul className="bka-liblist">
+          {libs.map(l => (
+            <li key={l.id}>
+              <label className="bka-field"><span>Name</span><input aria-label={`Name of ${l.name}`} value={names[l.id] ?? l.name} onChange={e => setNames(n => ({ ...n, [l.id]: e.target.value }))}
+                onBlur={() => { const v = (names[l.id] ?? l.name).trim(); if (v && v !== l.name) act(`name-${l.id}`, () => send(`/api/admin/bookshelf/libraries/${l.id}`, 'PUT', { name: v })); }} /></label>
+              <label className="bka-field"><span>Takes</span><select value={l.kind || ''} disabled={!!busy}
+                onChange={e => act(`kind-${l.id}`, () => send(`/api/admin/bookshelf/libraries/${l.id}`, 'PUT', { kind: e.target.value || null }))}>
+                {LIB_KIND.map(([v, t]) => <option key={v} value={v} disabled={!!v && v !== l.kind && hasKind(v)}>{t}</option>)}
+              </select></label>
+              <p className="bka-libfacts"><code>{l.folder}</code>{!l.exists && <span className="bka-libmissing"> · folder missing on disk</span>}<br />{plural(l.books, 'book')}</p>
+              <div className="bka-libbtns">{asking === `rm-${l.id}` ? (
+                <>
+                  <button type="button" className="bks-btn bka-danger" disabled={!!busy} onClick={() => act(`rm-${l.id}`, () => send(`/api/admin/bookshelf/libraries/${l.id}`, 'DELETE'))}>Remove</button>
+                  <button type="button" className="bks-btn" onClick={() => setAsking('')}>Keep</button>
+                </>
+              ) : <button type="button" className="bks-btn" disabled={!!busy} onClick={() => setAsking(`rm-${l.id}`)} title="The library goes; its files stay where they are">Remove…</button>}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {asking.startsWith('rm-') && <p className="bka-hint">Removing a library leaves its folder and files where they are; its books belong to no library until they are filed again. Pins to it are cleared.</p>}
+
+      {libs.length > 0 && (adding ? (
+        <form className="bka-libadd" onSubmit={e => { e.preventDefault(); act('add', async () => { await send('/api/admin/bookshelf/libraries', 'POST', adding); setAdding(null); }); }}>
+          <label className="bka-field"><span>Name</span><input value={adding.name} onChange={e => setAdding(a => ({ ...a, name: e.target.value }))} required /></label>
+          <label className="bka-field"><span>Folder</span><input value={adding.folder} onChange={e => setAdding(a => ({ ...a, folder: e.target.value }))} placeholder={adding.name || 'Same as the name'} spellCheck={false} /></label>
+          <label className="bka-field"><span>Takes</span><select value={adding.kind} onChange={e => setAdding(a => ({ ...a, kind: e.target.value }))}>
+            {LIB_KIND.map(([v, t]) => <option key={v} value={v} disabled={!!v && hasKind(v)}>{t}</option>)}</select></label>
+          <div className="bka-actions">
+            <button type="submit" className="bks-btn bks-btn-primary" disabled={!!busy || !adding.name.trim()}>{busy === 'add' ? 'Adding…' : 'Add library'}</button>
+            <button type="button" className="bks-btn" onClick={() => setAdding(null)}>Cancel</button>
+          </div>
+        </form>
+      ) : <div className="bka-actions"><button type="button" className="bks-btn" onClick={() => setAdding({ name: '', folder: '', kind: '' })}>Add a library…</button></div>)}
+
+      {libs.length > 0 && (
+        <ul className="bka-libnotes">
+          <li><strong>{plural(d.toMove, 'settled book')}</strong> {d.toMove === 1 ? 'is' : 'are'} waiting to be moved or renamed{d.toMove ? <> (<button type="button" className="bka-linkbtn" onClick={onOpenFiling}>see the list</button>)</> : ''}.</li>
+          {d.unplaced > 0 && <li><strong>{plural(d.unplaced, 'book')}</strong> {d.unplaced === 1 ? 'is' : 'are'} in no library yet (outside the library folders); readers see {d.unplaced === 1 ? 'it' : 'them'} under All libraries.</li>}
+        </ul>
+      )}
+      {error && <p className="bka-error" role="alert">{error}</p>}
+    </div>
+  );
+}

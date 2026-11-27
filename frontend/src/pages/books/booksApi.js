@@ -1,7 +1,17 @@
 // Books side (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md): small helpers shared by the Books pages.
 // The app's fetch adds the sign-in header for /api requests (App.jsx).
+// The library being browsed (2026-11-27, libraries like comics): '' is All libraries. Kept per browser.
+const LIB_KEY = 'omnibus.books.library';
+export function chosenLibrary() { try { return localStorage.getItem(LIB_KEY) || ''; } catch { return ''; } }
+export function chooseLibrary(id) { try { if (id) localStorage.setItem(LIB_KEY, id); else localStorage.removeItem(LIB_KEY); } catch {} }
+// The reader's pages (/api/bookshelf/…, not covers) show the chosen library only.
+function withLibrary(url) {
+  const lib = chosenLibrary();
+  if (!lib || !/^\/api\/bookshelf\/(?!covers\/|libraries(?:\?|$))/.test(url) || /[?&]library=/.test(url)) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}library=${encodeURIComponent(lib)}`;
+}
 export async function getJson(url, opts) {
-  const r = await fetch(url, opts);
+  const r = await fetch(withLibrary(url), opts);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || `Request failed (${r.status})`);
   return body;

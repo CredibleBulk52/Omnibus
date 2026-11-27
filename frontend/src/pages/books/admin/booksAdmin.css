@@ -301,3 +301,20 @@
 .bka-author-names label.is-kept a { color: var(--bk-accent-hi); }
 .bka-author-names input { accent-color: var(--bk-accent); }
 .bka-author-names a { color: var(--bk-head); text-decoration: none; }
+/* Libraries (2026-11-27) */
+.bka-liblist { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.bka-liblist li { display: grid; grid-template-columns: minmax(160px, 1.2fr) minmax(150px, 1fr) minmax(140px, 1fr) auto; gap: 0 14px; align-items: end;
+  padding: 4px 14px 12px; border: 1px solid var(--bk-line); border-radius: 10px; background: var(--bk-panel); }
+.bka-libfacts { margin: 10px 0 0; font-size: 13px; color: var(--bk-soft); line-height: 1.5; overflow-wrap: anywhere; }
+.bka-libfacts code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--bk-text); }
+.bka-libmissing { color: var(--bk-danger); }
+.bka-libbtns { display: flex; gap: 8px; }
+.bka-libadd { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; margin-top: 14px; padding: 4px 14px 14px; border: 1px dashed var(--bk-line-strong); border-radius: 10px; }
+.bka-libadd .bka-actions { grid-column: 1 / -1; }
+.bka-libnotes { margin: 14px 0 0; padding-left: 18px; color: var(--bk-soft); font-size: 14px; line-height: 1.6; }
+.bka-empty-setup > p:first-child { margin: 14px 0 0; color: var(--bk-text); }
+@media (max-width: 720px) { .bka-liblist li { grid-template-columns: 1fr 1fr; } .bka-libbtns { grid-column: 1 / -1; margin-top: 10px; } }
+@media (max-width: 460px) { .bka-liblist li { grid-template-columns: 1fr; } }
+.bka-libpick { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 0 16px; align-items: end; margin-bottom: 6px; }
+.bka-libpick .bka-hint { margin: 0 0 10px; }
+@media (max-width: 600px) { .bka-libpick { grid-template-columns: 1fr; } .bka-libpick .bka-hint { margin-top: 6px; } }

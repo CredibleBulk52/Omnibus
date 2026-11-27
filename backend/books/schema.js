@@ -130,6 +130,15 @@ function initBooksSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS book_ai_answers_book ON book_ai_answers(book_id);
     CREATE INDEX IF NOT EXISTS book_ai_answers_run ON book_ai_answers(run_id);
+    -- Libraries (libraries.js, 2026-11-27): folders inside the books folder, each taking one kind of book.
+    CREATE TABLE IF NOT EXISTS book_libraries (
+      id         TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      folder     TEXT NOT NULL UNIQUE,               -- relative to the books folder: "Fiction"
+      kind       TEXT,                               -- fiction | nonfiction | NULL (no rule)
+      position   INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
     -- One name per author (people.js, 2026-11-27): spellings joined to another, the joins (for Undo), and
     -- pairs an admin said are two people.
     CREATE TABLE IF NOT EXISTS book_person_aliases (
@@ -177,6 +186,8 @@ function initBooksSchema(db) {
     ['line', 'TEXT'], ['line_index', 'TEXT'],          // publisher's line: Very Short Introductions #87
     ['kind', 'TEXT'], ['audience', 'TEXT'],            // fiction | nonfiction; adult | young adult | children
     ['tags', 'TEXT'],                                  // JSON: free subjects
+    ['library_id', 'TEXT'],                            // the library whose folder holds its files (libraries.js)
+    ['library_pin', 'TEXT'],                           // a library an admin put it in by hand (else its kind decides)
     ['field_sources', 'TEXT'],                         // JSON { field: 'file' | 'openlibrary' | 'hardcover' | 'google' | 'edit' }
     ['locked', 'TEXT'],                                // JSON [field]: edited by hand, never replaced
     ['metadata_status', 'TEXT'],                       // null (not looked up) | matched | review | none | edited

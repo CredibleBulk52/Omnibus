@@ -8,7 +8,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel } from './LibraryCare';
+import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -306,6 +306,8 @@ export function BooksLibraryAdmin() {
           g ? `${g.genres.genres} genres · ${g.genres.tags} tags` : null)}
 
         <div className="bka-config">Configuration</div>
+        {group('libraries', 'Libraries', 'Fiction and Nonfiction (or your own): each a folder in the books folder; readers pick one in the sidebar', <div className="bka-group-body"><LibrariesPanel onChanged={load} onOpenFiling={() => openGroup('filing')} /></div>,
+          g ? (g.libraries ? plural(g.libraries, 'library', 'libraries') : 'One library') : null)}
         {group('files', 'Writing to files', 'What goes inside EPUB and PDF files, and old Calibre and Audiobookshelf files', (
           <div className="bka-group-body">
             <div className="bka-switches">

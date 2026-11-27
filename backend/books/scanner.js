@@ -27,6 +27,7 @@ const M = require('./mobi');
 const G = require('./genres');
 const { ownIsbn } = require('./copyright');
 const { resolvePerson } = require('./people');
+const { assignLibraries } = require('./libraries');
 
 const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
 // A book with no author is keyed by its folder too, so two unrelated "Untitled" PDFs stay apart.
@@ -58,7 +59,7 @@ async function walk(root, onFolder) {
 // One scan. → { stats, books:Map, notes:[] } (the catalogue is written by applyCatalog).
 // only: folders to read instead of the whole library (a reset book's own folders, 2026-11-27: a reset waited on a
 // full scan of every book, four minutes after a restart, and the lookup ran before the files were read again).
-async function readLibrary(root, { logger = null, only = null } = {}) {
+async function readLibrary(root, { logger = null, only = null, libraryDirs = [] } = {}) {
   const pdfTools = await PDF.available();
   const notes = [];
   const note = (p, level, message) => notes.push({ path: p ? path.relative(root, p) || '.' : null, level, message });
@@ -91,7 +92,8 @@ async function readLibrary(root, { logger = null, only = null } = {}) {
     if (!single) { stats.multiBookFolders++; if (![...groups.values()].every(g => ownOpfFor(g[0]))) note(dir, 'warning', `${groups.size} different books in one folder; each file is read on its own and the folder's metadata files are used only where their title matches`); }
     const folderName = path.basename(dir), parentName = path.basename(path.dirname(dir));
     const calibreFolder = N.parseCalibreFolder(folderName);
-    const atRoot = path.resolve(dir) === path.resolve(root);
+    // A library's folder ("Fiction") is a root too: a book lying in it has no author folder.
+    const atRoot = [root, ...libraryDirs].some(r => path.resolve(dir) === path.resolve(r));
     let opf = null, json = null;
     const opfFile = files.find(f => /^metadata\.opf$/i.test(f)), jsonFile = files.find(f => /^metadata\.json$/i.test(f));
     if (opfFile) try { opf = await S.readSidecarOpf(path.join(dir, opfFile)); } catch (e) { note(path.join(dir, opfFile), 'error', `metadata.opf could not be read: ${e.message}`); }
@@ -336,12 +338,14 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
     const addNote = db.prepare('INSERT INTO book_scan_notes (run_id, path, level, message) VALUES (?, ?, ?, ?)');
     if (!only) for (const n of notes) addNote.run(runId, n.path, n.level, n.message);
   })();
+  try { assignLibraries(db, root); } catch { /* no libraries table yet */ }
   return { ...stats, people: db.prepare('SELECT COUNT(*) AS n FROM book_people').get().n, series: db.prepare('SELECT COUNT(*) AS n FROM book_series').get().n,
     notes: notes.length, conflicts: notes.filter(n => n.level === 'conflict').length };
 }
 
 // A whole scan with its run record. One at a time.
 function createBookScanner({ db, logger, getRoot }) {
+  const libraryDirsOf = root => { try { return db.prepare('SELECT folder FROM book_libraries').all().map(l => path.join(root, l.folder)); } catch { return []; } };
   let running = null;
   async function scan() {
     if (running) return running;
@@ -350,7 +354,7 @@ function createBookScanner({ db, logger, getRoot }) {
       const runId = db.prepare('INSERT INTO book_scan_runs (root) VALUES (?)').run(root).lastInsertRowid;
       try {
         if (!fs.existsSync(root)) throw new Error(`The books folder ${root} is not there (is it mounted?)`);
-        const result = await readLibrary(root, { logger });
+        const result = await readLibrary(root, { logger, libraryDirs: libraryDirsOf(root) });
         const stats = applyCatalog(db, result, { root, runId });
         db.prepare("UPDATE book_scan_runs SET finished_at = datetime('now'), stats = ? WHERE id = ?").run(JSON.stringify(stats), runId);
         logger?.info?.('books', `Books scan finished: ${stats.books} books, ${stats.people} authors, ${stats.series} series, ${stats.conflicts} conflict(s)`);
@@ -371,7 +375,7 @@ function createBookScanner({ db, logger, getRoot }) {
     const only = [...new Set(dirs.map(d => path.resolve(d)))].filter(d => (d + path.sep).startsWith(rootPrefix) && fs.existsSync(d));
     if (!only.length) return scan();
     try {
-      const result = await readLibrary(root, { logger, only });
+      const result = await readLibrary(root, { logger, only, libraryDirs: libraryDirsOf(root) });
       return { stats: applyCatalog(db, result, { root, runId: null, only }) };
     } catch (e) { logger?.warn?.('books', 'Re-reading the files failed', e.message); return { error: e.message }; }
   }
