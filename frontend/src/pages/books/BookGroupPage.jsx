@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { BkTitle, BkBack, BkLoading, BkError } from './ui';
 import { Bookcase, WoodShelf } from './shelves';
 import { getJson } from './booksApi';
+import { isAdmin } from '../../App';
+import SeriesSettings from './admin/SeriesSettings';
 
 // A series in reading order on a bookcase, or an author's, a genre's or a tag's books: one shelf per series, then
 // the rest (2026-11-25 visual pass; genres and tags 2026-11-27).
@@ -12,7 +14,9 @@ export default function BookGroupPage({ kind }) {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  useEffect(() => { setData(null); setError(null); getJson(`/api/bookshelf/${API[kind]}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id]);
+  const [rev, setRev] = useState(0);
+  useEffect(() => { setError(null); getJson(`/api/bookshelf/${API[kind]}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id, rev]);
+  useEffect(() => { setData(null); }, [kind, id]);
   useEffect(() => { if (data) document.title = `${data.name} · Books · Omnibus`; }, [data]);
   const back = <BkBack to={BACK[kind][0]} label={BACK[kind][1]} />;
   if (error) return <div className="bks-wrap">{back}<BkError>{error}</BkError></div>;
@@ -26,7 +30,12 @@ export default function BookGroupPage({ kind }) {
   if (kind === 'series') {
     const who = [...new Map(data.books.flatMap(b => b.authors).map(a => [a.id, a])).values()];
     if (who.length) note = <>by {who.map((a, i) => <React.Fragment key={a.id}>{i > 0 && ', '}<Link to={`/books/author/${a.id}`}>{a.name}</Link></React.Fragment>)} · {note}, in reading order</>;
-    body = <Bookcase books={data.books} tags label={`${data.name}, in reading order`} />;
+    // A world and the series inside it; a series and its world (2026-11-27, series.js).
+    const links = list => list.map((c, i) => <React.Fragment key={c.id}>{i > 0 && ', '}<Link to={`/books/series/${c.id}`}>{c.name}</Link></React.Fragment>);
+    if (data.parent) note = <>{note} · part of {links([data.parent])}</>;
+    if (data.children?.length) note = <>{note} · series in it: {links(data.children)}</>;
+    if (data.kind === 'line' || data.kind === 'none') note = data.kind === 'line' ? 'Set aside as a publisher\'s line: its books carry it as their line.' : 'Set aside: not a series.';
+    body = data.books.length ? <Bookcase books={data.books} tags label={`${data.name}, in reading order`} /> : null;
   } else {
     const groups = new Map();
     for (const b of data.books) { const k = b.series?.id || ''; (groups.get(k) || groups.set(k, []).get(k)).push(b); }
@@ -61,7 +70,8 @@ export default function BookGroupPage({ kind }) {
   }
   return (
     <div className="bks-wrap">
-      <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : undefined} back={back} title={data.name} note={note} />
+      <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : data.kind === 'world' ? 'World' : undefined} back={back} title={data.name} note={note} />
+      {kind === 'series' && isAdmin() && <SeriesSettings series={data} onChanged={() => setRev(r => r + 1)} />}
       {body}
     </div>
   );

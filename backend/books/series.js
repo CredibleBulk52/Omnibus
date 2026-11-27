@@ -181,4 +181,205 @@ function applySeriesOnce(db, getSetting, setSetting, logger = null) {
   return changed;
 }
 
-module.exports = { storySeries, pickMain, authorCounts, writeSeries, alsoIn, applySeriesOnce, isOrderVariant, seriesId };
+// ─── What each series is (2026-11-27, user: "yes" to deciding once per series, not book by book) ───
+// The per-book rules above kept meeting new cases (Pern split, then The Fall of Gondolin filed with The Lord of the
+// Rings, then Unfinished Tales, one book, taken for a series). What a name is has one answer for every book in it, so
+// each series gets a kind, kept in book_series_rules (by its id, so a decision outlives the series row):
+//   series  a story read in order: its own shelf in its own numbers (The Lord of the Rings, Dragonriders of Pern)
+//   world   a series that holds other series (Pern, Middle Earth): a shelf in its numbers, with the series inside it
+//   line    a publisher's line (Very Short Introductions): the book's line, not a series
+//   none    not a series (Unfinished Tales, one collection; "Brzezinski", an author's name)
+// Omnibus sets the kind for the plain cases and flags the rest (sure = 0: Needs you › Series to check); an admin's
+// choice (by 'admin', on the series page) is never changed. A book's main series (its folder and the series in its
+// files) follows from the kinds: the world that numbers it, else its numbered series, else a series of unnumbered
+// books, else none (it stands alone, still on its shelves). Books whose series an admin edited keep theirs.
+const LINE_WORDS = /\b(series|classics|studies|library|histories|introductions?|monographs?|readers?|guides|essentials|perspectives|initiative|masterworks)\b/i;
+const LOOKED_UP = new Set(['hardcover', 'openlibrary', 'google', 'review', 'edit']);
+const parseJ = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
+const num = p => { const n = parseFloat(p); return Number.isFinite(n) ? n : null; };
+
+function rules(db) {
+  try { return new Map(db.prepare('SELECT * FROM book_series_rules').all().map(r => [r.id, r])); } catch { return new Map(); }
+}
+const putRule = (db, r) => db.prepare(`INSERT INTO book_series_rules (id, name, kind, parent_id, display, by, sure, why, removed, at)
+  VALUES (@id, @name, @kind, @parent_id, @display, @by, @sure, @why, @removed, datetime('now'))
+  ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, parent_id = excluded.parent_id, display = excluded.display, by = excluded.by,
+    sure = excluded.sure, why = excluded.why, removed = excluded.removed, at = CASE WHEN book_series_rules.kind IS excluded.kind AND book_series_rules.sure IS excluded.sure THEN book_series_rules.at ELSE excluded.at END`)
+  .run({ display: null, removed: null, parent_id: null, why: null, ...r });
+
+// The series in the catalogue with what is known of their books.
+function gather(db) {
+  const rows = db.prepare(`SELECT e.series_id AS sid, s.name, e.book_id, e.position, b.title, b.field_sources,
+      (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = e.book_id AND c.role = 'author' ORDER BY c.position LIMIT 1) AS author
+    FROM book_series_entries e JOIN book_series s ON s.id = e.series_id JOIN books b ON b.id = e.book_id`).all();
+  const all = db.prepare(`SELECT c.book_id, p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.role IN ('author', 'editor')`).all();
+  const peopleOf = new Map(); for (const r of all) (peopleOf.get(r.book_id) || peopleOf.set(r.book_id, []).get(r.book_id)).push(r.name);
+  const S = new Map();
+  for (const r of rows) {
+    const x = S.get(r.sid) || S.set(r.sid, { id: r.sid, name: r.name, books: new Map() }).get(r.sid);
+    x.books.set(r.book_id, { position: r.position, title: r.title, src: parseJ(r.field_sources, {}).series, author: r.author, people: peopleOf.get(r.book_id) || [] });
+  }
+  return S;
+}
+
+// Omnibus's view of each series (an admin's decisions and earlier set-asides stay). → number of kinds changed
+function classify(db) {
+  const R = rules(db), S = gather(db);
+  const list = [...S.values()];
+  let changed = 0;
+  const sub = (a, b) => a.books.size < b.books.size && [...a.books.keys()].every(k => b.books.has(k));
+  const same = (a, b) => a.books.size === b.books.size && a.books.size > 1 && [...a.books.keys()].every(k => b.books.has(k));
+  const decided = new Map();
+  for (const x of list) {
+    const r = R.get(x.id);
+    if (r && (r.by === 'admin' || ['line', 'none'].includes(r.kind))) { decided.set(x.id, r.kind); continue; }
+    const books = [...x.books.values()], n = books.length, k = N.titleKey(x.name);
+    const firstAuthors = new Set(books.map(b => N.personKey(b.author || ''))).size;
+    const positions = books.map(b => STD.position(b.position)).filter(p => p != null);
+    const numbered = positions.length > 0, dup = new Set(positions).size < positions.length;
+    const fromFilesOnly = books.every(b => !LOOKED_UP.has(b.src));
+    const echoes = books.every(b => { const t = N.titleKey(b.title); return t === k || t.startsWith(k + ' '); });
+    const authorName = books.every(b => b.people.some(p => { const pk = N.personKey(p); return pk === N.personKey(x.name) || pk.split(' ').pop() === k; }));
+    let kind = 'series', sure = 1, why = null;
+    if (STD.isPublisherLine(x.name, { books: n, firstAuthors })) { kind = 'line'; why = 'a publisher\'s line'; }
+    else if (authorName) { kind = 'none'; why = 'the author\'s own name, not a series'; }
+    else if (n === 1 && !numbered && echoes) { kind = 'none'; why = 'one book named like the series: the book itself'; }
+    else if (list.some(o => o !== x && sub(o, x) && !['line', 'none'].includes(decided.get(o.id)))) { kind = 'world'; why = `holds ${list.filter(o => o !== x && sub(o, x)).map(o => o.name).join(', ')}`; }
+    else if (fromFilesOnly && (n === 1 || dup)) {
+      sure = 0;
+      if (LINE_WORDS.test(x.name)) { kind = 'line'; why = 'only the files or the AI name it, and it reads like a publisher\'s line'; }
+      else if (n === 1 && echoes) { kind = 'none'; why = 'only the files name it, and it is the book\'s own title'; }
+      else why = dup ? 'only the files name it, and its books share one number' : 'only the files or the AI name it; no book source lists it';
+    }
+    const twin = list.find(o => o !== x && same(o, x));
+    if (twin && kind !== 'line' && kind !== 'none') { sure = 0; why = `the same books as ${twin.name}: one of the two may be the better name`; }
+    decided.set(x.id, kind);
+    if (!r || r.kind !== kind || r.sure !== sure || r.why !== why) changed++;
+    putRule(db, { id: x.id, name: x.name, kind, parent_id: null, display: r?.display || null, by: 'auto', sure, why, removed: r?.removed || null });
+  }
+  // Parents: the smallest world holding all of a series' books (an admin's parent stays).
+  const R2 = rules(db);
+  for (const x of list) {
+    const r = R2.get(x.id); if (!r || ['line', 'none'].includes(r.kind) || (r.by === 'admin')) continue;
+    const holders = list.filter(o => o !== x && R2.get(o.id)?.kind === 'world' && sub(x, o)).sort((a, b) => a.books.size - b.books.size);
+    const parent = holders[0]?.id || null;
+    if (r.parent_id !== parent) db.prepare('UPDATE book_series_rules SET parent_id = ? WHERE id = ?').run(parent, x.id);
+  }
+  return changed;
+}
+
+// Books' series by the kinds: set-aside names taken off (a line goes to the book's line), main series chosen.
+// → number of books changed
+function settle(db, ids = null) {
+  const R = rules(db);
+  if (!R.size) return 0;
+  const size = new Map(db.prepare('SELECT series_id, COUNT(*) AS n FROM book_series_entries GROUP BY series_id').all().map(r => [r.series_id, r.n]));
+  const bookIds = ids || db.prepare('SELECT DISTINCT book_id FROM book_series_entries').all().map(r => r.book_id);
+  const entriesOf = db.prepare('SELECT e.series_id, e.position, e.main, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?');
+  const bookOf = db.prepare('SELECT id, line, line_index, field_sources, locked FROM books WHERE id = ?');
+  let changed = 0;
+  db.transaction(() => {
+    for (const id of bookIds) {
+      const b = bookOf.get(id); if (!b) continue;
+      let entries = entriesOf.all(id);
+      const before = JSON.stringify(entries.map(e => [e.series_id, e.main]));
+      for (const e of entries.filter(x => ['line', 'none'].includes(R.get(x.series_id)?.kind))) {
+        const r = R.get(e.series_id);
+        const removed = parseJ(r.removed, []); if (!removed.some(x => x.book === id)) removed.push({ book: id, position: e.position, main: e.main });
+        r.removed = JSON.stringify(removed);
+        db.prepare('UPDATE book_series_rules SET removed = ? WHERE id = ?').run(r.removed, r.id);
+        db.prepare('DELETE FROM book_series_entries WHERE book_id = ? AND series_id = ?').run(id, e.series_id);
+        if (r.kind === 'line' && !b.line) {
+          const fs = parseJ(b.field_sources, {}); fs.line = fs.line || fs.series || 'file';
+          db.prepare('UPDATE books SET line = ?, line_index = ?, field_sources = ? WHERE id = ?').run(r.display || e.name, STD.position(e.position), JSON.stringify(fs), id);
+          b.line = r.display || e.name;
+        }
+      }
+      entries = entriesOf.all(id);
+      const src = parseJ(b.field_sources, {}).series, locked = parseJ(b.locked, []).includes('series');
+      let main = null;
+      if ((src === 'edit' || locked) && entries.some(e => e.main)) main = entries.find(e => e.main);
+      else {
+        const kindOf = e => R.get(e.series_id)?.kind || 'series';
+        const rank = (a, c) => (size.get(c.series_id) || 0) - (size.get(a.series_id) || 0) || (num(c.position) ?? -1) - (num(a.position) ?? -1) || a.name.length - c.name.length;
+        const worlds = entries.filter(e => kindOf(e) === 'world' && num(e.position) != null);
+        const numbered = entries.filter(e => kindOf(e) === 'series' && num(e.position) != null);
+        const loose = entries.filter(e => kindOf(e) === 'series' && num(e.position) == null && !(size.get(e.series_id) > 1 && db.prepare("SELECT 1 FROM book_series_entries WHERE series_id = ? AND position IS NOT NULL AND position <> '' LIMIT 1").get(e.series_id)));
+        main = worlds.sort(rank)[0] || numbered.sort(rank)[0] || loose.sort((a, c) => (size.get(a.series_id) || 0) - (size.get(c.series_id) || 0) || a.name.localeCompare(c.name))[0] || null;
+      }
+      for (const e of entries) {
+        const m = main && e.series_id === main.series_id ? 1 : 0;
+        if (e.main !== m) db.prepare('UPDATE book_series_entries SET main = ? WHERE book_id = ? AND series_id = ?').run(m, id, e.series_id);
+      }
+      if (JSON.stringify(entriesOf.all(id).map(e => [e.series_id, e.main])) !== before) {
+        changed++;
+        db.prepare("UPDATE books SET updated_at = datetime('now') WHERE id = ?").run(id);
+      }
+    }
+    // Names an admin gave.
+    for (const r of R.values()) if (r.display) db.prepare('UPDATE book_series SET name = ? WHERE id = ? AND name <> ?').run(r.display, r.id, r.display);
+  })();
+  return changed;
+}
+
+// Both, for the whole catalogue (at start, after scans and runs, after an admin's change). → books changed
+function refresh(db, logger = null) {
+  try {
+    const kinds = classify(db), books = settle(db);
+    if (kinds || books) logger?.info?.('books-series', `Series checked: ${kinds} series decided, ${books} book${books === 1 ? '' : 's'} changed`);
+    return books;
+  } catch (e) { logger?.warn?.('books-series', 'Series check failed', { error: e.message }); return 0; }
+}
+
+// An admin's decision on a series (the series page). kind: series | world | line | none; parentId: a world or null;
+// name: shown for it; confirm: Omnibus's choice is right.
+function decide(db, id, { kind, parentId, name, confirm } = {}) {
+  const r = rules(db).get(id);
+  const row = db.prepare('SELECT name FROM book_series WHERE id = ?').get(id);
+  if (!r && !row) throw new Error('Series not found');
+  const next = { id, name: r?.name || row.name, kind: r?.kind || 'series', parent_id: r?.parent_id || null, display: r?.display || null, by: 'admin', sure: 1, why: r?.why || null, removed: r?.removed || null };
+  if (kind !== undefined) {
+    if (!['series', 'world', 'line', 'none'].includes(kind)) throw new Error('Kind is series, world, line or none');
+    next.kind = kind;
+  }
+  if (parentId !== undefined) {
+    if (parentId && (parentId === id || !rules(db).get(parentId) && !db.prepare('SELECT 1 FROM book_series WHERE id = ?').get(parentId))) throw new Error('That series is not there');
+    next.parent_id = parentId || null;
+    if (parentId) { const p = rules(db).get(parentId); if (p && p.kind !== 'world') putRule(db, { ...p, kind: 'world', by: 'admin', sure: 1 }); }
+  }
+  if (name !== undefined) { const t = N.tidy(String(name || '')); next.display = t && t !== next.name ? t : null; if (!next.display && row) db.prepare('UPDATE book_series SET name = ? WHERE id = ?').run(next.name, id); }
+  if (!confirm && kind === undefined && parentId === undefined && name === undefined) throw new Error('Nothing to change');
+  // Back from a line or not-a-series: the books it was taken off get it again.
+  if (['series', 'world'].includes(next.kind) && ['line', 'none'].includes(r?.kind)) {
+    db.prepare('INSERT INTO book_series (id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING').run(id, next.display || next.name);
+    for (const x of parseJ(r.removed, [])) {
+      if (!db.prepare('SELECT 1 FROM books WHERE id = ?').get(x.book)) continue;
+      db.prepare('INSERT OR IGNORE INTO book_series_entries (book_id, series_id, position, sort, main) VALUES (?, ?, ?, ?, 0)').run(x.book, id, x.position ?? null, num(x.position));
+      // A line it had been made: back off the book's line when it is that name.
+      if (r.kind === 'line') db.prepare('UPDATE books SET line = NULL, line_index = NULL WHERE id = ? AND line = ?').run(x.book, next.display || next.name);
+    }
+    next.removed = null;
+  }
+  putRule(db, next);
+  settle(db);
+  return rules(db).get(id);
+}
+
+// For the series page and Needs you. → { kind, by, sure, why, parent, children, worlds }
+function view(db, id) {
+  const R = rules(db), r = R.get(id) || null;
+  const nameOf = sid => db.prepare('SELECT name FROM book_series WHERE id = ?').get(sid)?.name || R.get(sid)?.display || R.get(sid)?.name || null;
+  const children = [...R.values()].filter(x => x.parent_id === id && !['line', 'none'].includes(x.kind)).map(x => ({ id: x.id, name: nameOf(x.id),
+    books: db.prepare('SELECT COUNT(*) AS n FROM book_series_entries WHERE series_id = ?').get(x.id).n })).filter(x => x.books > 0);
+  return { kind: r?.kind || 'series', by: r?.by || null, sure: r ? !!r.sure : true, why: r?.why || null,
+    parent: r?.parent_id ? { id: r.parent_id, name: nameOf(r.parent_id) } : null, children };
+}
+// Series waiting for an admin, and the ones set aside. → { check: [{id, name, kind, why}], aside: [...] }
+function pending(db) {
+  const R = [...rules(db).values()];
+  const one = r => ({ id: r.id, name: r.display || r.name, kind: r.kind, why: r.why });
+  return { check: R.filter(r => r.by === 'auto' && !r.sure).sort((a, b) => a.name.localeCompare(b.name)).map(one),
+    aside: R.filter(r => ['line', 'none'].includes(r.kind)).sort((a, b) => a.name.localeCompare(b.name)).map(one) };
+}
+
+module.exports = { storySeries, pickMain, authorCounts, writeSeries, alsoIn, applySeriesOnce, isOrderVariant, seriesId, classify, settle, refresh, decide, view, pending, rules };

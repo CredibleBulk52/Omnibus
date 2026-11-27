@@ -43,7 +43,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     if (!b) return null;
     const authors = db.prepare(`SELECT p.name, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position`).all(bookId);
     const isbns = [...new Set([b.isbn, ...db.prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = 'isbn'").all(bookId).map(r => r.value)].filter(Boolean))];
-    const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC').get(bookId);
+    const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1').get(bookId);
     return { ...b, authors, isbns, junkTitle: !!b.junk_title, series: series?.name || null, seriesIndex: series?.position || null, genres: parse(b.genres, []), tags: parse(b.tags, []) };
   }
 
@@ -194,6 +194,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       }
     }
     const status = keepStatus ? old.metadata_status : by === 'edit' ? 'edited' : 'settled';
+    let seriesChanged = false;
     db.transaction(() => {
       const sets = Object.keys(cols).map(c => `${c} = @${c}`);
       db.prepare(`UPDATE books SET ${[...sets, 'field_sources = @field_sources', 'locked = @locked', 'metadata_status = @status', "updated_at = datetime('now')"].join(', ')} WHERE id = @id`)
@@ -219,10 +220,13 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         }
         SER.writeSeries(db, bookId, main, also);
         sources.series = src('series'); if (lockEdited) locked.add('series');
+        seriesChanged = true;
       }
       for (const [scheme, value] of Object.entries(record.identifiers || {})) if (value) db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)').run(bookId, scheme, String(value));
       if (record.isbn) db.prepare("INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, 'isbn', ?)").run(bookId, record.isbn);
       db.prepare('UPDATE books SET field_sources = ?, locked = ? WHERE id = ?').run(JSON.stringify(sources), JSON.stringify([...locked]), bookId);
+      // The series' kinds decide its main series and set aside lines and non-series (series.js).
+      if (seriesChanged) SER.settle(db, [bookId]);
       db.exec(`DELETE FROM book_people WHERE id NOT IN (SELECT DISTINCT person_id FROM book_credits);
         DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
       if (by !== 'lookup' && !keepStatus) db.prepare('DELETE FROM book_candidates WHERE book_id = ?').run(bookId);

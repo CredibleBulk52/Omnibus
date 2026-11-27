@@ -14,6 +14,7 @@ const { firstPageImage } = require('./pdf');
 const { registerMetadataRoutes } = require('./metadataRoutes');
 const { registerCareRoutes } = require('./careRoutes');
 const G = require('./genres');
+const SER = require('./series');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -48,6 +49,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const authorsOf = db.prepare(`SELECT p.id, p.name, p.sort_name AS sortName, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id
     WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`);
   const seriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC`);
+  // A book's main series (series.js): its card and folder. A book no series numbers has none (still on its shelves).
+  const mainSeriesOf = db.prepare(`SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1`);
   const formatsOf = db.prepare('SELECT DISTINCT format FROM book_copies WHERE book_id = ? ORDER BY format');
   // Older scans saved genres without a kind. Use an unambiguous shelf from the current taxonomy.
   function shelfKind(book) {
@@ -57,7 +60,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const kinds = new Set(json(book.genres).map(name => taxonomy.genreOf.get(String(name).toLowerCase())?.kind).filter(Boolean));
     return kinds.size === 1 ? [...kinds][0] : null;
   }
-  const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors: authorsOf.all(b.id), series: seriesOf.get(b.id) || null,
+  const card = b => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors: authorsOf.all(b.id), series: mainSeriesOf.get(b.id) || null,
     publisher: b.publisher, language: b.language, audience: b.audience, isbn: b.isbn,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
     formats: formatsOf.all(b.id).map(r => r.format), genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
@@ -159,6 +162,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       WHERE c.book_id = b.id AND c.role = 'author' ORDER BY c.position LIMIT 1) AS author
     FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`);
   app.get('/api/bookshelf/series', requireAuth, (req, res) => {
+    const kindOf = SER.rules(db);
     res.json({ series: db.prepare(`SELECT s.id, s.name, COUNT(*) AS books FROM book_series s JOIN book_series_entries e ON e.series_id = s.id
       GROUP BY s.id ORDER BY s.name COLLATE NOCASE`).all().map(s => {
         // entries: every book in series order, for the series shelves (one wood shelf per series).
@@ -167,15 +171,19 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
         const covers = entries.filter(e => e.hasCover).slice(0, 3).map(e => e.id);
         const authors = db.prepare(`SELECT DISTINCT p.id, p.name FROM book_series_entries e JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0
           JOIN book_people p ON p.id = c.person_id WHERE e.series_id = ? LIMIT 3`).all(s.id);
-        return { id: s.id, name: s.name, books: libOf(req) ? entries.length : s.books, coverBook: covers[0] || null, covers, entries, authors };
+        const v = kindOf.get(s.id);
+        return { id: s.id, name: s.name, kind: v?.kind || 'series', parentId: v?.parent_id || null, books: libOf(req) ? entries.length : s.books, coverBook: covers[0] || null, covers, entries, authors };
       }).filter(s => s.books > 0) });
   });
   app.get('/api/bookshelf/series/:id', requireAuth, (req, res) => {
-    const s = db.prepare('SELECT id, name FROM book_series WHERE id = ?').get(req.params.id);
+    // A name set aside as a line or not a series has no books but keeps its page (an admin can take it back).
+    const rule = SER.rules(db).get(req.params.id);
+    const s = db.prepare('SELECT id, name FROM book_series WHERE id = ?').get(req.params.id) || (rule ? { id: rule.id, name: rule.display || rule.name } : null);
     if (!s) return res.status(404).json({ error: 'Series not found' });
     const books = inLib(req, db.prepare(`SELECT b.*, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`)
       .all(s.id)).map(b => ({ ...card(b), position: b.position }));
-    res.json({ ...s, books });
+    // What the series is (series.js): a world lists the series inside it; a series names its world.
+    res.json({ ...s, ...SER.view(db, s.id), books });
   });
 
   // Cover: cover.jpg beside the book when it belongs to it, else the EPUB's own cover image; resized to

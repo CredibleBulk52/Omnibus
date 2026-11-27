@@ -346,6 +346,8 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
     if (!only) for (const n of notes) addNote.run(runId, n.path, n.level, n.message);
   })();
   try { assignLibraries(db, root); } catch { /* no libraries table yet */ }
+  // Series read from the files follow what each series is (series.js: set-aside names off, main series by kind).
+  try { require('./series').settle(db); } catch { /* no rules yet */ }
   return { ...stats, people: db.prepare('SELECT COUNT(*) AS n FROM book_people').get().n, series: db.prepare('SELECT COUNT(*) AS n FROM book_series').get().n,
     notes: notes.length, conflicts: notes.filter(n => n.level === 'conflict').length };
 }

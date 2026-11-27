@@ -216,7 +216,7 @@ test('care: duplicate copies and books without details', async t => {
   db.prepare("UPDATE books SET metadata_status = 'review' WHERE id = 'd3'").run();
   routes['GET /api/admin/bookshelf/overview']({}, res);
   const o = res.body;
-  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, sameAuthors: 0, scanErrors: 0, unwritten: 0 });
+  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, sameAuthors: 0, seriesToCheck: 0, scanErrors: 0, unwritten: 0 });
   assert.equal(o.badge, 3); assert.equal(o.total, 4); assert.equal(o.info.noDescription, 4);
   assert.equal(o.pipeline.lookups.review, 1); assert.equal(o.groups.duplicates, 1); assert.ok(o.groups.genres.genres > 10);
   routes['GET /api/admin/bookshelf/attention']({}, res);

@@ -41,12 +41,14 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); unwritten = pipeline?.dueWriteCount ? pipeline.dueWriteCount() : pipeline?.dueWrites ? pipeline.dueWrites().length : 0; } catch { /* not ready */ }
     const reviewed = n('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?', REVIEW_VERSION);
     let sameAuthors = 0; try { sameAuthors = pipeline?.people ? pipeline.people.groups().filter(g => !g.auto).length : 0; } catch { /* none */ }
-    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, sameAuthors, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
+    // Series Omnibus was not sure about, and names it set aside (series.js; each opens a series page).
+    let series = { check: [], aside: [] }; try { series = require('./series').pending(db); } catch { /* none */ }
+    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, sameAuthors, seriesToCheck: series.check.length, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
     const info = { notLookedUp: due.never.length, recheck: due.recheck.length, noMatch: status.none || 0, notReviewed: total - reviewed,
       noDescription: n("SELECT COUNT(*) AS n FROM books WHERE description IS NULL OR TRIM(description) = ''"), noCover: n('SELECT COUNT(*) AS n FROM books WHERE cover_copy_id IS NULL AND cover_file IS NULL'),
-      scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0 };
+      scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0, seriesAside: series.aside.length };
     const T = G.lists();
-    return { total, needsYou, info, badge: Object.values(needsYou).reduce((a, b) => a + b, 0),
+    return { total, needsYou, info, links: { seriesToCheck: series.check[0]?.id || null, seriesAside: series.aside[0]?.id || null }, badge: Object.values(needsYou).reduce((a, b) => a + b, 0),
       pipeline: { lookups: { settled: status.settled || 0, edited: status.edited || 0, review: status.review || 0, none: status.none || 0, never: due.never.length, recheck: due.recheck.length },
         ai: { reviewed, backlog: total - reviewed, failed: failedAi, suggestions, running: !!enricher.job()?.running },
         writing: { due: unwritten, written: n('SELECT COUNT(*) AS n FROM books WHERE written_hash IS NOT NULL'), auto: autoWrite } },

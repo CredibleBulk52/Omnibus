@@ -37,7 +37,7 @@ function stmts(db) {
   if (!s) {
     s = { book: db.prepare('SELECT * FROM books WHERE id = ?'),
       people: db.prepare('SELECT p.name, p.sort_name AS sort, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position'),
-      series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC'),
+      series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1'),
       also: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 0 ORDER BY s.name'),
       ids: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme'),
       copies: db.prepare('SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? ORDER BY format') };

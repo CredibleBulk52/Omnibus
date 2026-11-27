@@ -139,3 +139,64 @@ test('Tolkien (2026-11-27): Unfinished Tales is one book, on the Middle Earth sh
   assert.deepEqual(db.prepare("SELECT s.name, e.main FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = 'ut'").all(), [{ name: 'Middle Earth', main: 0 }]);
 });
 const STD_NAME = n => require('./standard').seriesName(n);
+
+test('what each series is (2026-11-27): worlds, lines, not-series and files-only names decided once per series; main series by kind; an admin\'s choice stays', t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const person = (id, name) => db.prepare('INSERT OR IGNORE INTO book_people (id, name) VALUES (?, ?)').run(id, name);
+  const add = (id, title, author, series, src = 'hardcover') => {
+    db.prepare("INSERT INTO books (id, title, sort_title, genres, metadata_status, field_sources, locked) VALUES (?, ?, ?, '[]', 'settled', ?, '[]')").run(id, title, title.toLowerCase(), JSON.stringify({ series: src }));
+    person('p_' + author, author); db.prepare("INSERT INTO book_credits VALUES (?, ?, 'author', 0)").run(id, 'p_' + author);
+    SER.writeSeries(db, id, series[0], series.slice(1));
+  };
+  add('df', 'Dragonflight', 'Anne McCaffrey', [{ name: 'Dragonriders of Pern', position: '1' }, { name: 'Pern', position: '1' }]);
+  add('dq', 'Dragonquest', 'Anne McCaffrey', [{ name: 'Dragonriders of Pern', position: '2' }, { name: 'Pern', position: '2' }]);
+  add('wd', 'The White Dragon', 'Anne McCaffrey', [{ name: 'Dragonriders of Pern', position: '3' }, { name: 'Pern', position: '5' }]);
+  add('mo', 'Moreta', 'Anne McCaffrey', [{ name: 'Pern', position: '7' }]);
+  add('ho', 'The Hobbit', 'J.R.R. Tolkien', [{ name: 'Middle Earth', position: '1' }]);
+  add('fr', 'The Fellowship of the Ring', 'J.R.R. Tolkien', [{ name: 'The Lord of the Rings', position: '1' }, { name: 'Middle Earth', position: '2' }]);
+  add('tt', 'The Two Towers', 'J.R.R. Tolkien', [{ name: 'The Lord of the Rings', position: '2' }, { name: 'Middle Earth', position: '3' }]);
+  add('ut', 'Unfinished Tales of Númenor and Middle-Earth', 'J.R.R. Tolkien', [{ name: 'Unfinished Tales', position: null }, { name: 'Middle Earth', position: null }]);
+  add('fg', 'The Fall of Gondolin', 'J.R.R. Tolkien', [{ name: 'Tales of Middle Earth', position: null }, { name: 'Middle Earth', position: null }]);
+  add('ch', 'The Children of Húrin', 'J.R.R. Tolkien', [{ name: 'Tales of Middle Earth', position: null }]);
+  add('sv', 'Strategic Vision', 'Zbigniew Brzezinski', [{ name: 'Brzezinski', position: '1' }], 'file');
+  add('oc', 'Out of Control', 'Zbigniew Brzezinski', [{ name: 'Brzezinski', position: '1' }], 'file');
+  add('rd', 'The Road', 'Cormac McCarthy', [{ name: 'New York Review Books classics', position: null }], 'assistant');
+  add('wz', 'World War Z', 'Max Brooks', [{ name: 'World War Z', position: '1' }], 'file');
+  add('wh', 'White House Years', 'Henry Kissinger', [{ name: "Henry Kissinger's Memoirs", position: '1' }], 'file');
+  add('ru', 'The Russian Revolution', 'S. A. Smith', [{ name: 'Very Short Introductions', position: '450' }], 'file');
+  SER.refresh(db);
+  const R = SER.rules(db), kind = n => { const r = R.get(SER.seriesId(n)); return r && `${r.kind}${r.sure ? '' : '?'}`; };
+  assert.deepEqual({ pern: kind('Pern'), drop: kind('Dragonriders of Pern'), me: kind('Middle Earth'), lotr: kind('The Lord of the Rings'), ut: kind('Unfinished Tales'), tales: kind('Tales of Middle Earth'),
+    brz: kind('Brzezinski'), nyrb: kind('New York Review Books classics'), wwz: kind('World War Z'), hk: kind("Henry Kissinger's Memoirs"), vsi: kind('Very Short Introductions') },
+  { pern: 'world', drop: 'series', me: 'world', lotr: 'series', ut: 'none', tales: 'series', brz: 'none', nyrb: 'line?', wwz: 'none?', hk: 'series?', vsi: 'line' });
+  assert.equal(R.get(SER.seriesId('Dragonriders of Pern')).parent_id, SER.seriesId('Pern'));
+  assert.equal(R.get(SER.seriesId('The Lord of the Rings')).parent_id, SER.seriesId('Middle Earth'));
+  const main = id => db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1').get(id) || null;
+  const all = id => db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY s.name').all(id).map(r => r.name);
+  assert.deepEqual(main('wd'), { name: 'Pern', position: '5' }, 'the world that numbers it');
+  assert.deepEqual(main('fr'), { name: 'Middle Earth', position: '2' });
+  assert.deepEqual(all('fr'), ['Middle Earth', 'The Lord of the Rings']);
+  assert.equal(main('ut'), null, 'Unfinished Tales stands alone');
+  assert.deepEqual(all('ut'), ['Middle Earth']);
+  assert.deepEqual(main('fg'), { name: 'Tales of Middle Earth', position: null });
+  assert.deepEqual(all('sv'), [], 'an author\'s name is no series');
+  const rd = db.prepare("SELECT line FROM books WHERE id = 'rd'").get();
+  assert.equal(rd.line, 'New York Review Books classics', 'a line goes to the book\'s line');
+  assert.deepEqual(SER.pending(db).check.map(x => x.name).sort(), ["Henry Kissinger's Memoirs", 'New York Review Books classics', 'World War Z']);
+  // An admin: Kissinger's memoirs are a series (confirm); World War Z's set-aside taken back.
+  SER.decide(db, SER.seriesId("Henry Kissinger's Memoirs"), { confirm: true });
+  SER.decide(db, SER.seriesId('World War Z'), { kind: 'series' });
+  assert.deepEqual(main('wz'), { name: 'World War Z', position: '1' });
+  assert.deepEqual(SER.pending(db).check.map(x => x.name), ['New York Review Books classics']);
+  // NYRB classics made a series again: the line it had been made goes.
+  SER.decide(db, SER.seriesId('New York Review Books classics'), { kind: 'series' });
+  assert.equal(db.prepare("SELECT line FROM books WHERE id = 'rd'").get().line, null);
+  assert.deepEqual(all('rd'), ['New York Review Books classics']);
+  // The admin's choices survive the next check; a new name is shown everywhere.
+  SER.decide(db, SER.seriesId('Tales of Middle Earth'), { name: 'The Great Tales of Middle-earth' });
+  SER.refresh(db);
+  assert.equal(SER.rules(db).get(SER.seriesId('World War Z')).kind, 'series');
+  assert.deepEqual(main('fg'), { name: 'The Great Tales of Middle-earth', position: null });
+  const v = SER.view(db, SER.seriesId('Pern'));
+  assert.equal(v.kind, 'world'); assert.deepEqual(v.children.map(c => c.name), ['Dragonriders of Pern']);
+});

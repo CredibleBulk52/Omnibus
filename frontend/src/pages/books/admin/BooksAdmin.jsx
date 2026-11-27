@@ -56,6 +56,7 @@ function NeedsYou({ ov, onOpen, onReload }) {
     ['AI reviews that failed', n.failedAi, 'The AI\'s answer could not be used. Review those books again from their metadata page.', () => onOpen('metadata', 'ai')],
     ['Possible duplicates', n.duplicates, 'The same book under more than one record.', () => onOpen('duplicates')],
     ['Authors to check', n.sameAuthors || 0, 'Two spellings that may be one person: join them or keep them apart.', () => onOpen('authors')],
+    ['Series to check', n.seriesToCheck || 0, 'Names Omnibus was not sure are series (only the files name them, or they read like a publisher\'s line): say what each is on its page.', () => navigate(`/books/series/${ov.links?.seriesToCheck}`)],
     ['Unreadable files', n.scanErrors, 'Files the last scan could not read.', () => navigate('/books/report')],
     ['Changed, not written', n.unwritten, 'Settled books whose record changed since it was last written (automatic writing is off).', () => onOpen('metadata', 'writing')],
   ];
@@ -66,6 +67,7 @@ function NeedsYou({ ov, onOpen, onReload }) {
     ['Being written', i.writing, 'Changed books that automatic writing is putting into the files.', () => onOpen('metadata', 'writing')],
     ['No description', i.noDescription, 'Books without a description.', () => onOpen('details')],
     ['No cover', i.noCover, 'Books without a cover.', () => onOpen('details')],
+    ['Series set aside', i.seriesAside || 0, 'Names taken off books as publisher\'s lines or not series; open one to take it back.', () => navigate(`/books/series/${ov.links?.seriesAside}`)],
     ['Scan notes', i.scanConflicts, 'Places where a book\'s own files disagree (title, author): usually fixed by a lookup.', () => navigate('/books/report')],
   ];
   const row = ([label, count, help, go]) => (

@@ -30,6 +30,7 @@ const G = require('./genres');
 const { createBookEnricher } = require('./enricher');
 const { createBookOrganizer, DEFAULTS: NAMING, TOKENS } = require('./organizer');
 const { createPeople } = require('./people');
+const SER = require('./series');
 const { createLibraries } = require('./libraries');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -47,6 +48,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
   // Once: each book in every series its record lists, an author's books sharing a main series (series.js, 2026-11-27).
   try { require('./series').applySeriesOnce(db, getSetting, setSetting, logger); } catch (e) { logger?.warn?.('books', 'Series rebuild failed', { error: e.message }); }
+  // What each series is (series.js): checked at start, after scans and before each write pass.
+  require('./series').refresh(db, logger);
   const lane = createLookupLane({ db, logger, version });
   const L = lookupImpl || createBookLookup({ db, lane, getSetting, dbDir, logger });
   // Any change to a record (a lookup, an edit, the AI) clears the cached count of books to write (below).
@@ -61,6 +64,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // One name per author (people.js): the sure and likely spellings joined on their own, unless switched off.
   const P = createPeople({ db, logger });
   const joinOn = () => getSetting('books_auto_merge_people') !== '0';
+  const checkSeries = () => { const n = SER.refresh(db, logger); if (n) dueCache = null; return n; };
   const joinNames = () => { if (!joinOn()) return 0; try { const n = P.autoMerge(); if (n) dueCache = null; return n; } catch (e) { logger?.warn?.('books-people', 'Joining names failed', e.message); return 0; } };
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
@@ -257,6 +261,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       }
       // Spellings of one author joined before writing, so the files are written and filed under one name.
       const joined = joinNames(); if (joined) job.joined = joined;
+      checkSeries();
       if (write && !job.stop && !job.stoppedEarly) {
         job.writing = true;
         const due = dueWrites({ rename });
@@ -458,6 +463,17 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     } catch (e) { fail(res, e); }
   });
 
+  // ── Series (the series page; series.js) ──
+  app.get('/api/admin/bookshelf/series/pending', requireAdmin, (req, res) => { try { res.json(SER.pending(db)); } catch (e) { fail(res, e); } });
+  app.put('/api/admin/bookshelf/series/:id', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      SER.decide(db, req.params.id, { kind: b.kind, parentId: b.parentId, name: b.name, confirm: !!b.confirm });
+      SER.refresh(db, logger); afterLibraries();
+      res.json({ ok: true, ...SER.view(db, req.params.id), pending: SER.pending(db) });
+    } catch (e) { fail(res, e, 400); }
+  });
+
   // After a scan: the switched-on parts of the flow.
   function afterScan() {
     // New imports are looked up unless switched off (2026-11-27; it was the whole not-looked-up backlog, off by
@@ -466,7 +482,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     // The enricher is on unless switched off (like the comic enricher); the first scan only marks where "new" starts.
     const autoEnrich = getSetting('books_auto_enrich') !== '0';
     const first = !getSetting('books_enricher_since');
-    joinNames();
+    joinNames(); checkSeries();
     if (first) { try { enricher.newImports(); } catch (e) { logger?.warn?.('books-enricher', 'Could not mark where new books start', e.message); } }
     const enrich = autoEnrich && !first && enricher.ready();
     // Only when there is something new (or writing is on): an empty run would hide the last real one.

@@ -202,5 +202,18 @@ function initBooksSchema(db) {
   // A book in several series (series.js, 2026-11-27): main = 1 for the one it is filed under, 0 for the others.
   const ecols = new Set(db.prepare('PRAGMA table_info(book_series_entries)').all().map(c => c.name));
   if (!ecols.has('main')) db.exec('ALTER TABLE book_series_entries ADD COLUMN main INTEGER NOT NULL DEFAULT 1');
+  // What each series is (series.js, 2026-11-27): by its id, so a decision outlives the series row.
+  db.exec(`CREATE TABLE IF NOT EXISTS book_series_rules (
+    id        TEXT PRIMARY KEY,                        -- book_series.id ('bs_' + hash of the name)
+    name      TEXT,                                    -- the name as found
+    kind      TEXT NOT NULL DEFAULT 'series',          -- series | world | line | none
+    parent_id TEXT,                                    -- the world it is part of
+    display   TEXT,                                    -- a name an admin gave it
+    by        TEXT,                                    -- 'auto' (Omnibus) | 'admin'
+    sure      INTEGER DEFAULT 1,                       -- 0: Omnibus was not sure (Needs you › Series to check)
+    why       TEXT,
+    removed   TEXT,                                    -- JSON [{ book, position, main }] taken off books (set aside), for going back
+    at        TEXT DEFAULT (datetime('now'))
+  )`);
 }
 module.exports = { initBooksSchema };
