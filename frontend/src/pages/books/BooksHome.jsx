@@ -5,6 +5,7 @@ import { Bookcase } from './shelves';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
 import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './booksApi';
 import { bookFilters, browseBooks } from './bookFilters';
+import BkIcon from './icons';
 
 const views = [
   { key: 'books', path: '/books/library', label: 'Books' },
@@ -33,6 +34,7 @@ export default function BooksLibrary({ tab = 'books' }) {
   const [response, setResponse] = useState(null);
   const [totals, setTotals] = useState(null);
   const [retry, setRetry] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     getJson('/api/bookshelf/summary', { signal: controller.signal }).then(setTotals, () => {});
@@ -70,6 +72,7 @@ export default function BooksLibrary({ tab = 'books' }) {
     return list;
   }, [bookBrowse, data, tab, q, sort]);
   const filtered = bookBrowse?.filtered ?? Boolean(q.trim());
+  const activeFilters = bookBrowse?.filters.filter(filter => filter.value) || [];
   const total = data?.[tab]?.length || 0;
   const shelfTotal = tab === 'books' ? counts[shelf] : total;
   const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
@@ -104,15 +107,21 @@ export default function BooksLibrary({ tab = 'books' }) {
           </button>)}
         </div>}
         <div className="bks-toolbar" role="group" aria-label="Library filters and sorting">
-          <label className="bks-search-field">{bookBrowse && <span>Search</span>}
+          <label className="bks-search-field">{bookBrowse && <BkIcon name="search" size={16} />}
             <input className="bks-find" type="search" value={q} onChange={e => update('q', e.target.value)}
-              placeholder={bookBrowse ? 'Title, author, ISBN…' : `Filter ${tab}…`} aria-label={`Filter ${tab}`} />
+              placeholder={bookBrowse ? 'Search title, author, ISBN…' : `Filter ${tab}…`} aria-label={`Filter ${tab}`} />
           </label>
+          {bookBrowse && <button type="button" className="bks-filter-toggle" aria-expanded={filtersOpen}
+            aria-controls="book-filter-fields" onClick={() => setFiltersOpen(open => !open)}>
+            Filters{activeFilters.length > 0 && <span className="bks-tab-count">{activeFilters.length}</span>}
+          </button>}
           {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
             {tab === 'books' ? <><option value="title">Title</option><option value="author">Author</option><option value="recent">Recently added</option><option value="year">Year</option></> :
               <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
           </select></label>}
-          {bookBrowse?.filters.map(({ key, label, value, options }) => <label key={key} className="bks-filter-field">
+        </div>
+        {bookBrowse && <div id="book-filter-fields" className="bks-filter-fields" hidden={!filtersOpen} role="group" aria-label="Metadata filters">
+          {bookBrowse.filters.map(({ key, label, value, options }) => <label key={key} className="bks-filter-field">
             <span>{label}</span>
             <select className="bks-sort" data-active={value ? 'true' : undefined} value={value}
               onChange={e => update(key, e.target.value)} disabled={!options.length}>
@@ -120,10 +129,15 @@ export default function BooksLibrary({ tab = 'books' }) {
               {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>)}
-        </div>
+        </div>}
       </BkTitle>
       {data && filtered && <div className="bks-filter-summary">
         <span className="bks-catalog-count" role="status">{rows.length} of {shelfTotal} {label}</span>
+        {activeFilters.map(({ key, label: field, value, options }) => {
+          const name = options.find(([id]) => id === value)?.[1] || value;
+          return <button key={key} type="button" className="bks-filter-chip" onClick={() => update(key, '')}
+            aria-label={`Remove ${field} filter: ${name}`}><span>{name}</span><BkIcon name="close" size={12} /></button>;
+        })}
         {bookBrowse && <button type="button" className="bks-clear-filters" onClick={clearFilters}>Clear filters</button>}
       </div>}
       {result?.error && <BkError onRetry={() => { setResponse(null); setRetry(n => n + 1); }}>{result.error}</BkError>}

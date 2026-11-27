@@ -9,6 +9,16 @@ Current reference, reviewed October 26, 2026. Comic is the only supported skin. 
 - Page and component stylesheets live beside the other styles under `src/`. Scope page-specific rules to their page; shared changes affect all consumers.
 - Inline values remain appropriate for dynamic colors, positions and measurements. Repeated static styling belongs in reusable classes or components.
 
+## Books pages
+
+The Books view has an always-visible shelf switch for All books, Fiction, Non-fiction and Unclassified. An explicit classification takes precedence over a genre-derived shelf. Filters beside search opens an inline panel for genre, tag, format, language, publication year, publisher and audience. Active choices remain visible below the binding and can be removed individually. Each filter draws its choices from books matching the shelf, search and other filters. The URL retains these selections. Clear filters resets the search and metadata choices while keeping the shelf and sort order.
+
+Book pages keep Overview, Metadata and Files below the cover. Admins can open the existing editor, lookup and writing tools from Manage book. Delete from library removes the catalog record and excludes its current copy paths from future scans. The ebook files stay on disk.
+
+In the Library’s Books view, each jacket and its title form one link. A brass nameplate on the oak shelf face holds up to two lines of title at every width. The Series tab pairs an illustrated spread for the largest collection with an alphabetical index of jackets, contributors and local book counts. Filtering goes directly to matching index entries.
+
+The ebook routes under `/books` use the Reading Room's green cloth, cream paper and brass rule. Use `BkTitle` from `src/pages/books/ui.jsx` for section and catalog headings. Its optional back link, note and section icon sit inside the binding. In the Library, the seal sits beside the title. In Books, the three view links sit beside the title and the shelf choices occupy the lower edge. At narrow widths the search and sort controls move below the binding. The homepage and book detail use the same binding colors around their featured artwork. Reserve wooden shelves for browsable books and use paper cards for planned collections.
+
 ## Reuse before adding another implementation
 
 | Need | Existing implementation |
