@@ -23,7 +23,10 @@ function createHardcover({ lane, token = () => '' }) {
     const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, noCache, headers: { 'Content-Type': 'application/json', authorization: a },
       body: JSON.stringify({ query, variables }) });
     if (r.status === 401) return { error: 'Hardcover refused the token (expired or wrong)' };
-    if (r.status !== 200) return { error: `Hardcover answered ${r.status}` };
+    if (r.status !== 200) {
+      const reason = r.body?.error;
+      return { error: `Hardcover answered ${r.status}${typeof reason === 'string' ? ': ' + reason.slice(0, 300) : ''}` };
+    }
     if (r.body?.errors?.length) return { error: r.body.errors.map(e => e.message).join('; ') };
     return { data: r.body?.data };
   }
@@ -41,12 +44,20 @@ function createHardcover({ lane, token = () => '' }) {
     const ed = r.data?.editions?.[0];
     return ed?.book ? { ...fromHardcover(ed.book, ed), matchedIsbn: isbn } : (r.error ? { error: r.error } : null);
   }
+  async function catalogSearch(type, q, limit) {
+    const key = type === 'Book' ? `search:${q}:${limit}` : `search:${type}:${q}:${limit}`;
+    const r = await gql('query($q:String!,$t:String!,$n:Int!){search(query:$q,query_type:$t,per_page:$n,page:1){results error}}',
+      { q, t: type, n: limit }, key);
+    const error = r.error || r.data?.search?.error;
+    if (error) return { error };
+    const hits = r.data?.search?.results?.hits;
+    if (!Array.isArray(hits)) return { error: 'Hardcover returned an incomplete search response.' };
+    return { documents: hits.map(h => h.document || h) };
+  }
   async function search({ title, author, limit = 5 }) {
     const q = [title, author].filter(Boolean).join(' ');
-    const r = await gql('query($q: String!, $n: Int!) { search(query: $q, query_type: "Book", per_page: $n, page: 1) { results } }', { q, n: limit }, `search:${q}:${limit}`);
-    if (r.error) return [{ error: r.error }];
-    const hits = r.data?.search?.results?.hits || [];
-    return hits.map(h => fromSearchHit(h.document || h));
+    const r = await catalogSearch('Book', q, limit);
+    return r.error ? [{ error: r.error }] : r.documents.map(fromSearchHit);
   }
   async function details(candidate) {
     const id = Number(candidate.sourceId);
@@ -57,16 +68,13 @@ function createHardcover({ lane, token = () => '' }) {
     return b ? fromHardcover(b, null) : candidate;
   }
   async function findGroups(kind, query) {
-    const table = kind === 'series' ? 'series' : 'authors';
-    const pattern = '%' + query.replace(/[\\%_]/g, '\\  return { byIsbn, search, details, problems };') + '%';
-    const r = await gql('query($q:String!){ ' + table + '(where:{name:{_ilike:$q}},limit:30,order_by:{id:asc}){id name slug} }',
-      { q: pattern }, 'follow-search:' + table + ':' + pattern);
+    const r = await catalogSearch(kind === 'series' ? 'Series' : 'Author', query, 30);
     if (r.error) throw Error(r.error);
-    return r.data[table].map(g => ({ id: String(g.id), name: g.name, slug: g.slug }));
+    return r.documents.filter(g => g.name && /^\d+$/.test(g.id)).map(g => ({ id: String(g.id), name: g.name, slug: g.slug }));
   }
   async function groupBooks(kind, id) {
     const relation = kind === 'series' ? 'book_series:{series_id:{_eq:$id}}' :
-      'contributions:{author_id:{_eq:$id},_or:[{contribution:{_is_null:true}},{contribution:{_eq:""}},{contribution:{_ilike:"author"}}]}';
+      'contributions:{author_id:{_eq:$id},_or:[{contribution:{_is_null:true}},{contribution:{_in:["","Author","author"]}}]}';
     const fields = 'id title subtitle release_date release_year cached_contributors image { url } book_series { series_id position }';
     const query = 'query($id:Int!,$after:Int!){books(where:{id:{_gt:$after},' + relation + '},limit:100,order_by:{id:asc}){' + fields + '}}';
     const out = [];

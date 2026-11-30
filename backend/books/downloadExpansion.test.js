@@ -76,6 +76,35 @@ test('opening an old Wanted database keeps the in-flight ID and attaches Google 
   } finally { db.close(); }
 });
 
+test('group discovery uses typed catalog search and author monitoring avoids prohibited name filters', async () => {
+  const calls = [];
+  const lane = { request: async (_, request) => {
+    const { query, variables } = JSON.parse(request.body);
+    assert.doesNotMatch(query, /_ilike/i);
+    if (query.includes('books(where:')) {
+      assert.match(query, /author_id:\{_eq:\$id\}/);
+      assert.equal(variables.id, 42);
+      return { status: 200, body: { data: { books: [] } } };
+    }
+    assert.match(query, /search\(query:\$q,query_type:\$t/);
+    calls.push([variables.t, variables.q, request.key]);
+    return { status: 200, body: { data: { search: { results: { hits: [{ document: { id: 42, name: 'North', slug: 'north' } }] } } } } };
+  } };
+  const source = createHardcover({ token: () => 'fixture', lane });
+  for (const kind of ['series', 'author']) {
+    assert.deepEqual(await source.findGroups(kind, 'North 100%'), [{ id: '42', name: 'North', slug: 'north' }]);
+  }
+  assert.deepEqual(calls.map(c => c.slice(0, 2)), [['Series', 'North 100%'], ['Author', 'North 100%']]);
+  assert.notEqual(calls[0][2], calls[1][2]);
+  assert.deepEqual(await source.groupBooks('author', '42'), []);
+});
+
+test('Hardcover reports the provider reason for a denied request', async () => {
+  const lane = { request: async () => ({ status: 403, body: { error: 'Query operation is not permitted.' } }) };
+  const source = createHardcover({ token: () => 'fixture', lane });
+  await assert.rejects(source.findGroups('author', 'North'), /403: Query operation is not permitted/);
+});
+
 test('Hardcover monitoring pages the whole bibliography and refreshes beyond the lookup cache', async () => {
   const seen = [];
   const source = createHardcover({token:()=> 'fixture',lane:{request:async (_,req) => {
