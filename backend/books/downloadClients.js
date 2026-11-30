@@ -45,7 +45,13 @@ function createClients(getSetting, qbtLogin, http = axios) {
       params: { query, categories: '7020', type: 'search', limit: 100 }, headers: { 'X-Api-Key': key }, timeout: 45000
     })).data;
     const results = await find([book.title, book.authors[0]].filter(Boolean).join(' '));
-    if (book.isbns.length && !rankReleases(book, results).some(r => r.confident)) results.push(...await find(book.isbns[0]));
+    if (!rankReleases(book,results).some(r => r.confident)) {
+      const alternatives = [...new Set([...(book.isbns || []).slice(0,2), book.authors.length && book.title])].filter(Boolean);
+      for (const query of alternatives) {
+        results.push(...await find(query));
+        if (rankReleases(book,results).some(r => r.confident)) break;
+      }
+    }
     return rankReleases(book, results);
   }
   async function sab(params) {
@@ -99,7 +105,7 @@ function createClients(getSetting, qbtLogin, http = axios) {
     if (torrent.progress === 1 && torrent.amount_left === 0 && !/checking|moving/i.test(torrent.state)) return { file: torrent.content_path };
     return { progress: Math.floor(torrent.progress * 100), id: torrent.hash };
   }
-  return { search, prepare, submit, poll };
+  return { search, prepare, submit, poll, configured: () => !!(setting('prowlarr_url','PROWLARR_URL') && setting('prowlarr_api_key','PROWLARR_API_KEY')) };
 }
 module.exports = { createClients, rankReleases, formats, norm };
 

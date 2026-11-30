@@ -5,9 +5,13 @@ const { completedPath, importBook } = require('./downloadImport');
 const { bookIdFor } = require('./scanner');
 const { isbn13 } = require('./standard');
 
+const { createDownloadCatalog } = require('./downloadCatalog');
+const { registerMonitoring } = require('./downloadMonitoring');
+const { createDirect } = require('./downloadDirect');
+
 const minute = 60000;
 const api = '/api/book-downloads';
-const editable = new Set(['wanted', 'review', 'setup', 'import-review']);
+const editable = new Set(['wanted', 'review', 'setup', 'import-review','transfer-review']);
 function cache() {
   const rows = new Map();
   return {
@@ -20,8 +24,8 @@ function cache() {
   };
 }
 
-function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin, scanner, getRoot,
-  clients = createClients(getSetting, qbtLogin), resolvePath = completedPath, startWorker = true }) {
+function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot,
+  clients = createClients(getSetting, qbtLogin), resolvePath = completedPath, direct = createDirect({ db }), startWorker = true }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_wanted (
       id TEXT PRIMARY KEY, book TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '',
@@ -37,17 +41,20 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
     );
     CREATE INDEX IF NOT EXISTS book_download_due ON book_download_wanted(status, due);
   `);
-  const catalogue = cache(), releases = cache(), busy = new Set();
+  const catalog = createDownloadCatalog(db), releases = cache(), busy = new Set();
   const read = id => db.prepare('SELECT * FROM book_download_wanted WHERE id=?').get(id);
-  const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE (i.scheme='hardcover' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?))) LIMIT 1");
+  const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE (i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?))) LIMIT 1");
+  const ownedByTitle = db.prepare('SELECT book_id FROM book_copies WHERE book_id=? LIMIT 1');
   function owned(book) {
-    const byId = ownedById.get(book.id, JSON.stringify(book.isbns));
+    const byId = ownedById.get(book.ids?.hardcover || '',book.ids?.google || '', JSON.stringify(book.isbns));
     if (byId) return byId.book_id;
-    return book.authors.length && db.prepare('SELECT book_id FROM book_copies WHERE book_id=? LIMIT 1').get(bookIdFor(book.title, book.authors[0]))?.book_id || null;
+    return book.authors.length && ownedByTitle.get(bookIdFor(book.title, book.authors[0]))?.book_id || null;
   }
   const event = db.prepare('INSERT INTO book_download_events (wanted,title,status,message,at,release_title,book_id) VALUES (?,?,?,?,?,?,?)');
-  const add = db.transaction(book => {
-    const inserted = db.prepare("INSERT OR IGNORE INTO book_download_wanted (id,book,status,due,updated) VALUES (?,?,'wanted',?,?)").run(book.id, JSON.stringify(book), Date.now(), Date.now());
+  const add = db.transaction((book, origin = 'manual', name = 'Requested directly', releaseDate = book.date) => {
+    const due = Math.max(Date.now(), Date.parse(releaseDate) || 0);
+    const inserted = db.prepare("INSERT OR IGNORE INTO book_download_wanted (id,book,status,due,updated) VALUES (?,?,'wanted',?,?)").run(book.id, JSON.stringify(book), due, Date.now());
+    db.prepare('INSERT OR IGNORE INTO book_download_reasons VALUES (?,?,?)').run(book.id,origin,name);
     if (inserted.changes) event.run(book.id, book.title, 'wanted', 'Added to Wanted.', Date.now(), null, null);
   });
   const update = db.transaction((id, status, message, delay, fields = {}) => {
@@ -61,8 +68,8 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
   const fault = (message, status = 409) => Object.assign(Error(message), { status });
   function bookOf(id) {
     const row = read(id);
-    const book = row ? JSON.parse(row.book) : catalogue.get(id);
-    if (!book) throw fault('Search Hardcover again to refresh this title.', 404);
+    const book = row ? JSON.parse(row.book) : catalog.get(id);
+    if (!book) throw fault('Search again to refresh this title.', 404);
     return book;
   }
   function note(error, fallback) {
@@ -71,27 +78,37 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
   }
   async function choices(book) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
-    const rows = await clients.search(book);
+    const sources = [...direct.enabled];
+    if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
+    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : direct.search(s,book)));
+    const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
+    const rows = results.flatMap(r => r.status === 'fulfilled' ? r.value : []).sort((a,b) => b.score-a.score || b.availability-a.availability);
+    if (!rows.length && errors.length) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
-    return rows.filter(r => !bad.has(r.id));
+    const choices = rows.filter(r => !bad.has(r.id));
+    choices.warnings = errors;
+    return choices;
   }
+  const prepare = protocol => direct.handles(protocol) ? Promise.resolve() : clients.prepare(protocol);
   async function grab(book, release, ready = false) {
     const inLibrary = owned(book);
     if (inLibrary) return update(book.id, 'imported', 'Already in your library.', 0, { book_id: inLibrary });
-    try { if (!ready) await clients.prepare(release.protocol); }
+    try { if (!ready) await prepare(release.protocol); }
     catch (e) { return update(book.id, 'setup', note(e, 'Check the download client connection and books category.'), 15 * minute); }
     const token = 'omnibus-book-' + randomUUID();
     // Save the unique client marker before the external request. A timeout or restart reconciles this attempt.
     update(book.id, 'tracking', 'Waiting for the download client.', 15000, { token, submitted: Date.now(), release_id: release.id,
       release_title: release.title, protocol: release.protocol, client_id: null, completed: null, progress: 0 });
     try {
-      const clientId = await clients.submit(release, token);
+      const clientId = await (direct.handles(release.protocol) ? direct : clients).submit(release, token);
       update(book.id, 'tracking', 'Sent to the download client.', 15000, { client_id: clientId || null });
     } catch { update(book.id, 'tracking', 'Checking whether the client received this release.', 15000); }
   }
   async function run(row) {
     const book = JSON.parse(row.book);
-    if (row.status === 'wanted') {
+    if (row.status === 'wanted' || row.status === 'review') {
+      const published = Date.parse(book.date);
+      if (published > Date.now()) return update(row.id,'wanted','Scheduled for publication on '+book.date+'.',published-Date.now());
       const present = owned(book);
       if (present) return update(row.id, 'imported', 'Already in your library.', 0, { book_id: present });
       let list;
@@ -101,7 +118,7 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
       let setupMessage;
       for (const release of list) {
         if (!release.confident || unavailable.has(release.protocol)) continue;
-        try { await clients.prepare(release.protocol); }
+        try { await prepare(release.protocol); }
         catch (e) {
           unavailable.add(release.protocol);
           setupMessage = note(e, 'Check the ebook client connection and category.');
@@ -114,17 +131,19 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
     }
     if (row.status === 'tracking' || row.status === 'unconfirmed') {
       let transfer;
-      try { transfer = await clients.poll(row); }
+      try { transfer = await (direct.handles(row.protocol) ? direct : clients).poll(row); }
       catch { return update(row.id, 'tracking', 'Cannot reach the download client. Will retry.', minute); }
       if (!transfer) {
         const late = Date.now() - row.submitted > 10 * minute;
         return update(row.id, late ? 'unconfirmed' : 'tracking', late ? 'No matching client job. Check the client before choosing a new release.' : 'Waiting for the client to report this job.', minute);
       }
+      if (transfer.blocked) return update(row.id,'transfer-review',transfer.error,0);
       if (transfer.failed) {
         db.transaction(() => {
           db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id, row.release_id);
-          update(row.id, 'wanted', 'Download failed. Looking for another release.', 0);
+          update(row.id, 'wanted', (transfer.error || 'Download failed.') + ' Looking for another release.', 0);
         })();
+        if (direct.handles(row.protocol)) await direct.discard(row.token);
         return;
       }
       if (!transfer.file) return update(row.id, 'tracking', 'Downloading', 15000, { progress: transfer.progress || 0, client_id: transfer.id || row.client_id });
@@ -133,22 +152,28 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
     }
     if (row.status === 'importing') {
       try {
-        const file = await resolvePath(row.protocol, row.completed);
+        const file = direct.handles(row.protocol) ? row.completed : await resolvePath(row.protocol, row.completed);
         const id = await importBook({ book, completed: file, scanner, getRoot, db });
         db.transaction(() => {
-          db.prepare("INSERT OR IGNORE INTO book_identifiers (book_id,scheme,value) VALUES (?,'hardcover',?)").run(id, row.id);
+          const put = db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id,scheme,value) VALUES (?,?,?)');
+          for (const [scheme,value] of Object.entries(book.ids || {})) put.run(id,scheme,value);
           update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id });
         })();
       } catch (e) { return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0); }
+      if (direct.handles(row.protocol)) await direct.discard(row.token);
       metadata.afterScan();
     }
   }
-  let ticking = false;
+  let ticking = false, nextCleanup = 0;
   async function tick() {
     if (ticking) return;
     ticking = true;
     try {
-      const rows = db.prepare("SELECT id FROM book_download_wanted WHERE status IN ('wanted','tracking','unconfirmed','importing') AND due<=? ORDER BY due LIMIT 20").all(Date.now());
+      if (Date.now() >= nextCleanup) {
+        nextCleanup = Date.now() + 3600000;
+        await direct.reap();
+      }
+      const rows = db.prepare("SELECT id FROM book_download_wanted WHERE status IN ('wanted','review','tracking','unconfirmed','importing') AND due<=? ORDER BY due LIMIT 20").all(Date.now());
       for (const { id } of rows) {
         if (busy.has(id)) continue;
         busy.add(id);
@@ -157,7 +182,7 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
           if (row && row.due <= Date.now()) await run(row);
         } catch {
           const row = read(id);
-          if (row && row.status !== 'imported') update(id, row.token && row.status === 'tracking' ? 'unconfirmed' : 'review', 'An unexpected error interrupted this request. Check the job and try again.', 0);
+          if (row && row.status !== 'imported') update(id, row.token && row.status === 'tracking' ? 'unconfirmed' : 'review', 'An unexpected error interrupted this request. Check the job and try again.', 15*minute);
         }
         finally { busy.delete(id); }
       }
@@ -168,24 +193,44 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
     try { res.json(await fn(req)); }
     catch (e) { res.status(e.status >= 400 && e.status < 600 ? e.status : 502).json({ error: note(e, 'The provider could not complete this request. Check Connections in Settings.') }); }
   };
+  const monitor = registerMonitoring({ app,access,db,handle,fault,source:metadata.lookup.sources.hardcover,catalog,owned,add,startWorker });
   app.get(api + '/find', access, handle(async req => {
     const q = String(req.query.q || '').trim();
     if (q.length < 2 || q.length > 200) throw fault('Enter 2 to 200 characters.', 400);
-    const source = metadata.lookup.sources.hardcover;
+    const { hardcover, google } = metadata.lookup.sources;
     const isbn = /^[\dXx\s-]+$/.test(q) && isbn13(q);
-    const hits = isbn ? [await source.byIsbn(isbn)] : await source.search({ title: q, limit: 20 });
-    if (hits[0]?.error) throw fault(hits[0].error, 502);
-    return hits.filter(h => h?.title && /^\d+$/.test(h.sourceId)).map(h => {
-      const book = { id: String(h.sourceId), title: h.title, authors: h.authors.filter(a => a.role === 'author' || a.role === 'editor').map(a => a.name),
-        isbns: [...new Set([h.isbn13, h.isbn10, ...(h.isbns || [])].map(isbn13).filter(Boolean))], year: h.firstPublished, cover: h.coverUrl };
-      catalogue.set(book.id, book);
-      return { ...book, owned: owned(book), wanted: !!read(book.id) };
-    });
+    const requests = [['hardcover', async () => isbn ? [await hardcover.byIsbn(isbn)] : hardcover.search({ title:q,limit:20 })]];
+    if (google) requests.push(['google', () => google.discover(q,isbn)]);
+    const answers = await Promise.allSettled(requests.map(([,find]) => find()));
+    const errors = [], matches = new Map();
+    for (const [i,r] of answers.entries()) {
+      const provider = requests[i][0];
+      if (r.status === 'rejected' || r.value?.[0]?.error) {
+        errors.push(provider + ': ' + (r.status === 'rejected' ? note(r.reason,'Search unavailable.') : r.value[0].error));
+        continue;
+      }
+      for (const hit of r.value) {
+        const book = catalog.record(provider,hit);
+        if (book) matches.set(book.id,{ ...book, owned:owned(book), wanted:!!read(book.id) });
+      }
+    }
+    if (errors.length === requests.length) throw fault(errors.join(' '),502);
+    return req.query.details === '1' ? { books:[...matches.values()],warnings:errors } : [...matches.values()];
   }));
-  app.get(api, access, handle(() => db.prepare('SELECT id,book,status,message,release_title,protocol,progress,book_id,updated FROM book_download_wanted ORDER BY updated DESC').all()
-    .map(row => ({ ...row, book: JSON.parse(row.book) }))));
-  app.get(api + '/activity', access, handle(() => db.prepare('SELECT * FROM book_download_events ORDER BY seq DESC LIMIT 200').all()));
-  app.get(api + '/:id/releases', access, handle(async req => (await choices(bookOf(req.params.id))).map(({ url, ...release }) => release)));
+  app.get(api, access, handle(req => {
+    const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';
+    return db.prepare(`SELECT id,book,status,message,release_title,protocol,progress,book_id,updated,due,
+      (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
+      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(row => ({
+        ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons)
+      }));
+  }));
+  app.get(api + '/activity', logAccess, handle(() => db.prepare('SELECT * FROM book_download_events ORDER BY seq DESC LIMIT 200').all()));
+  app.get(api + '/:id/releases', access, handle(async req => {
+    const list = await choices(bookOf(req.params.id));
+    const rows = list.map(({url,hash,...release}) => release);
+    return req.query.details === '1' ? { rows,warnings:list.warnings } : rows;
+  }));
   app.post(api + '/:id/want', access, handle(req => { add(bookOf(req.params.id)); return { ok: true }; }));
   app.post(api + '/:id/grab', access, handle(async req => {
     const id = req.params.id, book = bookOf(id), row = read(id);
@@ -194,28 +239,34 @@ function registerBookDownloads({ app, db, access, metadata, getSetting, qbtLogin
     if (!release) throw fault('Refresh Releases before choosing a download.');
     add(book); busy.add(id);
     try { await grab(book, release); } finally { busy.delete(id); }
-    return { ok: true };
+    return { ok: true, status:read(id).status };
   }));
-  app.post(api + '/:id/retry', access, handle(req => {
+  app.post(api + '/:id/retry', access, handle(async req => {
     const row = read(req.params.id);
     if (!row || busy.has(row.id)) throw fault('This job is unavailable or busy.');
-    if (row.status === 'unconfirmed') update(row.id, 'tracking', 'Checking the client again.', 0, { submitted: Date.now() });
+    if (row.status === 'transfer-review') {
+      busy.add(row.id);
+      try { await direct.retry(row.token); update(row.id,'tracking','Retrying the direct transfer.',0); }
+      finally { busy.delete(row.id); }
+    } else if (row.status === 'unconfirmed') update(row.id, 'tracking', 'Checking the client again.', 0, { submitted: Date.now() });
     else if (row.status === 'import-review') update(row.id, 'importing', 'Retrying import.', 0);
     else if (editable.has(row.status)) update(row.id, 'wanted', 'Checking for releases.', 0);
     else throw fault('This request is already active.');
     return { ok: true };
   }));
-  app.delete(api + '/:id', access, handle(req => {
+  app.delete(api + '/:id', access, handle(async req => {
     const row = read(req.params.id);
     if (row && (busy.has(row.id) || (!editable.has(row.status) && row.status !== 'unconfirmed'))) throw fault('This job cannot be removed while active.');
     db.transaction(() => {
       if (row) event.run(row.id, JSON.parse(row.book).title, 'removed', 'Removed from Wanted.', Date.now(), row.release_title, null);
+      db.prepare('DELETE FROM book_download_reasons WHERE work=?').run(req.params.id);
       db.prepare('DELETE FROM book_download_bad WHERE wanted=?').run(req.params.id);
       db.prepare('DELETE FROM book_download_wanted WHERE id=?').run(req.params.id);
     })();
+    if (row && direct.handles(row.protocol)) await direct.discard(row.token);
     return { ok: true };
   }));
-  return { tick };
+  return { tick, monitor };
 }
 module.exports = { registerBookDownloads };
 

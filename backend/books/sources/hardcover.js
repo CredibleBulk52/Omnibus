@@ -17,10 +17,10 @@ const ED_SMALL = `id title pages release_date isbn_10 isbn_13 publisher { name }
 function createHardcover({ lane, token = () => '' }) {
   const auth = () => { const t = String(token() || '').trim(); return t ? (/^bearer\s/i.test(t) ? t : `Bearer ${t}`) : ''; };
   const problems = [];
-  async function gql(query, variables, key) {
+  async function gql(query, variables, key, noCache = false) {
     const a = auth();
     if (!a) return { error: 'No Hardcover token saved (Settings › Connections)' };
-    const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, headers: { 'Content-Type': 'application/json', authorization: a },
+    const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, noCache, headers: { 'Content-Type': 'application/json', authorization: a },
       body: JSON.stringify({ query, variables }) });
     if (r.status === 401) return { error: 'Hardcover refused the token (expired or wrong)' };
     if (r.status !== 200) return { error: `Hardcover answered ${r.status}` };
@@ -56,7 +56,35 @@ function createHardcover({ lane, token = () => '' }) {
     // lookup.js fills the search candidate with this (match.fill), so what the search had is kept.
     return b ? fromHardcover(b, null) : candidate;
   }
-  return { byIsbn, search, details, problems };
+  async function findGroups(kind, query) {
+    const table = kind === 'series' ? 'series' : 'authors';
+    const pattern = '%' + query.replace(/[\\%_]/g, '\\  return { byIsbn, search, details, problems };') + '%';
+    const r = await gql('query($q:String!){ ' + table + '(where:{name:{_ilike:$q}},limit:30,order_by:{id:asc}){id name slug} }',
+      { q: pattern }, 'follow-search:' + table + ':' + pattern);
+    if (r.error) throw Error(r.error);
+    return r.data[table].map(g => ({ id: String(g.id), name: g.name, slug: g.slug }));
+  }
+  async function groupBooks(kind, id) {
+    const relation = kind === 'series' ? 'book_series:{series_id:{_eq:$id}}' :
+      'contributions:{author_id:{_eq:$id},_or:[{contribution:{_is_null:true}},{contribution:{_eq:""}},{contribution:{_ilike:"author"}}]}';
+    const fields = 'id title subtitle release_date release_year cached_contributors image { url } book_series { series_id position }';
+    const query = 'query($id:Int!,$after:Int!){books(where:{id:{_gt:$after},' + relation + '},limit:100,order_by:{id:asc}){' + fields + '}}';
+    const out = [];
+    let after = 0;
+    for (;;) {
+      const r = await gql(query, { id: Number(id), after }, 'follow-books:' + kind + ':' + id + ':' + after, true);
+      if (r.error) throw Error(r.error);
+      const batch = r.data?.books;
+      if (!Array.isArray(batch)) throw Error('Hardcover returned an incomplete bibliography.');
+      for (const b of batch) out.push({ ...fromHardcover(b, null), releaseDate: b.release_date || null,
+        position: b.book_series?.find(s => String(s.series_id) === String(id))?.position ?? null });
+      if (batch.length < 100) return out;
+      const last = Number(batch.at(-1).id);
+      if (!(last > after)) throw Error('Hardcover could not finish paging through this list.');
+      after = last;
+    }
+  }
+  return { byIsbn, search, details, problems, findGroups, groupBooks };
 }
 
 const ROLE = c => { const s = String(c || '').toLowerCase(); return !s || s === 'author' ? 'author' : /editor/.test(s) ? 'editor' : /translat/.test(s) ? 'translator' : /illustrat/.test(s) ? 'illustrator' : /narrat|reader/.test(s) ? 'narrator' : 'other'; };

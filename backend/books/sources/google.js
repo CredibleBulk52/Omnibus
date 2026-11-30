@@ -23,7 +23,12 @@ function createGoogleBooks({ lane, apiKey = () => '' }) {
     const r = await get({ q, maxResults: String(limit), printType: 'books' });
     return r.status === 200 ? (r.body?.items || []).map(fromGoogle) : [];
   }
-  return { byIsbn, search, details: async c => c };
+  async function discover(query, isbn) {
+    const r = await get({ q: isbn ? 'isbn:' + isbn : query, maxResults: '20', printType: 'books' });
+    if (r.status !== 200) throw Error('Google Books answered ' + r.status);
+    return (r.body?.items || []).map(fromGoogle);
+  }
+  return { byIsbn, search, discover, details: async c => c };
 }
 
 // The largest cover Google offers, over https, without the curled-page effect.

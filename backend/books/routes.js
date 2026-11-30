@@ -44,7 +44,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
   registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata, getRoot, holdingRoot });
   require('./downloadRoutes').registerBookDownloads({ app, db, metadata, scanner, getRoot, getSetting,
-    access: deps.requireDownloadAccess || requireAdmin, qbtLogin: deps.qbtLogin });
+    access: deps.requireDownloadAccess || requireAdmin, logAccess: requireAdmin, qbtLogin: deps.qbtLogin });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 

@@ -112,4 +112,4 @@ Search gives Essentials its own result category. Issue results expose separate r
 
 On series shelves, event links reuse the angled comic caption above the cover. An ivory face identifies the link and a Timeline tier stripe identifies event scope. An event's home series links to the full order above the Issues grid. Other issue-specific event links open at that book.
 
-Books Downloads uses the Books title bar, cloth jacket placeholders, and brass selected-tab underline. Hardcover search sits above Wanted and Activity. Release choices expand beneath their book and actions wrap below the title on narrow screens.
+Books Downloads uses the Books title bar, cloth jacket placeholders, and brass selected-tab underline. Series and Authors are peer monitoring tabs, followed by Wanted, Queue and admin Logs. Find a book is accessible in the binding on every tab. Follow series and Follow author are contextual actions. Release choices expand beneath their book and actions wrap below the title on narrow screens.

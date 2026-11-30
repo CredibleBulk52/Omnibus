@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { BkTitle, BkBack, BkLoading, BkError } from './ui';
 import { Bookcase, WoodShelf } from './shelves';
 import { getJson } from './booksApi';
-import { isAdmin } from '../../App';
+import { isAdmin, useAppSettings } from '../../App';
 import SeriesSettings from './admin/SeriesSettings';
 
 // A series in reading order on a bookcase, or an author's, a genre's or a tag's books: one shelf per series, then
@@ -12,6 +12,7 @@ const API = { author: 'authors', series: 'series', genre: 'genres', tag: 'tags' 
 const BACK = { author: ['/books/authors', 'Authors'], series: ['/books/series', 'Series'], genre: ['/books/shelves', 'My Shelves'], tag: ['/books/shelves', 'My Shelves'] };
 export default function BookGroupPage({ kind }) {
   const { id } = useParams();
+  const settings = useAppSettings();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [rev, setRev] = useState(0);
@@ -70,7 +71,10 @@ export default function BookGroupPage({ kind }) {
   }
   return (
     <div className="bks-wrap">
-      <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : data.kind === 'world' ? 'World' : undefined} back={back} title={data.name} note={note} />
+      <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : data.kind === 'world' ? 'World' : undefined} back={back} title={data.name} note={note}>
+        {['series','author'].includes(kind) && (isAdmin() || settings.download_manager_admin_only !== 'true') &&
+          <Link className="bks-btn" to={'/books/downloads?tab='+(kind==='author' ? 'authors' : 'series')+'&follow='+encodeURIComponent(data.name)}>Follow {kind}</Link>}
+      </BkTitle>
       {kind === 'series' && isAdmin() && <SeriesSettings series={data} onChanged={() => setRev(r => r + 1)} />}
       {body}
     </div>

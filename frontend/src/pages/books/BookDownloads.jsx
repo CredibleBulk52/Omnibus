@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useConfirm } from '../../components/Confirm';
 import { BkEmpty, BkError, BkLoading, BkTitle } from './ui';
 import { fileSize, getJson } from './booksApi';
+import BookMonitoring from './BookMonitoring';
+import { isAdmin } from '../../App';
 import './bookDownloads.css';
 
 const api = '/api/book-downloads';
-const labels = { wanted: 'Wanted', review: 'Choose release', setup: 'Check connection', tracking: 'With client', unconfirmed: 'Check client', importing: 'Importing', 'import-review': 'Check import', imported: 'In library' };
-const changeable = ['wanted', 'setup', 'review', 'import-review'];
-const clientName = protocol => protocol === 'torrent' ? 'qBittorrent' : 'SABnzbd';
+const labels = { wanted: 'Wanted', review: 'Choose release', setup: 'Check connection', tracking: 'With client', unconfirmed: 'Check client', importing: 'Importing', 'transfer-review': 'Check transfer', 'import-review': 'Check import', imported: 'In library' };
+const changeable = ['wanted', 'setup', 'review', 'import-review','transfer-review'];
+const clientName = p => ({ torrent:'qBittorrent', usenet:'SABnzbd', anna:'Direct download', libgen:'Direct download' })[p] || p;
+const queueStates = ['tracking','unconfirmed','importing','import-review','transfer-review'];
 
 function Jacket({ book }) {
   return <div className="bks-dl-jacket" aria-hidden="true">{book.cover && <img src={book.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}</div>;
@@ -18,32 +21,41 @@ export default function BookDownloads() {
   const confirm = useConfirm();
   const [events, setEvents] = useState([]), [notice, setNotice] = useState('');
   const [query, setQuery] = useState(''), [hits, setHits] = useState(null), [searching, setSearching] = useState(false);
-  const [jobs, setJobs] = useState(null), [tab, setTab] = useState('Wanted');
+  const [jobs, setJobs] = useState(null), [groups,setGroups] = useState([]);
+  const [params,setParams] = useSearchParams();
+  const tabs = ['Series','Authors','Wanted','Queue',...(isAdmin() ? ['Logs'] : [])];
+  const tab = tabs.find(t => t.toLowerCase()===params.get('tab')) || 'Series';
+  const setTab = name => { setParams({tab:name.toLowerCase()}); setPanel(''); setPicker(null); };
+  const [panel,setPanel] = useState(params.get('follow') ? 'follow' : '');
+  const [logQuery,setLogQuery] = useState('');
+  const monitoring = tab === 'Series' || tab === 'Authors';
+  const kind = tab === 'Authors' ? 'author' : 'series';
   const [picker, setPicker] = useState(null), [working, setWorking] = useState(false);
   const [error, setError] = useState(''), [queueError, setQueueError] = useState('');
   const sequence = useRef(0), searchSeq = useRef(0), listSeq = useRef(0);
   const refresh = useCallback(async () => {
     const n = ++listSeq.current;
     try {
-      const [list, activity] = await Promise.all([getJson(api), getJson(api + '/activity')]);
-      if (n === listSeq.current) { setJobs(list); setEvents(activity); setQueueError(''); }
+      const [list, follows, activity] = await Promise.all([getJson(api+'?current=1'),getJson(api+'/monitor'),tab === 'Logs' ? getJson(api+'/activity') : []]);
+      if (n === listSeq.current) { setJobs(list); setGroups(follows); setEvents(activity); setQueueError(''); }
     }
     catch (e) { if (n === listSeq.current) setQueueError(e.message); }
-  }, []);
+  }, [tab]);
   useEffect(() => {
     refresh(); const timer = setInterval(refresh, 10000);
-    return () => { clearInterval(timer); listSeq.current++; searchSeq.current++; sequence.current++; };
+    return () => { clearInterval(timer); listSeq.current++; };
   }, [refresh]);
+  useEffect(() => () => { searchSeq.current++; sequence.current++; }, []);
   async function search(e) {
     e.preventDefault(); const n = ++searchSeq.current;
     sequence.current++; setPicker(null); setSearching(true); setError(''); setHits(null);
-    try { const result = await getJson(api + '/find?q=' + encodeURIComponent(query.trim())); if (n === searchSeq.current) setHits(result); }
+    try { const result = await getJson(api + '/find?details=1&q=' + encodeURIComponent(query.trim())); if (n === searchSeq.current) { setHits(result.books); setError(result.warnings.join(' ')); } }
     catch (err) { if (n === searchSeq.current) setError(err.message); }
     finally { if (n === searchSeq.current) setSearching(false); }
   }
   async function openPicker(book) {
     const n = ++sequence.current; setPicker({ book }); setError('');
-    try { const rows = await getJson(api + '/' + book.id + '/releases'); if (sequence.current === n) setPicker({ book, rows }); }
+    try { const result = await getJson(api + '/' + book.id + '/releases?details=1'); if (sequence.current === n) { setPicker({ book, rows:result.rows }); setError(result.warnings.join(' ')); } }
     catch (err) { if (sequence.current === n) { setPicker(null); setError(err.message); } }
   }
   async function act(book, action, release) {
@@ -51,9 +63,9 @@ export default function BookDownloads() {
     setError(''); setNotice(''); setWorking(true);
     try {
       const path = api + '/' + book.id;
-      await getJson(action === 'remove' ? path : path + '/' + action, { method: action === 'remove' ? 'DELETE' : 'POST',
+      const result = await getJson(action === 'remove' ? path : path + '/' + action, { method: action === 'remove' ? 'DELETE' : 'POST',
         headers: { 'Content-Type': 'application/json' }, body: release ? JSON.stringify({ release }) : undefined });
-      sequence.current++; setPicker(null); await refresh(); setTab('Wanted');
+      sequence.current++; setPicker(null); await refresh(); setTab(queueStates.includes(result.status) || (action === 'retry' && queueStates.includes(byId.get(book.id)?.status)) ? 'Queue' : 'Wanted');
       const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed' };
       setNotice(feedback[action] + ' · ' + book.title);
     } catch (err) { setError(err.message); }
@@ -61,7 +73,11 @@ export default function BookDownloads() {
   }
   const byId = new Map((jobs || []).map(job => [job.id, job]));
   const active = jobs?.filter(job => job.status !== 'imported') || [];
-  const list = active;
+  const queue = active.filter(job => queueStates.includes(job.status)), wanted = active.filter(job => !queueStates.includes(job.status));
+  const list = tab === 'Queue' ? queue : wanted;
+  const counts = { Series:groups.filter(g => g.kind==='series').length, Authors:groups.filter(g => g.kind==='author').length,Wanted:wanted.length,Queue:queue.length };
+  const followById = new Map(groups.map(group => [group.id,group]));
+  const filteredEvents = events.filter(e => [e.title,e.message,e.release_title].join(' ').toLowerCase().includes(logQuery.trim().toLowerCase()));
   const button = (title, fn, primary = false) => <button type="button" className={'bks-btn' + (primary ? ' bks-btn-primary' : '')} disabled={working} onClick={fn}>{title}</button>;
   const view = id => <Link className="bks-btn" to={'/books/book/' + encodeURIComponent(id)}>View book</Link>;
   function releasePicker(book) {
@@ -75,12 +91,19 @@ export default function BookDownloads() {
     </section>;
   }
   return <div className="bks-wrap bks-dl">
-    <BkTitle title="Downloads" icon="library" />
+    <BkTitle title="Downloads" icon="library"><div className="bks-dl-actions">
+      {monitoring && button('Follow '+kind,() => setPanel(panel==='follow' ? '' : 'follow'))}
+      {button('Find a book',() => setPanel(panel==='find' ? '' : 'find'),true)}
+    </div></BkTitle>
+    <nav className="bks-dl-tabs" aria-label="Download Manager">{tabs.map(name =>
+      <button type="button" aria-current={tab===name ? 'page' : undefined} aria-pressed={tab===name} key={name} onClick={() => setTab(name)}>{name}{counts[name] != null && <small>{counts[name]}</small>}</button>)}</nav>
+    {error && <BkError>{error}</BkError>}{notice && <p className="bks-muted" role="status">{notice}</p>}
+    {panel==='find' &&
     <section aria-labelledby="bks-dl-find"><h2 id="bks-dl-find">Find a book</h2>
-      <form className="bks-dl-search" onSubmit={search}><input aria-label="Search Hardcover by title, author or ISBN" placeholder="Title, author or ISBN" value={query} maxLength={200} onChange={e => setQuery(e.target.value)} />
-        <button className="bks-btn bks-btn-primary" disabled={query.trim().length < 2 || searching}>Search Hardcover</button></form>
-      {error && <BkError>{error}</BkError>}
-      {notice && <p className="bks-muted" role="status">{notice}</p>}
+      <form className="bks-dl-search" onSubmit={search}><input aria-label="Search books by title, author or ISBN" placeholder="Title, author or ISBN" value={query} maxLength={200} onChange={e => setQuery(e.target.value)} />
+        <button className="bks-btn bks-btn-primary" disabled={query.trim().length < 2 || searching}>Search books</button></form>
+
+      {isAdmin() && <Link className="bks-back" to="/books/settings?group=connections">Connection settings</Link>}
       {searching && <BkLoading label="Searching Hardcover…" />}
       {hits && (hits.length ? <ul className="bks-dl-list">{hits.map(book => {
         const job = byId.get(book.id), libraryId = book.owned || job?.book_id;
@@ -89,25 +112,31 @@ export default function BookDownloads() {
             <>{button('Want book', () => act(book, 'want'), true)}{button('Releases', () => openPicker(book))}</>}</div></div>
           {!job && releasePicker(book)}</li>;
       })}</ul> : <BkEmpty title="No books found" />)}
-    </section>
-    <section aria-label="Book requests"><div className="bks-dl-tabs">{['Wanted', 'Activity'].map(name =>
-      <button type="button" aria-pressed={tab === name} key={name} onClick={() => setTab(name)}>{name}{name === 'Wanted' && jobs && <small>{active.length}</small>}</button>)}</div>
+    </section>}
+    <section aria-label="Book requests">
       {queueError && <BkError onRetry={refresh}>{queueError}</BkError>}
-      {!jobs ? !queueError && <BkLoading /> : tab === 'Activity' ? (
-        events.length ? <ol className="bks-dl-list">{events.map(item => <li key={item.seq} className="bks-dl-row"><div className="bks-dl-copy">
+      {!jobs ? !queueError && <BkLoading /> : monitoring ? <BookMonitoring key={kind} kind={kind} groups={groups.filter(g => g.kind===kind)} refresh={refresh}
+        finding={panel==='follow'} initialQuery={params.get('follow')} initialGroup={params.get('group')} onFollowed={() => setPanel('')} /> : tab === 'Logs' ? <>
+        <input className="bks-dl-log-search" placeholder="Filter log" aria-label="Filter log" value={logQuery} onChange={e => setLogQuery(e.target.value)} />{
+        filteredEvents.length ? <ol className="bks-dl-list">{filteredEvents.map(item => <li key={item.seq} className="bks-dl-row"><div className="bks-dl-copy">
           <small><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time></small>
           <strong>{item.title}</strong><p>{item.message}</p>{item.release_title && <small>{item.release_title}</small>}</div>
-          {item.book_id && view(item.book_id)}</li>)}</ol> : <BkEmpty title="No download activity yet" />
-      ) : !list.length ? <BkEmpty title="No books waiting" /> :
-        <ul className="bks-dl-list">{list.map(job => <li key={job.id}><div className="bks-dl-row"><Jacket book={job.book} />
+          {item.book_id ? view(item.book_id) : followById.has(item.wanted) ?
+            <Link className="bks-btn" to={'?tab='+(followById.get(item.wanted).kind==='series' ? 'series' : 'authors')+'&group='+item.wanted}>View follow</Link> :
+            byId.has(item.wanted) && <Link className="bks-btn" to={'?tab='+(queueStates.includes(byId.get(item.wanted).status) ? 'queue' : 'wanted')+'#request-'+item.wanted}>View request</Link>}</li>)}</ol> : <BkEmpty title={logQuery ? 'No matching events' : 'No download activity yet'} />}</>
+      : !list.length ? <BkEmpty title={tab==='Queue' ? 'No transfers in the queue' : 'No books waiting'} /> :
+        <ul className="bks-dl-list">{list.map(job => <li key={job.id} id={'request-'+job.id}><div className="bks-dl-row"><Jacket book={job.book} />
           <div className="bks-dl-copy"><strong>{job.book.title}</strong><small>{job.book.authors.join(', ')}</small>
             <p>{labels[job.status]} · {job.message}{job.status === 'tracking' && job.progress > 0 ? ' (' + job.progress + '%)' : ''}</p>
-            {job.release_title && <small>{clientName(job.protocol)} · {job.release_title}</small>}</div>
+            {tab==='Wanted' && <small>{(job.reasons || []).join(' · ')}{job.status==='wanted' && job.due ? ' · Next check '+new Date(job.due).toLocaleString() : ''}</small>}
+            {job.release_title && <small>{job.protocol==='anna' ? 'Anna’s Archive' : job.protocol==='libgen' ? 'LibGen' : clientName(job.protocol)} · {job.release_title}</small>}</div>
           <div className="bks-dl-actions">{job.book_id && view(job.book_id)}
             {changeable.includes(job.status) && button('Releases', () => openPicker(job.book))}
-            {(changeable.includes(job.status) || job.status === 'unconfirmed') && <>{button(job.status === 'import-review' ? 'Retry import' : 'Check again', () => act(job.book, 'retry'))}{button('Remove request', () => act(job.book, 'remove'))}</>}</div></div>
+            {(changeable.includes(job.status) || job.status === 'unconfirmed') && <>{button(job.status === 'import-review' ? 'Retry import' : job.status === 'transfer-review' ? 'Retry transfer' : 'Check again', () => act(job.book, 'retry'))}{button('Remove request', () => act(job.book, 'remove'))}</>}</div></div>
           {releasePicker(job.book)}</li>)}</ul>}
+      {tab==='Queue' && jobs?.some(j => j.status==='imported' && j.book_id) && <section><h3>Recent imports</h3>
+        <ul className="bks-dl-list">{jobs.filter(j => j.status==='imported' && j.book_id).slice(0,5).map(j =>
+          <li className="bks-dl-release" key={j.id}><strong>{j.book.title}</strong>{view(j.book_id)}</li>)}</ul></section>}
     </section>
   </div>;
 }
-

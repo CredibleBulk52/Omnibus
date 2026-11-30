@@ -26,3 +26,12 @@ BOOKS_SAB_CATEGORY=books
 BOOKS_QBT_HOST_DIR=./_test-data/incoming/qbt
 BOOKS_QBT_CLIENT_DIR=/downloads/books
 BOOKS_QBT_CATEGORY=books
+
+# Optional ebook direct sources. Set a trusted HTTPS origin for each source you use.
+# Anna's Archive uses the member fast-download API. Keep the key in .env.test.
+BOOKS_LIBGEN_URL=
+BOOKS_AA_URL=
+BOOKS_AA_KEY=
+# Comma-separated HTTPS host names for file servers used by your chosen source.
+# Downloads from the source origin itself are allowed by default.
+BOOKS_DDL_FILE_HOSTS=
