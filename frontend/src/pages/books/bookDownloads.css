@@ -47,3 +47,13 @@
   .bks-dl .bks-dl-tabs { gap:.15rem; }
   .bks-dl .bks-dl-tabs button { padding:.5rem .4rem; }
 }
+/* Find a book: More options (2026-11-30) */
+.bks-dl-find { display: grid; gap: .6rem; max-width: 44rem; }
+.bks-dl-more { justify-self: start; background: none; border: 0; padding: .2rem 0; color: var(--bk-accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.bks-dl-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .7rem 1rem; margin: 0; padding: 1rem; border: 1px solid var(--bk-line-strong); border-radius: .5rem; background: var(--bk-panel); }
+.bks-dl-field { display: grid; gap: .3rem; font-size: .85rem; color: var(--bk-soft); min-width: 0; }
+.bks-dl-field input, .bks-dl-field select { min-width: 0; background: var(--bk-bg); color: var(--bk-text); border: 1px solid var(--bk-line-strong); border-radius: .4rem; padding: .55rem .65rem; font: inherit; font-size: .95rem; }
+.bks-dl-check { display: flex; align-items: center; gap: .5rem; color: var(--bk-text); font-size: .9rem; }
+.bks-dl-check input { accent-color: var(--bk-accent); }
+.bks-dl-options > .bks-btn { justify-self: start; align-self: end; }
+.bks-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

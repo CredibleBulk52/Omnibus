@@ -5,6 +5,7 @@ const { createClients } = require('./downloadClients');
 const { completedPath, importBook } = require('./downloadImport');
 const { bookIdFor } = require('./scanner');
 const { isbn13 } = require('./standard');
+const { norm } = require('./downloadClients');
 
 const { createDownloadCatalog } = require('./downloadCatalog');
 const { registerMonitoring } = require('./downloadMonitoring');
@@ -248,13 +249,47 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     catch (e) { res.status(e.status >= 400 && e.status < 600 ? e.status : 502).json({ error: note(e, 'The provider could not complete this request. Check Connections in Settings.') }); }
   };
   const monitor = registerMonitoring({ app,access,db,handle,fault,source:metadata.lookup.sources.hardcover,catalog,owned,add,startWorker });
+  // Find a book (2026-11-30, user: an advanced search). q alone: Hardcover and Google, as before. More options:
+  // title, author, isbn, series (that series' books in order), publisher, yearFrom/yearTo, language, hideOwned, hideWanted.
+  // Hardcover's search has no publisher or language, so those filters apply where a source states them.
+  const FIND = ['q', 'title', 'author', 'isbn', 'series', 'publisher', 'yearFrom', 'yearTo', 'language'];
+  const quote = v => '"' + String(v).replace(/"/g, '') + '"';
+  const yearOf = b => Number(String(b.year || '').slice(0, 4)) || null;
   app.get(api + '/find', access, handle(async req => {
-    const q = String(req.query.q || '').trim();
-    if (q.length < 2 || q.length > 200) throw fault('Enter 2 to 200 characters.', 400);
+    const p = Object.fromEntries(FIND.map(k => [k, String(req.query[k] || '').trim()]));
+    if (FIND.some(k => p[k].length > 200)) throw fault('Each field takes up to 200 characters.', 400);
+    const hideOwned = req.query.hideOwned === '1', hideWanted = req.query.hideWanted === '1';
+    const words = p.q || p.title;
+    if ([words, p.author, p.isbn, p.series, p.publisher].every(v => v.length < 2)) throw fault('Enter a title, author, ISBN, series or publisher (2 characters or more).', 400);
+    const from = Number(p.yearFrom) || null, to = Number(p.yearTo) || null;
+    if ((p.yearFrom && !from) || (p.yearTo && !to)) throw fault('Years are numbers, like 1977.', 400);
     const { hardcover, google } = metadata.lookup.sources;
-    const isbn = /^[\dXx\s-]+$/.test(q) && isbn13(q);
-    const requests = [['hardcover', async () => isbn ? [await hardcover.byIsbn(isbn)] : hardcover.search({ title:q,limit:20 })]];
-    if (google) requests.push(['google', () => google.discover(q,isbn)]);
+    const isbn = p.isbn ? isbn13(p.isbn) : /^[\dXx\s-]+$/.test(words) && isbn13(words);
+    if (p.isbn && !isbn) throw fault('That is not a valid ISBN.', 400);
+    const requests = [], position = new Map();
+    let seriesName = null;
+    if (isbn) {
+      requests.push(['hardcover', async () => [await hardcover.byIsbn(isbn)].filter(Boolean)]);
+      if (google) requests.push(['google', () => google.discover(null, isbn)]);
+    }
+    if (p.series) requests.push(['hardcover', async () => {
+      const groups = await hardcover.findGroups('series', p.series);
+      const best = groups.find(g => norm(g.name) === norm(p.series)) || groups[0];
+      if (!best) return [];
+      seriesName = best.name;
+      const hits = await hardcover.groupBooks('series', best.id);
+      for (const h of hits) if (h.position != null) position.set('hardcover/' + h.sourceId, Number(h.position));
+      return hits;
+    }]);
+    if (!isbn && (words || p.author || p.publisher)) {
+      requests.push(['hardcover', async () => hardcover.search({ title: words, author: p.author, limit: 30 })]);
+      if (google) {
+        const g = p.title || p.author || p.publisher
+          ? [p.q, p.title && 'intitle:' + quote(p.title), p.author && 'inauthor:' + quote(p.author), p.publisher && 'inpublisher:' + quote(p.publisher)].filter(Boolean).join(' ')
+          : p.q;
+        requests.push(['google', () => google.discover(g)]);
+      }
+    }
     const answers = await Promise.allSettled(requests.map(([,find]) => find()));
     const errors = [], matches = new Map();
     for (const [i,r] of answers.entries()) {
@@ -265,11 +300,26 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       }
       for (const hit of r.value) {
         const book = catalog.record(provider,hit);
-        if (book) matches.set(book.id,{ ...book, owned:owned(book), wanted:!!read(book.id) });
+        if (!book) continue;
+        const at = position.get(provider + '/' + hit.sourceId);
+        const prev = matches.get(book.id);
+        matches.set(book.id, { ...book, owned:owned(book), wanted:!!read(book.id), ...(at != null || prev?.position != null ? { position: at ?? prev.position, series: seriesName } : {}) });
       }
     }
-    if (errors.length === requests.length) throw fault(errors.join(' '),502);
-    return req.query.details === '1' ? { books:[...matches.values()],warnings:errors } : [...matches.values()];
+    if (requests.length && errors.length === requests.length) throw fault(errors.join(' '),502);
+    // Filters: a book is left out only when it states something else (unknown values stay).
+    const has = (a, b) => norm(a).includes(norm(b));
+    let books = [...matches.values()].filter(b =>
+      (!p.author || b.authors.some(a => has(a, p.author) || has(p.author, a)))
+      && (!p.publisher || !b.publisher || has(b.publisher, p.publisher))
+      && (!from || !yearOf(b) || yearOf(b) >= from) && (!to || !yearOf(b) || yearOf(b) <= to)
+      && (!p.language || !b.language || b.language === p.language.slice(0, 2).toLowerCase())
+      && (!hideOwned || !b.owned) && (!hideWanted || !b.wanted));
+    // A series in its order; otherwise the closest titles first.
+    const t = norm(words);
+    const rank = b => (t && norm(b.title) === t ? 0 : t && norm(b.title).startsWith(t) ? 1 : 2);
+    books = books.sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || rank(a) - rank(b));
+    return req.query.details === '1' ? { books, warnings:errors, series: seriesName } : books;
   }));
   app.get(api, access, handle(req => {
     const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';

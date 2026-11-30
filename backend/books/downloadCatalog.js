@@ -51,7 +51,9 @@ function createDownloadCatalog(db) {
     return save({ title: hit.title, subtitle: hit.subtitle, ids: { [source]: String(hit.sourceId) },
       authors: (hit.authors || []).filter(a => !a.role || ['author','editor'].includes(a.role)).map(a => a.name).filter(Boolean),
       isbns: [...new Set([hit.isbn13, hit.isbn10, ...(hit.isbns || [])].map(isbn13).filter(Boolean))],
-      year: hit.firstPublished || hit.editionDate?.slice(0,4), cover: hit.coverUrl, date: hit.releaseDate || null });
+      year: hit.firstPublished || hit.editionDate?.slice(0,4), cover: hit.coverUrl, date: hit.releaseDate || null,
+      // Shown in Find a book and used by its filters (2026-11-30); Hardcover's search leaves them empty.
+      ...(hit.publisher ? { publisher: hit.publisher } : {}), ...(hit.language ? { language: String(hit.language).slice(0, 2).toLowerCase() } : {}) });
   }
   return { get, record };
 }

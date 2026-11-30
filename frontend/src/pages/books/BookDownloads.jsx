@@ -12,6 +12,11 @@ const labels = { wanted: 'Wanted', review: 'Choose release', setup: 'Check conne
 const changeable = ['wanted', 'setup', 'review', 'import-review','transfer-review'];
 const clientName = p => ({ torrent:'qBittorrent', usenet:'SABnzbd', anna:'Direct download', libgen:'Direct download' })[p] || p;
 const queueStates = ['tracking','unconfirmed','importing','import-review','transfer-review'];
+// Find a book's "More options" (2026-11-30): the fields the server's /find takes besides q.
+const OPTION_FIELDS = [['title', 'Title'], ['author', 'Author'], ['isbn', 'ISBN'], ['series', 'Series'], ['publisher', 'Publisher'], ['yearFrom', 'Published from'], ['yearTo', 'Published to']];
+const LANGUAGES = [['', 'Any language'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ru', 'Russian'], ['ja', 'Japanese'], ['zh', 'Chinese']];
+const LANGUAGE_NAME = Object.fromEntries(LANGUAGES.filter(([code]) => code));
+const noOptions = { title: '', author: '', isbn: '', series: '', publisher: '', yearFrom: '', yearTo: '', language: '', hideOwned: false, hideWanted: false };
 
 function Jacket({ book }) {
   return <div className="bks-dl-jacket" aria-hidden="true">{book.cover && <img src={book.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}</div>;
@@ -21,6 +26,9 @@ export default function BookDownloads() {
   const confirm = useConfirm();
   const [events, setEvents] = useState([]), [notice, setNotice] = useState('');
   const [query, setQuery] = useState(''), [hits, setHits] = useState(null), [searching, setSearching] = useState(false);
+  const [more, setMore] = useState(false), [options, setOptions] = useState(noOptions), [found, setFound] = useState(null);
+  const option = (key, value) => setOptions(o => ({ ...o, [key]: value }));
+  const searchText = [query, options.title, options.author, options.isbn, options.series, options.publisher].some(v => v.trim().length >= 2);
   const [jobs, setJobs] = useState(null), [groups,setGroups] = useState([]);
   const [params,setParams] = useSearchParams();
   const tabs = ['Series','Authors','Wanted','Queue',...(isAdmin() ? ['Logs'] : [])];
@@ -49,7 +57,15 @@ export default function BookDownloads() {
   async function search(e) {
     e.preventDefault(); const n = ++searchSeq.current;
     sequence.current++; setPicker(null); setSearching(true); setError(''); setHits(null);
-    try { const result = await getJson(api + '/find?details=1&q=' + encodeURIComponent(query.trim())); if (n === searchSeq.current) { setHits(result.books); setError(result.warnings.join(' ')); } }
+    const qs = new URLSearchParams({ details: '1' });
+    if (query.trim()) qs.set('q', query.trim());
+    if (more) {
+      for (const [key] of OPTION_FIELDS) if (options[key].trim()) qs.set(key, options[key].trim());
+      if (options.language) qs.set('language', options.language);
+      if (options.hideOwned) qs.set('hideOwned', '1');
+      if (options.hideWanted) qs.set('hideWanted', '1');
+    }
+    try { const result = await getJson(api + '/find?' + qs.toString()); if (n === searchSeq.current) { setHits(result.books); setFound(result.series || null); setError(result.warnings.join(' ')); } }
     catch (err) { if (n === searchSeq.current) setError(err.message); }
     finally { if (n === searchSeq.current) setSearching(false); }
   }
@@ -100,14 +116,28 @@ export default function BookDownloads() {
     {error && <BkError>{error}</BkError>}{notice && <p className="bks-muted" role="status">{notice}</p>}
     {panel==='find' &&
     <section aria-labelledby="bks-dl-find"><h2 id="bks-dl-find">Find a book</h2>
-      <form className="bks-dl-search" onSubmit={search}><input aria-label="Search books by title, author or ISBN" placeholder="Title, author or ISBN" value={query} maxLength={200} onChange={e => setQuery(e.target.value)} />
-        <button className="bks-btn bks-btn-primary" disabled={query.trim().length < 2 || searching}>Search books</button></form>
+      <form className="bks-dl-find" onSubmit={search}>
+        <div className="bks-dl-search"><input aria-label="Search books by title, author or ISBN" placeholder="Title, author or ISBN" value={query} maxLength={200} onChange={e => setQuery(e.target.value)} />
+          <button className="bks-btn bks-btn-primary" disabled={(more ? !searchText : query.trim().length < 2) || searching}>Search books</button></div>
+        <button type="button" className="bks-dl-more" aria-expanded={more} onClick={() => setMore(m => !m)}>{more ? 'Fewer options' : 'More options'}</button>
+        {more && <fieldset className="bks-dl-options"><legend className="bks-sr-only">More search options</legend>
+          {OPTION_FIELDS.map(([key, label]) => <label key={key} className="bks-dl-field"><span>{label}</span>
+            <input value={options[key]} maxLength={200} inputMode={key.startsWith('year') ? 'numeric' : key === 'isbn' ? 'text' : undefined}
+              placeholder={key === 'series' ? 'e.g. The Expanse' : key === 'isbn' ? '978…' : key.startsWith('year') ? 'e.g. 1977' : ''} onChange={e => option(key, e.target.value)} /></label>)}
+          <label className="bks-dl-field"><span>Language</span><select value={options.language} onChange={e => option('language', e.target.value)}>
+            {LANGUAGES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select></label>
+          <label className="bks-dl-check"><input type="checkbox" checked={options.hideOwned} onChange={e => option('hideOwned', e.target.checked)} />Hide books in my library</label>
+          <label className="bks-dl-check"><input type="checkbox" checked={options.hideWanted} onChange={e => option('hideWanted', e.target.checked)} />Hide books already wanted</label>
+          <button type="button" className="bks-btn" onClick={() => setOptions(noOptions)}>Clear options</button>
+        </fieldset>}
+      </form>
+      {found && hits && <p className="bks-muted">Series: {found}, in order.</p>}
 
       {isAdmin() && <Link className="bks-back" to="/books/settings?group=connections">Connection settings</Link>}
       {searching && <BkLoading label="Searching Hardcover…" />}
       {hits && (hits.length ? <ul className="bks-dl-list">{hits.map(book => {
         const job = byId.get(book.id), libraryId = book.owned || job?.book_id;
-        return <li key={book.id}><div className="bks-dl-row"><Jacket book={book} /><div className="bks-dl-copy"><strong>{book.title}</strong><small>{[book.authors.join(', '), book.year].filter(Boolean).join(' · ')}</small></div>
+        return <li key={book.id}><div className="bks-dl-row"><Jacket book={book} /><div className="bks-dl-copy"><strong>{book.title}</strong><small>{[book.position != null && '#' + book.position, book.authors.join(', '), book.year, book.publisher, book.language && (LANGUAGE_NAME[book.language] || book.language)].filter(Boolean).join(' · ')}</small></div>
           <div className="bks-dl-actions">{libraryId ? view(libraryId) : job ? <span>{labels[job.status]}</span> :
             <>{button('Want book', () => act(book, 'want'), true)}{button('Releases', () => openPicker(book))}</>}</div></div>
           {!job && releasePicker(book)}</li>;
