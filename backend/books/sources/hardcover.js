@@ -6,6 +6,7 @@
 // Its published docs are thin (2026-11-26), so each question has a full query and a smaller one made only of
 // fields the docs show; when Hardcover refuses the full one (an unknown field), the smaller one is asked and
 // the refusal is kept for the metadata lab to show.
+const { looksForeign } = require('../language');
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 
 const BOOK_FULL = `id title subtitle description release_year release_date pages slug cached_contributors cached_tags image { url }
@@ -71,14 +72,16 @@ function createHardcover({ lane, token = () => '' }) {
     const r = await catalogSearch(kind === 'series' ? 'Series' : 'Author', query, 30);
     if (r.error) throw Error(r.error);
     // What tells one "Hannibal" from another (2026-11-30, user: results did not show which was relevant): the author,
-    // how many books, how many readers, a few titles; for authors the full name, photo and series.
-    const latin = v => /^[\p{Script=Latin}\p{N}\p{P}\p{Zs}]+$/u.test(String(v || ''));
+    // how many books, how many readers, a few titles; for authors the full name, photo and series. Other-language
+    // titles and series (Hardcover lists translations as their own: "Pán prstenů", "Il Signore degli Anelli") are left
+    // out of the samples, and a series record in another language is marked (2026-11-30).
     const titles = list => [...new Set((list || []).map(t => String(t).replace(/\s+by\s+[^,]+,\s*[^,]+$/i, '').trim())
-      .filter(t => t && latin(t) && !t.includes(' / ')))].slice(0, 3);
+      .filter(t => t && !looksForeign(t) && !t.includes(' / ')))].slice(0, 3);
     return r.documents.filter(g => g.name && /^\d+$/.test(g.id)).map(g => ({ id: String(g.id), name: g.name, slug: g.slug,
       author: g.author_name || g.author?.name || null, books: Number(g.primary_books_count ?? g.books_count) || 0, listed: Number(g.books_count) || 0,
       readers: Number(g.readers_count) || 0, titles: titles(g.books), personal: g.name_personal && g.name_personal !== g.name ? g.name_personal : null,
-      image: g.image?.url || g.author?.image?.url || null, series: [...new Set((g.series_names || []).filter(latin))].slice(0, 3) }));
+      image: g.image?.url || g.author?.image?.url || null, series: [...new Set((g.series_names || []).filter(n => n && !looksForeign(n)))].slice(0, 3),
+      ...(kind === 'series' && looksForeign(g.name) ? { foreign: true } : {}) }));
   }
   async function groupBooks(kind, id) {
     const relation = kind === 'series' ? 'book_series:{series_id:{_eq:$id}}' :

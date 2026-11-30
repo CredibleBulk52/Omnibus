@@ -1,5 +1,6 @@
 'use strict';
 const { randomUUID } = require('crypto');
+const { looksForeign } = require('./language');
 const day = 86400000;
 const api = '/api/book-downloads/monitor';
 const today = () => new Date().toISOString().slice(0,10);
@@ -42,12 +43,20 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   const COLLECTION = /\b(box(ed)?\s?set|boxset|omnibus|bundle|anthology|collection|collected|complete (series|novels|works|saga|trilogy)|trilogy|quartet|books?\s*\d+\s*(-|–|to|&|and)\s*\d+|\d+[- ]book)\b/i;
   const COMPANION = /\b(companion|guide to|world of|atlas|encyclop(a)?edia|cookbook|colou?ring|calendar|journal|notebook|summary|study guide|analysis|cliffs ?notes|sparknotes|quiz|unofficial|trivia|workbook|annotated)\b/i;
   const latin = v => /^[\p{Script=Latin}\p{N}\p{P}\p{S}\p{Zs}]+$/u.test(String(v || ''));
-  function extraOf(hit, group) {
+  // context.read: the bibliography's reader counts, most first; context.english: most of its titles read as English.
+  function extraOf(hit, group, context = {}) {
     const title = String(hit.title || '');
     if (hit.duplicateOf) return 'Duplicate record';
     if (hit.compilation || title.includes(' / ') || COLLECTION.test(title)) return 'Box set or collection';
     if (COMPANION.test(title) && !(group.kind === 'series' && hit.position != null && Number.isInteger(Number(hit.position)))) return 'Companion or guide';
     if (!latin(title)) return 'Other-language title';
+    // A translation in Latin script ("Il Signore degli Anelli", "Sagan om ringen"): marked when it has few readers next
+    // to the bibliography's main books, so a well-read book known by its own title (Les Misérables) stays in. With no
+    // reader counts, marked when most of the list is in English.
+    if (looksForeign(title)) {
+      const read = context.read || [];
+      if (read.length >= 3 ? !(hit.readers >= Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 10))) : context.english) return 'Other-language title';
+    }
     return null;
   }
   function enqueue(group, book, released) {
@@ -86,13 +95,14 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         // Little-read records: an author's book nobody on Hardcover reads while the author's main books have readers.
         const read = hits.map(h => h.readers).filter(n => n > 0).sort((a,b) => b - a);
         const quiet = current.kind === 'author' && read.length >= 3 ? Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 50)) : 0;
+        const context = { read, english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2 };
         const handled = db.prepare('SELECT handled FROM book_download_members WHERE follow=? AND work=?');
         for (const hit of hits) {
           const book = catalog.record('hardcover',hit);
           if (!book) continue;
           seen.add(book.id);
           const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) ? hit.releaseDate : null;
-          const extra = extraOf(hit, current) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
+          const extra = extraOf(hit, current, context) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
           upsert.run(id,book.id,hit.position ?? null,date,extra);
           if (!extra && current.future && date && date >= current.since && date <= today() && !handled.get(id,book.id).handled) enqueue(current,book,date);
         }
@@ -120,7 +130,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const kind = kindOf(req.query.kind), q = String(req.query.q || '').trim();
     if (q.length < 2 || q.length > 200) throw fault('Enter 2 to 200 characters.',400);
     // Ranked for relevance: the name typed, then what is in the library already, then readers and size; empty
-    // records (no books) last (2026-11-30).
+    // records (no books) last, other-language series records (Hardcover's translations) after the rest (2026-11-30).
     const found = await source.findGroups(kind,q);
     const norm = v => String(v || '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
     const person = v => norm(v).replace(/\b([a-z]) (?=[a-z]\b)/g,'$1');
@@ -130,7 +140,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const inLibrary = g => kind === 'series' ? ownedSeries.get(g.name, g.author || '', g.author || '').n
       : people.filter(p => person(p.name) === person(g.name) || (g.personal && person(p.name) === person(g.personal))).reduce((a,p) => a + p.n, 0);
     const hits = found.map(g => ({ ...g, owned: inLibrary(g), exact: norm(g.name) === norm(q) }))
-      .sort((a,b) => (b.books > 0) - (a.books > 0) || b.exact - a.exact || b.owned - a.owned || b.readers - a.readers || b.books - a.books);
+      .sort((a,b) => (b.books > 0) - (a.books > 0) || !!a.foreign - !!b.foreign || b.exact - a.exact || b.owned - a.owned || b.readers - a.readers || b.books - a.books);
     // Records of one series or author grouped under the best one ("also listed as …"): same author and a close name or
     // shared titles for a series; the same person for an author.
     const STOP = new Set(['series','novels','novel','saga','the','and','books','book','a','of']);

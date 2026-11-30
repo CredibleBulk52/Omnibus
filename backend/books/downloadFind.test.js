@@ -6,6 +6,8 @@ const express = require('express');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { registerBookDownloads } = require('./downloadRoutes');
+const { createHardcover } = require('./sources/hardcover');
+const { looksForeign } = require('./language');
 
 const hc = (id, title, author, extra = {}) => ({ source: 'hardcover', sourceId: String(id), title, authors: [{ name: author, role: 'author' }], isbns: [], firstPublished: extra.year || null, ...extra });
 const gg = (id, title, author, extra = {}) => ({ source: 'google', sourceId: id, title, authors: [{ name: author, role: 'author' }], publisher: extra.publisher || null, language: extra.language || null,
@@ -113,7 +115,7 @@ test('a followed author: box sets, companions, other-language titles, duplicates
   assert.equal(extra['Ганнибал'], 'Other-language title');
   assert.equal(extra['Red Dragon (copy)'], 'Duplicate record');
   assert.equal(extra['A Study Guide to Red Dragon'], 'Companion or guide');
-  assert.equal(extra['Dragão vermelho'], 'Little-read record');
+  assert.equal(extra['Dragão vermelho'], 'Other-language title');
   await call('/monitor/' + follow.id + '/fill', { ids: 'all' });
   const wanted = (await call('')).map(w => w.book.title).sort();
   assert.deepEqual(wanted, ['Hannibal', 'Hannibal Rising', 'Red Dragon', 'The Silence of the Lambs'], 'Fill missing: released, not extras');
@@ -143,4 +145,43 @@ test('one series under two Hardcover records (Aubrey-Maturin): one result, follo
   assert.deepEqual(books.map(x => [x.position, x.title]), [[1, 'Master and Commander'], [4, 'The Mauritius Command'], [13, 'The Thirteen-Gun Salute'], [18, 'The Yellow Admiral: An immersive novel']]);
   const list = await call('/monitor');
   assert.deepEqual(list[0].aliases, ['Aubrey & Maturin series']);
+});
+
+test('translations on Hardcover (J.R.R. Tolkien): left out of the samples, ranked after, and extras when little read', async t => {
+  for (const title of ['Pán prstenů', 'Il Signore degli Anelli', 'O Senhor dos Anéis', 'Der Herr der Ringe', 'Sagan om ringen', 'In de ban van de ring', 'Властелин колец'])
+    assert.equal(looksForeign(title), true, title);
+  for (const title of ['The Lord of the Rings', 'Beren and Lúthien', 'The Fall of Númenor', 'As You Like It', 'Peter Pan', 'Dune', 'Hobit'])
+    assert.equal(looksForeign(title), false, title);
+  // The search document's samples: other-language series and titles dropped; a series record in another language marked.
+  const docs = { Author: [{ id: 656, name: 'J.R.R. Tolkien', name_personal: 'John Ronald Reuel Tolkien', books_count: 326,
+      series_names: ['Pán prstenů', 'Il Signore degli Anelli', 'O Senhor dos Anéis', 'The Lord of the Rings', 'Middle-earth Universe'],
+      books: ['The Hobbit, or There and Back Again', 'O Hobbit', 'The Fellowship of the Ring'] }],
+    Series: [{ id: 7, name: 'Il Signore degli Anelli', author_name: 'J.R.R. Tolkien', books_count: 3 }, { id: 8, name: 'The Lord of the Rings', author_name: 'J.R.R. Tolkien', books_count: 3 }] };
+  const lane = { request: async (_, request) => { const { variables } = JSON.parse(request.body);
+    return { status: 200, body: { data: { search: { results: { hits: docs[variables.t].map(document => ({ document })) } } } } }; } };
+  const source = createHardcover({ token: () => 'fixture', lane });
+  const [author] = await source.findGroups('author', 'tolkien');
+  assert.deepEqual([author.series, author.titles, author.books], [['The Lord of the Rings', 'Middle-earth Universe'], ['The Hobbit, or There and Back Again', 'The Fellowship of the Ring'], 326]);
+  assert.deepEqual((await source.findGroups('series', 'lord of the rings')).map(g => [g.name, !!g.foreign]), [['Il Signore degli Anelli', true], ['The Lord of the Rings', false]]);
+
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const book = (id, title, readers) => ({ source: 'hardcover', sourceId: String(id), title, authors: [{ name: 'J.R.R. Tolkien', role: 'author' }], isbns: [], releaseDate: '1960-01-01', readers });
+  const hardcover = {
+    findGroups: async kind => kind === 'series' ? [{ id: '7', name: 'Il Signore degli Anelli', author: 'J.R.R. Tolkien', books: 3, readers: 40, foreign: true },
+      { id: '8', name: 'The Lord of the Rings', author: 'J.R.R. Tolkien', books: 3, readers: 30 }] : [{ id: '656', name: 'J.R.R. Tolkien', books: 326 }],
+    groupBooks: async () => [book(1, 'The Hobbit', 9000), book(2, 'The Fellowship of the Ring', 8000), book(3, 'The Silmarillion', 3000), book(4, 'Il Signore degli Anelli', 12),
+      book(5, 'Pán prstenů', null), book(6, 'Sagan om ringen', 3), book(7, 'Le Morte d\'Arthur', 2500)],
+  };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/book-downloads`;
+  const call = async (u, body) => (await fetch(base + u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  assert.deepEqual((await call('/monitor/search?kind=series&q=lord%20of%20the%20rings')).map(h => h.id), ['8', '7'], 'the English record first');
+  await call('/monitor/search?kind=author&q=tolkien');
+  const follow = await call('/monitor', { kind: 'author', external: '656' });
+  await call('/monitor/' + follow.id + '/refresh', {});
+  const extra = Object.fromEntries((await call('/monitor/' + follow.id + '/books')).map(b => [b.title, b.extra]));
+  assert.deepEqual(extra, { 'The Hobbit': null, 'The Fellowship of the Ring': null, 'The Silmarillion': null, 'Il Signore degli Anelli': 'Other-language title',
+    'Pán prstenů': 'Other-language title', 'Sagan om ringen': 'Other-language title', "Le Morte d'Arthur": null }, 'a well-read book under its own title stays in');
 });

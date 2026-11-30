@@ -25,9 +25,6 @@ function registerBookConnections({ app, db, getSetting, secrets, requireAdmin, q
     let entries;
     try { entries = Object.entries(req.body).map(([key, value]) => [key, validateSetting(key, value)]); }
     catch (error) { return res.status(400).json({ error: error.message }); }
-    if (entries.some(([key, value]) => secrets.isSecret(key) && value) && !secrets.status().configured) {
-      return res.status(409).json({ error: 'Configure OMNIBUS_SECRET before saving a member key.' });
-    }
     write(entries);
     res.set('Cache-Control', 'no-store').json(describe());
   });

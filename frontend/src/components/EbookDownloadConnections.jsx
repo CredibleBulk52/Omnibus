@@ -46,16 +46,13 @@ export default function EbookDownloadConnections() {
   }
   function field(key, label, hint) {
     const f = config.fields[key];
-    const secret = key === 'books_aa_key';
-    const clearing = secret && draft[key] === '';
     return <div className="form-group">
       <label className="form-label" htmlFor={'connection-' + key}>{label}</label>
-      <input id={'connection-' + key} className="form-input" type={secret ? 'password' : 'text'}
-        disabled={busy || clearing} autoComplete={secret ? 'new-password' : 'off'} spellCheck={false}
-        value={draft[key] ?? f.value ?? ''} placeholder={secret && f.configured ? 'Configured · enter to replace' : undefined}
-        onChange={e => edit(key, secret && !e.target.value ? undefined : e.target.value)} />
+      <input id={'connection-' + key} className="form-input" type="text"
+        disabled={busy} autoComplete="off" spellCheck={false}
+        value={draft[key] ?? f.value ?? ''}
+        onChange={e => edit(key, e.target.value)} />
       <small className="form-hint">{Object.hasOwn(draft, key) ? (draft[key] ? 'Unsaved' : 'Will use environment or default') : f.source}{hint && ' · ' + hint}</small>
-      {secret && f.source === 'Saved in app' && <button type="button" className="adm-btn" disabled={busy} onClick={() => edit(key, clearing ? undefined : '')}>{clearing ? 'Undo' : 'Clear saved key'}</button>}
     </div>;
   }
   async function save() {
@@ -85,11 +82,9 @@ export default function EbookDownloadConnections() {
             {results[client.id].reported && <> · Client reported <code>{results[client.id].reported}</code></>}</p>}
         </div>)}
       </div>
-      <details><summary>Direct ebook sources</summary>
+      <details><summary>LibGen direct downloads</summary>
         <div className="settings-two-col">
           {field('books_libgen_url', 'LibGen HTTPS origin')}
-          {field('books_aa_url', 'Anna’s Archive HTTPS origin')}
-          {field('books_aa_key', 'Anna’s Archive member key')}
           {field('books_ddl_file_hosts', 'Additional file hosts', 'Comma-separated host names')}
         </div>
       </details>

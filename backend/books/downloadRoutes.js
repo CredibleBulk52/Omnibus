@@ -44,6 +44,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     );
     CREATE INDEX IF NOT EXISTS book_download_due ON book_download_wanted(status, due);
   `);
+  // Reconcile legacy AA transfers once so completed files import and incomplete requests find another source.
+  db.exec("UPDATE book_download_wanted SET status='tracking',due=0 WHERE protocol='anna' AND status IN ('unconfirmed','transfer-review')");
   // After an import: what the books pipeline did with it, followed until it is filed and written (2026-11-30, user:
   // "are we logging that so i can tell?"). followed: JSON of the steps already reported; follow_until: ms.
   const wcols = new Set(db.prepare('PRAGMA table_info(book_download_wanted)').all().map(c => c.name));

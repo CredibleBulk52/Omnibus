@@ -41,13 +41,13 @@ test('ebook connections apply overrides, validate a completed path, and fall bac
   assert.equal(initial.fields.books_qbt_category.source,'From environment');
   assert.equal(initial.fields.books_sab_category.source,'Default');
   assert.equal(historyChecks,0);
-  const changes = {books_qbt_category:'ebooks', books_qbt_client_dir:'D:\\Books', books_aa_url:'https://fixture.invalid', books_aa_key:'fixture-key'};
+  const changes = {books_qbt_category:'ebooks', books_qbt_client_dir:'D:\\Books', books_libgen_url:'https://fixture.invalid'};
   const saved = await (await call('PUT',changes)).json();
   assert.equal(saved.qbt.category,'ebooks');
-  assert.deepEqual(saved.fields.books_aa_key,{source:'Saved in app',configured:true});
-  assert.equal(JSON.stringify(saved).includes('fixture-key'),false);
-  assert.ok(secrets.isSealed(stored('books_aa_key')));
-  assert.deepEqual(direct.enabled,['anna']);
+  assert.equal(saved.fields.books_aa_key,undefined);
+  assert.equal(saved.fields.books_aa_url,undefined);
+  assert.equal((await call('PUT',{books_aa_key:'unused'})).status,400);
+  assert.deepEqual(direct.enabled,['libgen']);
   assert.equal((await call('PUT',{books_qbt_category:'invalid batch',books_qbt_client_dir:'relative'})).status,400);
   assert.equal(getSetting('books_qbt_category'),'ebooks');
   const check = async () => (await call('POST',undefined,'/test/torrent')).json();
@@ -56,10 +56,8 @@ test('ebook connections apply overrides, validate a completed path, and fall bac
   assert.match((await check()).message,/readable at/);
   sample='D:\\Other\\sample.epub';
   assert.equal((await check()).ok,false);
-  const reset = await (await call('PUT',{books_qbt_category:'',books_aa_key:''})).json();
+  const reset = await (await call('PUT',{books_qbt_category:'',books_libgen_url:''})).json();
   assert.equal(reset.qbt.category,'fromenv');
-  assert.deepEqual(direct.enabled,['anna']);
-  await call('PUT',{books_aa_url:''});
   assert.deepEqual(direct.enabled,[]);
 });
 
