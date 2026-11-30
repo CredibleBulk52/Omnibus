@@ -21,6 +21,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   // Extras in a bibliography (2026-11-30): box sets, omnibuses, companion books, other-language titles, duplicate
   // records. Listed under "Show extras", never wanted on their own (future releases or Fill missing); a pick by hand is.
   if (!db.prepare('PRAGMA table_info(book_download_members)').all().some(c => c.name === 'extra')) db.exec('ALTER TABLE book_download_members ADD COLUMN extra TEXT');
+  // One series or author kept by Hardcover under more than one record (2026-11-30: "Aubrey Maturin Novels" and "Aubrey &
+  // Maturin series", both Patrick O'Brian's): followed together, their books merged.
+  db.exec('CREATE TABLE IF NOT EXISTS book_download_follow_aliases (follow TEXT NOT NULL, external TEXT NOT NULL, name TEXT, PRIMARY KEY(follow, external))');
   const log = db.prepare('INSERT INTO book_download_events(wanted,title,status,message,at) VALUES (?,?,?,?,?)');
   const follows = db.prepare('SELECT * FROM book_download_follows WHERE id=?');
   const memberList = db.prepare(`SELECT m.*,w.book,j.status FROM book_download_members m
@@ -56,7 +59,23 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const group = requireFollow(id);
     pending.add(id);
     try {
-      const hits = await source.groupBooks(group.kind, group.external);
+      // The record followed, then any other records of the same series or author; a book listed by more than one
+      // counts once (its title before any subtitle), with the first record's number.
+      const externals = [group.external, ...db.prepare('SELECT external FROM book_download_follow_aliases WHERE follow=?').all(id).map(r => r.external)];
+      const hits = [];
+      const flat = t => String(t || '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+      const short = t => flat(String(t || '').split(/\s*[:(]\s*/)[0]);
+      const num = p => (p == null || p === '' ? null : Number(p));
+      for (const [i, external] of externals.entries()) {
+        const list = await source.groupBooks(group.kind, external);
+        if (!i) { hits.push(...list); continue; }
+        // Another record: a book already listed (same title, or same title before its subtitle and the same number) is skipped.
+        for (const hit of list) {
+          const had = hits.find(h => flat(h.title) === flat(hit.title) || (short(h.title) === short(hit.title) && (num(h.position) == null || num(hit.position) == null || num(h.position) === num(hit.position))));
+          if (!had) hits.push(hit);
+          else if (had.position == null && hit.position != null) had.position = hit.position;
+        }
+      }
       db.transaction(() => {
         const current = follows.get(id);
         if (!current) return;
@@ -94,8 +113,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (row) await refresh(row.id);
   }
   if (startWorker) setInterval(() => tick().catch(() => {}),30000).unref();
-  app.get(api, access, handle(() => db.prepare(`SELECT f.*,(SELECT COUNT(*) FROM book_download_members m WHERE m.follow=f.id) AS total
-    FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all()));
+  app.get(api, access, handle(() => db.prepare(`SELECT f.*,(SELECT COUNT(*) FROM book_download_members m WHERE m.follow=f.id) AS total,
+    (SELECT json_group_array(COALESCE(a.name, a.external)) FROM book_download_follow_aliases a WHERE a.follow=f.id) AS aliases
+    FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all().map(f => ({ ...f, aliases: JSON.parse(f.aliases || '[]') }))));
   app.get(api + '/search', access, handle(async req => {
     const kind = kindOf(req.query.kind), q = String(req.query.q || '').trim();
     if (q.length < 2 || q.length > 200) throw fault('Enter 2 to 200 characters.',400);
@@ -111,11 +131,31 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
       : people.filter(p => person(p.name) === person(g.name) || (g.personal && person(p.name) === person(g.personal))).reduce((a,p) => a + p.n, 0);
     const hits = found.map(g => ({ ...g, owned: inLibrary(g), exact: norm(g.name) === norm(q) }))
       .sort((a,b) => (b.books > 0) - (a.books > 0) || b.exact - a.exact || b.owned - a.owned || b.readers - a.readers || b.books - a.books);
+    // Records of one series or author grouped under the best one ("also listed as …"): same author and a close name or
+    // shared titles for a series; the same person for an author.
+    const STOP = new Set(['series','novels','novel','saga','the','and','books','book','a','of']);
+    const words = n => new Set(norm(String(n).replace(/&/g,' and ')).split(' ').filter(w => w && !STOP.has(w)));
+    const close = (a,b) => { const x = words(a), y = words(b); const both = [...x].filter(w => y.has(w)).length; return both > 0 && both / new Set([...x,...y]).size >= 0.5; };
+    const shortTitle = t => norm(String(t).split(/\s*[:(]\s*/)[0]);
+    // "O'Brian" and "Patrick O'Brian": the same surname, and one name's words all in the other's (or the same first name).
+    const sameAuthor = (a,b) => {
+      if (!a || !b) return false;
+      const x = person(a).split(' '), y = person(b).split(' ');
+      return x.at(-1) === y.at(-1) && (x[0] === y[0] || x.every(w => y.includes(w)) || y.every(w => x.includes(w)));
+    };
+    const same = (a,b) => kind === 'author' ? person(a.name) === person(b.name) || (!!a.personal && person(a.personal) === person(b.personal || b.name))
+      : sameAuthor(a.author, b.author) && (close(a.name,b.name) || (a.titles || []).some(t => (b.titles || []).map(shortTitle).includes(shortTitle(t))));
+    const grouped = [];
     for (const g of hits) {
+      const home = grouped.find(p => same(p, g));
+      if (home) home.also.push({ id: g.id, name: g.name, books: g.books, author: g.author || null });
+      else grouped.push({ ...g, also: [] });
+    }
+    for (const g of grouped) {
       searchHits.set(kind+'/'+g.id,{ ...g, until:Date.now()+900000 });
       if (searchHits.size > 1000) searchHits.delete(searchHits.keys().next().value);
     }
-    return hits;
+    return grouped;
   }));
   app.post(api, access, handle(req => {
     const kind = kindOf(req.body?.kind), external = String(req.body?.external);
@@ -123,6 +163,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (!hit || hit.until < Date.now()) throw fault('Search for the name again.');
     const inserted = db.prepare('INSERT OR IGNORE INTO book_download_follows(id,kind,external,name,since) VALUES (?,?,?,?,?)').run(randomUUID(),kind,external,hit.name,today());
     const group = db.prepare('SELECT * FROM book_download_follows WHERE kind=? AND external=?').get(kind,external);
+    // The other records of the same series or author, as the search grouped them.
+    for (const a of hit.also || []) db.prepare('INSERT OR IGNORE INTO book_download_follow_aliases VALUES (?,?,?)').run(group.id, String(a.id), a.name || null);
     if (inserted.changes) log.run(group.id,group.name,kind,'Started following '+kind+'.',Date.now());
     if (!group.checked && startWorker) refresh(group.id).catch(() => {});
     return group;
@@ -159,6 +201,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
       const group = follows.get(req.params.id);
       if (group) log.run(group.id,group.name,'unfollowed','Stopped following '+group.kind+'.',Date.now());
       db.prepare('DELETE FROM book_download_members WHERE follow=?').run(req.params.id);
+      db.prepare('DELETE FROM book_download_follow_aliases WHERE follow=?').run(req.params.id);
       db.prepare('DELETE FROM book_download_follows WHERE id=?').run(req.params.id);
     })();
     return { ok:true };

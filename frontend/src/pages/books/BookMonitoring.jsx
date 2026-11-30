@@ -59,14 +59,15 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
         <div className="bks-dl-copy"><strong>{g.name}</strong>{i === 0 && (g.exact || g.owned > 0) && g.books > 0 && <span className="bks-dl-best">Best match</span>}
           <small>{[kind === 'series' && g.author && 'by ' + g.author, g.personal, g.books ? g.books + (g.books === 1 ? ' book' : ' books') + (g.listed > g.books ? ' (' + g.listed + ' editions and extras listed)' : '') : 'Empty record on Hardcover',
             g.readers ? g.readers + ' readers' : null, g.owned ? 'In your library: ' + g.owned : null].filter(Boolean).join(' · ')}</small>
-          {(g.titles?.length > 0 || g.series?.length > 0) && <small>{[g.series?.length ? 'Series: ' + g.series.join(', ') : null, g.titles?.length ? 'Books: ' + g.titles.join(', ') : null].filter(Boolean).join(' · ')}</small>}</div>
+          {(g.titles?.length > 0 || g.series?.length > 0) && <small>{[g.series?.length ? 'Series: ' + g.series.join(', ') : null, g.titles?.length ? 'Books: ' + g.titles.join(', ') : null].filter(Boolean).join(' · ')}</small>}
+          {g.also?.length > 0 && <small className="bks-dl-also">Also on Hardcover as {g.also.map(a => a.name + (a.books ? ' (' + a.books + ')' : '')).join(', ')}. Following includes {g.also.length === 1 ? 'it' : 'them'}; books listed twice count once.</small>}</div>
         {groups.some(item => item.external===g.id) ? <span>Following</span> : button('Follow',() => action('',{kind,external:g.id},added => {
           setHits(null); expand(added.id); onFollowed();
         }))}</li>)}</ul> : <BkEmpty title="No matches" />)}</section>}
     {!groups.length ? <BkEmpty title={kind === 'series' ? 'No series followed yet' : 'No authors followed yet'} /> :
       <ul className="bks-dl-list">{groups.map(g => <li key={g.id}>
         <button className="bks-dl-group" aria-expanded={open===g.id} onClick={() => expand(open===g.id ? null : g.id)}>
-          <strong>{g.name}</strong><span>{g.checked ? g.total+' books' : 'Awaiting first check'} · {open===g.id ? 'Collapse' : 'Details'}</span></button>
+          <strong>{g.name}</strong><span>{g.checked ? g.total+' books' : 'Awaiting first check'}{g.aliases?.length ? ' · with ' + g.aliases.join(', ') : ''} · {open===g.id ? 'Collapse' : 'Details'}</span></button>
         {open===g.id && <div className="bks-dl-group-body">
           <div className="bks-dl-actions"><label><input type="checkbox" checked={!!g.future} disabled={working}
             onChange={e => action('/'+g.id+'/future',{enabled:e.target.checked})} /> Want future releases</label>

@@ -77,11 +77,12 @@ test('Follow search: matches ranked by name, the library and readers, with what 
   const server = app.listen(0); t.after(() => server.close());
   const get = async qs => (await fetch(`http://127.0.0.1:${server.address().port}/api/book-downloads/monitor/search?${qs}`)).json();
   const series = await get('kind=series&q=hannibal');
-  assert.deepEqual(series.map(s => [s.id, s.owned, s.exact]), [['8637', 0, true], ['5525', 1, false], ['238117', 0, true]], 'empty record last');
+  assert.deepEqual(series.map(s => [s.id, s.owned, s.exact]), [['8637', 0, true], ['5525', 1, false]]);
+  assert.deepEqual(series[1].also.map(a => a.id), ['238117'], 'the empty record of the same series is grouped under it');
   const lecter = await get('kind=series&q=hannibal%20lecter');
   assert.equal(lecter[0].id, '5525');
   const authors = await get('kind=author&q=thomas%20harris');
-  assert.deepEqual(authors.map(a => [a.id, a.owned]), [['255684', 1], ['185460', 1]], 'the fuller record first');
+  assert.deepEqual(authors.map(a => [a.id, a.owned, a.also.map(x => x.id)]), [['255684', 1, ['185460']]], 'one author, the fuller record first');
 });
 
 test('a followed author: box sets, companions, other-language titles, duplicates and little-read records are extras, never wanted on their own', async t => {
@@ -116,4 +117,30 @@ test('a followed author: box sets, companions, other-language titles, duplicates
   await call('/monitor/' + follow.id + '/fill', { ids: 'all' });
   const wanted = (await call('')).map(w => w.book.title).sort();
   assert.deepEqual(wanted, ['Hannibal', 'Hannibal Rising', 'Red Dragon', 'The Silence of the Lambs'], 'Fill missing: released, not extras');
+});
+
+test('one series under two Hardcover records (Aubrey-Maturin): one result, followed together, each book once', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const b = (id, title, position) => ({ source: 'hardcover', sourceId: String(id), title, authors: [{ name: "Patrick O'Brian", role: 'author' }], isbns: [], position, releaseDate: '1990-01-01', readers: 100 });
+  const hardcover = {
+    findGroups: async () => [
+      { id: '1', name: 'Aubrey Maturin Novels', author: "O'Brian", books: 17, readers: 11, titles: ['The Thirteen-Gun Salute', 'The Mauritius Command'] },
+      { id: '2', name: 'Aubrey & Maturin series', author: "Patrick O'Brian", books: 18, readers: 8, titles: ['The Thirteen-Gun Salute: A Classic Historical Adventure', 'The Yellow Admiral: An immersive novel'] },
+      { id: '3', name: 'Aubrey', author: 'Someone Else', books: 2, readers: 1, titles: [] }],
+    groupBooks: async (kind, id) => id === '1' ? [b(11, 'Master and Commander', null), b(12, 'The Mauritius Command', '4'), b(13, 'The Thirteen-Gun Salute', '13')]
+      : [b(21, 'Master and Commander: The First Aubrey-Maturin Novel', '1'), b(22, 'The Thirteen-Gun Salute: A Classic Historical Adventure', '13'), b(23, 'The Yellow Admiral: An immersive novel', '18')],
+  };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/book-downloads`;
+  const call = async (u, body) => (await fetch(base + u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  const hits = await call('/monitor/search?kind=series&q=aubrey%20maturin');
+  assert.deepEqual(hits.map(h => [h.id, h.also.map(a => a.id)]), [['1', ['2']], ['3', []]], "a different author's 'Aubrey' stays apart");
+  const follow = await call('/monitor', { kind: 'series', external: '1' });
+  await call('/monitor/' + follow.id + '/refresh', {});
+  const books = await call('/monitor/' + follow.id + '/books');
+  assert.deepEqual(books.map(x => [x.position, x.title]), [[1, 'Master and Commander'], [4, 'The Mauritius Command'], [13, 'The Thirteen-Gun Salute'], [18, 'The Yellow Admiral: An immersive novel']]);
+  const list = await call('/monitor');
+  assert.deepEqual(list[0].aliases, ['Aubrey & Maturin series']);
 });
