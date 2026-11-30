@@ -14,12 +14,16 @@ services:
       - "${PORT:-9811}:${PORT:-9811}"
     env_file:
       - .env.test
+    environment:
+      BOOKS_SAB_HOST_DIR: "${BOOKS_SAB_HOST_DIR:-./_test-data/incoming/sab}"
+      BOOKS_QBT_HOST_DIR: "${BOOKS_QBT_HOST_DIR:-./_test-data/incoming/qbt}"
     volumes:
       - ./_test-data:/appdata
       - ./_test-data/backups:/backups
       - ./_test-data/logs:/logs
       - "${COMICS_HOST_PATH}:/comics:ro"
       - ./_test-data/books-library:/books
+      - "${MANGA_DOWNLOADS_HOST_DIR:-./_test-data/incoming/manga}:/downloads/omnibus-manga:ro"
       - "${BOOKS_SAB_HOST_DIR:-./_test-data/incoming/sab}:/book-downloads/sab:ro"
       - "${BOOKS_QBT_HOST_DIR:-./_test-data/incoming/qbt}:/book-downloads/qbt:ro"
       - "${AUDIOBOOKS_HOST_PATH}:/audiobooks:ro"

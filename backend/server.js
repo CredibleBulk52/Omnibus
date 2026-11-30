@@ -4808,6 +4808,9 @@ require('./home').registerHome({ app, charMapCache, db, fetchAllSeries, getReadi
 // ─── SERVE FRONTEND ───────────────────────────────────────────────
 
 // ─── Settings API ────────────────────────────────────────────────
+const { definitions: ebookConnectionFields } = require('./books/downloadSettings');
+require('./books/connectionRoutes').registerBookConnections({ app, db, getSetting, secrets, requireAdmin, qbtLogin });
+
 // Settings hold API keys and service passwords, so only the admin sees them.
 // Other users get just the flags the app's menus need.
 const USER_VISIBLE_SETTINGS = ['download_manager_admin_only', 'catalog_publisher_notes', 'shelves_enabled'];   // catalog_publisher_notes: admin text on the Essentials publisher bars (2026-10-28); shelves_enabled: the series page's views (2026-11-14)
@@ -4816,7 +4819,11 @@ app.get('/api/settings', (req, res) => {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const isAdminUser = req.user?.role === 'admin';
   const obj = {};
-  rows.forEach(r => { if (isAdminUser || USER_VISIBLE_SETTINGS.includes(r.key)) obj[r.key] = secrets.isSecret(r.key) ? secrets.mask(r.value, r.key) : r.value; });
+  rows.forEach(r => {
+    if (!Object.hasOwn(ebookConnectionFields, r.key) && (isAdminUser || USER_VISIBLE_SETTINGS.includes(r.key))) {
+      obj[r.key] = secrets.isSecret(r.key) ? secrets.mask(r.value, r.key) : r.value;
+    }
+  });
   res.json(obj);
 });
 
@@ -4824,6 +4831,7 @@ app.post('/api/settings', requireAdmin, (req, res) => {
   const updates = req.body;
   const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
   Object.entries(updates).forEach(([k, v]) => {
+    if (Object.hasOwn(ebookConnectionFields, k)) return;
     if (!secrets.isSecret(k)) return stmt.run(k, v);
     if (secrets.isMask(v)) return;                          // the masked value came back unchanged
     stmt.run(k, secrets.seal(typeof v === 'string' ? v.trim() : v));
@@ -5081,8 +5089,8 @@ app.get('/api/publishers/suggest-directory', requireAuth, (req, res) => {
 // Test Prowlarr connection
 app.get('/api/settings/test/prowlarr', requireAdmin, async (req, res) => {
   try {
-    const url = getSetting('prowlarr_url');
-    const key = getSetting('prowlarr_api_key');
+    const url = getSetting('prowlarr_url') || process.env.PROWLARR_URL;
+    const key = getSetting('prowlarr_api_key') || process.env.PROWLARR_API_KEY;
     const r = await axios.get(`${url}/api/v1/indexer`, {
       headers: { 'X-Api-Key': key },
       timeout: 5000,
@@ -5096,8 +5104,8 @@ app.get('/api/settings/test/prowlarr', requireAdmin, async (req, res) => {
 // Test SABnzbd connection
 app.get('/api/settings/test/sabnzbd', requireAdmin, async (req, res) => {
   try {
-    const url = getSetting('sabnzbd_url');
-    const key = getSetting('sabnzbd_api_key');
+    const url = getSetting('sabnzbd_url') || process.env.SABNZBD_URL;
+    const key = getSetting('sabnzbd_api_key') || process.env.SABNZBD_API_KEY;
     const r = await axios.get(`${url}/api`, {
       params: { apikey: key, mode: 'version', output: 'json' },
       timeout: 5000,

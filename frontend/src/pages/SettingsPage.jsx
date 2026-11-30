@@ -1,4 +1,5 @@
 import MissingCatalogStatus from '../components/MissingCatalogStatus';
+import EbookDownloadConnections from '../components/EbookDownloadConnections';
 import { BrandingEditor } from '../components/BrandingSettings';
 import { useConfirm } from '../components/Confirm';
 import '../comicSettings.css';
@@ -754,10 +755,11 @@ export function ConnectionsSection({ compact = false } = {}) {
 
         {/* qBittorrent — Manga */}
         <div className="settings-card">
-          <div className="settings-card-title">qBittorrent (Manga) <InfoTip text="Used for manga torrent downloads from Nyaa. Save path is the host machine path sent to qBittorrent. Completed path is the container path Omnibus reads from after download. The Comics connection uses the same URL, username and password; categories and paths are separate." position="right" /></div>
+          <div className="settings-card-title">qBittorrent <InfoTip text="Comics, Manga and Books share this URL, username and password. Each uses its own category and folders." position="right" /></div>
           {field('qbittorrent_url', 'URL', 'text', 'e.g. http://192.168.1.248:8080')}
           {field('qbittorrent_username', 'Username', 'text')}
           {field('qbittorrent_password', 'Password', 'password')}
+          <h4>Manga</h4>
           {field('qbittorrent_category', 'Category', 'text', 'e.g. manga')}
           {field('qbittorrent_savepath', 'Save Path (host)', 'text', 'Host path sent to qBittorrent when adding a torrent. e.g. D:\\Downloads\\omnibus-manga or /data/torrents')}
           {field('torrent_completed_path', 'Completed Path (container)', 'text', 'Container path manga post-processor scans. Default: /downloads/torrents')}
@@ -772,7 +774,7 @@ export function ConnectionsSection({ compact = false } = {}) {
 
         {/* qBittorrent — Comics */}
         <div className="settings-card">
-          <div className="settings-card-title">qBittorrent (Comics) <InfoTip text="Used for comic torrent downloads from Prowlarr indexers. Connection settings (URL/username/password) come from qBittorrent (Manga) — only the category and paths differ. Use this category in qBittorrent so comic torrents land in their own folder, separate from manga." position="right" /></div>
+          <div className="settings-card-title">qBittorrent (Comics) <InfoTip text="Used for comic torrent downloads from Prowlarr indexers. Connection settings (URL/username/password) come from the shared qBittorrent connection — only the category and paths differ. Use this category in qBittorrent so comic torrents land in their own folder, separate from manga." position="right" /></div>
           {field('qbittorrent_comic_category', 'Category', 'text', 'e.g. comics — must exist in qBittorrent (right-click Categories → Add)')}
           {field('qbittorrent_comic_savepath', 'Save Path (host)', 'text', 'Host path sent to qBittorrent for comic torrents. Often the same path SAB uses, e.g. D:\\Downloads\\omnibus')}
           {field('qbittorrent_comic_completed_path', 'Completed Path (container)', 'text', 'Container path Omnibus reads completed comic torrents from. Often the same as SAB completed_path, e.g. /downloads/omnibus')}
@@ -787,6 +789,8 @@ export function ConnectionsSection({ compact = false } = {}) {
             The test verifies the connection, that the configured category exists in qBittorrent, and that the completed path is readable from the Omnibus container.
           </p>
         </div>
+
+        <EbookDownloadConnections />
 
         {/* GetComics DDL */}
         <div className="settings-card">

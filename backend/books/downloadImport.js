@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { formats, norm } = require('./downloadClients');
+const { bookMapping } = require('./downloadSettings');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
 const { readPdf } = require('./pdf');
@@ -12,10 +13,9 @@ function inside(root, file) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-async function completedPath(protocol, reported, env = process.env) {
-  const sab = protocol === 'usenet';
-  const prefix = (env[sab ? 'BOOKS_SAB_CLIENT_DIR' : 'BOOKS_QBT_CLIENT_DIR'] || '/downloads/books').replace(/\\/g, '/').replace(/\/+$/, '');
-  const mount = env[sab ? 'BOOKS_SAB_MOUNT' : 'BOOKS_QBT_MOUNT'] || (sab ? '/book-downloads/sab' : '/book-downloads/qbt');
+async function completedPath(protocol, reported, env = process.env, getSetting) {
+  const { client, mount } = bookMapping(protocol, getSetting, env);
+  const prefix = client.replace(/\\/g, '/').replace(/\/+$/, '');
   const clientPath = String(reported || '').replace(/\\/g, '/');
   if (!clientPath.startsWith(prefix + '/') || clientPath.split('/').includes('..')) throw Error('The client path is outside its configured completed books folder.');
   const root = await fs.realpath(mount);
@@ -99,5 +99,5 @@ async function importBook({ book, completed, getRoot, db, scanner }) {
   if (!copy) throw Error('The scanner did not catalogue the verified ebook.');
   return copy.book_id;
 }
-module.exports = { importBook, completedPath, sameBook };
+module.exports = { importBook, completedPath, candidates, sameBook };
 

@@ -1,0 +1,103 @@
+import React, { useEffect, useState } from 'react';
+
+const endpoint = '/api/settings/ebook-downloads';
+const clients = [
+  { id: 'sab', name: 'SABnzbd', protocol: 'usenet' },
+  { id: 'qbt', name: 'qBittorrent', protocol: 'torrent' },
+];
+
+async function request(url, options) {
+  const response = await fetch(url, options);
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || 'Request failed (' + response.status + ').');
+  return result;
+}
+
+export default function EbookDownloadConnections() {
+  const [config, setConfig] = useState(null);
+  const [draft, setDraft] = useState({});
+  const [results, setResults] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const dirty = Object.keys(draft).length > 0;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request(endpoint, { signal: controller.signal }).then(setConfig).catch(error => {
+      if (!controller.signal.aborted) setMessage(error.message);
+    });
+    return () => controller.abort();
+  }, []);
+
+  async function run(action) {
+    setBusy(true);
+    setMessage('');
+    try { await action(); } catch (err) { setMessage(err.message); }
+    finally { setBusy(false); }
+  }
+  function edit(key, value) {
+    setMessage('');
+    setDraft(prev => {
+      const next = { ...prev };
+      if (value === undefined || value === config.fields[key].value) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  }
+  function field(key, label, hint) {
+    const f = config.fields[key];
+    const secret = key === 'books_aa_key';
+    const clearing = secret && draft[key] === '';
+    return <div className="form-group">
+      <label className="form-label" htmlFor={'connection-' + key}>{label}</label>
+      <input id={'connection-' + key} className="form-input" type={secret ? 'password' : 'text'}
+        disabled={busy || clearing} autoComplete={secret ? 'new-password' : 'off'} spellCheck={false}
+        value={draft[key] ?? f.value ?? ''} placeholder={secret && f.configured ? 'Configured · enter to replace' : undefined}
+        onChange={e => edit(key, secret && !e.target.value ? undefined : e.target.value)} />
+      <small className="form-hint">{Object.hasOwn(draft, key) ? (draft[key] ? 'Unsaved' : 'Will use environment or default') : f.source}{hint && ' · ' + hint}</small>
+      {secret && f.source === 'Saved in app' && <button type="button" className="adm-btn" disabled={busy} onClick={() => edit(key, clearing ? undefined : '')}>{clearing ? 'Undo' : 'Clear saved key'}</button>}
+    </div>;
+  }
+  async function save() {
+    const updated = await request(endpoint, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(draft)});
+    setConfig(updated);
+    setDraft({});
+    setResults({});
+    setMessage('Ebook settings saved.');
+  }
+  async function test(client) {
+    setResults(prev => ({ ...prev, [client.id]: null }));
+    const result = await request(endpoint + '/test/' + client.protocol, { method: 'POST' });
+    setResults(prev => ({ ...prev, [client.id]: result }));
+  }
+  return <div className="settings-card" style={{gridColumn:'1 / -1'}}>
+    <h3 className="settings-card-title">Ebook downloads</h3>
+    {!config?.fields ? <p className="form-hint" role="status">{message || 'Loading ebook settings…'}</p> : <>
+      <p className="form-hint">Uses the shared Prowlarr, SABnzbd and qBittorrent logins above. Save changed logins with Save Changes before testing.</p>
+      <div className="settings-two-col">
+        {clients.map(client => <div key={client.id}>
+          <h4>{client.name} · Books</h4>
+          {field('books_' + client.id + '_category', 'Ebook category')}
+          {field('books_' + client.id + '_client_dir', client.id === 'qbt' ? 'Ebook save path in qBittorrent' : 'Completed ebook folder in SABnzbd', 'Use the path the client reports')}
+          <p className="form-hint">Docker mount · <code>{config[client.id].host || 'See Docker Compose'}</code> → <code>{config[client.id].mount}</code></p>
+          <button type="button" className="adm-btn" disabled={busy || dirty} onClick={() => run(() => test(client))}>Test {client.name} for books</button>
+          {results[client.id] && <p role="status" className="form-hint">{results[client.id].ok ? '' : 'Check failed · '}{results[client.id].message}
+            {results[client.id].reported && <> · Client reported <code>{results[client.id].reported}</code></>}</p>}
+        </div>)}
+      </div>
+      <details><summary>Direct ebook sources</summary>
+        <div className="settings-two-col">
+          {field('books_libgen_url', 'LibGen HTTPS origin')}
+          {field('books_aa_url', 'Anna’s Archive HTTPS origin')}
+          {field('books_aa_key', 'Anna’s Archive member key')}
+          {field('books_ddl_file_hosts', 'Additional file hosts', 'Comma-separated host names')}
+        </div>
+      </details>
+      <div className="a-flex a-ai-c a-gap-10 a-mt-8">
+        <button className="adm-btn adm-btn-primary" type="button" disabled={busy || !dirty} onClick={() => run(save)}>Save ebook settings</button>
+        {dirty && <button className="adm-btn" type="button" disabled={busy} onClick={() => {setDraft({});setMessage('');}}>Discard edits</button>}
+        <span role="status">{busy ? 'Working…' : message}</span>
+      </div>
+    </>}
+  </div>;
+}

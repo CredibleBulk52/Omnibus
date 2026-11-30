@@ -18,8 +18,12 @@ COMICS_HOST_PATH=
 BOOKS_HOST_PATH=D:\Books
 AUDIOBOOKS_HOST_PATH=D:\AudioBooks
 
+# Test Manga path check (read-only). Set this to qBittorrent's completed manga folder.
+MANGA_DOWNLOADS_HOST_DIR=./_test-data/incoming/manga
+
 # Host folders must contain the same completed files as the matching client's folder.
-# Set these in .env.test, and create the books category in each client you use.
+# Set host mounts here. Client paths and categories can be overridden in Settings > Connections.
+# Create the ebook category in each download client you use.
 BOOKS_SAB_HOST_DIR=./_test-data/incoming/sab
 BOOKS_SAB_CLIENT_DIR=/downloads/books
 BOOKS_SAB_CATEGORY=books
@@ -28,7 +32,7 @@ BOOKS_QBT_CLIENT_DIR=/downloads/books
 BOOKS_QBT_CATEGORY=books
 
 # Optional ebook direct sources. Set a trusted HTTPS origin for each source you use.
-# Anna's Archive uses the member fast-download API. Keep the key in .env.test.
+# Direct source settings can also be saved in Settings > Connections (member key encrypted).
 BOOKS_LIBGEN_URL=
 BOOKS_AA_URL=
 BOOKS_AA_KEY=
