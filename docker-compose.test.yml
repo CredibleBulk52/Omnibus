@@ -14,12 +14,6 @@ services:
       - "${PORT:-9811}:${PORT:-9811}"
     env_file:
       - .env.test
-    environment:
-      OMNIBUS_TEST_INSTANCE: "1"
-      COMICS_HOST_PATH: "${COMICS_HOST_PATH}"
-      AUDIOBOOKS_HOST_PATH: "${AUDIOBOOKS_HOST_PATH}"
-      BOOKS_SAB_HOST_DIR: "${BOOKS_SAB_HOST_DIR:-./_test-data/incoming/sab}"
-      BOOKS_QBT_HOST_DIR: "${BOOKS_QBT_HOST_DIR:-./_test-data/incoming/qbt}"
     volumes:
       - ./_test-data:/appdata
       - ./_test-data/backups:/backups

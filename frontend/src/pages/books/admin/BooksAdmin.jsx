@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import SetupWizard from '../../../components/SetupWizard';
 import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
 import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
 import BackupsSection from '../../BackupsSection';
@@ -447,7 +446,6 @@ export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', goo
 
 // The settings both sides share, in the Books look (user, 2026-11-26). The sections are the comics ones; only
 // their colours and type change (booksAdmin.css .bks-shared).
-
 export function BooksSettingsPage() {
   const [open, toggle] = useOpenGroups([]);
   useEffect(() => { document.title = 'Settings · Books · Omnibus'; }, []);
@@ -457,7 +455,6 @@ export function BooksSettingsPage() {
       <BkTitle eyebrow="Shared with Comics" title="Settings" icon="settings" note="One set of settings for the whole app: changes here are the same changes as in the Comics settings." />
       <p className="bka-hint">Books folder, scanning and metadata are on the <Link to="/books/admin">Library</Link> page.</p>
       <div className="admin-groups">
-        {group('setup', 'Setup', 'Check folders and configure metadata and download services', <SetupWizard />)}
         {group('connections', 'Connections', 'Book sources (Hardcover, Google Books, Open Library) and their usage, comic sources and download services', <><ConnectionsSection compact /><BookSourcesUsage /></>)}
         {group('ai', 'AI', 'Provider keys, model choices and usage', <AiModelsSettings compact />)}
         {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}

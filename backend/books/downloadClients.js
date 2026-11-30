@@ -3,7 +3,6 @@ const axios = require('axios');
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
 
-const { mapping } = require('./setupConfig');
 const formats = ['epub', 'azw3', 'mobi', 'pdf'];
 const norm = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const phrase = (text, term) => term && (' ' + text + ' ').includes(' ' + term + ' ');
@@ -38,7 +37,7 @@ function rankReleases(book, results) {
 
 function createClients(getSetting, qbtLogin, http = axios) {
   const setting = (key, env) => getSetting(key) || process.env[env];
-  const category = protocol => mapping(protocol,getSetting).category;
+  const category = protocol => (protocol === 'usenet' ? process.env.BOOKS_SAB_CATEGORY : process.env.BOOKS_QBT_CATEGORY) || 'books';
   async function search(book) {
     const base = setting('prowlarr_url', 'PROWLARR_URL'), key = setting('prowlarr_api_key', 'PROWLARR_API_KEY');
     if (!base || !key) throw Error('Connect Prowlarr in Settings.');
@@ -75,24 +74,13 @@ function createClients(getSetting, qbtLogin, http = axios) {
     const client = await qbt();
     if (!Object.hasOwn((await client.get('torrents/categories')).data, cat)) throw Error('Create the ebook category in qBittorrent: ' + cat);
   }
-  // Read-only client history for the setup wizard. Only sample completed jobs in the ebook category.
-  async function completedSample(protocol) {
-    const cat = category(protocol);
-    if (protocol === 'usenet') {
-      const result = await sab({mode:'history',category:cat,limit:50});
-      return result.history?.slots?.find(j => j.category === cat && j.status === 'Completed' && j.storage)?.storage || null;
-    }
-    const client = await qbt();
-    const {data} = await client.get('torrents/info',{params:{category:cat,filter:'completed',limit:50}});
-    return data.find(t => t.category === cat && t.progress === 1 && t.amount_left === 0 && t.content_path)?.content_path || null;
-  }
   async function submit(release, token) {
     if (release.protocol === 'usenet') {
       const data = await sab({ mode: 'addurl', name: release.url, nzbname: token, cat: category('usenet') });
       return data.nzo_ids?.[0] || '';
     }
     const client = await qbt();
-    const form = new URLSearchParams({ urls: release.url, category: category('torrent'), tags: token, savepath: mapping('torrent',getSetting).client });
+    const form = new URLSearchParams({ urls: release.url, category: category('torrent'), tags: token, savepath: process.env.BOOKS_QBT_CLIENT_DIR || '/downloads/books' });
     const { data } = await client.post('torrents/add', form);
     if (String(data).trim() !== 'Ok.') throw Error('qBittorrent did not confirm the download.');
     return '';
@@ -117,7 +105,7 @@ function createClients(getSetting, qbtLogin, http = axios) {
     if (torrent.progress === 1 && torrent.amount_left === 0 && !/checking|moving/i.test(torrent.state)) return { file: torrent.content_path };
     return { progress: Math.floor(torrent.progress * 100), id: torrent.hash };
   }
-  return { search, prepare, completedSample, submit, poll, configured: () => !!(setting('prowlarr_url','PROWLARR_URL') && setting('prowlarr_api_key','PROWLARR_API_KEY')) };
+  return { search, prepare, submit, poll, configured: () => !!(setting('prowlarr_url','PROWLARR_URL') && setting('prowlarr_api_key','PROWLARR_API_KEY')) };
 }
 module.exports = { createClients, rankReleases, formats, norm };
 

@@ -1,4 +1,3 @@
-import SetupWizard from '../components/SetupWizard';
 import MissingCatalogStatus from '../components/MissingCatalogStatus';
 import { BrandingEditor } from '../components/BrandingSettings';
 import { useConfirm } from '../components/Confirm';
@@ -549,40 +548,29 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
 }
 
 // ─── Connections Section ──────────────────────────────────────────
-function useSettingsDraft(ownedKeys) {
+export function ConnectionsSection({ compact = false } = {}) {
   const [settings, setSettings] = useState({});
-  const initial = useRef({});
-  const [saveError, setSaveError] = useState('');
   const [saving, setSaving]     = useState(false);
   const [saved, setSaved]       = useState(false);
+  const [testing, setTesting]   = useState({});
+  const [results, setResults]   = useState({});
 
   useEffect(() => {
-    fetch('/api/settings').then(r => r.json()).then(data => { initial.current = data; setSettings(data); }).catch(() => setSaveError('Could not load settings.'));
+    fetch('/api/settings').then(r => r.json()).then(setSettings);
   }, []);
 
   const save = async () => {
     setSaving(true);
-    setSaveError('');
-    const changed = Object.fromEntries(Object.entries(settings).filter(([key, value]) =>
-      ownedKeys ? ownedKeys.includes(key) : value !== initial.current[key]));
-    try {
-      const response = await fetch('/api/settings', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changed),
-      });
-      if (!response.ok) throw Error();
-      initial.current = settings;
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
-    } catch { setSaveError('Could not save settings.'); }
-    finally { setSaving(false); }
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // AI key/models are saved by the AI Models tab; never send stale copies.
+      body: JSON.stringify(Object.fromEntries(Object.entries(settings).filter(([k]) => !/^(ai_|anthropic_|assistant_(list_)?model$)/.test(k)))),
+    });
+    setSaving(false);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
   };
-  return { settings, setSettings, saving, saved, saveError, save };
-}
-
-export function ConnectionsSection({ compact = false } = {}) {
-  const { settings, setSettings, saving, saved, saveError, save } = useSettingsDraft();
-  const [testing, setTesting]   = useState({});
-  const [results, setResults]   = useState({});
 
   const test = async (svc, queryString = '') => {
     // queryString: optional querystring (e.g. 'which=comic') so test endpoints
@@ -652,7 +640,6 @@ export function ConnectionsSection({ compact = false } = {}) {
 
   return (
     <section className="settings-section">
-      {saveError && <p role="alert">{saveError}</p>}
       <div className="settings-section-header">
         <div>
           <h2 className="settings-section-title">Connections <InfoTip text="API keys and URLs for external services. Values saved here take priority over environment variables." /></h2>
@@ -898,7 +885,25 @@ export function OIDCSection() {
 export const namingExample = template => String(template || '').replace(/\$(Series|Issue|Year|Title)/g, (_, key) => ({ Series: 'Secret Wars', Issue: '001', Year: '1984', Title: 'The War Begins!' }[key]));
 
 export function PostProcessingSection({ compact = false } = {}) {
-  const { settings, setSettings, saving, saved, saveError, save } = useSettingsDraft(['file_format', 'folder_format', 'downloads_path', 'cv_poll_interval_days']);
+  const [settings, setSettings] = useState({});
+  const [saving, setSaving]     = useState(false);
+  const [saved, setSaved]       = useState(false);
+
+  useEffect(() => {
+    fetch('/api/settings').then(r => r.json()).then(setSettings);
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+    setSaving(false);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
 
   const field = (key, label, type = 'text', hint = '') => (
     <div className="form-group" key={key}>
@@ -916,7 +921,6 @@ export function PostProcessingSection({ compact = false } = {}) {
 
   return (
     <section className="settings-section" style={{ borderBottom: 'none' }}>
-      {saveError && <p role="alert">{saveError}</p>}
       <div className="settings-section-header">
         <div>
           <h2 className="settings-section-title">Post-Processing <InfoTip text="Controls how downloaded files are renamed and organised after download completes. Variables like $Series and $Year are replaced with actual metadata." /></h2>
@@ -1409,7 +1413,25 @@ export function WeeklySection() {
 // ─── Page ─────────────────────────────────────────────────────────
 // ─── Access Control Section ───────────────────────────────────────
 export function AccessControlSection() {
-  const { settings, setSettings, saving, saved, saveError, save } = useSettingsDraft();
+  const [settings, setSettings] = useState({});
+  const [saving, setSaving]     = useState(false);
+  const [saved, setSaved]       = useState(false);
+
+  useEffect(() => {
+    fetch('/api/settings').then(r => r.json()).then(setSettings);
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+    setSaving(false);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
 
   const toggle = (key) => setSettings(s => ({ ...s, [key]: s[key] === 'true' ? 'false' : 'true' }));
 
@@ -1432,7 +1454,6 @@ export function AccessControlSection() {
 
   return (
     <section className="settings-section">
-      {saveError && <p role="alert">{saveError}</p>}
       <div className="settings-section-header">
         <div>
           <h2 className="settings-section-title">Access Control</h2>
@@ -1524,7 +1545,6 @@ const MOVED_TABS = {
   'no-cv-id': '/library?group=metadata&view=unidentified',
 };
 
-
 export default function SettingsPage() {
   const params = new URLSearchParams(window.location.search);
   const tab = params.get('tab');
@@ -1544,7 +1564,6 @@ export default function SettingsPage() {
         <p className="admin-groups-note">
           Manage folders, scans and metadata in <Link to="/library">Library</Link>.
         </p>
-        {group('setup', 'Setup', 'Check folders and configure metadata and download services', <SetupWizard />)}
         {group('connections', 'Connections', 'Metadata and download services · connection tests · Comic Vine usage', <><ConnectionsSection compact /><CvUsagePanel /></>)}
         {group('ai', 'AI & Comic Book Guy', 'Provider keys, model choices, assistant behaviour and usage', <AiModelsSettings compact><details className="ai-disclosure"><summary><strong>Comic Book Guy</strong><span>Assistant, limits, avatar &amp; usage</span></summary><AssistantSettings compact /></details></AiModelsSettings>)}
         {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}

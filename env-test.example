@@ -1,5 +1,5 @@
 # Test instance settings. deploy-test.ps1 copies this to .env.test the first time and fills in
-# the two secrets. Run .\setup-test.ps1 to choose the Windows folders and port.
+# the two secrets; then set the three folders below and run .\deploy-test.ps1 again.
 #
 # The secrets are NOT the live ones on purpose: API keys stored in the copied database are
 # encrypted with the live OMNIBUS_SECRET, so the test server cannot read them and never uses
@@ -15,12 +15,11 @@ OMNIBUS_SECRET=
 
 # Folders on this PC (mounted read-only into the test container)
 COMICS_HOST_PATH=
-# The writable Books mount is always ./_test-data/books-library.
+BOOKS_HOST_PATH=D:\Books
 AUDIOBOOKS_HOST_PATH=D:\AudioBooks
 
 # Host folders must contain the same completed files as the matching client's folder.
-# Choose host folders with setup-test.ps1. In Settings > Setup you can override
-# client paths and categories. Create the category in each client you use.
+# Set these in .env.test, and create the books category in each client you use.
 BOOKS_SAB_HOST_DIR=./_test-data/incoming/sab
 BOOKS_SAB_CLIENT_DIR=/downloads/books
 BOOKS_SAB_CATEGORY=books
@@ -29,7 +28,7 @@ BOOKS_QBT_CLIENT_DIR=/downloads/books
 BOOKS_QBT_CATEGORY=books
 
 # Optional ebook direct sources. Set a trusted HTTPS origin for each source you use.
-# Settings > Setup also accepts these values and encrypts the member key.
+# Anna's Archive uses the member fast-download API. Keep the key in .env.test.
 BOOKS_LIBGEN_URL=
 BOOKS_AA_URL=
 BOOKS_AA_KEY=

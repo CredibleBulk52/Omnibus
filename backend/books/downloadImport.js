@@ -2,7 +2,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { mapping } = require('./setupConfig');
 const { formats, norm } = require('./downloadClients');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
@@ -13,9 +12,10 @@ function inside(root, file) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-async function completedPath(protocol, reported, env = process.env, getSetting) {
-  const {client, mount} = mapping(protocol,getSetting,env);
-  const prefix = client.replace(/\\/g, '/').replace(/\/+$/, '');
+async function completedPath(protocol, reported, env = process.env) {
+  const sab = protocol === 'usenet';
+  const prefix = (env[sab ? 'BOOKS_SAB_CLIENT_DIR' : 'BOOKS_QBT_CLIENT_DIR'] || '/downloads/books').replace(/\\/g, '/').replace(/\/+$/, '');
+  const mount = env[sab ? 'BOOKS_SAB_MOUNT' : 'BOOKS_QBT_MOUNT'] || (sab ? '/book-downloads/sab' : '/book-downloads/qbt');
   const clientPath = String(reported || '').replace(/\\/g, '/');
   if (!clientPath.startsWith(prefix + '/') || clientPath.split('/').includes('..')) throw Error('The client path is outside its configured completed books folder.');
   const root = await fs.realpath(mount);
