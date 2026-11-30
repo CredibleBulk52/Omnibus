@@ -201,6 +201,33 @@ test('AA with only an address searches and resumes the public partner countdown 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_aa_wait').get().n,0);
 });
 
+test('AA search follows same-origin redirects and explains verification, off-site redirects and loops', async t => {
+  const base = 'https://archive.test', db = new Database(':memory:');
+  t.after(() => db.close());
+  let destination = '/search?locale=en', status = 403;
+  const calls = [];
+  const direct = createDirect({ db, env:{BOOKS_AA_URL:base}, http:{ get:async (url,options) => {
+    calls.push(url);
+    if (url === base+'/search') {
+      assert.equal(options.params.q,'Winter Sea');
+      return { status:302,headers:{ location:destination } };
+    }
+    assert.equal(url,base+'/search?locale=en');
+    assert.equal(options.params,undefined);
+    return { status,data:status === 200 ? '<a href="/md5/'+ 'b'.repeat(32) +'">Winter Sea EPUB</a>' : '<title>Just a moment</title>' };
+  }}});
+  const search = () => direct.search('anna',{ title:'Winter Sea',authors:[] });
+  await assert.rejects(search(),/browser verification/);
+  status = 200;
+  assert.equal((await search()).length,1);
+  destination = 'https://other.test/';
+  await assert.rejects(search(),/redirected away/);
+  assert.equal(calls.length,5);
+  destination = '/search?locale=en';
+  const loop = createDirect({ db, env:{BOOKS_AA_URL:base}, http:{get:async () => ({status:302,headers:{location:destination}})} });
+  await assert.rejects(loop.search('anna',{title:'Winter Sea',authors:[]}),/too many page redirects/);
+});
+
 test('AA free partners report verification and missing releases and prefer an immediately available partner', async () => {
   const { freeLink } = require('./annaFreeDownload');
   const hash = 'b'.repeat(32), base = 'https://archive.test', path = '/slow_download/'+hash+'/';

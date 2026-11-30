@@ -53,7 +53,18 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
   }
   async function archivePage(url, params) {
     try {
-      return await http.get(url,{ ...opts, params, responseType:'text', validateStatus:() => true });
+      const mirror = new URL(url).origin;
+      let page = url;
+      for (let hop = 0; hop <= 4; hop++) {
+        const response = await http.get(page,{ ...opts, params: hop === 0 ? params : undefined, responseType:'text', validateStatus:() => true });
+        if (![301,302,303,307,308].includes(response.status)) return { data:response.data, status:response.status, pageUrl:page };
+        const location = response.headers?.location;
+        if (!location || !URL.canParse(location,page)) throw Error('Anna’s Archive returned an invalid page redirect.');
+        const next = new URL(location,page);
+        if (next.origin !== mirror || next.username || next.password) throw Error('Anna’s Archive redirected away from the configured HTTPS mirror. Check its current address in Connections.');
+        page = next.href;
+      }
+      throw Error('Anna’s Archive returned too many page redirects.');
     } catch (error) {
       if (['ENOTFOUND','EAI_AGAIN'].includes(error.code)) throw Error('Cannot resolve the Anna’s Archive hostname. Check the mirror address in Connections → Ebook downloads.');
       throw error;

@@ -13,8 +13,11 @@ function anchors(html) {
 
 const verification = /<title>[^<]*(just a moment|access denied|captcha|ddos.guard)|id=["']challenge-form["']|<title>[^<]*security checkpoint/i;
 function checkPage(html, status) {
-  if (status === 403 || verification.test(html)) throw Error('Anna’s Archive requires browser verification or denied access from this connection.');
-  if (status !== 200 || typeof html !== 'string') throw Error('Anna’s Archive could not serve this page. Check the mirror address and retry.');
+  if (verification.test(html) || /(?:cf-chl-|\/cdn-cgi\/challenge-platform\/|check\.ddos-guard\.net)/i.test(String(html).slice(0,16000))) {
+    throw Error('Anna’s Archive requires browser verification. Omnibus could not read this page.');
+  }
+  if (status === 403) throw Error('Anna’s Archive denied this request (HTTP 403). The mirror may require browser verification.');
+  if (status !== 200 || typeof html !== 'string') throw Error('Anna’s Archive returned an unreadable page (HTTP '+status+').');
 }
 
 function partnerLinks(html, base, hash) {
@@ -55,7 +58,7 @@ async function freeLink({ base, hash, getPage, previous }) {
       return { wait:seconds, url:link, attempts:(previous?.attempts || 0)+1 };
     }
     const file = anchors(response.data).find(a => /\bdownload now\b/i.test(a.text) || /(?:^|\s)download(?=\s|=|$)/i.test(a.attributes));
-    if (file) return { file:new URL(file.href,link).href };
+    if (file) return { file:new URL(file.href,response.pageUrl || link).href };
   }
   throw Error('Anna’s Archive has no available free partner link for this release. Retry later or choose another release.');
 }
