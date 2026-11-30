@@ -25,7 +25,7 @@ function cache() {
 }
 
 function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot,
-  clients = createClients(getSetting, qbtLogin), resolvePath = completedPath, direct = createDirect({ db }), startWorker = true }) {
+  clients = createClients(getSetting, qbtLogin), resolvePath = (protocol,file) => completedPath(protocol,file,process.env,getSetting), direct = createDirect({ db,getSetting }), startWorker = true }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_wanted (
       id TEXT PRIMARY KEY, book TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '',

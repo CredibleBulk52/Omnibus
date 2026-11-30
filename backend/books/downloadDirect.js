@@ -1,4 +1,5 @@
 'use strict';
+const { ebookSetting } = require('./setupConfig');
 const axios = require('axios');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -33,15 +34,16 @@ function parseResults(provider, html, book) {
   return [...new Map(items.map(r => [r.id,r])).values()];
 }
 
-function createDirect({ db, env = process.env, http = axios }) {
+function createDirect({ db, env = process.env, http = axios, getSetting }) {
   const root = path.resolve(env.BOOKS_DDL_DIR || '/appdata/book-downloads');
-  const origins = { anna:env.BOOKS_AA_URL, libgen:env.BOOKS_LIBGEN_URL };
-  const enabled = Object.keys(origins).filter(p => origins[p] && (p !== 'anna' || env.BOOKS_AA_KEY));
+  const config = key => ebookSetting(key,getSetting,env);
+  const base = p => config(p === 'anna' ? 'books_aa_url' : 'books_libgen_url');
+  const enabled = () => Object.keys(names).filter(p => base(p) && (p !== 'anna' || config('books_aa_key')));
   const active = new Map();
   db.exec('CREATE TABLE IF NOT EXISTS book_download_direct (token TEXT PRIMARY KEY, provider TEXT, hash TEXT, format TEXT, state TEXT, error TEXT)');
   const opts = { timeout:20000, maxRedirects:0, maxContentLength:4*1024*1024 };
   function origin(p) {
-    const u = new URL(origins[p]);
+    const u = new URL(base(p));
     if (u.protocol !== 'https:' || u.username || u.password) throw Error('Configure an HTTPS address for '+names[p]+'.');
     return u.origin;
   }
@@ -60,7 +62,7 @@ function createDirect({ db, env = process.env, http = axios }) {
   }
   function allowFile(raw,provider) {
     const url = new URL(raw,origin(provider));
-    const hosts = (env.BOOKS_DDL_FILE_HOSTS || '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean);
+    const hosts = (config('books_ddl_file_hosts') || '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean);
     if (url.protocol !== 'https:' || url.username || url.password || (url.origin !== origin(provider) && !hosts.includes(url.host))) {
       throw Error('Check the DDL file host allowlist for '+names[provider]+'.');
     }
@@ -71,7 +73,7 @@ function createDirect({ db, env = process.env, http = axios }) {
     const base = origin(provider);
     let raw;
     if (provider === 'anna') {
-      const response = await http.get(base+'/dyn/api/fast_download.json',{ ...opts,params:{ md5:hash,key:env.BOOKS_AA_KEY } });
+      const response = await http.get(base+'/dyn/api/fast_download.json',{ ...opts,params:{ md5:hash,key:config('books_aa_key') } });
       raw = response.data?.download_url;
     } else {
       const response = await http.get(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' });
@@ -122,7 +124,7 @@ function createDirect({ db, env = process.env, http = axios }) {
     return { progress:0 };
   }
   function submit(release,token) {
-    if (!enabled.includes(release.protocol) || !formats.includes(release.format) || !/^[a-f0-9]{32}$/.test(release.hash)) throw Error('Invalid direct release.');
+    if (!enabled().includes(release.protocol) || !formats.includes(release.format) || !/^[a-f0-9]{32}$/.test(release.hash)) throw Error('Invalid direct release.');
     db.prepare('INSERT OR IGNORE INTO book_download_direct VALUES (?,?,?,?,?,NULL)').run(token,release.protocol,release.hash,release.format,'queued');
     return token;
   }
@@ -143,6 +145,6 @@ function createDirect({ db, env = process.env, http = axios }) {
     )`).all();
     for (const row of rows) await discard(row.token);
   }
-  return { enabled, search, submit, poll, retry, discard, reap, handles:p => Object.hasOwn(names,p) };
+  return { get enabled() { return enabled(); }, search, submit, poll, retry, discard, reap, handles:p => Object.hasOwn(names,p) };
 }
 module.exports = { createDirect, parseResults };

@@ -4808,6 +4808,7 @@ require('./home').registerHome({ app, charMapCache, db, fetchAllSeries, getReadi
 // ─── SERVE FRONTEND ───────────────────────────────────────────────
 
 // ─── Settings API ────────────────────────────────────────────────
+require('./books/setupRoutes').registerSetup({ app,db,getSetting,secrets,requireAdmin,qbtLogin });
 // Settings hold API keys and service passwords, so only the admin sees them.
 // Other users get just the flags the app's menus need.
 const USER_VISIBLE_SETTINGS = ['download_manager_admin_only', 'catalog_publisher_notes', 'shelves_enabled'];   // catalog_publisher_notes: admin text on the Essentials publisher bars (2026-10-28); shelves_enabled: the series page's views (2026-11-14)
@@ -5081,8 +5082,8 @@ app.get('/api/publishers/suggest-directory', requireAuth, (req, res) => {
 // Test Prowlarr connection
 app.get('/api/settings/test/prowlarr', requireAdmin, async (req, res) => {
   try {
-    const url = getSetting('prowlarr_url');
-    const key = getSetting('prowlarr_api_key');
+    const url = getSetting('prowlarr_url') || process.env.PROWLARR_URL;
+    const key = getSetting('prowlarr_api_key') || process.env.PROWLARR_API_KEY;
     const r = await axios.get(`${url}/api/v1/indexer`, {
       headers: { 'X-Api-Key': key },
       timeout: 5000,

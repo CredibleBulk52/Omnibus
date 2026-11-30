@@ -3,6 +3,7 @@
   reaches the live Omnibus. Run from the test folder (D:\Docker\omnibus-books, the "books" branch).
   It never touches the live container, image, port or data.
 
+    .\setup-test.ps1             choose the test port and Windows mounts
     .\deploy-test.ps1            build and start the test instance from this folder's code
     .\deploy-test.ps1 -FreshDb   also replace its database with a cleaned copy of the newest live backup
     .\deploy-test.ps1 -Stop      stop the test instance
@@ -48,10 +49,10 @@ if (-not (Test-Path '.env.test')) {
     $lines = $lines -replace "^$name=.*$", "$name=$value"
   }
   Set-Content -Path '.env.test' -Value $lines
-  Warn "Created .env.test with test-only secrets. Set COMICS_HOST_PATH (and check BOOKS_HOST_PATH, AUDIOBOOKS_HOST_PATH) in it, then run: .\deploy-test.ps1 -FreshDb"
+  Warn "Created .env.test with test-only secrets. Run .\setup-test.ps1 to choose folders, then .\deploy-test.ps1"
   exit 1
 }
-foreach ($name in 'COMICS_HOST_PATH', 'BOOKS_HOST_PATH', 'AUDIOBOOKS_HOST_PATH', 'JWT_SECRET', 'OMNIBUS_SECRET') {
+foreach ($name in 'COMICS_HOST_PATH', 'AUDIOBOOKS_HOST_PATH', 'JWT_SECRET', 'OMNIBUS_SECRET') {
   if (-not (EnvValue '.env.test' $name)) { Bad "Set $name in .env.test first."; exit 1 }
 }
 # The books folder is a copy, so test edits and metadata.opf writes never reach D:\Books (2026-11-26).
@@ -100,7 +101,7 @@ $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
   try {
     $r = Invoke-WebRequest -Uri "http://localhost:$Port/api/health" -UseBasicParsing -TimeoutSec 5
-    if ($r.StatusCode -eq 200) { Good "Test instance is up: http://localhost:$Port (sign in as usual)"; exit 0 }
+    if ($r.StatusCode -eq 200) { Good "Test instance is up. Sign in and open setup: http://localhost:$Port/books/settings?group=setup"; exit 0 }
   } catch { }
   Start-Sleep -Seconds 3
 }
