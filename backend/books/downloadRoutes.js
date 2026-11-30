@@ -1,5 +1,6 @@
 'use strict';
 const { randomUUID } = require('crypto');
+const path = require('path');
 const { createClients } = require('./downloadClients');
 const { completedPath, importBook } = require('./downloadImport');
 const { bookIdFor } = require('./scanner');
@@ -24,7 +25,7 @@ function cache() {
   };
 }
 
-function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot,
+function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot, logger = null,
   clients = createClients(getSetting, qbtLogin), resolvePath = (protocol, file) => completedPath(protocol, file, process.env, getSetting),
   direct = createDirect({ db, getSetting }), startWorker = true }) {
   db.exec(`
@@ -42,6 +43,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     );
     CREATE INDEX IF NOT EXISTS book_download_due ON book_download_wanted(status, due);
   `);
+  // After an import: what the books pipeline did with it, followed until it is filed and written (2026-11-30, user:
+  // "are we logging that so i can tell?"). followed: JSON of the steps already reported; follow_until: ms.
+  const wcols = new Set(db.prepare('PRAGMA table_info(book_download_wanted)').all().map(c => c.name));
+  if (!wcols.has('followed')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN followed TEXT');
+  if (!wcols.has('follow_until')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN follow_until INTEGER');
   const catalog = createDownloadCatalog(db), releases = cache(), busy = new Set();
   const read = id => db.prepare('SELECT * FROM book_download_wanted WHERE id=?').get(id);
   const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE (i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?))) LIMIT 1");
@@ -51,7 +57,12 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (byId) return byId.book_id;
     return book.authors.length && ownedByTitle.get(bookIdFor(book.title, book.authors[0]))?.book_id || null;
   }
-  const event = db.prepare('INSERT INTO book_download_events (wanted,title,status,message,at,release_title,book_id) VALUES (?,?,?,?,?,?,?)');
+  const insertEvent = db.prepare('INSERT INTO book_download_events (wanted,title,status,message,at,release_title,book_id) VALUES (?,?,?,?,?,?,?)');
+  // Every step also goes to the main log, so one search there shows a download's whole story.
+  const event = { run: (wanted, title, status, message, at, release, bookId) => {
+    insertEvent.run(wanted, title, status, message, at, release, bookId);
+    logger?.info?.('books-download', `${title}: ${message}`, { status, ...(release ? { release } : {}), ...(bookId ? { book: bookId } : {}) });
+  } };
   const add = db.transaction((book, origin = 'manual', name = 'Requested directly', releaseDate = book.date) => {
     const due = Math.max(Date.now(), Date.parse(releaseDate) || 0);
     const inserted = db.prepare("INSERT OR IGNORE INTO book_download_wanted (id,book,status,due,updated) VALUES (?,?,'wanted',?,?)").run(book.id, JSON.stringify(book), due, Date.now());
@@ -158,11 +169,51 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         db.transaction(() => {
           const put = db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id,scheme,value) VALUES (?,?,?)');
           for (const [scheme,value] of Object.entries(book.ids || {})) put.run(id,scheme,value);
-          update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id });
+          update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id, followed: '{}', follow_until: Date.now() + 7 * 1440 * minute });
         })();
       } catch (e) { return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0); }
       if (direct.handles(row.protocol)) await direct.discard(row.token);
-      metadata.afterScan();
+      // Handed to the books pipeline: lookup, one AI review, writing, renaming and filing.
+      let handoff = 'nothing';
+      try { handoff = metadata.afterScan() || 'started'; }
+      catch (e) { logger?.warn?.('books-download', `${book.title}: could not start the lookup`, { error: e.message }); }
+      update(row.id, 'imported', handoff === 'queued' ? 'Imported. The lookup waits for the current metadata run to finish.'
+        : handoff === 'nothing' ? 'Imported. Automatic lookup is off: look it up from Manage library or its metadata page.' : 'Imported. Looking it up now.', 0);
+    }
+  }
+  // What happened to imported books since the last check (see followed above). Each step is reported once.
+  const bookState = db.prepare('SELECT title, metadata_status, looked_up_at, ai_enriched_at, written_at FROM books WHERE id = ?');
+  const firstCopy = db.prepare('SELECT path FROM book_copies WHERE book_id = ? ORDER BY format LIMIT 1');
+  const lastAnswer = db.prepare("SELECT status, applied FROM book_ai_answers WHERE book_id = ? AND status <> 'reset' ORDER BY id DESC LIMIT 1");
+  function followUp() {
+    const rows = db.prepare("SELECT * FROM book_download_wanted WHERE status='imported' AND book_id IS NOT NULL AND follow_until > ?").all(Date.now());
+    for (const row of rows) {
+      const seen = (() => { try { return JSON.parse(row.followed || '{}'); } catch { return {}; } })();
+      const b = bookState.get(row.book_id);
+      if (!b) { db.prepare('UPDATE book_download_wanted SET follow_until=0 WHERE id=?').run(row.id); continue; }
+      const steps = [];
+      if (!seen.lookup && b.looked_up_at) {
+        seen.lookup = b.metadata_status;
+        steps.push(['settled', 'edited'].includes(b.metadata_status) ? 'Looked up: matched.'
+          : b.metadata_status === 'review' ? 'Looked up: only possible matches. Waiting for your pick in Metadata review; it is renamed and filed after that.'
+          : 'Looked up: no match found. Waiting in Metadata review; it is renamed and filed once it has a record.');
+      } else if (seen.lookup && seen.lookup !== b.metadata_status && ['settled', 'edited'].includes(b.metadata_status)) {
+        seen.lookup = b.metadata_status; steps.push('Record settled.');
+      }
+      if (!seen.ai && b.ai_enriched_at) {
+        const a = lastAnswer.get(row.book_id) || {};
+        let applied = []; try { applied = JSON.parse(a.applied || '[]'); } catch { /* none */ }
+        seen.ai = a.status || 'done';
+        steps.push(a.status === 'failed' ? 'AI review failed: review it again from its metadata page.'
+          : applied.length ? `Reviewed by the AI: ${applied.join(', ')}.` : 'Reviewed by the AI: nothing to change.');
+      }
+      const where = firstCopy.get(row.book_id)?.path;
+      let rel = where; try { rel = path.relative(getRoot(), where); } catch { /* as is */ }
+      if (where && !seen.filed && !/^Imports[\\/]/.test(rel)) { seen.filed = rel; steps.push(`Renamed and filed as ${rel}.`); }
+      if (!seen.written && b.written_at && Date.parse(b.written_at.replace(' ', 'T') + 'Z') >= (row.submitted || 0) - minute) { seen.written = true; steps.push('Metadata written into the files.'); }
+      if (!steps.length) continue;
+      const done = seen.filed && seen.written;
+      for (const message of steps) update(row.id, 'imported', message, 0, { followed: JSON.stringify(seen), ...(done ? { follow_until: 0 } : {}) });
     }
   }
   let ticking = false, nextCleanup = 0;
@@ -181,12 +232,14 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         try {
           const row = read(id);
           if (row && row.due <= Date.now()) await run(row);
-        } catch {
+        } catch (e) {
+          logger?.warn?.('books-download', 'A download step failed unexpectedly', { id, error: e?.message });
           const row = read(id);
           if (row && row.status !== 'imported') update(id, row.token && row.status === 'tracking' ? 'unconfirmed' : 'review', 'An unexpected error interrupted this request. Check the job and try again.', 15*minute);
         }
         finally { busy.delete(id); }
       }
+      try { followUp(); } catch (e) { logger?.warn?.('books-download', 'Following imported books failed', { error: e.message }); }
     } finally { ticking = false; }
   }
   if (startWorker) setInterval(() => tick().catch(() => {}), 15000).unref();

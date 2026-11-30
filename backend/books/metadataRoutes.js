@@ -225,6 +225,9 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
 
   // ── The flow ─────────────────────────────────────────────────────
   let job = null;
+  // New books that arrived while a run was going (a scan or a download's import): looked up when that run ends
+  // (2026-11-30: the Silmarillion's download was imported during a run and quietly never looked up).
+  let scanAgain = false;
   // Settled and edited books whose record differs from what was last written (or was never written).
   // With renaming on (or asked for), books whose files are not where their record says are due too: the files move,
   // then the record is written at the new place.
@@ -317,6 +320,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     } finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); dueCache = null; }
     logger?.info?.('books-metadata', 'Metadata run finished', { reason, scope, looked: job.looked, applied: job.applied, review: job.review, written: job.written, errors: job.errors.length });
     if (job.writeAgain) { const again = job.writeAgain; setImmediate(() => requestWrite(again)); }
+    if (scanAgain) { scanAgain = false; logger?.info?.('books-metadata', 'Looking up the new books that arrived during that run'); setImmediate(() => afterScan()); }
     if ((reason === 'nightly' || reason === 'manual') && lookup) setSetting('books_lookup_last', JSON.stringify({ reason, at: job.finishedAt, looked: job.looked, applied: job.applied, review: job.review,
       none: job.none, rechecked: job.rechecked, stoppedEarly: job.stoppedEarly || null, errors: job.errors.length }));
     return job;
@@ -507,7 +511,13 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   });
 
   // After a scan: the switched-on parts of the flow.
+  // → 'started' | 'queued' (a run is going: the new books follow when it ends) | 'nothing'
   function afterScan() {
+    if (job?.running) {
+      scanAgain = true;
+      logger?.info?.('books-metadata', 'New books will be looked up when the current run ends', { running: job.reason });
+      return 'queued';
+    }
     // New imports are looked up unless switched off (2026-11-27; it was the whole not-looked-up backlog, off by
     // default: the backlog is now the overnight code backfill's).
     const lookup = getSetting('books_auto_lookup') !== '0', write = on(getSetting('books_auto_write'));
@@ -520,8 +530,10 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     // Only when there is something new (or writing is on): an empty run would hide the last real one.
     let pending = false;
     try { pending = (lookup && newLookups().length) || (enrich && enricher.newImports().length); }
-    catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return; }
-    if (pending || write) runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
+    catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return 'nothing'; }
+    if (!pending && !write) return 'nothing';
+    runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
+    return 'started';
   }
   return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, people: P, libraries: LIB, lookup: L, writer: W, lane, enricher };
 }
