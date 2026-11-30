@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function ShelfScroller({ label, id, count, children, renderHeader, className = '', railClassName = '', cardSelector = '.ts-book', hideWhenFits = false }) {
+export default function ShelfScroller({ label, id, count, children, renderHeader, className = '', railClassName = '', cardSelector = '.ts-book', hideWhenFits = false, itemLabel = 'comics', stylePrefix = 'ts' }) {
   const rail = useRef(null);
   const [edges, setEdges] = useState({ start: true, end: true });
   useEffect(() => {
@@ -24,15 +24,15 @@ export default function ShelfScroller({ label, id, count, children, renderHeader
   };
   const overflow = !(edges.start && edges.end);
   const controls = hideWhenFits && !overflow ? null : (
-    <div className="ts-scroll-controls" role="group" aria-label={`${label} navigation`}>
-        <button type="button" aria-label={`Previous comics in ${label}`} aria-controls={id} disabled={edges.start} onClick={() => move(-1)}>←</button>
-        <button type="button" aria-label={`Next comics in ${label}`} aria-controls={id} disabled={edges.end} onClick={() => move(1)}>→</button>
+    <div className={`${stylePrefix}-scroll-controls`} role="group" aria-label={`${label} navigation`}>
+        <button type="button" aria-label={`Previous ${itemLabel} in ${label}`} aria-controls={id} disabled={edges.start} onClick={() => move(-1)}>←</button>
+        <button type="button" aria-label={`Next ${itemLabel} in ${label}`} aria-controls={id} disabled={edges.end} onClick={() => move(1)}>→</button>
       </div>
   );
   return (
-    <div className={`ts-scroller ${className}`}>
+    <div className={`${stylePrefix}-scroller ${className}`}>
       {renderHeader(controls, overflow)}
-      <div className={`ts-books ${railClassName}`} id={id} ref={rail} tabIndex={count ? 0 : undefined} role="region" aria-label={label}
+      <div className={`${stylePrefix}-books ${railClassName}`} id={id} ref={rail} tabIndex={count ? 0 : undefined} role="region" aria-label={label}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

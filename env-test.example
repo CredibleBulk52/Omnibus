@@ -1,41 +1,30 @@
-# Test instance settings. deploy-test.ps1 copies this to .env.test the first time and fills in
-# the two secrets; then set the three folders below and run .\deploy-test.ps1 again.
-#
-# The secrets are NOT the live ones on purpose: API keys stored in the copied database are
-# encrypted with the live OMNIBUS_SECRET, so the test server cannot read them and never uses
-# your Comic Vine, Metron or AI keys. Do not add API keys here.
-PORT=9811
-OMNIBUS_URL=http://localhost:9811
-LOG_LEVEL=info
-# FlareSolverr is disabled in test. Configure book download connections in Settings.
-FLARESOLVERR_URL=http://127.0.0.1:9
-TZ=America/Chicago
+# Omnibus Books test host settings
+# Run .\deploy-test.ps1 once to create .env.test with its own two random secrets.
+# If you copy this file by hand for a fresh test instance, generate both secrets:
+# run twice: python -c "import secrets; print(secrets.token_hex(32))"
+# Keep existing test secrets when updating an installation.
 JWT_SECRET=
 OMNIBUS_SECRET=
 
-# Folders on this PC (mounted read-only into the test container)
+PORT=9811
+OMNIBUS_URL=http://localhost:9811
+TZ=America/Chicago
+LOG_LEVEL=info
+# Keep FlareSolverr disabled for the test instance by default.
+FLARESOLVERR_URL=http://127.0.0.1:9
+
+# Existing host folders, mounted read-only at /comics and /audiobooks.
 COMICS_HOST_PATH=
-BOOKS_HOST_PATH=D:\Books
-AUDIOBOOKS_HOST_PATH=D:\AudioBooks
+AUDIOBOOKS_HOST_PATH=
 
-# Test Manga path check (read-only). Set this to qBittorrent's completed manga folder.
+# Prepare the writable ebook test copy in ./_test-data/books-library (mounted at /books).
+
+# Read-only host mounts for completed files. For a real client test, select the
+# Windows folders containing the files your client downloaded.
 MANGA_DOWNLOADS_HOST_DIR=./_test-data/incoming/manga
-
-# Host folders must contain the same completed files as the matching client's folder.
-# Set host mounts here. Client paths and categories can be overridden in Settings > Connections.
-# Create the ebook category in each download client you use.
 BOOKS_SAB_HOST_DIR=./_test-data/incoming/sab
-BOOKS_SAB_CLIENT_DIR=/downloads/books
-BOOKS_SAB_CATEGORY=books
 BOOKS_QBT_HOST_DIR=./_test-data/incoming/qbt
-BOOKS_QBT_CLIENT_DIR=/downloads/books
-BOOKS_QBT_CATEGORY=books
 
-# Optional ebook direct sources. Set a trusted HTTPS origin for each source you use.
-# Direct source settings can also be saved in Settings > Connections (member key encrypted).
-BOOKS_LIBGEN_URL=
-BOOKS_AA_URL=
-BOOKS_AA_KEY=
-# Comma-separated HTTPS host names for file servers used by your chosen source.
-# Downloads from the source origin itself are allowed by default.
-BOOKS_DDL_FILE_HOSTS=
+# After sign-in, use Settings > Connections for shared logins and metadata keys.
+# Under Ebook downloads, set the ebook category, the folder as the client sees it,
+# and any direct sources. Use the AI section of Settings for AI keys and models.

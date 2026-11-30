@@ -48,10 +48,10 @@ if (-not (Test-Path '.env.test')) {
     $lines = $lines -replace "^$name=.*$", "$name=$value"
   }
   Set-Content -Path '.env.test' -Value $lines
-  Warn "Created .env.test with test-only secrets. Set COMICS_HOST_PATH (and check BOOKS_HOST_PATH, AUDIOBOOKS_HOST_PATH) in it, then run: .\deploy-test.ps1 -FreshDb"
+  Warn "Created .env.test with test-only secrets. Set COMICS_HOST_PATH and AUDIOBOOKS_HOST_PATH, prepare the test books copy in .\_test-data\books-library, then run .\deploy-test.ps1 again."
   exit 1
 }
-foreach ($name in 'COMICS_HOST_PATH', 'BOOKS_HOST_PATH', 'AUDIOBOOKS_HOST_PATH', 'JWT_SECRET', 'OMNIBUS_SECRET') {
+foreach ($name in 'COMICS_HOST_PATH', 'AUDIOBOOKS_HOST_PATH', 'JWT_SECRET', 'OMNIBUS_SECRET') {
   if (-not (EnvValue '.env.test' $name)) { Bad "Set $name in .env.test first."; exit 1 }
 }
 # The books folder is a copy, so test edits and metadata.opf writes never reach D:\Books (2026-11-26).

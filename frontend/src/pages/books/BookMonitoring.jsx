@@ -56,8 +56,11 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
       <button className="bks-btn" disabled={working || q.trim().length<2}>Search Hardcover</button></form>
       {hits && (hits.length ? <ul className="bks-dl-list">{hits.map((g, i) => <li key={g.id} className="bks-dl-release bks-dl-hit">
         {kind === 'author' && <span className="bks-dl-face" aria-hidden="true">{g.image ? <img src={g.image} alt="" loading="lazy" referrerPolicy="no-referrer" /> : g.name.slice(0, 1)}</span>}
-        <div className="bks-dl-copy"><strong>{g.name}</strong>{i === 0 && (g.exact || g.owned > 0) && g.books > 0 && <span className="bks-dl-best">Best match</span>}
-          <small>{[kind === 'series' && g.author && 'by ' + g.author, g.personal, g.books ? g.books + (g.books === 1 ? ' book' : ' books') + (g.listed > g.books ? ' (' + g.listed + ' editions and extras listed)' : '') : 'Empty record on Hardcover',
+        <div className="bks-dl-copy"><strong>{g.name}</strong>{i === 0 && (g.exact || g.owned > 0) && g.books > 0 && !g.foreign && <span className="bks-dl-best">Best match</span>}
+          {g.foreign && <span className="bks-dl-extra">Other language</span>}
+          <small>{[kind === 'series' && g.author && 'by ' + g.author, g.personal, !g.books ? 'Empty record on Hardcover'
+            : kind === 'author' ? g.books + ' on Hardcover, with translations and editions'
+            : g.books + (g.books === 1 ? ' book' : ' books') + (g.listed > g.books ? ' (' + g.listed + ' editions and extras listed)' : ''),
             g.readers ? g.readers + ' readers' : null, g.owned ? 'In your library: ' + g.owned : null].filter(Boolean).join(' · ')}</small>
           {(g.titles?.length > 0 || g.series?.length > 0) && <small>{[g.series?.length ? 'Series: ' + g.series.join(', ') : null, g.titles?.length ? 'Books: ' + g.titles.join(', ') : null].filter(Boolean).join(' · ')}</small>}
           {g.also?.length > 0 && <small className="bks-dl-also">Also on Hardcover as {g.also.map(a => a.name + (a.books ? ' (' + a.books + ')' : '')).join(', ')}. Following includes {g.also.length === 1 ? 'it' : 'them'}; books listed twice count once.</small>}</div>

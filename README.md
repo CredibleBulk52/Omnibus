@@ -66,17 +66,18 @@ You need Docker with Docker Compose, and a folder of comics. Back up your comics
 ```bash
 mkdir omnibus && cd omnibus
 curl -o docker-compose.yml https://raw.githubusercontent.com/CredibleBulk52/Omnibus/main/docker-compose.prod.yml
-curl -o .env https://raw.githubusercontent.com/CredibleBulk52/Omnibus/main/.env.example
+curl -o .env.example https://raw.githubusercontent.com/CredibleBulk52/Omnibus/main/.env.example
+cp -n .env.example .env
 ```
 
-**2. Edit `.env`.** At minimum:
+**2. Fill in the host settings.** On an existing installation, edit `.env` in place and preserve both secrets. On a new installation, fill in these four values.
 
 | Setting | What to put |
 |---|---|
 | `COMICS_HOST_PATH` | Your comics folder, for example `D:/Comics` or `/mnt/comics` |
 | `DOWNLOADS_HOST_PATH` | A folder for downloads (it can stay empty if you never download) |
-| `JWT_SECRET` | A random string: `openssl rand -hex 32`. The example value is refused. |
-| `OMNIBUS_SECRET` | Another random string. It encrypts API keys saved in the app; keep a copy. |
+| `JWT_SECRET` | Generate a random value with `openssl rand -hex 32` or `python -c "import secrets; print(secrets.token_hex(32))"`. |
+| `OMNIBUS_SECRET` | Run the generator again for a separate encryption key. Keep it with your backups so restored credentials remain readable. |
 
 **3. Start it**
 
@@ -88,7 +89,8 @@ docker compose up -d
 **4. First run.** Open `http://localhost:9810` and sign in as `admin` / `admin`.
 1. Change the password in **Settings › People**. Home reminds you until you do.
 2. Go to **Library › Libraries & scanning › + Add Library**, point it at a folder under `/comics` (for example `/comics` or `/comics/DC Comics`), and choose **Add & Scan**.
-3. Optional: add a Comic Vine key in **Settings › Connections** for metadata, and an AI key in **Settings › AI & Comic Book Guy** for the assistant and generators.
+3. In **Settings › Connections**, enter the metadata or download services you use, such as Comic Vine, Prowlarr, SABnzbd or qBittorrent. Set download categories and client paths there. Docker uses the host folders from `.env` to make those files visible inside the container.
+4. For AI features, enter provider keys and choose models in **Settings › AI & Comic Book Guy**.
 
 Essentials, Top Shelf and the Timeline start empty. On an empty page, **★ Load the starter pack** adds the reading orders that come with Omnibus (Timeline events, Top Shelf runs and Essentials) in one go, published at once and matched to your comics; what you don't own shows as missing, and you can edit or delete any of it. Admins can also add their own with the **+ New** button on each page, by hand or drafted by AI and then reviewed, or with **⇧ Import**, which loads a reading order exported from another Omnibus install (Manage › ⇩ Export) as a draft to review and publish.
 
@@ -97,7 +99,7 @@ Essentials, Top Shelf and the Timeline start empty. On an empty page, **★ Load
 ```bash
 git clone https://github.com/CredibleBulk52/Omnibus.git
 cd Omnibus
-cp .env.example .env    # then edit it as above
+cp -n .env.example .env    # then edit the host settings as above
 docker network create omnibus-net
 docker compose up -d --build
 ```
@@ -105,6 +107,10 @@ docker compose up -d --build
 On Windows, `.\deploy.ps1` builds and deploys with a health check and automatic rollback. See [Backups and recovery](docs/BACKUP.md).
 
 ---
+
+### Books test checkout on Windows
+
+From the Books checkout, run `.\deploy-test.ps1` once to create `.env.test` and generate test-only secrets. Fill in the comics and audiobooks host folders, prepare the writable ebook copy in `.\_test-data\books-library`, then run `.\deploy-test.ps1` again. The first test database is seeded from a live backup. For downloader tests, set the completed-file host mounts in `.env.test` and configure the matching client paths, categories and shared credentials in **Settings › Connections**. Direct ebook sources are under **Ebook downloads**.
 
 ## Specials shelves: how they work
 
@@ -145,10 +151,10 @@ On the series page, **Reading order** shows where extras belong and flags missin
 | Prowlarr, SABnzbd, qBittorrent | Optional | Searching for and downloading issues |
 | OIDC provider (Authentik, Keycloak and others) | Optional | Single sign-on alongside local accounts |
 
-Keys can go in `.env` or be saved in **Settings** after first launch (encrypted with `OMNIBUS_SECRET`).
+Use **Settings** for service credentials. Omnibus encrypts saved keys with `OMNIBUS_SECRET`. For existing environment-based setups, supported fallbacks include `CV_API_KEY`, `METRON_API_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, and the Prowlarr and SABnzbd URL and API key variables. A nonblank saved value takes priority for the corresponding connection field. When moving a connection into Settings, save and test it before removing the old environment entry.
 
 <details>
-<summary>All <code>.env</code> settings</summary>
+<summary>Host and deployment settings</summary>
 
 | Variable | Required | Description |
 |---|---|---|
@@ -156,16 +162,13 @@ Keys can go in `.env` or be saved in **Settings** after first launch (encrypted 
 | `OMNIBUS_SECRET` | Recommended | Encrypts API keys stored in the database. A backup restored elsewhere needs the same value. |
 | `COMICS_HOST_PATH` | Yes | Host folder mounted at `/comics`. |
 | `DOWNLOADS_HOST_PATH` | Yes for the production Compose file | Host folder mounted at `/downloads`. |
-| `CV_API_KEY` | Recommended | Comic Vine API key. |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | Optional | AI provider keys. |
-| `PROWLARR_URL`, `PROWLARR_API_KEY` | Optional | Prowlarr indexer search. |
-| `SABNZBD_URL`, `SABNZBD_API_KEY` | Optional | SABnzbd for NZB downloads. |
 | `OIDC_BASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional | Single sign-on. |
 | `OMNIBUS_URL` | With SSO | Public URL of your install, for the SSO redirect. |
 | `DB_BACKUP_HOST_PATH`, `DB_BACKUP_KEEP` | Optional | Where nightly database backups go and how many to keep (default `./_backups/db`, 14). |
 | `BACKUP_COPY_HOST_PATH` | Optional | A second backup folder on another drive or a NAS. |
 | `LOG_HOST_PATH`, `LOG_KEEP_DAYS` | Optional | Daily log files (default `./logs`, 14 days). |
 | `PORT` | Optional | Default `9810`. |
+| `DB_PATH`, `COMICS_PATH`, `LOG_LEVEL` | Optional | Advanced container defaults are `/appdata/omnibus.db`, `/comics` and `info`. |
 
 </details>
 
