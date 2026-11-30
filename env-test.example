@@ -7,7 +7,7 @@
 PORT=9811
 OMNIBUS_URL=http://localhost:9811
 LOG_LEVEL=info
-# No FlareSolverr, Prowlarr or SABnzbd for the test server
+# FlareSolverr is disabled in test. Configure book download connections in Settings.
 FLARESOLVERR_URL=http://127.0.0.1:9
 TZ=America/Chicago
 JWT_SECRET=
@@ -17,3 +17,12 @@ OMNIBUS_SECRET=
 COMICS_HOST_PATH=
 BOOKS_HOST_PATH=D:\Books
 AUDIOBOOKS_HOST_PATH=D:\AudioBooks
+
+# Host folders must contain the same completed files as the matching client's folder.
+# Set these in .env.test, and create the books category in each client you use.
+BOOKS_SAB_HOST_DIR=./_test-data/incoming/sab
+BOOKS_SAB_CLIENT_DIR=/downloads/books
+BOOKS_SAB_CATEGORY=books
+BOOKS_QBT_HOST_DIR=./_test-data/incoming/qbt
+BOOKS_QBT_CLIENT_DIR=/downloads/books
+BOOKS_QBT_CATEGORY=books

@@ -20,6 +20,8 @@ services:
       - ./_test-data/logs:/logs
       - "${COMICS_HOST_PATH}:/comics:ro"
       - ./_test-data/books-library:/books
+      - "${BOOKS_SAB_HOST_DIR:-./_test-data/incoming/sab}:/book-downloads/sab:ro"
+      - "${BOOKS_QBT_HOST_DIR:-./_test-data/incoming/qbt}:/book-downloads/qbt:ro"
       - "${AUDIOBOOKS_HOST_PATH}:/audiobooks:ro"
     restart: "no"
     stop_grace_period: 150s

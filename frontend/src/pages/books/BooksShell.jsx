@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Link, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { getUser, isAdmin, doLogout } from '../../App';
+import { getUser, isAdmin, doLogout, useAppSettings } from '../../App';
+import BookDownloads from './BookDownloads';
 import { chosenSide, chooseSide, loadBooksFonts } from '../../components/sideChoice';
 import BooksHomePage from './BooksHomePage';
 import BooksLibrary from './BooksHome';
@@ -30,6 +31,8 @@ function BooksBrand({ mobile = false }) {
 export default function BooksShell() {
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
+  const settings = useAppSettings();
+  const canDownload = isAdmin() || settings.download_manager_admin_only !== 'true';
   // The library being browsed (2026-11-27): changing it reloads the page shown (the routes remount).
   const [library, setLibrary] = useState(chosenLibrary);
   const pickLibrary = id => { chooseLibrary(id); setLibrary(id); };
@@ -49,13 +52,14 @@ export default function BooksShell() {
   if (!chosenSide() && location.pathname.replace(/\/$/, '') === '/books') return <Navigate to="/start" replace />;
   return (
     <div className={`bks-shell${navOpen ? ' is-nav-open' : ''}`}>
-      <BooksSidebar onClose={() => setNavOpen(false)} library={library} onLibrary={pickLibrary} />
+      <BooksSidebar onClose={() => setNavOpen(false)} library={library} onLibrary={pickLibrary} canDownload={canDownload} />
       {navOpen && <button type="button" className="bks-scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
       <div className="bks-body">
         <BooksTopbar onMenu={() => setNavOpen(true)} />
         <main className="bks-main" id="bks-main">
           <Routes key={library || 'all'}>
             <Route index element={<BooksHomePage />} />
+            <Route path="downloads" element={canDownload ? <BookDownloads /> : <Navigate to="/books" replace />} />
             <Route path="library" element={<BooksLibrary tab="books" />} />
             <Route path="authors" element={<BooksLibrary tab="authors" />} />
             <Route path="series" element={<BooksLibrary tab="series" />} />
@@ -89,7 +93,7 @@ const GROUPS = [
   ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders'], ['/books/shelves', 'My Shelves', 'shelves']]],
 ];
 
-function BooksSidebar({ onClose, library, onLibrary }) {
+function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
   const location = useLocation();
   const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname);
   // Book management stays with its book in the Library.
@@ -135,7 +139,7 @@ function BooksSidebar({ onClose, library, onLibrary }) {
         {groups.map(([label, items]) => (
           <div className="bks-sidegroup" key={label}>
             <p className="bks-sidegroup-label">{label}</p>
-            {items.map(([to, text, icon, end, badge]) => (
+            {(label === 'Browse' && canDownload ? [...items, ['/books/downloads', 'Downloads', 'orders']] : items).map(([to, text, icon, end, badge]) => (
               <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') || (careSection && to === '/books/admin') ? 'on' : '')}>
                 <BkIcon name={icon} /><span>{text}</span>
                 {badge > 0 && <span className="bks-badge" title={`${badge} need${badge === 1 ? 's' : ''} you (Manage library)`}>{badge > 99 ? '99+' : badge}</span>}

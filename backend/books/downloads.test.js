@@ -1,0 +1,117 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { once } = require('node:events');
+const archiver = require('archiver');
+const Database = require('better-sqlite3');
+const express = require('express');
+const { rankReleases, createClients } = require('./downloadClients');
+const { completedPath, sameBook } = require('./downloadImport');
+const { registerBookDownloads } = require('./downloadRoutes');
+const { createBookScanner } = require('./scanner');
+const { initBooksSchema } = require('./schema');
+
+const book = { id: '15', title: 'Moon Library', authors: ['Alex Smith'], isbns: [] };
+const hit = (title, protocol = 'usenet') => ({ title, indexer: 'Test', size: 123456, protocol, downloadUrl: 'https://example.invalid/release' });
+
+test('rank ebook formats, distinguish sequels and reject audio releases', () => {
+  const rows = rankReleases(book, ['Moon Library Alex Smith PDF', 'Moon Library Returns Alex Smith EPUB', 'Moon Library Alex Smith EPUB English', 'Moon Library Alex Smith Audiobook'].map(s => hit(s)));
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(r => r.confident), [true, true, false]);
+  assert.equal(rows[0].format, 'epub');
+  assert.equal(sameBook(book, { title: 'Moon Library Returns', authors: ['Alex Smith'] }), false);
+  assert.equal(sameBook(book, { title: book.title, authors: ['Another Author'] }), false);
+});
+
+test('translate client paths and reject escapes and unrelated siblings', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-mount-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'one.epub'), 'example');
+  const env = { BOOKS_QBT_CLIENT_DIR: 'Z:\\books', BOOKS_QBT_MOUNT: root };
+  assert.equal(await completedPath('torrent', 'Z:\\books\\one.epub', env), path.join(root, 'one.epub'));
+  for (const bad of ['Z:\\books', 'Z:\\books-old\\one.epub', 'Z:\\books\\..\\escape']) await assert.rejects(completedPath('torrent', bad, env));
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(os.tmpdir(), path.join(root, 'outside'));
+    await assert.rejects(completedPath('torrent', 'Z:\\books\\outside', env));
+  }
+});
+
+test('client adapters submit with book categories and resolve exactly the matching job', async () => {
+  const config = { prowlarr_url: 'http://index', prowlarr_api_key: 'example', sabnzbd_url: 'http://sab', sabnzbd_api_key: 'example' };
+  const token = 'omnibus-book-fixture';
+  const http = {
+    async get(url, { params }) {
+      if (url.startsWith(config.prowlarr_url)) { assert.equal(params.categories, '7020'); return { data: [hit('Moon Library Alex Smith EPUB')] }; }
+      if (params.mode === 'get_cats') return { data: { categories: ['books'] } };
+      if (params.mode === 'addurl') { assert.equal(params.cat, 'books'); assert.equal(params.nzbname, token); return { data: { status: true, nzo_ids: ['123'] } }; }
+      assert.equal(params.mode, 'history');
+      return { data: { history: { slots: [{ nzo_id: 'other', status: 'Completed', storage: '/wrong' }, { nzo_id: '123', status: 'Completed', storage: '/books/one' }] } } };
+    },
+    create: () => ({
+      get: async name => name === 'torrents/categories' ? { data: { books: {} } } :
+        { data: [{ tags: 'other', content_path: '/wrong' }, { tags: 'other, ' + token, progress: 1, amount_left: 0, content_path: '/books/two' }] },
+      post: async (name, form) => {
+        assert.equal(name, 'torrents/add'); assert.equal(form.get('tags'), token); assert.equal(form.get('category'), 'books'); return { data: 'Ok.' };
+      }
+    })
+  };
+  const clients = createClients(k => config[k], async () => ({ url: 'http://qbt', qbtHeaders: {} }), http);
+  const [release] = await clients.search(book);
+  for (const protocol of ['usenet', 'torrent']) {
+    await clients.prepare(protocol);
+    const client_id = await clients.submit({ ...release, protocol }, token);
+    const result = await clients.poll({ protocol, client_id, token });
+    assert.equal(result.file, protocol === 'usenet' ? '/books/one' : '/books/two');
+  }
+});
+
+test('wanted persists, restart reconciles an uncertain submission, and only a verified EPUB enters the catalogue', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-books-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const library = path.join(root, 'library'), received = path.join(root, 'received');
+  fs.mkdirSync(library); fs.mkdirSync(received);
+  async function epub(title) {
+    const out = fs.createWriteStream(path.join(received, 'received.epub'));
+    const done = once(out, 'close'), zip = archiver('zip');
+    zip.pipe(out);
+    zip.append('<container><rootfiles><rootfile full-path="meta.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
+    zip.append('<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + title + '</dc:title><dc:creator>Alex Smith</dc:creator></metadata></package>', { name: 'meta.opf' });
+    await zip.finalize(); await done;
+  }
+  const db = new Database(path.join(root, 'test.db')); t.after(() => db.close()); initBooksSchema(db);
+  const found = { ...book, sourceId: book.id, authors: [{ name: 'Alex Smith', role: 'author' }] };
+  let submits = 0, token, enriched = 0;
+  const deps = { db, startWorker: false, access: (req, res, next) => next(),
+    metadata: { lookup: { sources: { hardcover: { search: async () => [found] } } }, afterScan: () => enriched++ },
+    scanner: createBookScanner({ db, getRoot: () => library }), getRoot: () => library, resolvePath: async () => received,
+    clients: { search: async () => rankReleases(book, [hit('Moon Library Alex Smith EPUB')]), prepare: async () => {},
+      submit: async (release, marker) => { submits++; token = marker; throw Error('Connection closed after acceptance'); },
+      poll: async job => { assert.equal(job.token, token); return { file: '/client/books/received' }; } } };
+  const app = express(); app.use(express.json());
+  let worker = registerBookDownloads({ ...deps, app });
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
+  const call = async (suffix, method = 'GET') => {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/api/book-downloads' + suffix, { method });
+    assert.equal(res.status, 200); return res.json();
+  };
+  await call('/find?q=Moon');
+  const [release] = await call('/15/releases'); assert.equal(release.url, undefined);
+  await call('/15/want', 'POST'); await call('/15/want', 'POST'); await worker.tick(); assert.equal(submits, 1);
+  worker = registerBookDownloads({ ...deps, app: express() });
+  await epub('Another Book');
+  db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
+  assert.equal((await call(''))[0].status, 'import-review');
+  assert.deepEqual(fs.readdirSync(library), []);
+  await epub(book.title); await call('/15/retry', 'POST'); await worker.tick();
+  const [result] = await call('');
+  assert.equal(result.status, 'imported', result.message);
+  assert.equal(db.prepare('SELECT title FROM books WHERE id=?').get(result.book_id).title, book.title);
+  assert.equal((await call('/find?q=Moon'))[0].owned, result.book_id);
+  const events = await call('/activity');
+  assert.equal(events[0].book_id, result.book_id);
+  assert.ok(events.some(event => event.status === 'import-review'));
+  assert.equal(submits, 1); assert.equal(enriched, 1);
+  assert.ok(fs.existsSync(path.join(received, 'received.epub')));
+});
+

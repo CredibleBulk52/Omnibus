@@ -6322,7 +6322,7 @@ const { resolveCanonRun, canonResolveResults } = require('./topShelf').registerT
 require('./canonGenerator').registerCanonGenerator({ ai, aiInfo, aiRunStep, app, db, filterRunsByCategory: (...a) => filterRunsByCategory(...a), forGptPrompt, getAnthropicKey, logger, modelCatalog, requireAdmin, setAiJobOutcome });
 
 // ─── Books side (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md): catalogue, folder scan, Books pages' routes ───
-require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, sharp: require('sharp'),
+require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, requireDownloadAccess, qbtLogin, sharp: require('sharp'),
   // The book enricher (books/enricher.js, task 'book_enricher'): the shared AI client, so its calls show in Usage and the AI activity feed.
   ai, aiReady: () => { try { return hasAiProvider(aiModels.providerOfModel(aiRouting.modelFor('book_enricher'))); } catch { return false; } },
   callCost: x => { const u = x?.usage || {}; try { return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0; } catch { return 0; } },

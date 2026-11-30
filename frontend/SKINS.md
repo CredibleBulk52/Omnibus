@@ -111,3 +111,5 @@ Import separates scanning, match review and results. Only matched, unmonitored f
 Search gives Essentials its own result category. Issue results expose separate reader and series links; metadata-maintenance badges are admin-only. New searches invalidate older responses, including when clearing the query or changing library scope.
 
 On series shelves, event links reuse the angled comic caption above the cover. An ivory face identifies the link and a Timeline tier stripe identifies event scope. An event's home series links to the full order above the Issues grid. Other issue-specific event links open at that book.
+
+Books Downloads uses the Books title bar, cloth jacket placeholders, and brass selected-tab underline. Hardcover search sits above Wanted and Activity. Release choices expand beneath their book and actions wrap below the title on narrow screens.
