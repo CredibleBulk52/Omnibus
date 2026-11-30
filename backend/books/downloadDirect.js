@@ -1,5 +1,6 @@
 'use strict';
 const axios = require('axios');
+const { freeLink, checkPage } = require('./annaFreeDownload');
 const { resolveSetting } = require('./downloadSettings');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,25 +35,37 @@ function parseResults(provider, html, book) {
   return [...new Map(items.map(r => [r.id,r])).values()];
 }
 
-function createDirect({ db, getSetting, env = process.env, http = axios }) {
+function createDirect({ db, getSetting, env = process.env, http = axios, now = Date.now }) {
   const root = path.resolve(env.BOOKS_DDL_DIR || '/appdata/book-downloads');
   const value = key => resolveSetting(key, getSetting, env).value;
   const sourceUrl = p => value(p === 'anna' ? 'books_aa_url' : 'books_libgen_url');
-  const enabled = () => Object.keys(names).filter(p => sourceUrl(p) && (p !== 'anna' || value('books_aa_key')));
+  const enabled = () => Object.keys(names).filter(p => sourceUrl(p));
   const active = new Map();
   db.exec('CREATE TABLE IF NOT EXISTS book_download_direct (token TEXT PRIMARY KEY, provider TEXT, hash TEXT, format TEXT, state TEXT, error TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS book_download_aa_wait (token TEXT PRIMARY KEY REFERENCES book_download_direct(token) ON DELETE CASCADE, url TEXT NOT NULL, due INTEGER NOT NULL, attempts INTEGER NOT NULL)');
+  const getWait = db.prepare('SELECT url,due,attempts FROM book_download_aa_wait WHERE token=?');
+  const clearWait = db.prepare('DELETE FROM book_download_aa_wait WHERE token=?');
   const opts = { timeout:20000, maxRedirects:0, maxContentLength:4*1024*1024 };
   function origin(p) {
     const u = new URL(sourceUrl(p));
     if (u.protocol !== 'https:' || u.username || u.password) throw Error('Configure an HTTPS address for '+names[p]+'.');
     return u.origin;
   }
+  async function archivePage(url, params) {
+    try {
+      return await http.get(url,{ ...opts, params, responseType:'text', validateStatus:() => true });
+    } catch (error) {
+      if (['ENOTFOUND','EAI_AGAIN'].includes(error.code)) throw Error('Cannot resolve the Anna’s Archive hostname. Check the mirror address in Connections → Ebook downloads.');
+      throw error;
+    }
+  }
   async function search(provider, book) {
     const anna = provider === 'anna';
     const q = [book.title,book.authors[0]].filter(Boolean).join(' ');
-    const { data } = await http.get(origin(provider)+(anna ? '/search' : '/index.php'), {
-      ...opts, params:anna ? { q } : { req:q,res:50 }, responseType:'text'
-    });
+    const base = origin(provider);
+    const { data, status = 200 } = anna ? await archivePage(base+'/search',{ q })
+      : await http.get(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' });
+    if (anna) checkPage(data,status);
     if (typeof data !== 'string' || /<title>[^<]*(?:just a moment|access denied|captcha|ddos.guard)/i.test(data)) throw Error(names[provider]+' search is unavailable.');
     return parseResults(provider,data,book);
   }
@@ -64,7 +77,8 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
     const url = new URL(raw,origin(provider));
     const hosts = value('books_ddl_file_hosts').split(',').map(v => v.trim().toLowerCase()).filter(Boolean);
     if (url.protocol !== 'https:' || url.username || url.password || (url.origin !== origin(provider) && !hosts.includes(url.host))) {
-      throw Error('Check the DDL file host allowlist for '+names[provider]+'.');
+      if (url.protocol === 'https:' && !url.username && !url.password) throw Error(names[provider]+' returned a file on '+url.host+'. Review it in Connections → Ebook downloads → Additional file hosts.');
+      throw Error(names[provider]+' returned an invalid file address.');
     }
     return url.href;
   }
@@ -72,7 +86,18 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
     const { provider,hash,token,format } = row;
     const base = origin(provider);
     let raw;
-    if (provider === 'anna') {
+    if (provider === 'anna' && (!value('books_aa_key') || row.state === 'waiting')) {
+      const result = await freeLink({ base, hash, previous:getWait.get(token), getPage:archivePage });
+      if (result.wait) {
+        db.transaction(() => {
+          db.prepare('INSERT OR REPLACE INTO book_download_aa_wait (token,url,due,attempts) VALUES (?,?,?,?)')
+            .run(token,result.url,now()+result.wait*1000,result.attempts);
+          state(token,'waiting');
+        })();
+        return;
+      }
+      raw = result.file;
+    } else if (provider === 'anna') {
       const response = await http.get(base+'/dyn/api/fast_download.json',{ ...opts,params:{ md5:hash,key:value('books_aa_key') } });
       raw = response.data?.download_url;
     } else {
@@ -80,6 +105,8 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
       raw = String(response.data).match(/href=["']((?:[^"']*\/)?get\.php\?[^"']+)["']/i)?.[1]?.replace(/&amp;/gi,'&');
     }
     if (!raw) throw Error(names[provider]+' did not return a file link.');
+    active.set(token,0);
+    state(token,'fetching');
     const folder = dir(token);
     await fs.promises.mkdir(folder,{ recursive:true });
     const partial = path.join(folder,'transfer.part'), dest = path.join(folder,'book.'+format);
@@ -89,6 +116,10 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
       for (let redirects=0; redirects<=4; redirects++) {
         const res = await http.get(fileUrl,{ ...opts, timeout:60000, signal:AbortSignal.timeout(10*60000), responseType:'stream', validateStatus:s => s === 200 || [301,302,303,307,308].includes(s) });
         if (res.status !== 200) { res.data.destroy(); fileUrl = allowFile(new URL(res.headers.location,fileUrl).href,provider); continue; }
+        if (provider === 'anna' && /text\/html/i.test(res.headers['content-type'] || '')) {
+          res.data.destroy();
+          throw Error('Anna’s Archive returned a web page instead of an ebook. Check the mirror and retry.');
+        }
         const size = Number(res.headers['content-length']);
         if (size > LIMIT) { res.data.destroy(); throw Error('The release exceeds the ebook size limit.'); }
         const meter = new Transform({ transform(chunk,encoding,done) {
@@ -101,6 +132,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
         await pipeline(res.data,meter,fs.createWriteStream(partial,{ flags:'wx' }));
         if (checksum.digest('hex') !== hash) throw Object.assign(Error('File checksum differs from the release listing.'),{ badRelease:true });
         await fs.promises.rename(partial,dest);
+        state(token,'done');
         return;
       }
       throw Error('Too many file redirects.');
@@ -112,16 +144,21 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
     if (!row) return null;
     const file = path.join(dir(row.token),'book.'+row.format);
     if (fs.existsSync(file)) return { file };
-    if (active.has(row.token)) return { progress:active.get(row.token) };
+    const waiting = { progress:0, message:'Waiting for Anna’s Archive' };
+    if (active.has(row.token)) return active.get(row.token) === 'resolving' ? waiting : { progress:active.get(row.token) };
+    if (row.state === 'waiting' && getWait.get(row.token)?.due > now()) return waiting;
     if (row.state === 'failed') return { failed:true, error:row.error };
     if (row.state === 'fetching' || row.state === 'blocked') return { blocked:true, error:row.error || 'Direct download was interrupted. Retry the transfer.' };
     if (active.size < 2) {
-      active.set(row.token,0); state(row.token,'fetching');
-      download(row).then(() => state(row.token,'done'),e => state(row.token,e.badRelease || e.response?.status===404 ? 'failed' : 'blocked',
+      const free = row.provider === 'anna' && (!value('books_aa_key') || row.state === 'waiting');
+      active.set(row.token,free ? 'resolving' : 0);
+      if (row.state !== 'waiting') state(row.token,'fetching');
+      download(row).catch(e => state(row.token,e.badRelease || e.response?.status===404 ? 'failed' : 'blocked',
           e.isAxiosError ? names[row.provider]+' transfer failed. Check the connection and retry.' : e.message))
         .finally(() => active.delete(row.token));
+      return free ? waiting : { progress:0 };
     }
-    return { progress:0 };
+    return { progress:0, message:'Waiting for a direct download slot' };
   }
   function submit(release,token) {
     if (!enabled().includes(release.protocol) || !formats.includes(release.format) || !/^[a-f0-9]{32}$/.test(release.hash)) throw Error('Invalid direct release.');
@@ -131,11 +168,13 @@ function createDirect({ db, getSetting, env = process.env, http = axios }) {
   async function discard(token) {
     if (!token || active.has(token) || !db.prepare('SELECT 1 FROM book_download_direct WHERE token=?').get(token)) return;
     await fs.promises.rm(dir(token),{recursive:true,force:true});
+    clearWait.run(token);
     db.prepare('DELETE FROM book_download_direct WHERE token=?').run(token);
   }
   async function retry(token) {
     if (active.has(token)) throw Error('The direct transfer is already running.');
     await fs.promises.rm(path.join(dir(token),'transfer.part'),{force:true});
+    clearWait.run(token);
     state(token,'queued');
   }
   async function reap() {

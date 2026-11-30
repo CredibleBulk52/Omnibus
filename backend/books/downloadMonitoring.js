@@ -18,6 +18,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
       work TEXT, origin TEXT, name TEXT NOT NULL, PRIMARY KEY(work,origin)
     );
   `);
+  // Extras in a bibliography (2026-11-30): box sets, omnibuses, companion books, other-language titles, duplicate
+  // records. Listed under "Show extras", never wanted on their own (future releases or Fill missing); a pick by hand is.
+  if (!db.prepare('PRAGMA table_info(book_download_members)').all().some(c => c.name === 'extra')) db.exec('ALTER TABLE book_download_members ADD COLUMN extra TEXT');
   const log = db.prepare('INSERT INTO book_download_events(wanted,title,status,message,at) VALUES (?,?,?,?,?)');
   const follows = db.prepare('SELECT * FROM book_download_follows WHERE id=?');
   const memberList = db.prepare(`SELECT m.*,w.book,j.status FROM book_download_members m
@@ -33,6 +36,17 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (!group) throw fault('This follow no longer exists.',404);
     return group;
   };
+  const COLLECTION = /\b(box(ed)?\s?set|boxset|omnibus|bundle|anthology|collection|collected|complete (series|novels|works|saga|trilogy)|trilogy|quartet|books?\s*\d+\s*(-|–|to|&|and)\s*\d+|\d+[- ]book)\b/i;
+  const COMPANION = /\b(companion|guide to|world of|atlas|encyclop(a)?edia|cookbook|colou?ring|calendar|journal|notebook|summary|study guide|analysis|cliffs ?notes|sparknotes|quiz|unofficial|trivia|workbook|annotated)\b/i;
+  const latin = v => /^[\p{Script=Latin}\p{N}\p{P}\p{S}\p{Zs}]+$/u.test(String(v || ''));
+  function extraOf(hit, group) {
+    const title = String(hit.title || '');
+    if (hit.duplicateOf) return 'Duplicate record';
+    if (hit.compilation || title.includes(' / ') || COLLECTION.test(title)) return 'Box set or collection';
+    if (COMPANION.test(title) && !(group.kind === 'series' && hit.position != null && Number.isInteger(Number(hit.position)))) return 'Companion or guide';
+    if (!latin(title)) return 'Other-language title';
+    return null;
+  }
   function enqueue(group, book, released) {
     if (!owned(book)) add(book, group.id, group.name, released);
     db.prepare('UPDATE book_download_members SET handled=1 WHERE follow=? AND work=?').run(group.id, book.id);
@@ -48,16 +62,20 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         if (!current) return;
         const previous = new Set(db.prepare('SELECT work FROM book_download_members WHERE follow=?').all(id).map(m => m.work));
         const seen = new Set();
-        const upsert = db.prepare(`INSERT INTO book_download_members(follow,work,position,released) VALUES (?,?,?,?)
-          ON CONFLICT(follow,work) DO UPDATE SET position=excluded.position,released=excluded.released`);
+        const upsert = db.prepare(`INSERT INTO book_download_members(follow,work,position,released,extra) VALUES (?,?,?,?,?)
+          ON CONFLICT(follow,work) DO UPDATE SET position=excluded.position,released=excluded.released,extra=excluded.extra`);
+        // Little-read records: an author's book nobody on Hardcover reads while the author's main books have readers.
+        const read = hits.map(h => h.readers).filter(n => n > 0).sort((a,b) => b - a);
+        const quiet = current.kind === 'author' && read.length >= 3 ? Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 50)) : 0;
         const handled = db.prepare('SELECT handled FROM book_download_members WHERE follow=? AND work=?');
         for (const hit of hits) {
           const book = catalog.record('hardcover',hit);
           if (!book) continue;
           seen.add(book.id);
           const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) ? hit.releaseDate : null;
-          upsert.run(id,book.id,hit.position ?? null,date);
-          if (current.future && date && date >= current.since && date <= today() && !handled.get(id,book.id).handled) enqueue(current,book,date);
+          const extra = extraOf(hit, current) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
+          upsert.run(id,book.id,hit.position ?? null,date,extra);
+          if (!extra && current.future && date && date >= current.since && date <= today() && !handled.get(id,book.id).handled) enqueue(current,book,date);
         }
         db.prepare('DELETE FROM book_download_members WHERE follow=? AND work NOT IN (SELECT value FROM json_each(?))').run(id,JSON.stringify([...seen]));
         const discovered = [...seen].filter(work => !previous.has(work)).length;
@@ -81,7 +99,18 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   app.get(api + '/search', access, handle(async req => {
     const kind = kindOf(req.query.kind), q = String(req.query.q || '').trim();
     if (q.length < 2 || q.length > 200) throw fault('Enter 2 to 200 characters.',400);
-    const hits = await source.findGroups(kind,q);
+    // Ranked for relevance: the name typed, then what is in the library already, then readers and size; empty
+    // records (no books) last (2026-11-30).
+    const found = await source.findGroups(kind,q);
+    const norm = v => String(v || '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const person = v => norm(v).replace(/\b([a-z]) (?=[a-z]\b)/g,'$1');
+    const ownedSeries = db.prepare(`SELECT COUNT(DISTINCT e.book_id) AS n FROM book_series_entries e JOIN book_series s ON s.id=e.series_id
+      JOIN book_credits c ON c.book_id=e.book_id JOIN book_people p ON p.id=c.person_id WHERE s.name=? COLLATE NOCASE AND (?='' OR p.name=? COLLATE NOCASE)`);
+    const people = db.prepare("SELECT p.name, COUNT(DISTINCT c.book_id) AS n FROM book_people p JOIN book_credits c ON c.person_id=p.id AND c.role IN ('author','editor') GROUP BY p.id").all();
+    const inLibrary = g => kind === 'series' ? ownedSeries.get(g.name, g.author || '', g.author || '').n
+      : people.filter(p => person(p.name) === person(g.name) || (g.personal && person(p.name) === person(g.personal))).reduce((a,p) => a + p.n, 0);
+    const hits = found.map(g => ({ ...g, owned: inLibrary(g), exact: norm(g.name) === norm(q) }))
+      .sort((a,b) => (b.books > 0) - (a.books > 0) || b.exact - a.exact || b.owned - a.owned || b.readers - a.readers || b.books - a.books);
     for (const g of hits) {
       searchHits.set(kind+'/'+g.id,{ ...g, until:Date.now()+900000 });
       if (searchHits.size > 1000) searchHits.delete(searchHits.keys().next().value);
@@ -102,7 +131,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     requireFollow(req.params.id);
     return memberList.all(req.params.id).map(row => {
       const book = JSON.parse(row.book);
-      return { ...book, position:row.position, released:row.released, owned:owned(book), status:row.status, upcoming:row.released > today() };
+      return { ...book, position:row.position, released:row.released, owned:owned(book), status:row.status, upcoming:row.released > today(), extra:row.extra || null };
     });
   }));
   app.post(api+'/:id/refresh', access, handle(async req => { await refresh(req.params.id); return { ok:true }; }));
@@ -119,7 +148,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const selected = new Set(Array.isArray(ids) ? ids : []);
     db.transaction(() => {
       for (const row of memberList.all(group.id)) {
-        if (ids === 'all' ? row.released > today() : !selected.has(row.work)) continue;
+        if (ids === 'all' ? row.released > today() || !!row.extra : !selected.has(row.work)) continue;
         enqueue(group,JSON.parse(row.book),row.released);
       }
     })();

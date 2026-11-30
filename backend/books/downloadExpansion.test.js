@@ -92,7 +92,7 @@ test('group discovery uses typed catalog search and author monitoring avoids pro
   } };
   const source = createHardcover({ token: () => 'fixture', lane });
   for (const kind of ['series', 'author']) {
-    assert.deepEqual(await source.findGroups(kind, 'North 100%'), [{ id: '42', name: 'North', slug: 'north' }]);
+    assert.deepEqual(await source.findGroups(kind, 'North 100%'), [{ id: '42', name: 'North', slug: 'north', author: null, books: 0, listed: 0, readers: 0, titles: [], personal: null, image: null, series: [] }]);
   }
   assert.deepEqual(calls.map(c => c.slice(0, 2)), [['Series', 'North 100%'], ['Author', 'North 100%']]);
   assert.notEqual(calls[0][2], calls[1][2]);
@@ -149,4 +149,68 @@ test('direct adapters restrict file hosts, check content hashes and publish comp
     await direct.discard(token);
     if (p==='anna') badHost=true;
   }
+});
+
+test('AA with only an address searches and resumes the public partner countdown after restart', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'book-aa-wait-'));
+  t.after(() => fs.rm(root,{ recursive:true,force:true }));
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  const bytes = Buffer.from('public domain fixture');
+  const hash = createHash('md5').update(bytes).digest('hex');
+  const env = { BOOKS_DDL_DIR:root, BOOKS_AA_URL:'https://archive.test', BOOKS_DDL_FILE_HOSTS:'files.test' };
+  const base = env.BOOKS_AA_URL, partner = '/slow_download/'+hash+'/0/1';
+  let time = 1000, visits = 0, detailVisits = 0;
+  const http = { get:async url => {
+    if (url === base+'/search') return { status:200,data:'<a href="/md5/'+hash+'">Winter Sea · EPUB</a>' };
+    if (url === base+'/md5/'+hash) {
+      detailVisits++;
+      return { status:200,data:'<a href="https://outside.test'+partner+'">slow partner</a><a href="'+partner+'">Slow partner server</a>' };
+    }
+    if (url === base+partner) {
+      visits++;
+      return { status:200,data:visits === 1 ? '<span class="js-partner-countdown">45</span>' : '<a href="https://files.test/file">Download now</a>' };
+    }
+    assert.equal(url,'https://files.test/file');
+    return { status:200,headers:{},data:Readable.from([bytes]) };
+  }};
+  const options = { db,env,http,now:() => time };
+  let adapter = createDirect(options);
+  assert.deepEqual(adapter.enabled,['anna']);
+  const [release] = await adapter.search('anna',{ title:'Winter Sea',authors:[] });
+  const token = 'omnibus-book-'+randomUUID();
+  adapter.submit(release,token);
+  assert.match((await adapter.poll({token})).message,/Waiting for Anna/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(visits,1);
+  adapter = createDirect(options);
+  time += 44999;
+  assert.match((await adapter.poll({token})).message,/Waiting for Anna/);
+  assert.equal(visits,1);
+  time++;
+  let result;
+  for (let i=0; i<100; i++) {
+    result = await adapter.poll({token});
+    if (result.file || result.failed || result.blocked) break;
+    await new Promise(resolve => setTimeout(resolve,5));
+  }
+  assert.deepEqual(await fs.readFile(result.file),bytes);
+  assert.equal(detailVisits,1);
+  assert.equal(visits,2);
+  await adapter.discard(token);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_aa_wait').get().n,0);
+});
+
+test('AA free partners report verification and missing releases and prefer an immediately available partner', async () => {
+  const { freeLink } = require('./annaFreeDownload');
+  const hash = 'b'.repeat(32), base = 'https://archive.test', path = '/slow_download/'+hash+'/';
+  const resolve = page => freeLink({ base,hash,getPage:async url => {
+    if (url === base+'/md5/'+hash) return page;
+    assert.equal(url,base+path+'2');
+    return { status:200,data:'<a href="/file" download>Get file</a>' };
+  }});
+  await assert.rejects(resolve({ status:403,data:'' }),/verification/);
+  await assert.rejects(resolve({ status:200,data:'No partners' }),/no available free partner/);
+  const result = await resolve({status:200,data:'<a href="'+path+'1">waitlist</a><a href="'+path+'2">no waitlist</a>'});
+  assert.equal(result.file,base+'/file');
 });

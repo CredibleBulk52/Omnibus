@@ -57,3 +57,10 @@
 .bks-dl-check input { accent-color: var(--bk-accent); }
 .bks-dl-options > .bks-btn { justify-self: start; align-self: end; }
 .bks-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Follow search: what tells the matches apart (2026-11-30) */
+.bks-dl-hit { align-items: flex-start; gap: .8rem; }
+.bks-dl-hit .bks-dl-copy small + small { margin-top: .15rem; }
+.bks-dl-face { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--bk-panel); color: var(--bk-soft); font: 600 1.1rem var(--bk-serif); }
+.bks-dl-face img { width: 100%; height: 100%; object-fit: cover; }
+.bks-dl-best { margin-left: .5rem; padding: .05rem .5rem; border-radius: 999px; background: rgba(224,180,106,.15); color: var(--bk-accent); font-size: .75rem; font-weight: 600; vertical-align: middle; }
+.bks-dl-extra { display: inline !important; margin-left: .5rem; padding: .05rem .45rem; border-radius: 999px; border: 1px solid var(--bk-line-strong); font-size: .72rem; color: var(--bk-soft); }

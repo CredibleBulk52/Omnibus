@@ -159,7 +159,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         if (direct.handles(row.protocol)) await direct.discard(row.token);
         return;
       }
-      if (!transfer.file) return update(row.id, 'tracking', 'Downloading', 15000, { progress: transfer.progress || 0, client_id: transfer.id || row.client_id });
+      if (!transfer.file) return update(row.id, 'tracking', transfer.message || 'Downloading', 15000, { progress: transfer.progress || 0, client_id: transfer.id || row.client_id });
       update(row.id, 'importing', 'Verifying the downloaded ebook.', 0, { completed: transfer.file, progress: 100 });
       row = read(row.id);
     }

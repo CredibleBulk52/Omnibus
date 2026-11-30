@@ -12,6 +12,8 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
   const [q,setQ] = useState(initialQuery || ''), [hits,setHits] = useState(null);
   const [open,setOpen] = useState(initialGroup || null), [books,setBooks] = useState(null), [selected,setSelected] = useState([]);
   const [filter,setFilter] = useState('All'), [working,setWorking] = useState(false), [error,setError] = useState('');
+  // Box sets, companion books, other-language titles and duplicate records stay out of the list unless asked for.
+  const [extras,setExtras] = useState(false);
   const [rev,setRev] = useState(0);
   const seq = useRef(0);
   const current = groups.find(g => g.id === open);
@@ -28,7 +30,7 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     catch (e) { if (seq.current === n) setError(e.message); }
     finally { if (seq.current === n) setWorking(false); }
   }
-  function expand(id) { setOpen(id); setBooks(null); setSelected([]); setFilter('All'); }
+  function expand(id) { setOpen(id); setBooks(null); setSelected([]); setFilter('All'); setExtras(false); }
   async function action(path, body, after, method='POST') {
     setWorking(true); setError('');
     try {
@@ -39,7 +41,7 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
   const button = (text,fn,disabled=false) => <button type="button" className="bks-btn" onClick={fn} disabled={working || disabled}>{text}</button>;
   const fill = ids => action('/'+open+'/fill',{ids},() => setSelected([]));
   async function fillAll() {
-    const count = books?.filter(b => !b.owned && !b.status && !b.upcoming).length || 0;
+    const count = books?.filter(b => !b.owned && !b.status && !b.upcoming && !b.extra).length || 0;
     if (count && await confirm({title:'Fill missing books?',message:'Add '+count+' missing titles from '+current.name+' to Wanted?',confirmLabel:'Add missing books'})) await fill('all');
   }
   async function unfollow(group) {
@@ -52,8 +54,12 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     {finding && <section className="bks-dl-picker"><form className="bks-dl-search" onSubmit={search}>
       <input aria-label={'Search for a '+kind} placeholder={kind === 'series' ? 'Series name' : 'Author name'} value={q} onChange={e => setQ(e.target.value)} maxLength={200} />
       <button className="bks-btn" disabled={working || q.trim().length<2}>Search Hardcover</button></form>
-      {hits && (hits.length ? <ul className="bks-dl-list">{hits.map(g => <li key={g.id} className="bks-dl-release">
-        <div><strong>{g.name}</strong><small>{g.slug}</small></div>
+      {hits && (hits.length ? <ul className="bks-dl-list">{hits.map((g, i) => <li key={g.id} className="bks-dl-release bks-dl-hit">
+        {kind === 'author' && <span className="bks-dl-face" aria-hidden="true">{g.image ? <img src={g.image} alt="" loading="lazy" referrerPolicy="no-referrer" /> : g.name.slice(0, 1)}</span>}
+        <div className="bks-dl-copy"><strong>{g.name}</strong>{i === 0 && (g.exact || g.owned > 0) && g.books > 0 && <span className="bks-dl-best">Best match</span>}
+          <small>{[kind === 'series' && g.author && 'by ' + g.author, g.personal, g.books ? g.books + (g.books === 1 ? ' book' : ' books') + (g.listed > g.books ? ' (' + g.listed + ' editions and extras listed)' : '') : 'Empty record on Hardcover',
+            g.readers ? g.readers + ' readers' : null, g.owned ? 'In your library: ' + g.owned : null].filter(Boolean).join(' · ')}</small>
+          {(g.titles?.length > 0 || g.series?.length > 0) && <small>{[g.series?.length ? 'Series: ' + g.series.join(', ') : null, g.titles?.length ? 'Books: ' + g.titles.join(', ') : null].filter(Boolean).join(' · ')}</small>}</div>
         {groups.some(item => item.external===g.id) ? <span>Following</span> : button('Follow',() => action('',{kind,external:g.id},added => {
           setHits(null); expand(added.id); onFollowed();
         }))}</li>)}</ul> : <BkEmpty title="No matches" />)}</section>}
@@ -70,11 +76,12 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
             <div className="bks-dl-actions"><label>Show <select value={filter} onChange={e => setFilter(e.target.value)}>
               {['All','Owned','Missing','Upcoming','Requested'].map(x => <option key={x}>{x}</option>)}</select></label>
               {button('Want selected'+(selected.length ? ' ('+selected.length+')' : ''),() => fill(selected),!selected.length)}
-              {button('Fill missing',fillAll,!books.some(b => state(b)==='Missing'))}</div>
-            <ul className="bks-dl-list">{books.filter(b => filter==='All' || (filter==='Upcoming' ? b.upcoming : state(b)===filter)).map(b =>
+              {button('Fill missing',fillAll,!books.some(b => state(b)==='Missing' && !b.extra))}
+              {books.some(b => b.extra) && <label><input type="checkbox" checked={extras} onChange={e => setExtras(e.target.checked)} /> Show extras ({books.filter(b => b.extra).length})</label>}</div>
+            <ul className="bks-dl-list">{books.filter(b => (extras || !b.extra) && (filter==='All' || (filter==='Upcoming' ? b.upcoming : state(b)===filter))).map(b =>
               <li className="bks-dl-release" key={b.id}><label><input type="checkbox" aria-label={'Select '+b.title} disabled={!!b.owned || !!b.status}
                 checked={selected.includes(b.id)} onChange={e => setSelected(old => e.target.checked ? [...old,b.id] : old.filter(id => id!==b.id))} />
-                {b.position != null && '#'+b.position+' · '}{b.title}</label>
+                {b.position != null && '#'+b.position+' · '}{b.title}{b.extra && <small className="bks-dl-extra">{b.extra}</small>}</label>
                 <span>{b.released && b.released+' · '}{b.owned ? <Link to={'/books/book/'+encodeURIComponent(b.owned)}>Owned</Link> : state(b)}</span></li>)}</ul>
           </> : <BkEmpty title={g.checked ? 'No books listed yet' : 'Bibliography pending'} />}</div>}</li>)}</ul>}
   </section>;

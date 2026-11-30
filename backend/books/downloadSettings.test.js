@@ -58,6 +58,8 @@ test('ebook connections apply overrides, validate a completed path, and fall bac
   assert.equal((await check()).ok,false);
   const reset = await (await call('PUT',{books_qbt_category:'',books_aa_key:''})).json();
   assert.equal(reset.qbt.category,'fromenv');
+  assert.deepEqual(direct.enabled,['anna']);
+  await call('PUT',{books_aa_url:''});
   assert.deepEqual(direct.enabled,[]);
 });
 

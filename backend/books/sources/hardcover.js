@@ -70,22 +70,40 @@ function createHardcover({ lane, token = () => '' }) {
   async function findGroups(kind, query) {
     const r = await catalogSearch(kind === 'series' ? 'Series' : 'Author', query, 30);
     if (r.error) throw Error(r.error);
-    return r.documents.filter(g => g.name && /^\d+$/.test(g.id)).map(g => ({ id: String(g.id), name: g.name, slug: g.slug }));
+    // What tells one "Hannibal" from another (2026-11-30, user: results did not show which was relevant): the author,
+    // how many books, how many readers, a few titles; for authors the full name, photo and series.
+    const latin = v => /^[\p{Script=Latin}\p{N}\p{P}\p{Zs}]+$/u.test(String(v || ''));
+    const titles = list => [...new Set((list || []).map(t => String(t).replace(/\s+by\s+[^,]+,\s*[^,]+$/i, '').trim())
+      .filter(t => t && latin(t) && !t.includes(' / ')))].slice(0, 3);
+    return r.documents.filter(g => g.name && /^\d+$/.test(g.id)).map(g => ({ id: String(g.id), name: g.name, slug: g.slug,
+      author: g.author_name || g.author?.name || null, books: Number(g.primary_books_count ?? g.books_count) || 0, listed: Number(g.books_count) || 0,
+      readers: Number(g.readers_count) || 0, titles: titles(g.books), personal: g.name_personal && g.name_personal !== g.name ? g.name_personal : null,
+      image: g.image?.url || g.author?.image?.url || null, series: [...new Set((g.series_names || []).filter(latin))].slice(0, 3) }));
   }
   async function groupBooks(kind, id) {
     const relation = kind === 'series' ? 'book_series:{series_id:{_eq:$id}}' :
       'contributions:{author_id:{_eq:$id},_or:[{contribution:{_is_null:true}},{contribution:{_in:["","Author","author"]}}]}';
     const fields = 'id title subtitle release_date release_year cached_contributors image { url } book_series { series_id position }';
-    const query = 'query($id:Int!,$after:Int!){books(where:{id:{_gt:$after},' + relation + '},limit:100,order_by:{id:asc}){' + fields + '}}';
+    // compilation (box sets, omnibuses), canonical_id (a duplicate of another record) and users_count tell the
+    // author's own books from the extras (2026-11-30); asked for when Hardcover accepts them.
+    const extra = ' compilation canonical_id users_count';
+    const query = f => 'query($id:Int!,$after:Int!){books(where:{id:{_gt:$after},' + relation + '},limit:100,order_by:{id:asc}){' + f + '}}';
+    let rich = true;
     const out = [];
     let after = 0;
     for (;;) {
-      const r = await gql(query, { id: Number(id), after }, 'follow-books:' + kind + ':' + id + ':' + after, true);
+      let r = rich ? await gql(query(fields + extra), { id: Number(id), after }, 'follow-books+:' + kind + ':' + id + ':' + after, true) : null;
+      if (!rich || (r.error && !/token|No Hardcover|401|403/.test(r.error))) {
+        if (rich) problems.push('follow-books: ' + r.error);
+        rich = false;
+        r = await gql(query(fields), { id: Number(id), after }, 'follow-books:' + kind + ':' + id + ':' + after, true);
+      }
       if (r.error) throw Error(r.error);
       const batch = r.data?.books;
       if (!Array.isArray(batch)) throw Error('Hardcover returned an incomplete bibliography.');
       for (const b of batch) out.push({ ...fromHardcover(b, null), releaseDate: b.release_date || null,
-        position: b.book_series?.find(s => String(s.series_id) === String(id))?.position ?? null });
+        position: b.book_series?.find(s => String(s.series_id) === String(id))?.position ?? null,
+        compilation: b.compilation === true, duplicateOf: b.canonical_id || null, readers: b.users_count == null ? null : Number(b.users_count) });
       if (batch.length < 100) return out;
       const last = Number(batch.at(-1).id);
       if (!(last > after)) throw Error('Hardcover could not finish paging through this list.');

@@ -58,3 +58,62 @@ test('advanced Find a book: fields reach the sources, filters and series order a
 
   assert.equal((await find('yearFrom=1990')).status, 400, 'a filter alone is not a search');
 });
+
+test('Follow search: matches ranked by name, the library and readers, with what tells them apart', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  // In the library: Red Dragon by Thomas Harris, in the Hannibal Lecter series.
+  db.prepare("INSERT INTO books (id, title, sort_title, genres) VALUES ('rd', 'Red Dragon', 'red dragon', '[]')").run();
+  db.prepare("INSERT INTO book_people (id, name) VALUES ('p_th', 'Thomas Harris')").run();
+  db.prepare("INSERT INTO book_credits VALUES ('rd', 'p_th', 'author', 0)").run();
+  db.prepare("INSERT INTO book_series (id, name) VALUES ('s_hl', 'Hannibal Lecter')").run();
+  db.prepare("INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('rd', 's_hl', '1', 1)").run();
+  const hardcover = { findGroups: async kind => kind === 'series' ? [
+    { id: '8637', name: 'Hannibal', author: 'Ben Kane', books: 3, listed: 12, readers: 16, titles: ['Hannibal'] },
+    { id: '238117', name: 'Hannibal', author: 'Thomas Harris', books: 0, listed: 0, readers: 0, titles: [] },
+    { id: '5525', name: 'Hannibal Lecter', author: 'Thomas Harris', books: 4, listed: 30, readers: 900, titles: ['Red Dragon'] }]
+    : [{ id: '185460', name: 'Thomas Harris', books: 1, titles: [] }, { id: '255684', name: 'Thomas Harris', personal: 'William Thomas Harris III', books: 7, titles: ['Red Dragon'] }] };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const get = async qs => (await fetch(`http://127.0.0.1:${server.address().port}/api/book-downloads/monitor/search?${qs}`)).json();
+  const series = await get('kind=series&q=hannibal');
+  assert.deepEqual(series.map(s => [s.id, s.owned, s.exact]), [['8637', 0, true], ['5525', 1, false], ['238117', 0, true]], 'empty record last');
+  const lecter = await get('kind=series&q=hannibal%20lecter');
+  assert.equal(lecter[0].id, '5525');
+  const authors = await get('kind=author&q=thomas%20harris');
+  assert.deepEqual(authors.map(a => [a.id, a.owned]), [['255684', 1], ['185460', 1]], 'the fuller record first');
+});
+
+test('a followed author: box sets, companions, other-language titles, duplicates and little-read records are extras, never wanted on their own', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const past = '2001-01-01';
+  const book = (id, title, extra = {}) => ({ source: 'hardcover', sourceId: String(id), title, authors: [{ name: 'Thomas Harris', role: 'author' }], isbns: [], releaseDate: past, readers: 500, ...extra });
+  const hardcover = {
+    findGroups: async () => [{ id: '255684', name: 'Thomas Harris', books: 7, titles: [] }],
+    groupBooks: async () => [book(1, 'Red Dragon', { readers: 9000 }), book(2, 'The Silence of the Lambs', { readers: 20000 }), book(3, 'Hannibal', { readers: 6000 }),
+      book(4, 'Hannibal Lecter Box Set'), book(5, 'Red Dragon / The Silence of the Lambs'), book(6, 'The Hannibal Lecter Trilogy'), book(7, 'Ганнибал'),
+      book(8, 'Red Dragon (copy)', { duplicateOf: 1 }), book(9, 'Hannibal Rising', { readers: 3000 }), book(10, 'A Study Guide to Red Dragon'), book(11, 'Dragão vermelho', { readers: 0 }),
+      book(12, 'Cari Mora', { readers: 800, releaseDate: '2099-01-01' })],
+  };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/book-downloads`;
+  const call = async (u, body) => (await fetch(base + u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  await call('/monitor/search?kind=author&q=thomas%20harris');
+  const follow = await call('/monitor', { kind: 'author', external: '255684' });
+  await call('/monitor/' + follow.id + '/refresh', {});
+  const books = await call('/monitor/' + follow.id + '/books');
+  const extra = Object.fromEntries(books.map(b => [b.title, b.extra]));
+  assert.deepEqual(Object.keys(extra).filter(k => !extra[k]).sort(), ['Cari Mora', 'Hannibal', 'Hannibal Rising', 'Red Dragon', 'The Silence of the Lambs']);
+  assert.equal(extra['Hannibal Lecter Box Set'], 'Box set or collection');
+  assert.equal(extra['Red Dragon / The Silence of the Lambs'], 'Box set or collection');
+  assert.equal(extra['The Hannibal Lecter Trilogy'], 'Box set or collection');
+  assert.equal(extra['Ганнибал'], 'Other-language title');
+  assert.equal(extra['Red Dragon (copy)'], 'Duplicate record');
+  assert.equal(extra['A Study Guide to Red Dragon'], 'Companion or guide');
+  assert.equal(extra['Dragão vermelho'], 'Little-read record');
+  await call('/monitor/' + follow.id + '/fill', { ids: 'all' });
+  const wanted = (await call('')).map(w => w.book.title).sort();
+  assert.deepEqual(wanted, ['Hannibal', 'Hannibal Rising', 'Red Dragon', 'The Silence of the Lambs'], 'Fill missing: released, not extras');
+});
