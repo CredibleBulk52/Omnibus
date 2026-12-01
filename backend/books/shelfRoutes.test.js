@@ -169,3 +169,43 @@ test('New in your series: a book that joined a Nightstand series after it was ad
   assert.deepEqual((await call('ann', '/shelves/nightstand/new')).body.books.map(b => [b.id, b.newIn]), [['p4', 'Pern']]);
   assert.deepEqual((await call('bob', '/shelves/nightstand/new')).body.books, []);
 });
+
+test('rule shelves (stage 3): fill themselves, per reader\'s own state; no hand-adding; copy keeps the rules; library ones on Books Home', async t => {
+  const { db, call } = setup(t);
+  db.exec(`UPDATE books SET genres = '["Fantasy"]' WHERE id IN ('p1', 'p2', 'p3'); UPDATE books SET genres = '["Science Fiction"]', first_published = '1965' WHERE id = 'solo';`);
+  const rules = { op: 'and', rules: [{ field: 'author', operator: 'is', value: 'anne mccaffrey' }, { field: 'status', operator: 'is_not', value: 'finished' }] };
+  assert.equal((await call('ann', '/shelves', 'POST', { name: 'Empty', rules: { rules: [{ field: 'title', value: ' ' }] } })).status, 400, 'a rule shelf needs a rule');
+  const { body: { shelf } } = await call('ann', '/shelves', 'POST', { name: 'Pern to read', rules });
+  assert.equal(shelf.ruled, true); assert.equal(shelf.books, 2);
+  let r = await call('ann', `/shelves/${shelf.id}`);
+  assert.deepEqual(r.body.books.map(b => b.id), ['p2', 'p3'], 'Ann finished Dragonflight');
+  assert.equal(r.body.rules.rules[0].value, 'anne mccaffrey'); assert.equal(r.body.sort, 'author');
+  await call('ann', `/shelves/${shelf.id}`, 'PUT', { visibility: 'shared' });
+  assert.deepEqual((await call('bob', `/shelves/${shelf.id}`)).body.books.map(b => b.id), ['p1', 'p3'], 'Bob sees his own unfinished ones');
+  assert.equal((await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'book', id: 'solo' })).status, 400, 'nothing is added by hand');
+  assert.equal((await call('ann', '/books/solo/shelves')).body.shelves.some(s => s.id === shelf.id), false, 'not offered in Add to a shelf');
+  await call('ann', `/shelves/${shelf.id}`, 'PUT', { rules: { op: 'or', rules: [{ field: 'genre', operator: 'is', value: 'Science Fiction' }, { field: 'year', operator: 'before', value: '1970' }] }, sort: 'title' });
+  assert.deepEqual((await call('ann', `/shelves/${shelf.id}`)).body.books.map(b => b.id), ['solo']);
+  const { body: { shelf: copy } } = await call('bob', `/shelves/${shelf.id}/copy`, 'POST');
+  assert.equal(copy.ruled, true); assert.equal(copy.books, 1);
+  const { body: { shelf: hand } } = await call('ann', '/shelves', 'POST', { name: 'Hand' });
+  assert.equal((await call('ann', `/shelves/${hand.id}`, 'PUT', { rules })).status, 400, 'a hand-made shelf stays hand-made');
+  assert.equal((await call('ann', `/shelves/${hand.id}`, 'PUT', { onHome: true })).status, 400, 'only library shelves go on Home');
+  // Preview and options for the builder.
+  r = await call('ann', '/rules/preview', 'POST', { rules });
+  assert.equal(r.body.count, 2);
+  r = await call('ann', '/rules/options');
+  assert.deepEqual(r.body.values.author, ['Anne McCaffrey', 'Frank Herbert']); assert.deepEqual(r.body.values.genre, ['Fantasy', 'Science Fiction']);
+  // Library shelves on Books Home, in the admin's order; empty ones are left out.
+  const { body: { shelf: lib1 } } = await call('root', '/shelves', 'POST', { name: 'Fantasy', library: true, rules: { rules: [{ field: 'genre', operator: 'is', value: 'Fantasy' }] } });
+  const { body: { shelf: lib2 } } = await call('root', '/shelves', 'POST', { name: 'Classics', library: true });
+  await call('root', `/shelves/${lib2.id}/items`, 'POST', { type: 'book', id: 'solo' });
+  const { body: { shelf: lib3 } } = await call('root', '/shelves', 'POST', { name: 'Nothing', library: true, rules: { rules: [{ field: 'tag', operator: 'is', value: 'None' }] } });
+  for (const s of [lib1, lib2, lib3]) assert.equal((await call('root', `/shelves/${s.id}`, 'PUT', { onHome: true })).status, 200);
+  assert.equal((await call('ann', `/shelves/${lib1.id}`, 'PUT', { onHome: false })).status, 403);
+  await call('root', '/home/order', 'PUT', { ids: [lib2.id, lib1.id] });
+  r = await call('ann', '/home');
+  assert.deepEqual(r.body.shelves.map(s => [s.name, s.books.map(b => b.id)]), [['Classics', ['solo']], ['Fantasy', ['p1', 'p2', 'p3']]]);
+  assert.equal(r.body.shelves[1].books[0].finished, true);
+  assert.equal((await call('ann', '/home/order', 'PUT', { ids: [] })).status, 403);
+});

@@ -12,6 +12,7 @@
 // a new book; a duplicate's record is forgotten). An item that cannot be found is listed as gone, never dropped.
 const crypto = require('crypto');
 const N = require('./names');
+const R = require('./shelfRules');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -37,6 +38,12 @@ function initShelvesSchema(db) {
     CREATE TABLE IF NOT EXISTS book_shelf_follows (user_id TEXT NOT NULL, shelf_id TEXT NOT NULL, followed_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (user_id, shelf_id));
   `);
+  // Stage 3 (2026-12-01): rules (JSON: a rule shelf fills itself; shelfRules.js), sort (a rule shelf's order),
+  // on_home / home_order (a library shelf shown as a row on Books Home, in that order).
+  const cols = new Set(db.prepare('PRAGMA table_info(book_shelves)').all().map(c => c.name));
+  for (const [c, type] of [['rules', 'TEXT'], ['sort', 'TEXT'], ['on_home', 'INTEGER NOT NULL DEFAULT 0'], ['home_order', 'REAL']]) {
+    if (!cols.has(c)) db.exec(`ALTER TABLE book_shelves ADD COLUMN ${c} ${type}`);
+  }
 }
 
 // cardsFor(ids): the library's book cards in that order (routes.js listCards). monitor: the downloader's series
@@ -62,6 +69,47 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     try { return new Set(db.prepare(`SELECT book_id FROM book_reading WHERE user_id = ? AND finished = 1 AND book_id IN (SELECT value FROM json_each(?))`).all(user, JSON.stringify(ids)).map(r => r.book_id)); }
     catch { return new Set(); }
   };
+
+  // ── Rule shelves (stage 3) ──
+  // The facts rules test, for every book, with this reader's own state (memo: one request's copy).
+  const json = v => parse(v, []);
+  function factsFor(user, memo) {
+    if (memo.facts) return memo.facts;
+    const authors = new Map(), series = new Map(), state = new Map();
+    for (const r of db.prepare(`SELECT c.book_id, p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.role IN ('author', 'editor')
+      ORDER BY c.book_id, c.role = 'editor', c.position`).iterate()) { if (!authors.has(r.book_id)) authors.set(r.book_id, []); authors.get(r.book_id).push(r.name); }
+    for (const r of db.prepare('SELECT e.book_id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id').iterate()) {
+      if (!series.has(r.book_id)) series.set(r.book_id, []); series.get(r.book_id).push(r.name);
+    }
+    try { for (const r of db.prepare('SELECT book_id, finished FROM book_reading WHERE user_id = ?').iterate(user)) state.set(r.book_id, r.finished ? 'finished' : 'reading'); } catch { /* no reader yet */ }
+    memo.facts = db.prepare('SELECT id, title, kind, genres, tags, publisher, line, first_published, year, library_id, created_at FROM books').all().map(b => ({
+      id: b.id, title: b.title, kind: b.kind, genres: json(b.genres), tags: json(b.tags), publisher: b.publisher, line: b.line,
+      year: parseInt(String(b.first_published || b.year || '').slice(0, 4), 10) || null, library: b.library_id, added: b.created_at,
+      authors: authors.get(b.id) || [], series: series.get(b.id) || [], status: state.get(b.id) || 'unread' }));
+    return memo.facts;
+  }
+  // Each series' lead author: the one with most books in it (then the one of its first book).
+  function seriesLeads(memo) {
+    if (memo.leads) return memo.leads;
+    memo.leads = new Map();
+    for (const r of db.prepare(`SELECT e.series_id, p.name, p.sort_name, COUNT(*) AS n, MIN(COALESCE(e.sort, 1e9)) AS first FROM book_series_entries e
+      JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0 JOIN book_people p ON p.id = c.person_id
+      GROUP BY e.series_id, p.id ORDER BY e.series_id, n DESC, first`).iterate()) if (!memo.leads.has(r.series_id)) memo.leads.set(r.series_id, { name: r.name, sortName: r.sort_name });
+    return memo.leads;
+  }
+  // The library picker (?library=): rule shelves and Home rows show that library's books; hand-made shelves show all.
+  const libraryOf = req => {
+    const id = String(req.query?.library || '');
+    if (!id || id === 'all') return null;
+    try { return db.prepare('SELECT 1 FROM book_libraries WHERE id = ?').get(id) ? id : null; } catch { return null; }
+  };
+  // A rule shelf's books, in its order. → { ids, cards() }
+  function ruleMatch(rules, sort, user, memo, lib) {
+    const facts = factsFor(user, memo);
+    const ids = R.hasRule(rules) ? facts.filter(f => (!lib || f.library === lib) && R.matches(f, rules)).map(f => f.id) : [];
+    return { ids, cards: () => R.orderBooks(cardsFor(ids), R.SORTS.includes(sort) ? sort : 'author', { leads: seriesLeads(memo), added: new Map(facts.map(f => [f.id, f.added])) }) };
+  }
+  const rulesOf = s => (s?.rules ? R.normalizeRules(parse(s.rules, null)) : null);
 
   // ── Shelves ──
   const shelfRow = id => db.prepare('SELECT * FROM book_shelves WHERE id = ?').get(id);
@@ -167,7 +215,13 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     for (let n = 1; n <= max; n++) if (!nums.includes(n)) out.push({ missing: true, id: `missing:${group.id}:${n}`, title: null, position: String(n), requested: requested(`${group.name} #${n}`) });
     return out;
   }
-  function view(s, user, admin, { mayDownload = false } = {}) {
+  function view(s, user, admin, { mayDownload = false, lib = null } = {}) {
+    if (s.rules) {
+      const memo = {}, m = ruleMatch(rulesOf(s), s.sort, user, memo, lib);
+      const done = finishedOf(user, m.ids);
+      return { shelf: summary(s, user, admin, { memo, lib }), books: m.cards().map(c => ({ ...c, finished: done.has(c.id) })), groups: [], canDownload: false, gone: [],
+        rules: rulesOf(s), sort: s.sort || 'author', lib: !!lib };
+    }
     const resolved = itemsOf(s.id).map(resolve);
     const inGroups = new Set(resolved.filter(r => !r.gone && r.item.item_type !== 'book').flatMap(r => r.books.map(b => b.id)));
     const singles = resolved.filter(r => !r.gone && r.item.item_type === 'book' && !inGroups.has(r.books[0].id));
@@ -190,9 +244,9 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     };
   }
   // A shelf on a list: its name, who it is from, how many books (and finished), covers for the card.
-  function summary(s, user, admin) {
-    const items = itemsOf(s.id);
-    const ids = [];
+  function summary(s, user, admin, { memo = {}, lib = null } = {}) {
+    const items = s.rules ? [] : itemsOf(s.id);
+    const ids = s.rules ? ruleMatch(rulesOf(s), s.sort, user, memo, lib).ids : [];
     for (const it of items) { const r = it.item_type === 'book' ? { books: [{ id: it.item_id }] } : resolve(it); for (const b of r.books || []) if (!ids.includes(b.id)) ids.push(b.id); }
     const existing = ids.length ? new Set(db.prepare('SELECT id FROM books WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)).map(r => r.id)) : new Set();
     const live = ids.filter(id => existing.has(id));
@@ -202,7 +256,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       owner: s.visibility === 'library' ? null : { id: s.owner_id, name: userName(s.owner_id) }, mine: s.owner_id === user && s.visibility !== 'library',
       canEdit: canEdit(s, user, admin), following, books: live.length, finished: finishedOf(user, live).size, groups: items.filter(i => i.item_type !== 'book').length,
       covers: live.filter(id => covers.includes(id)).slice(0, 4), followers: db.prepare('SELECT COUNT(*) AS n FROM book_shelf_follows WHERE shelf_id = ?').get(s.id).n,
-      updatedAt: s.updated_at };
+      updatedAt: s.updated_at, ruled: !!s.rules, onHome: !!s.on_home };
   }
 
   // ── Routes ──
@@ -215,14 +269,15 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       .filter(s => userExists(s.owner_id));
     const library = db.prepare("SELECT * FROM book_shelves WHERE visibility = 'library' ORDER BY name COLLATE NOCASE").all();
     const shared = db.prepare("SELECT COUNT(*) AS n FROM book_shelves WHERE visibility = 'shared' AND owner_id <> ?").get(user).n;
-    return { nightstand: summary(ns, user, admin), mine: mine.map(s => summary(s, user, admin)), following: following.map(s => summary(s, user, admin)),
-      library: library.map(s => summary(s, user, admin)), sharedCount: shared };
+    const o = { memo: {}, lib: libraryOf(req) }, sum = s => summary(s, user, admin, o);
+    return { nightstand: sum(ns), mine: mine.map(sum), following: following.map(sum), library: library.map(sum), sharedCount: shared };
   }));
   // Shelves other readers share (Find shared shelves).
   app.get('/api/bookshelf/shelves/shared', requireAuth, send(req => {
     const user = userOf(req), admin = isAdmin(req);
+    const o = { memo: {}, lib: libraryOf(req) };
     return { shelves: db.prepare("SELECT * FROM book_shelves WHERE visibility = 'shared' AND owner_id <> ? ORDER BY updated_at DESC").all(user)
-      .filter(s => userExists(s.owner_id)).map(s => summary(s, user, admin)) };
+      .filter(s => userExists(s.owner_id)).map(s => summary(s, user, admin, o)) };
   }));
   // A new shelf (admins may make a library shelf).
   app.post('/api/bookshelf/shelves', requireAuth, send(req => {
@@ -231,12 +286,16 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     if (!name) throw fail('Give the shelf a name.');
     const library = !!b.library;
     if (library && !isAdmin(req)) throw fail('Only an admin can make a library shelf.', 403);
+    // A rule shelf (stage 3): it fills itself from its rules, in its sort order.
+    const rules = b.rules !== undefined && b.rules !== null ? R.normalizeRules(b.rules) : null;
+    if (b.rules && !R.hasRule(rules)) throw fail('Give the shelf at least one rule with a value.');
     const id = 'sh_' + crypto.randomUUID();
-    db.prepare('INSERT INTO book_shelves (id, owner_id, name, description, visibility) VALUES (?, ?, ?, ?, ?)')
-      .run(id, user, name, String(b.description || '').trim().slice(0, 1000) || null, library ? 'library' : 'private');
-    return { shelf: summary(shelfRow(id), user, isAdmin(req)) };
+    db.prepare('INSERT INTO book_shelves (id, owner_id, name, description, visibility, rules, sort) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, user, name, String(b.description || '').trim().slice(0, 1000) || null, library ? 'library' : 'private',
+        rules ? JSON.stringify(rules) : null, rules ? (R.SORTS.includes(b.sort) ? b.sort : 'author') : null);
+    return { shelf: summary(shelfRow(id), user, isAdmin(req), { lib: libraryOf(req) }) };
   }));
-  app.get('/api/bookshelf/shelves/:id', requireAuth, send(req => { const s = shelfFor(req, req.params.id); return view(s, userOf(req), isAdmin(req), { mayDownload: canDownload(req) }); }));
+  app.get('/api/bookshelf/shelves/:id', requireAuth, send(req => { const s = shelfFor(req, req.params.id); return view(s, userOf(req), isAdmin(req), { mayDownload: canDownload(req), lib: libraryOf(req) }); }));
   // Rename, describe, share or stop sharing. Stopping sharing ends every follow at once.
   app.put('/api/bookshelf/shelves/:id', requireAuth, send(req => {
     const s = shelfFor(req, req.params.id, { edit: true }), b = req.body || {}, user = userOf(req);
@@ -249,12 +308,23 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       if (!['private', 'shared'].includes(b.visibility)) throw fail('Private or shared.');
       visibility = b.visibility;
     }
+    // A rule shelf's rules and order (a hand-made shelf stays hand-made); a library shelf on Books Home (admins).
+    let rules = s.rules, sort = s.sort, onHome = s.on_home;
+    if (b.rules !== undefined || b.sort !== undefined) {
+      if (!s.rules) throw fail('This shelf is arranged by hand; make a new shelf to fill one from rules.');
+      if (b.rules !== undefined) { const r = R.normalizeRules(b.rules); if (!R.hasRule(r)) throw fail('Give the shelf at least one rule with a value.'); rules = JSON.stringify(r); }
+      if (b.sort !== undefined) sort = R.SORTS.includes(b.sort) ? b.sort : 'author';
+    }
+    if (b.onHome !== undefined) {
+      if (s.visibility !== 'library') throw fail('Only a library shelf can be shown on Books Home.');
+      onHome = b.onHome ? 1 : 0;
+    }
     db.transaction(() => {
-      db.prepare("UPDATE book_shelves SET name = ?, description = ?, visibility = ?, updated_at = datetime('now') WHERE id = ?")
-        .run(name, b.description !== undefined ? (String(b.description || '').trim().slice(0, 1000) || null) : s.description, visibility, s.id);
+      db.prepare("UPDATE book_shelves SET name = ?, description = ?, visibility = ?, rules = ?, sort = ?, on_home = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(name, b.description !== undefined ? (String(b.description || '').trim().slice(0, 1000) || null) : s.description, visibility, rules, sort, onHome, s.id);
       if (visibility === 'private') db.prepare('DELETE FROM book_shelf_follows WHERE shelf_id = ?').run(s.id);
     })();
-    return { shelf: summary(shelfRow(s.id), user, isAdmin(req)) };
+    return { shelf: summary(shelfRow(s.id), user, isAdmin(req), { lib: libraryOf(req) }) };
   }));
   app.delete('/api/bookshelf/shelves/:id', requireAuth, send(req => {
     const s = shelfFor(req, req.params.id, { edit: true });
@@ -270,6 +340,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   // Add a book, a whole series or a publisher's line (id: the book id, the series id, or the line's name).
   app.post('/api/bookshelf/shelves/:id/items', requireAuth, send(async req => {
     const s = shelfFor(req, req.params.id, { edit: true }), b = req.body || {};
+    if (s.rules) throw fail('This shelf fills itself from its rules; change its rules instead.');
     const type = String(b.type || '');
     if (!TYPES.has(type)) throw fail('A book, a series or a line.');
     let id = String(b.id || ''), label = null, snapshot = null, lastIds = null;
@@ -304,6 +375,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   // The order of the shelf's items (single books by hand; groups in the order given). items: [{ type, id }].
   app.put('/api/bookshelf/shelves/:id/order', requireAuth, send(req => {
     const s = shelfFor(req, req.params.id, { edit: true });
+    if (s.rules) throw fail('A rule shelf keeps its own order; choose how it is sorted instead.');
     const list = Array.isArray(req.body?.items) ? req.body.items : [];
     const set = db.prepare('UPDATE book_shelf_items SET position = ? WHERE shelf_id = ? AND item_type = ? AND item_id = ?');
     db.transaction(() => list.forEach((it, i) => set.run(i + 1, s.id, String(it.type), String(it.id))))();
@@ -328,7 +400,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const owner = s.visibility === 'library' ? null : userName(s.owner_id);
     const name = String(req.body?.name || '').trim().slice(0, 120) || (s.owner_id === user && s.visibility !== 'library' ? `${s.name} (copy)` : owner ? `${s.name} (from ${owner})` : s.name);
     db.transaction(() => {
-      db.prepare('INSERT INTO book_shelves (id, owner_id, name, description) VALUES (?, ?, ?, ?)').run(id, user, name, s.description);
+      db.prepare('INSERT INTO book_shelves (id, owner_id, name, description, rules, sort) VALUES (?, ?, ?, ?, ?, ?)').run(id, user, name, s.description, s.rules || null, s.sort || null);
       db.prepare(`INSERT INTO book_shelf_items (shelf_id, item_type, item_id, label, position, snapshot, last_ids)
         SELECT ?, item_type, item_id, label, position, snapshot, last_ids FROM book_shelf_items WHERE shelf_id = ?`).run(id, s.id);
     })();
@@ -346,7 +418,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       .map(s => ({ id: s.id, name: s.name, position: s.position, main: !!s.main, books: s.books }));
     const line = book.line ? { id: N.titleKey(book.line), name: book.line } : null;
     nightstandOf(user);
-    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE (owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''}
+    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE ((owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''}) AND rules IS NULL
       ORDER BY kind = 'nightstand' DESC, visibility = 'library', updated_at DESC`).all(user);
     const has = db.prepare('SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = ? AND item_id = ?');
     return { book: { id: book.id, title: book.title }, series, line,
@@ -357,7 +429,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   app.get('/api/bookshelf/series/:id/shelves', requireAuth, send(req => {
     const user = userOf(req), admin = isAdmin(req);
     nightstandOf(user);
-    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE (owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''}
+    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE ((owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''}) AND rules IS NULL
       ORDER BY kind = 'nightstand' DESC, visibility = 'library', updated_at DESC`).all(user);
     const has = db.prepare("SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'series' AND item_id = ?");
     return { series: { id: req.params.id, name: seriesName(req.params.id) }, shelves: shelves.map(s => ({ id: s.id, name: s.name, kind: s.kind, visibility: s.visibility, hasSeries: !!has.get(s.id, req.params.id) })) };
@@ -420,6 +492,52 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     const cards = new Map(cardsFor(out.map(x => x.id)).map(c => [c.id, c]));
     return { books: out.slice(0, 24).map(x => cards.get(x.id) && { ...cards.get(x.id), position: x.position, newIn: x.series }).filter(Boolean) };
+  }));
+
+  // ── Rule shelves: what the rule builder offers, and a preview while it is being made ──
+  app.get('/api/bookshelf/rules/options', requireAuth, send(req => {
+    const facts = factsFor(userOf(req), {});
+    const lib = libraryOf(req), list = new Map(Object.keys(R.FIELDS).map(f => [f, new Map()]));
+    for (const f of facts) {
+      if (lib && f.library !== lib) continue;
+      const add = (field, vals) => { for (const v of vals) { const t = String(v || '').trim(); if (t && !list.get(field).has(t.toLowerCase())) list.get(field).set(t.toLowerCase(), t); } };
+      add('author', f.authors); add('series', f.series); add('genre', f.genres); add('tag', f.tags); add('publisher', [f.publisher]); add('line', [f.line]);
+    }
+    const sorted = m => [...m.values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).slice(0, 3000);
+    return { fields: Object.fromEntries(Object.entries(R.FIELDS).map(([k, v]) => [k, { ops: v.ops, ...(v.values ? { values: v.values } : {}) }])), sorts: R.SORTS,
+      values: { author: sorted(list.get('author')), series: sorted(list.get('series')), genre: sorted(list.get('genre')), tag: sorted(list.get('tag')),
+        publisher: sorted(list.get('publisher')), line: sorted(list.get('line')) } };
+  }));
+  app.post('/api/bookshelf/rules/preview', requireAuth, send(req => {
+    const user = userOf(req), rules = R.normalizeRules(req.body?.rules);
+    const m = ruleMatch(rules, req.body?.sort, user, {}, libraryOf(req));
+    const done = finishedOf(user, m.ids);
+    return { count: m.ids.length, books: m.cards().slice(0, 16).map(c => ({ ...c, finished: done.has(c.id) })) };
+  }));
+
+  // ── Books Home: the library shelves an admin put there, each as a row (stage 3) ──
+  const HOME_ROW = 20;
+  app.get('/api/bookshelf/home', requireAuth, send(req => {
+    const user = userOf(req), admin = isAdmin(req), lib = libraryOf(req), memo = {};
+    const inLib = lib ? new Set(db.prepare('SELECT id FROM books WHERE library_id = ?').all(lib).map(r => r.id)) : null;
+    const out = [];
+    for (const s of db.prepare("SELECT * FROM book_shelves WHERE visibility = 'library' AND on_home = 1 ORDER BY home_order IS NULL, home_order, name COLLATE NOCASE").all()) {
+      let books;
+      if (s.rules) books = ruleMatch(rulesOf(s), s.sort, user, memo, lib).cards();
+      else { const v = view(s, user, admin); books = [...v.books, ...v.groups.flatMap(g => g.books)].filter(b => !inLib || inLib.has(b.id)); }
+      if (!books.length) continue;
+      const done = finishedOf(user, books.map(b => b.id));
+      out.push({ ...summary(s, user, admin, { memo, lib }), total: books.length, books: books.slice(0, HOME_ROW).map(b => ({ ...b, finished: done.has(b.id) })) });
+    }
+    return { shelves: out };
+  }));
+  // The order of the library shelves on Home (admins): ids, top first.
+  app.put('/api/bookshelf/home/order', requireAuth, send(req => {
+    if (!isAdmin(req)) throw fail('Only an admin arranges Books Home.', 403);
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+    const set = db.prepare("UPDATE book_shelves SET home_order = ? WHERE id = ? AND visibility = 'library'");
+    db.transaction(() => ids.forEach((id, i) => set.run(i + 1, id)))();
+    return { ok: true };
   }));
 
   // The books this reader has finished (the ✓ on covers everywhere).

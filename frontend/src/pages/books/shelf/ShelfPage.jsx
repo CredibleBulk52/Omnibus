@@ -9,6 +9,7 @@ import { ShelfContext } from './shelfContext';
 import { booksLayer } from './BookMenu';
 import { SHELVES_CHANGED } from './AddToShelf';
 import { countLine } from './MyShelves';
+import RuleBuilder, { withKeys, hasValue, rulesForServer, SORT_LABELS } from './RuleBuilder';
 
 // ─── A shelf (2026-12-01; claude/BOOKS_SHELVES_PLAN.md) ───
 // Books added on their own stand on the first bookcase, in the order the owner arranges; each series or publisher's
@@ -17,20 +18,31 @@ import { countLine } from './MyShelves';
 // shares, arranges and deletes; others follow (a live link) or copy.
 const post = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 
-function EditShelf({ shelf, onClose, onSaved }) {
+// Edit: name and description; a rule shelf's rules and order; a library shelf on Books Home (admins).
+function EditShelf({ shelf, data, onClose, onSaved }) {
   const [name, setName] = useState(shelf.name), [description, setDescription] = useState(shelf.description || ''), [error, setError] = useState('');
+  const [rules, setRules] = useState(() => (shelf.ruled ? withKeys(data.rules) : null)), [sort, setSort] = useState(data.sort || 'author');
+  const [onHome, setOnHome] = useState(!!shelf.onHome);
   async function save(e) {
     e.preventDefault();
-    try { await post(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}`, { name, description }, 'PUT'); onSaved(); } catch (err) { setError(err.message); }
+    try {
+      await post(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}`, { name, description, ...(shelf.ruled ? { rules: rulesForServer(rules), sort } : {}),
+        ...(shelf.visibility === 'library' ? { onHome } : {}) }, 'PUT');
+      onSaved();
+    } catch (err) { setError(err.message); }
   }
   return createPortal(
     <div className="bks-dialog-back" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <form className="bks-dialog" role="dialog" aria-modal="true" aria-labelledby="bks-edit-shelf" onSubmit={save}>
+      <form className={`bks-dialog${shelf.ruled ? ' bks-dialog-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="bks-edit-shelf" onSubmit={save}>
         <header className="bks-dialog-head"><h2 id="bks-edit-shelf">Edit shelf</h2><button type="button" className="bks-iconbtn" aria-label="Close" onClick={onClose}>×</button></header>
         {error && <p className="bks-dialog-error" role="alert">{error}</p>}
         <label className="bks-field"><span>Name</span><input value={name} onChange={e => setName(e.target.value)} maxLength={120} disabled={shelf.kind === 'nightstand'} required /></label>
-        <label className="bks-field"><span>Description</span><textarea value={description} onChange={e => setDescription(e.target.value)} rows={3} maxLength={1000} /></label>
-        <div className="bks-dialog-actions"><button type="button" className="bks-btn" onClick={onClose}>Cancel</button><button type="submit" className="bks-btn bks-btn-primary">Save</button></div>
+        <label className="bks-field"><span>Description</span><textarea value={description} onChange={e => setDescription(e.target.value)} rows={shelf.ruled ? 2 : 3} maxLength={1000} /></label>
+        {shelf.ruled && <RuleBuilder rules={rules} onChange={setRules} sort={sort} onSort={setSort} />}
+        {shelf.visibility === 'library' && <label className="bks-check"><input type="checkbox" checked={onHome} onChange={e => setOnHome(e.target.checked)} />
+          <span>Show on Books Home <small>as a row every reader sees</small></span></label>}
+        <div className="bks-dialog-actions"><button type="button" className="bks-btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="bks-btn bks-btn-primary" disabled={!!rules && !hasValue(rules)}>Save</button></div>
       </form>
     </div>, booksLayer());
 }
@@ -104,7 +116,7 @@ export default function ShelfPage() {
     await getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/items/${type}/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
     await load();
   }, [shelf?.id, load]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, canDownload: !!data.canDownload, singles: new Set((data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
+  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, canDownload: !!data.canDownload, singles: new Set(shelf.ruled ? [] : (data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
   const back = <BkBack to="/books/shelves" label="My Shelves" />;
   if (error) return <div className="bks-wrap">{back}<BkError onRetry={load}>{error}</BkError></div>;
   if (!data) return <div className="bks-wrap">{back}<BkLoading /></div>;
@@ -127,10 +139,10 @@ export default function ShelfPage() {
     <ShelfContext.Provider value={context}>
       <div className="bks-wrap bks-shelf-page">
         <BkTitle icon="shelves" eyebrow={eyebrow} back={back} title={shelf.name}
-          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}</>}>
+          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}{shelf.ruled && <> · fills itself from its rules · {(SORT_LABELS[data.sort] || SORT_LABELS.author).toLowerCase()}</>}</>}>
           <div className="bks-title-actions">
-            {shelf.canEdit && <button type="button" className="bks-btn" onClick={() => setEditing(true)}>Edit</button>}
-            {shelf.canEdit && data.books.length > 1 && <button type="button" className="bks-btn" onClick={() => setArranging(a => !a)} aria-pressed={arranging}>Arrange</button>}
+            {shelf.canEdit && <button type="button" className="bks-btn" onClick={() => setEditing(true)}>{shelf.ruled ? 'Edit rules' : 'Edit'}</button>}
+            {shelf.canEdit && !shelf.ruled && data.books.length > 1 &&<button type="button" className="bks-btn" onClick={() => setArranging(a => !a)} aria-pressed={arranging}>Arrange</button>}
             {shelf.mine && shelf.visibility !== 'library' && <button type="button" className={`bks-btn${shelf.visibility === 'shared' ? ' is-on' : ''}`} aria-pressed={shelf.visibility === 'shared'} onClick={share}>
               {shelf.visibility === 'shared' ? 'Shared ✓' : 'Share'}</button>}
             {!shelf.mine && shelf.visibility === 'shared' && <button type="button" className={`bks-btn${shelf.following ? ' is-on' : ''}`} aria-pressed={shelf.following} onClick={follow}>{shelf.following ? '★ Following' : '☆ Follow'}</button>}
@@ -139,7 +151,11 @@ export default function ShelfPage() {
           </div>
         </BkTitle>
         {note && <p className="bks-dev-note" role="status">{note}</p>}
-        {empty && <div className="bks-dev-empty">
+        {empty && shelf.ruled && <div className="bks-dev-empty">
+          <p>No books match these rules{data.lib ? ' in this library' : ''} right now.</p>
+          <p className="bks-muted">Books that join the library and match will appear here by themselves.{shelf.canEdit ? ' Or change the rules with Edit rules.' : ''}</p>
+        </div>}
+        {empty && !shelf.ruled && <div className="bks-dev-empty">
           <p>{shelf.canEdit ? 'Nothing on this shelf yet.' : 'This shelf is empty.'}</p>
           {shelf.canEdit && <p className="bks-muted">Use a cover's ⋮ menu, or Manage book on a book's page, and choose <strong>Add to a shelf</strong>. For a book in a series, you can add the whole series; its books stay in order and new ones join it.</p>}
           {shelf.canEdit && <Link className="bks-btn" to="/books/library">Browse the library</Link>}
@@ -170,7 +186,7 @@ export default function ShelfPage() {
           <ul>{data.gone.map(g => <li key={`${g.type}:${g.id}`}><span>{g.label || g.id} <small>({g.type})</small></span>
             {shelf.canEdit && <button type="button" className="bks-linkbtn" onClick={() => remove(g.type, g.id)}>Remove</button>}</li>)}</ul>
         </section>}
-        {editing && <EditShelf shelf={shelf} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); load(); }} />}
+        {editing && <EditShelf shelf={shelf} data={data} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); load(); }} />}
       </div>
     </ShelfContext.Provider>
   );

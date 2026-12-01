@@ -1010,3 +1010,37 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-request-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 60rem; }
 .bks-request-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 8px 12px; border-radius: 8px; background: var(--bk-panel); border: 1px solid var(--bk-line); }
 .bks-request-list span { color: var(--bk-soft); font-size: 13px; }
+
+/* ── Shelves stage 3 (2026-12-01): rule shelves, library shelves on Home ── */
+.bks-dialog-wide { width: min(680px, 100%); }
+.bks-rule-builder { display: flex; flex-direction: column; gap: 12px; }
+.bks-rules { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--bk-line); border-radius: 10px; }
+.bks-rules-inner { border-style: dashed; background: color-mix(in srgb, var(--bk-panel) 60%, transparent); }
+.bks-rules-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--bk-soft); }
+.bks-rules-head .bks-linkbtn { margin-left: auto; font-size: 13px; }
+.bks-rule { display: grid; grid-template-columns: minmax(0, 9.5em) minmax(0, 7.5em) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.bks-rule select, .bks-rule input, .bks-rules-head select, .bks-rule-sort select {
+  min-width: 0; box-sizing: border-box; background: var(--bk-bg); border: 1px solid var(--bk-line-strong); border-radius: 8px; color: var(--bk-text);
+  font: inherit; font-size: 14px; padding: 7px 9px; }
+.bks-rules-head select { padding: 4px 6px; }
+.bks-rule-op { font-size: 14px; color: var(--bk-soft); padding-left: 4px; }
+.bks-rule-years { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bks-rule-years input { width: 100%; }
+.bks-rule-years span { color: var(--bk-muted); font-size: 13px; }
+.bks-rules-add { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.bks-rules-add .bks-linkbtn { font-size: 13px; }
+.bks-rule-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 44px; font-size: 14px; }
+.bks-rule-covers { display: flex; gap: 4px; overflow: hidden; }
+.bks-rule-covers img, .bks-rule-cover-none { width: 30px; height: 44px; object-fit: cover; border-radius: 2px; flex: none; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.bks-rule-cover-none { display: block; overflow: hidden; background: var(--bk-line-strong); color: transparent; font-size: 1px; }
+.bks-check { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--bk-text); cursor: pointer; }
+.bks-check input { margin-top: 3px; accent-color: var(--bk-accent); }
+.bks-check small { display: block; color: var(--bk-muted); font-size: 12px; }
+.bks-shelf-kind { margin-top: 2px; }
+.bks-home-order { display: inline-flex; gap: 2px; margin-right: auto; }
+.bks-home-libshelf-note { margin: -8px 0 12px; }
+@media (max-width: 560px) {
+  .bks-rule { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .bks-rule > :nth-child(3) { grid-column: 1 / 3; grid-row: 2; }
+  .bks-rule > .bks-iconbtn { grid-column: 3; grid-row: 1; }
+}

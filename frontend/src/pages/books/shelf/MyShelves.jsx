@@ -7,6 +7,7 @@ import { clothFor } from '../BookCard';
 import { isAdmin } from '../../../App';
 import { booksLayer } from './BookMenu';
 import { SHELVES_CHANGED } from './AddToShelf';
+import RuleBuilder, { blankRules, hasValue, rulesForServer } from './RuleBuilder';
 
 // ─── My Shelves (2026-12-01; claude/BOOKS_SHELVES_PLAN.md) ───
 // My Nightstand first, then the reader's own shelves, the shelves they follow, and the library's shelves.
@@ -25,32 +26,42 @@ export function ShelfCard({ shelf, big = false }) {
       </span>
       <span className="bks-shelf-card-text">
         <strong>{shelf.name}</strong>
-        <small>{countLine(shelf)}{shelf.groups ? ` · ${shelf.groups} series or line${shelf.groups === 1 ? '' : 's'}` : ''}</small>
-        <small className="bks-shelf-card-who">{shelf.visibility === 'library' ? 'Library shelf' : shelf.mine ? (shelf.visibility === 'shared' ? `Shared${shelf.followers ? ` · ${shelf.followers} following` : ''}` : 'Private') : `${shelf.owner?.name || 'A reader'}'s shelf`}</small>
+        <small>{countLine(shelf)}{shelf.groups ? ` · ${shelf.groups} series or line${shelf.groups === 1 ? '' : 's'}` : ''}{shelf.ruled ? ' · fills itself' : ''}</small>
+        <small className="bks-shelf-card-who">{shelf.visibility === 'library' ? (shelf.onHome ? 'Library shelf · on Books Home' : 'Library shelf') : shelf.mine ? (shelf.visibility === 'shared' ? `Shared${shelf.followers ? ` · ${shelf.followers} following` : ''}` : 'Private') : `${shelf.owner?.name || 'A reader'}'s shelf`}</small>
       </span>
     </Link>
   );
 }
 
+// A new shelf: books the reader picks, or books that match rules (stage 3, like the comics' Smart Box).
 function NewShelf({ library = false, onClose, onMade }) {
   const [name, setName] = useState(''), [description, setDescription] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [ruled, setRuled] = useState(false), [rules, setRules] = useState(blankRules), [sort, setSort] = useState('author');
   async function make(e) {
     e.preventDefault();
     setBusy(true); setError('');
-    try { const { shelf } = await post('/api/bookshelf/shelves', { name, description, library }); onMade(shelf); }
+    try { const { shelf } = await post('/api/bookshelf/shelves', { name, description, library, ...(ruled ? { rules: rulesForServer(rules), sort } : {}) }); onMade(shelf); }
     catch (err) { setError(err.message); setBusy(false); }
   }
   return createPortal(
     <div className="bks-dialog-back" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <form className="bks-dialog" role="dialog" aria-modal="true" aria-labelledby="bks-new-shelf" onSubmit={make}>
+      <form className={`bks-dialog${ruled ? ' bks-dialog-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="bks-new-shelf" onSubmit={make}>
         <header className="bks-dialog-head"><div><p className="bks-eyebrow">{library ? 'For everyone' : 'Yours'}</p><h2 id="bks-new-shelf">{library ? 'New library shelf' : 'New shelf'}</h2></div>
           <button type="button" className="bks-iconbtn" aria-label="Close" onClick={onClose}>×</button></header>
         {error && <p className="bks-dialog-error" role="alert">{error}</p>}
         <label className="bks-field"><span>Name</span><input autoFocus value={name} onChange={e => setName(e.target.value)} maxLength={120} required /></label>
-        <label className="bks-field"><span>Description (optional)</span><textarea value={description} onChange={e => setDescription(e.target.value)} rows={3} maxLength={1000} /></label>
-        <p className="bks-muted">{library ? 'Every reader sees a library shelf; only admins change it.' : 'Private until you share it. Add books from their ⋮ menu or their page.'}</p>
+        <label className="bks-field"><span>Description (optional)</span><textarea value={description} onChange={e => setDescription(e.target.value)} rows={2} maxLength={1000} /></label>
+        <fieldset className="bks-add-what bks-shelf-kind">
+          <legend>What goes on it</legend>
+          <label className={!ruled ? 'is-on' : ''}><input type="radio" name="bks-shelf-kind" checked={!ruled} onChange={() => setRuled(false)} />
+            <span><b>Books I pick</b><small>Add books, series and lines from their ⋮ menu or their page; arrange them by hand.</small></span></label>
+          <label className={ruled ? 'is-on' : ''}><input type="radio" name="bks-shelf-kind" checked={ruled} onChange={() => setRuled(true)} />
+            <span><b>Books that match rules</b><small>It fills itself: books that join the library and match the rules join the shelf.</small></span></label>
+        </fieldset>
+        {ruled && <RuleBuilder rules={rules} onChange={setRules} sort={sort} onSort={setSort} />}
+        <p className="bks-muted">{library ? 'Every reader sees a library shelf; only admins change it.' : ruled ? 'Private until you share it. Rules about your reading show each reader their own books.' : 'Private until you share it. Add books from their ⋮ menu or their page.'}</p>
         <div className="bks-dialog-actions"><button type="button" className="bks-btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="bks-btn bks-btn-primary" disabled={!name.trim() || busy}>{busy ? 'Making…' : 'Make the shelf'}</button></div>
+          <button type="submit" className="bks-btn bks-btn-primary" disabled={!name.trim() || busy || (ruled && !hasValue(rules))}>{busy ? 'Making…' : 'Make the shelf'}</button></div>
       </form>
     </div>, booksLayer());
 }

@@ -30,6 +30,18 @@ export default function BooksHomePage() {
   // New in your series (2026-12-01): books that joined a series on this reader's Nightstand.
   const [fresh, setFresh] = useState([]);
   useEffect(() => { getJson('/api/bookshelf/shelves/nightstand/new').then(d => setFresh(d.books || []), () => {}); }, []);
+  // Library shelves an admin put on Home (2026-12-01, shelves stage 3), each a row, in the admin's order.
+  const [libShelves, setLibShelves] = useState([]);
+  const loadLibShelves = useCallback(() => getJson('/api/bookshelf/home').then(d => setLibShelves(d.shelves || []), () => {}), []);
+  useEffect(() => { loadLibShelves(); }, [loadLibShelves]);
+  const moveLibShelf = async (i, d) => {
+    const ids = libShelves.map(s => s.id); const j = i + d;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setLibShelves(l => ids.map(id => l.find(s => s.id === id)));
+    await getJson('/api/bookshelf/home/order', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).catch(() => {});
+    loadLibShelves();
+  };
   useEffect(() => {
     if (!scanning) return undefined;
     const t = setInterval(async () => { try { const s = await getJson('/api/bookshelf/summary'); if (!s.scanning) { setScanning(false); load(); } } catch {} }, 3000);
@@ -111,6 +123,20 @@ export default function BooksHomePage() {
           <div className="bks-row-head"><h2 id="bks-new" className="bks-h2">New on the shelves</h2><Link to="/books/library?sort=recent">All {summary.books} books</Link></div>
           <WoodShelf books={data.recent} label="New on the shelves" />
         </section>
+        {libShelves.map((s, i) => (
+          <section key={s.id} aria-labelledby={`bks-lib-${s.id}`} className="bks-home-libshelf">
+            <div className="bks-row-head">
+              <h2 id={`bks-lib-${s.id}`} className="bks-h2">{s.name}</h2>
+              {isAdmin() && libShelves.length > 1 && <span className="bks-home-order">
+                <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} up on Home`} disabled={i === 0} onClick={() => moveLibShelf(i, -1)}>↑</button>
+                <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} down on Home`} disabled={i === libShelves.length - 1} onClick={() => moveLibShelf(i, 1)}>↓</button>
+              </span>}
+              <Link to={`/books/shelves/${encodeURIComponent(s.id)}`}>{s.total > s.books.length ? `All ${s.total}` : 'Open the shelf'}</Link>
+            </div>
+            {s.description && <p className="bks-note bks-home-libshelf-note">{s.description}</p>}
+            <WoodShelf books={s.books} label={s.name} />
+          </section>
+        ))}
         {series.length > 0 && (
           <section aria-labelledby="bks-series">
             <div className="bks-row-head"><h2 id="bks-series" className="bks-h2">Series to pick up</h2><Link to="/books/series">All {summary.series} series</Link></div>

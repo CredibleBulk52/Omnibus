@@ -20,6 +20,9 @@ const MARK = 'omnibus-books-transfer-1';
 const FILE = 'books-transfer.db';
 // In the order they go in. book_libraries is not copied: live's own libraries are matched by folder.
 // Left out: scan runs and notes (the next scan makes its own), the direct sources' tables.
+// Also left out (2026-12-01): readers' own records, which belong to user accounts that are not the same on the other
+// server: shelves (book_shelves, book_shelf_items, book_shelf_follows), book requests, reading places, notes and reader
+// settings. Database backups (Settings › Backups) copy the whole database, so they hold these.
 const TABLES = ['books', 'book_copies', 'book_excluded_copies', 'book_people', 'book_credits', 'book_person_aliases', 'book_person_merges',
   'book_person_dismissed', 'book_series', 'book_series_entries', 'book_series_rules', 'book_identifiers', 'book_lookup_cache', 'book_candidates',
   'book_ai_answers', 'book_moves', 'book_duplicate_dismissed', 'book_download_works', 'book_download_ids', 'book_download_wanted',
