@@ -5,11 +5,27 @@ const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
 
 const formats = ['epub', 'azw3', 'mobi', 'pdf'];
+// qBittorrent states: downloading (a torrent that should be moving) and stopped at its seeding limit (v4 "paused", v5 "stopped").
+const ACTIVE = new Set(['downloading', 'stalledDL', 'metaDL', 'forcedDL', 'forcedMetaDL']);
+const SEEDED = new Set(['pausedUP', 'stoppedUP']);
 const norm = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const phrase = (text, term) => term && (' ' + text + ' ').includes(' ' + term + ' ');
 
+// What a release name may carry besides the title and the author without being another book (2026-12-01; a release
+// with anything else is offered in Releases for a person to pick). The import still checks the file itself.
+const EXTRA = new Set(('epub azw3 azw mobi pdf kepub kfx ebook ebooks e book retail scan scanned ocr ocred english eng en multi french german ' +
+  'spanish italian portuguese dutch russian japanese chinese by illustrated illus illustrations edition ed revised expanded updated ' +
+  'anniversary special deluxe collector collectors s unabridged complete annotated true proper repack hq hd v1 v2 v3 v4 v5 v6 vol volume ' +
+  'part book books novel series a an the of and').split(' '));
+const MIN_SIZE = 20 * 1024, MAX_SIZE = 512 * 1024 * 1024;   // smaller is a placeholder or a fake; larger is not one ebook
+const LABEL = { epub: 'EPUB', azw3: 'AZW3', mobi: 'MOBI', pdf: 'PDF' };
+const tokens = text => norm(text).split(' ').filter(Boolean);
+
+// → releases, best first, each with why (what speaks for it) and doubts (why it is not picked on its own).
 function rankReleases(book, results) {
   const found = new Map();
+  const wanted = norm(book.title);
+  const allowed = new Set([...tokens(book.subtitle), ...(book.series || []).flatMap(tokens)]);
   for (const hit of results) {
     const protocol = hit.protocol;
     const url = hit.magnetUrl || hit.downloadUrl;
@@ -19,18 +35,33 @@ function rankReleases(book, results) {
     if (/\b(audio\s?books?|mp3|m4b|cbz|cbr)\b/.test(words)) continue;
     const format = formats.find(f => phrase(words, f));
     const isbn = book.isbns.length > 0 && isbnsInText(title).some(n => book.isbns.includes(n));
-    const author = book.authors.map(norm).find(name => phrase(words, name));
-    const wanted = norm(book.title);
     if (!isbn && !phrase(words, wanted)) continue;
-    // Require the whole name once release decorations and the author are removed.
-    const remainder = (' ' + words + ' ').replace(' ' + author + ' ', ' ').replace(' ' + wanted + ' ', ' ')
-      .replace(/\b(epub|azw3|mobi|pdf|ebook|retail|scan|english|eng|french|german|spanish|italian|portuguese|dutch|russian|japanese|chinese|by|19\d\d|20\d\d)\b/g, '').trim();
-    const confident = !!(format && (isbn || (author && !remainder)) && !(protocol === 'torrent' && hit.seeders === 0)
-      && Number(hit.size) > 0 && Number(hit.size) <= 512 * 1024 * 1024);
+    // The author in any order ("Harris, Thomas", "Thomas Harris"): every part of the name longer than an initial.
+    const have = new Set(words.split(' '));
+    const author = book.authors.map(a => tokens(a).filter(w => w.length > 1)).find(parts => parts.length && parts.every(w => have.has(w)));
+    // What is left once the title, the author, a release group ("-eBook", "[GROUP]") and the allowed words are taken out.
+    const unbracketed = title.replace(/\[[^\]]*\]|\{[^}]*\}/g, ' ');
+    const grouped = norm(unbracketed.replace(/(?<=\S)-[A-Za-z0-9]+$/, ' '));   // not when the title itself ends that way ("Spider-Man")
+    const bare = phrase(grouped, wanted) ? grouped : norm(unbracketed);
+    let rest = (' ' + bare + ' ').replace(' ' + wanted + ' ', ' ').split(' ').filter(Boolean);
+    if (author) rest = rest.filter(w => !author.includes(w));
+    const unknown = rest.filter(w => !EXTRA.has(w) && !allowed.has(w) && !/^\d{1,4}$/.test(w));
+    const size = Number(hit.size) || 0;
+    const doubts = [];
+    if (!format) doubts.push('format not named');
+    if (!isbn && !author) doubts.push('author not named');
+    if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
+    if (protocol === 'torrent' && hit.seeders === 0) doubts.push('no seeders');
+    if (!size) doubts.push('size unknown');
+    else if (size < MIN_SIZE) doubts.push('too small for a book');
+    else if (size > MAX_SIZE) doubts.push('too large for one ebook');
+    const confident = !doubts.length;
+    const english = /\b(english|eng)\b/.test(words), retail = phrase(words, 'retail');
+    const why = [isbn ? 'ISBN matches' : author ? 'title and author match' : 'title matches', format ? LABEL[format] : null, english ? 'English' : null, retail ? 'retail' : null].filter(Boolean);
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100
-      + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(/\b(english|eng)\b/.test(words)) * 6 + Number(phrase(words, 'retail')) * 2;
-    found.set(id, { id, title, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score,
+      + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(english) * 6 + Number(retail) * 2;
+    found.set(id, { id, title, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
       availability: Number(hit.seeders ?? hit.grabs) || 0 });
   }
   return [...found.values()].sort((a, b) => b.score - a.score || b.availability - a.availability || a.id.localeCompare(b.id));
@@ -107,7 +138,8 @@ function createClients(getSetting, qbtLogin, http = axios) {
         if (history.status === 'Failed') return { failed: true };
       }
       const queued = (await sab({ mode: 'queue', ...params })).queue?.slots.find(matches);
-      return queued ? { progress: Number(queued.percentage) || 0, id: queued.nzo_id } : null;
+      // active: the client is working on it, so no progress for hours means it is stuck (not waiting its turn or paused).
+      return queued ? { progress: Number(queued.percentage) || 0, id: queued.nzo_id, active: queued.status === 'Downloading' } : null;
     }
     const client = await qbt();
     const rows = (await client.get('torrents/info', { params: { tag: job.token } })).data;
@@ -115,9 +147,45 @@ function createClients(getSetting, qbtLogin, http = axios) {
     if (!torrent) return null;
     if (['error', 'missingFiles'].includes(torrent.state)) return { failed: true };
     if (torrent.progress === 1 && torrent.amount_left === 0 && !/checking|moving/i.test(torrent.state)) return { file: torrent.content_path };
-    return { progress: Math.floor(torrent.progress * 100), id: torrent.hash };
+    return { progress: Math.floor(torrent.progress * 100), id: torrent.hash, active: ACTIVE.has(torrent.state) };
   }
-  return { search, prepare, submit, poll, completedSample, configured: () => !!(setting('prowlarr_url','PROWLARR_URL') && setting('prowlarr_api_key','PROWLARR_API_KEY')) };
+  // The client's own job for a request: SABnzbd's nzo id, or qBittorrent's torrent (found by the request's tag).
+  async function torrentOf(job) {
+    const client = await qbt();
+    const rows = (await client.get('torrents/info', { params: { tag: job.token } })).data;
+    return { client, torrent: rows.find(t => String(t.tags).split(',').map(x => x.trim()).includes(job.token)) || null };
+  }
+  async function nzoOf(job) {
+    if (job.client_id) return job.client_id;
+    const named = x => [x.name, x.filename, x.nzb_name].includes(job.token);
+    return (await sab({ mode: 'queue', search: job.token })).queue?.slots.find(named)?.nzo_id
+      || (await sab({ mode: 'history', search: job.token })).history?.slots.find(named)?.nzo_id || null;
+  }
+  // Take a request's job out of the client with its files (a stalled download, a release the import rejected,
+  // or one imported). Only jobs Omnibus added (its marker) are ever touched. → true when something was removed
+  async function remove(job) {
+    if (job.protocol === 'usenet') {
+      const nzo = await nzoOf(job);
+      if (!nzo) return false;
+      await sab({ mode: 'queue', name: 'delete', value: nzo, del_files: 1 }).catch(() => null);
+      await sab({ mode: 'history', name: 'delete', value: nzo, del_files: 1 }).catch(() => null);
+      return true;
+    }
+    const { client, torrent } = await torrentOf(job);
+    if (!torrent) return false;
+    await client.post('torrents/delete', new URLSearchParams({ hashes: torrent.hash, deleteFiles: 'true' }));
+    return true;
+  }
+  // After an import: SABnzbd's job goes at once; a torrent once qBittorrent has stopped it at its own seeding limit
+  // (ratio or time, Options › BitTorrent). → 'removed' | 'seeding' | 'gone'
+  async function cleanup(job) {
+    if (job.protocol === 'usenet') return (await remove(job)) ? 'removed' : 'gone';
+    const { torrent } = await torrentOf(job);
+    if (!torrent) return 'gone';
+    if (!SEEDED.has(torrent.state)) return 'seeding';
+    return (await remove(job)) ? 'removed' : 'gone';
+  }
+  return { search, prepare, submit, poll, remove, cleanup, completedSample, configured: () => !!(setting('prowlarr_url','PROWLARR_URL') && setting('prowlarr_api_key','PROWLARR_API_KEY')) };
 }
 module.exports = { createClients, rankReleases, formats, norm };
 

@@ -65,3 +65,7 @@
 .bks-dl-best { margin-left: .5rem; padding: .05rem .5rem; border-radius: 999px; background: rgba(224,180,106,.15); color: var(--bk-accent); font-size: .75rem; font-weight: 600; vertical-align: middle; }
 .bks-dl-extra { display: inline !important; margin-left: .5rem; padding: .05rem .45rem; border-radius: 999px; border: 1px solid var(--bk-line-strong); font-size: .72rem; color: var(--bk-soft); }
 .bks-dl-also { color: var(--bk-accent) !important; }
+/* Releases: why each ranks where it does (2026-12-01) */
+.bks-dl-why, .bks-dl-doubt { display: block; margin-top: .15rem; }
+.bks-dl-why { color: var(--bk-soft); }
+.bks-dl-doubt { color: var(--bk-accent-hi); }

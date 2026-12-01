@@ -211,3 +211,33 @@ test('one name per author (2026-11-27): the same name joined on its own, a likel
   assert.ok(names().includes('Henry A. Kissinger'));
   assert.equal(P.autoMerge(), 0);
 });
+
+test('filing: an author folder spelled in other capitals is renamed, its other books\' paths follow, and nothing gets a "(2)" (2026-12-01)', t => {
+  const Database = require('better-sqlite3');
+  const { initBooksSchema } = require('./schema');
+  const { createBookOrganizer } = require('./organizer');
+  const { copyIdFor } = require('./scanner');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'books-case-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const old = path.join(root, 'Todd Mccaffrey', 'Pern');
+  fs.mkdirSync(old, { recursive: true });
+  for (const f of ['20 - Dragonheart (2008).epub', 'Dragonsblood (2005).epub']) fs.writeFileSync(path.join(old, f), f);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.prepare("INSERT INTO book_people (id, name) VALUES ('p', 'Todd McCaffrey')").run();
+  db.prepare("INSERT INTO book_series (id, name) VALUES ('s', 'Pern')").run();
+  for (const [id, title, year, pos, file] of [['dh', 'Dragonheart', 2008, '20', '20 - Dragonheart (2008).epub'], ['db', 'Dragonsblood', 2005, '18', 'Dragonsblood (2005).epub']]) {
+    db.prepare("INSERT INTO books (id, title, sort_title, metadata_status, first_published) VALUES (?, ?, ?, 'settled', ?)").run(id, title, title.toLowerCase(), year);
+    db.prepare("INSERT INTO book_credits VALUES (?, 'p', 'author', 0)").run(id);
+    db.prepare('INSERT INTO book_series_entries (book_id, series_id, position, main) VALUES (?, ?, ?, 1)').run(id, 's', pos);
+    const p = path.join(old, file);
+    db.prepare("INSERT INTO book_copies (id, book_id, format, path) VALUES (?, ?, 'epub', ?)").run(copyIdFor(p), id, p);
+  }
+  const O = createBookOrganizer({ db, getRoot: () => root });
+  const r = O.apply('db');
+  const now = path.join(root, 'Todd McCaffrey', 'Pern');
+  assert.deepEqual(fs.readdirSync(root), ['Todd McCaffrey']);
+  assert.deepEqual(fs.readdirSync(now).sort(), ['18 - Dragonsblood (2005).epub', '20 - Dragonheart (2008).epub']);
+  assert.deepEqual(r.moved.map(m => path.relative(root, m.to)), [path.join('Todd McCaffrey', 'Pern', '18 - Dragonsblood (2005).epub')]);
+  const dh = db.prepare("SELECT id, path FROM book_copies WHERE book_id = 'dh'").get();
+  assert.deepEqual(dh, { id: copyIdFor(path.join(now, '20 - Dragonheart (2008).epub')), path: path.join(now, '20 - Dragonheart (2008).epub') }, 'the other book in the folder follows');
+  assert.equal(O.due().length, 0, 'nothing left to move, no "(2)"');
+});

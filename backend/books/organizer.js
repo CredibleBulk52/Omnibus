@@ -13,6 +13,9 @@
 // book took from its old folder is copied into Omnibus' own covers first. What is left in an old folder that
 // was the book's own (metadata.opf, metadata.json, cover.jpg — no other book) goes to the holding folder, and
 // empty folders go. The sidecar (".opf") at the new place is the writer's job, right after the move.
+// Windows and macOS drives ignore capitals (2026-12-01): "Todd Mccaffrey" and "Todd McCaffrey" are one folder. A name
+// that changes only in capitals is renamed in two steps, folders included, and the catalogue's paths follow; it is
+// never taken for another file (which gave "Dragonheart (2008) (2).epub").
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -58,6 +61,45 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
     copies: db.prepare('SELECT * FROM book_copies WHERE book_id = ? ORDER BY format'),
   };
 
+  // The same file under another spelling of its name (a drive that ignores capitals)?
+  function sameFile(a, b) {
+    if (path.resolve(a).toLowerCase() !== path.resolve(b).toLowerCase()) return false;
+    try { const x = fs.statSync(a), y = fs.statSync(b); return x.ino === y.ino && x.dev === y.dev && x.size === y.size && x.mtimeMs === y.mtimeMs; } catch { return false; }
+  }
+  // Rename by way of a temporary name, for a change in capitals only.
+  function recase(from, to) {
+    const tmp = path.join(path.dirname(to), `.omnibus-rename-${crypto.randomUUID().slice(0, 8)}`);
+    fs.renameSync(from, tmp); fs.renameSync(tmp, to);
+  }
+  // Each folder on the way to dir, under the books folder, spelled as wanted: one that exists in other capitals is
+  // renamed, and the catalogue's paths under it follow (else the next scan would take its books for new ones).
+  function matchCase(dir) {
+    const root = path.resolve(getRoot());
+    const want = path.resolve(dir);
+    if (!want.startsWith(root + path.sep)) return;
+    let at = root;
+    for (const part of path.relative(root, want).split(path.sep).filter(Boolean)) {
+      let names; try { names = fs.readdirSync(at); } catch { return; }
+      if (!names.includes(part)) {
+        const other = names.find(n => n.toLowerCase() === part.toLowerCase());
+        if (!other) return;   // the rest is made by mkdir
+        const from = path.join(at, other), to = path.join(at, part);
+        recase(from, to);
+        const rows = db.prepare('SELECT id, path, cover_path FROM book_copies WHERE substr(path, 1, ?) = ?').all(from.length + 1, from + path.sep);
+        db.transaction(() => {
+          for (const r of rows) {
+            const p = to + r.path.slice(from.length), nid = copyIdFor(p);
+            const cover = r.cover_path && r.cover_path.startsWith(from + path.sep) ? to + r.cover_path.slice(from.length) : r.cover_path;
+            db.prepare('UPDATE book_copies SET id = ?, path = ?, cover_path = ? WHERE id = ?').run(nid, p, cover, r.id);
+            db.prepare('UPDATE books SET cover_copy_id = ? WHERE cover_copy_id = ?').run(nid, r.id);
+          }
+        })();
+        logger?.info?.('books-organize', `Folder renamed for its capitals: ${path.relative(root, from)} → ${path.relative(root, to)}`, { files: rows.length });
+      }
+      at = path.join(at, part);
+    }
+  }
+
   // Where a book's files belong. → { dir (relative), base } or null when it cannot be named.
   function target(b) {
     const authors = q.authors.all(b.id).map(a => a.name);
@@ -98,7 +140,7 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
       let to = path.join(dir, `${t.base}${ext}`);
       if (path.resolve(c.path) === path.resolve(to)) { taken.add(to); continue; }
       // Never over another file (or another format of this book that kept the same extension).
-      for (let i = 2; (fs.existsSync(to) && path.resolve(to) !== path.resolve(c.path)) || taken.has(to); i++) to = path.join(dir, `${t.base} (${i})${ext}`);
+      for (let i = 2; (fs.existsSync(to) && path.resolve(to) !== path.resolve(c.path) && !sameFile(to, c.path)) || taken.has(to); i++) to = path.join(dir, `${t.base} (${i})${ext}`);
       if (path.resolve(c.path) === path.resolve(to)) { taken.add(to); continue; }
       taken.add(to);
       out.moves.push({ copyId: c.id, from: c.path, to });
@@ -112,6 +154,7 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
 
   function move(from, to) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
+    if (path.resolve(from) !== path.resolve(to) && sameFile(from, to)) { recase(from, to); return; }   // capitals only
     if (fs.existsSync(to)) throw new Error(`${to} is already there`);
     try { fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.copyFileSync(from, to); fs.unlinkSync(from); }   // across drives
   }
@@ -126,7 +169,11 @@ function createBookOrganizer({ db, getRoot, getSetting = () => null, logger = nu
 
   // Move one book. → { moved: [{ from, to }], skipped }
   function apply(bookId, batch = crypto.randomUUID()) {
-    const p = plan(bookId);
+    let p = plan(bookId);
+    if (!p || p.skip || !p.moves.length) return { moved: [], skipped: p?.skip || null, batch };
+    // The folders it goes to, spelled as wanted first (their files' paths follow); then the moves again from there.
+    for (const dir of new Set(p.moves.map(m => path.dirname(m.to)))) matchCase(dir);
+    p = plan(bookId);
     if (!p || p.skip || !p.moves.length) return { moved: [], skipped: p?.skip || null, batch };
     const root = path.resolve(getRoot());
     const b = q.book.get(bookId);

@@ -89,6 +89,15 @@ export default function EbookDownloadConnections() {
                 <> <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => edit('books_' + client.id + '_client_dir', results[client.id].reported)}>Use this path</button></>}</>}</p>}
         </div>)}
       </div>
+      {config.fields.books_client_cleanup && <div className="form-group">
+        <label className="form-label" htmlFor="connection-books_client_cleanup">After a book is imported</label>
+        <select id="connection-books_client_cleanup" className="form-input" disabled={busy}
+          value={draft.books_client_cleanup ?? config.fields.books_client_cleanup.value ?? 'on'} onChange={e => edit('books_client_cleanup', e.target.value)}>
+          <option value="on">Remove the job and its files from the client</option>
+          <option value="off">Leave it in the client</option>
+        </select>
+        <small className="form-hint">Only downloads Omnibus started. SABnzbd's job goes at once; a torrent once qBittorrent stops it at its own seeding limit (Options › BitTorrent › Seeding Limits).</small>
+      </div>}
       <details><summary>LibGen direct downloads</summary>
         <div className="settings-two-col">
           {field('books_libgen_url', 'LibGen HTTPS origin')}

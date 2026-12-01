@@ -29,7 +29,7 @@ async function candidates(start) {
   let count = 0;
   while (todo.length) {
     const file = todo.pop(), stat = await fs.lstat(file);
-    if (++count > 500) throw Error('This download contains too many files to import automatically.');
+    if (++count > 500) throw Object.assign(Error('This download contains too many files to import automatically.'), { wrongRelease: true });
     if (stat.isDirectory()) {
       for (const entry of await fs.readdir(file, { withFileTypes: true })) {
         if (!entry.isSymbolicLink() && !entry.name.startsWith('.')) todo.push(path.join(file, entry.name));
@@ -69,7 +69,7 @@ async function importBook({ book, completed, getRoot, db, scanner }) {
     const ext = path.extname(file).toLowerCase();
     if (await verified(book, file, ext)) { source = file; break; }
   }
-  if (!source) throw Error('No supported ebook with matching embedded ISBN or title and author. Inspect the completed download or choose another release.');
+  if (!source) throw Object.assign(Error('No supported ebook with matching embedded ISBN or title and author. Inspect the completed download or choose another release.'), { wrongRelease: true });
   const root = await fs.realpath(getRoot());
   const folderName = createHash('sha256').update(book.id).digest('hex').slice(0, 24);
   let dir = root;

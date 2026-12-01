@@ -101,17 +101,23 @@ test('wanted persists, restart reconciles an uncertain submission, and only a ve
   worker = registerBookDownloads({ ...deps, app: express() });
   await epub('Another Book');
   db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
-  assert.equal((await call(''))[0].status, 'import-review');
+  // Not the book (2026-12-01): that release is set aside and the next one looked for, not left for a person.
+  const [wrong] = await call('');
+  assert.equal(wrong.status, 'wanted'); assert.match(wrong.message, /^The download was not this book/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_bad').get().n, 1);
   assert.deepEqual(fs.readdirSync(library), []);
-  await epub(book.title); await call('/'+id+'/retry', 'POST'); await worker.tick();
+  // The same release again (the test indexer has only one), now holding the book.
+  db.exec('DELETE FROM book_download_bad'); await epub(book.title);
+  db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
+  db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
   const [result] = await call('');
   assert.equal(result.status, 'imported', result.message);
   assert.equal(db.prepare('SELECT title FROM books WHERE id=?').get(result.book_id).title, book.title);
   assert.equal((await call('/find?q=Moon'))[0].owned, result.book_id);
   const events = await call('/activity');
   assert.equal(events[0].book_id, result.book_id);
-  assert.ok(events.some(event => event.status === 'import-review'));
-  assert.equal(submits, 1); assert.equal(enriched, 1);
+  assert.ok(events.some(event => /not this book/.test(event.message)));
+  assert.equal(submits, 2); assert.equal(enriched, 1);
   assert.ok(fs.existsSync(path.join(received, 'received.epub')));
 });
 

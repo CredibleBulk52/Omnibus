@@ -102,7 +102,10 @@ export default function BookDownloads() {
       <div className="bks-dl-subhead"><h3>Releases for {book.title}</h3>{button('Close', () => { sequence.current++; setPicker(null); })}</div>
       {!picker.rows ? <BkLoading label="Searching indexers…" /> : !picker.rows.length ? <BkEmpty title="No matching releases" /> :
         picker.rows.map(r => <div className="bks-dl-release" key={r.id}><div><strong>{r.title}</strong>
-          <small>{[r.indexer, clientName(r.protocol), r.format?.toUpperCase(), fileSize(r.size)].filter(Boolean).join(' · ')}</small></div>
+          <small>{[r.indexer, clientName(r.protocol), r.format?.toUpperCase(), fileSize(r.size)].filter(Boolean).join(' · ')}</small>
+          {/* Why it ranks where it does (2026-12-01): what speaks for it, and what keeps it from being grabbed on its own. */}
+          {(r.why?.length > 0 || r.doubts?.length > 0) && <small className={r.confident ? 'bks-dl-why' : 'bks-dl-doubt'}>
+            {r.confident ? 'Good to grab: ' + r.why.join(', ') : 'Needs your pick: ' + (r.doubts || []).join('; ') + (r.why?.length ? ' (' + r.why.join(', ') + ')' : '')}</small>}</div>
           {button('Grab release', () => act(book, 'grab', r.id))}</div>)}
     </section>;
   }

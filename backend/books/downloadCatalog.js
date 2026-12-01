@@ -53,7 +53,9 @@ function createDownloadCatalog(db) {
       isbns: [...new Set([hit.isbn13, hit.isbn10, ...(hit.isbns || [])].map(isbn13).filter(Boolean))],
       year: hit.firstPublished || hit.editionDate?.slice(0,4), cover: hit.coverUrl, date: hit.releaseDate || null,
       // Shown in Find a book and used by its filters (2026-11-30); Hardcover's search leaves them empty.
-      ...(hit.publisher ? { publisher: hit.publisher } : {}), ...(hit.language ? { language: String(hit.language).slice(0, 2).toLowerCase() } : {}) });
+      ...(hit.publisher ? { publisher: hit.publisher } : {}), ...(hit.language ? { language: String(hit.language).slice(0, 2).toLowerCase() } : {}),
+      // Its series names: a release may carry them ("Red Dragon (Hannibal Lecter 1)") without being another book (2026-12-01).
+      ...(Array.isArray(hit.series) && hit.series.length ? { series: hit.series.map(x => x?.name || x).filter(v => typeof v === 'string' && v).slice(0, 3) } : {}) });
   }
   return { get, record };
 }

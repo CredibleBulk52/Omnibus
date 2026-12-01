@@ -6,6 +6,7 @@ const { completedPath, importBook } = require('./downloadImport');
 const { bookIdFor } = require('./scanner');
 const { isbn13 } = require('./standard');
 const { norm } = require('./downloadClients');
+const { resolveSetting } = require('./downloadSettings');
 
 const { createDownloadCatalog } = require('./downloadCatalog');
 const { registerMonitoring } = require('./downloadMonitoring');
@@ -51,6 +52,15 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   const wcols = new Set(db.prepare('PRAGMA table_info(book_download_wanted)').all().map(c => c.name));
   if (!wcols.has('followed')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN followed TEXT');
   if (!wcols.has('follow_until')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN follow_until INTEGER');
+  // Holding up over time (2026-12-01): searches since the last grab (the wait grows), when the progress last moved
+  // (a stuck download is given up), and whether the client's job was removed after the import.
+  if (!wcols.has('searches')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN searches INTEGER NOT NULL DEFAULT 0');
+  if (!wcols.has('progress_at')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN progress_at INTEGER');
+  if (!wcols.has('cleaned')) {
+    db.exec('ALTER TABLE book_download_wanted ADD COLUMN cleaned INTEGER');
+    // Books imported before clean-up existed stay in their clients: nothing is removed that was not asked for then.
+    db.exec("UPDATE book_download_wanted SET cleaned = 1 WHERE status = 'imported'");
+  }
   const catalog = createDownloadCatalog(db), releases = cache(), busy = new Set();
   const read = id => db.prepare('SELECT * FROM book_download_wanted WHERE id=?').get(id);
   const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE (i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?))) LIMIT 1");
@@ -74,7 +84,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   });
   const update = db.transaction((id, status, message, delay, fields = {}) => {
     const old = read(id);
-    const values = { status, message, due: Date.now() + delay, updated: Date.now(), ...fields };
+    const values = { status, message, due: Date.now() + delay, updated: Date.now(), ...(status === 'tracking' && old?.status !== 'tracking' ? { searches: 0 } : {}), ...fields };
     db.prepare('UPDATE book_download_wanted SET ' + Object.keys(values).map(k => k + '=@' + k).join(',') + ' WHERE id=@id').run({ ...values, id });
     if (old && (status !== old.status || message !== old.message)) {
       event.run(id, JSON.parse(old.book).title, status, message, values.updated, fields.release_title ?? old.release_title, fields.book_id ?? old.book_id);
@@ -103,6 +113,24 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const choices = rows.filter(r => !bad.has(r.id));
     choices.warnings = errors;
     return choices;
+  }
+  // No release yet: search again in 6 hours for the first day, then daily for a week, then weekly (2026-12-01; a long
+  // Wanted list from Fill missing no longer asks the indexers four times a day for ever).
+  function nextSearch(row) {
+    const n = (row.searches || 0) + 1;
+    return n <= 4 ? [360 * minute, 'in six hours', n] : n <= 11 ? [1440 * minute, 'tomorrow', n] : [7 * 1440 * minute, 'in a week', n];
+  }
+  const STALL = { torrent: 24, usenet: 6 };   // hours without progress while the client is working on it
+  const CLIENT = { usenet: 'SABnzbd', torrent: 'qBittorrent' };
+  // A release that will not do (stuck, or not the book): never tried again for this book, its job and files out of the
+  // client, and the next release looked for at once.
+  async function giveUp(row, why) {
+    let removed = false;
+    try { removed = await clients.remove(row); } catch (e) { logger?.warn?.('books-download', `${JSON.parse(row.book).title}: could not remove the job from ${CLIENT[row.protocol]}`, { error: e.message }); }
+    db.transaction(() => {
+      db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id, row.release_id);
+      update(row.id, 'wanted', `${why}${removed ? ` Removed it from ${CLIENT[row.protocol]} with its files.` : ''} Looking for another release.`, 0, { progress: 0, progress_at: null, searches: 0 });
+    })();
   }
   const prepare = protocol => direct.handles(protocol) ? Promise.resolve() : clients.prepare(protocol);
   async function grab(book, release, ready = false) {
@@ -142,7 +170,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         return grab(book, release, true);
       }
       if (setupMessage) return update(row.id, 'setup', setupMessage, 0);
-      return update(row.id, list.length ? 'review' : 'wanted', list.length ? 'Choose a release to confirm the match.' : 'No matching release yet. Checking again in six hours.', 360 * minute);
+      const [wait, when, searches] = nextSearch(row);
+      return update(row.id, list.length ? 'review' : 'wanted', list.length ? `Choose a release to confirm the match. Searching again ${when}.` : `No matching release yet. Checking again ${when}.`, wait, { searches });
     }
     if (row.status === 'tracking' || row.status === 'unconfirmed') {
       let transfer;
@@ -161,7 +190,13 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         if (direct.handles(row.protocol)) await direct.discard(row.token);
         return;
       }
-      if (!transfer.file) return update(row.id, 'tracking', transfer.message || 'Downloading', 15000, { progress: transfer.progress || 0, client_id: transfer.id || row.client_id });
+      if (!transfer.file) {
+        // The clock runs only while the client is working on it and nothing moves (queued or paused jobs wait).
+        const progress = transfer.progress || 0, moved = progress !== (row.progress || 0) || !row.progress_at || !transfer.active;
+        const since = moved ? Date.now() : row.progress_at, hours = STALL[row.protocol];
+        if (hours && !direct.handles(row.protocol) && Date.now() - since >= hours * 60 * minute) return giveUp({ ...row, client_id: transfer.id || row.client_id }, `No progress for ${hours} hours.`);
+        return update(row.id, 'tracking', transfer.message || 'Downloading', 15000, { progress, progress_at: since, client_id: transfer.id || row.client_id });
+      }
       update(row.id, 'importing', 'Verifying the downloaded ebook.', 0, { completed: transfer.file, progress: 100 });
       row = read(row.id);
     }
@@ -174,7 +209,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
           for (const [scheme,value] of Object.entries(book.ids || {})) put.run(id,scheme,value);
           update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id, followed: '{}', follow_until: Date.now() + 7 * 1440 * minute });
         })();
-      } catch (e) { return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0); }
+      } catch (e) {
+        // Not the book (no ebook with its ISBN or its title and author): the next release, not a person (2026-12-01).
+        if (e?.wrongRelease && !direct.handles(row.protocol)) return giveUp(row, `The download was not this book: ${e.message.split('. ')[0]}.`);
+        return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0);
+      }
       if (direct.handles(row.protocol)) await direct.discard(row.token);
       // Handed to the books pipeline: lookup, one AI review, writing, renaming and filing.
       let handoff = 'nothing';
@@ -219,6 +258,20 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       for (const message of steps) update(row.id, 'imported', message, 0, { followed: JSON.stringify(seen), ...(done ? { follow_until: 0 } : {}) });
     }
   }
+  // After an import, the client's job goes with its files (2026-12-01, user; Settings › Ebook downloads can turn it off):
+  // SABnzbd's at once, a torrent once qBittorrent has stopped it at its seeding limit (checked hourly until then).
+  async function tidy() {
+    if (resolveSetting('books_client_cleanup', getSetting).value === 'off') return;
+    const rows = db.prepare("SELECT * FROM book_download_wanted WHERE status='imported' AND cleaned IS NULL AND token IS NOT NULL AND protocol IN ('usenet','torrent') AND due<=? ORDER BY due LIMIT 5").all(Date.now());
+    for (const row of rows) {
+      let result;
+      try { result = await clients.cleanup(row); }
+      catch (e) { db.prepare('UPDATE book_download_wanted SET due=? WHERE id=?').run(Date.now() + 60 * minute, row.id); logger?.warn?.('books-download', `${JSON.parse(row.book).title}: could not clean up ${CLIENT[row.protocol]}`, { error: e.message }); continue; }
+      if (result === 'seeding') { db.prepare('UPDATE book_download_wanted SET due=? WHERE id=?').run(Date.now() + 60 * minute, row.id); continue; }
+      if (result === 'removed') update(row.id, 'imported', `Removed from ${CLIENT[row.protocol]} with its download files.`, 0, { cleaned: 1 });
+      else db.prepare('UPDATE book_download_wanted SET cleaned=1 WHERE id=?').run(row.id);
+    }
+  }
   let ticking = false, nextCleanup = 0;
   async function tick() {
     if (ticking) return;
@@ -243,6 +296,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         finally { busy.delete(id); }
       }
       try { followUp(); } catch (e) { logger?.warn?.('books-download', 'Following imported books failed', { error: e.message }); }
+      try { await tidy(); } catch (e) { logger?.warn?.('books-download', 'Clean-up in the download clients failed', { error: e.message }); }
     } finally { ticking = false; }
   }
   if (startWorker) setInterval(() => tick().catch(() => {}), 15000).unref();
@@ -356,7 +410,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       finally { busy.delete(row.id); }
     } else if (row.status === 'unconfirmed') update(row.id, 'tracking', 'Checking the client again.', 0, { submitted: Date.now() });
     else if (row.status === 'import-review') update(row.id, 'importing', 'Retrying import.', 0);
-    else if (editable.has(row.status)) update(row.id, 'wanted', 'Checking for releases.', 0);
+    else if (editable.has(row.status)) update(row.id, 'wanted', 'Checking for releases.', 0, { searches: 0 });
     else throw fault('This request is already active.');
     return { ok: true };
   }));
