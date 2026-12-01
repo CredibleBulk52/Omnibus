@@ -7,9 +7,10 @@ import { useConfirm } from '../../components/Confirm';
 import { BookCover, clothFor } from './BookCard';
 import { WoodShelf } from './shelves';
 import BookMetadata from './admin/BookMetadata';
-import BookFacts from './BookFacts';
+import BookFacts, { seriesTitle } from './BookFacts';
+import BookFiles from './BookFiles';
 import { reportProblem } from '../../components/ReportProblem';
-import { getJson, fileSize, coverUrl } from './booksApi';
+import { getJson, coverUrl } from './booksApi';
 import { savedMeta, offlineSupported } from './reader/offlineBooks';
 
 // Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
@@ -47,6 +48,7 @@ function BookPage({ id, toolsOpen }) {
   // Every series the book is in has its shelf (2026-11-27: a book in several series, series.js). → { seriesId: books }
   const [shelves, setShelves] = useState({});
   const [manageOpen, setManageOpen] = useState(false);
+  const [synopsisOpen, setSynopsisOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // This reader and the book (readerRoutes.js /mine): finished or not, for Mark as read / unread and the Metadata tab.
   const [mine, setMine] = useState(null);
@@ -55,9 +57,10 @@ function BookPage({ id, toolsOpen }) {
   const base = `/books/book/${encodeURIComponent(id)}`;
   const library = `/books/library${location.state?.librarySearch || ''}`;
   const admin = isAdmin();
-  const sections = [['overview', 'Overview', base], ['metadata', 'Metadata', base + '?tab=metadata'], ['files', 'Files', base + '?tab=files']];
+  const sections = [['overview', 'Overview', base], ['details', 'Details', base + '?tab=details'], ['files', 'Files', base + '?tab=files']];
   if (toolsOpen && admin) sections.push(['tools', 'Metadata tools', base + '/metadata']);
-  const tab = toolsOpen && admin ? 'tools' : sections.find(([key]) => key === params.get('tab'))?.[0] || 'overview';
+  const requestedTab = params.get('tab') === 'metadata' ? 'details' : params.get('tab');
+  const tab = toolsOpen && admin ? 'tools' : sections.find(([key]) => key === requestedTab)?.[0] || 'overview';
   useEffect(() => {
     const controller = new AbortController();
     getJson(`/api/bookshelf/books/${encodeURIComponent(id)}`, { signal: controller.signal })
@@ -125,7 +128,7 @@ function BookPage({ id, toolsOpen }) {
           <div className="bks-detail">
             <div className="bks-detail-art"><BookCover book={book} className="bks-cover-large" /></div>
             <div className="bks-detail-main">
-              {firstSeries && <p className="bks-eyebrow">{firstSeries.name}{firstSeries.position != null && firstSeries.position !== '' ? ` · Book ${firstSeries.position}` : ''}</p>}
+              {firstSeries && <p className="bks-eyebrow"><Link to={`/books/series/${encodeURIComponent(firstSeries.id)}`}>{firstSeries.name}</Link>{firstSeries.position != null && firstSeries.position !== '' ? ` · Book ${firstSeries.position}` : ''}</p>}
               <h1 className="bks-detail-title">{book.title}</h1>
               {book.subtitle && <p className="bks-detail-subtitle">{book.subtitle}</p>}
               {book.authors.length > 0 && (
@@ -134,8 +137,9 @@ function BookPage({ id, toolsOpen }) {
             </div>
             <div className="bks-detail-meta">
               {tab === 'overview' && preview && <div className="bks-detail-preview">
-                <p>{preview}</p>
-                {hasMore && <a href="#book-synopsis">Full synopsis <span aria-hidden="true">↓</span></a>}
+                <p id="book-synopsis">{synopsisOpen || !hasMore ? description : preview}</p>
+                {hasMore && <button type="button" aria-expanded={synopsisOpen} aria-controls="book-synopsis"
+                  onClick={() => setSynopsisOpen(open => !open)}>{synopsisOpen ? 'Show less' : 'Full synopsis'}</button>}
               </div>}
               {(book.genres.length > 0 || book.tags?.length > 0) && (
                 <div className="bks-chips">
@@ -178,16 +182,13 @@ function BookPage({ id, toolsOpen }) {
       <div className="bks-wrap bks-book-body">
         {error && <BkError>{error}</BkError>}
         {tab === 'overview' && <>
-          {hasMore && <section aria-labelledby="book-synopsis"><h2 className="bks-h2" id="book-synopsis" tabIndex={-1}>Synopsis</h2>
-            <p className="bks-description">{description}</p>
-          </section>}
           {book.series.map(s => (
             <section className="bks-book-series" key={s.id} aria-label={`${s.name} series`}>
               <div className="bks-row-head">
                 <h2 className="bks-h2"><Link to={`/books/series/${s.id}`}>{s.name}</Link></h2>
                 <span className="bks-series-nav">
-                  {s.previous && <Link to={`/books/book/${s.previous.id}`} state={location.state} title={s.previous.title}>‹ {s.previous.title}</Link>}
-                  {s.next && <Link to={`/books/book/${s.next.id}`} state={location.state} title={s.next.title}>{s.next.title} ›</Link>}
+                  {s.previous && <Link to={`/books/book/${s.previous.id}`} state={location.state} title={seriesTitle(s.previous)}>‹ {seriesTitle(s.previous)}</Link>}
+                  {s.next && <Link to={`/books/book/${s.next.id}`} state={location.state} title={seriesTitle(s.next)}>{seriesTitle(s.next)} ›</Link>}
                 </span>
               </div>
               {shelves[s.id] && <WoodShelf books={shelves[s.id]} tags currentId={book.id} label={`${s.name}, in reading order`} />}
@@ -204,17 +205,13 @@ function BookPage({ id, toolsOpen }) {
               : <p className="bks-muted">No related books found in this library.</p>}
           </section>
         </>}
-        {tab === 'metadata' && <section aria-labelledby="book-metadata">
+        {tab === 'details' && <section aria-labelledby="book-metadata">
           <h2 className="bks-h2" id="book-metadata">About this book</h2>
           <BookFacts book={book} mine={mine} admin={admin} />
         </section>}
         {tab === 'files' && <section aria-labelledby="book-files"><h2 className="bks-h2" id="book-files">Library files</h2>
-          <table className="bks-table"><thead><tr><th>Format</th><th>Size</th>{admin && <><th>File</th><th>Folder</th></>}</tr></thead>
-            <tbody>{book.copies.map(c => <tr key={c.id}><td>{c.format.toUpperCase()}</td><td>{fileSize(c.size)}</td>
-              {admin && <><td className="bks-file">{c.file}</td><td className="bks-file">{c.folder}</td></>}</tr>)}</tbody>
-          </table>
-          {admin && <><p className="bks-muted">Identified from {book.identifiedBy}.</p>
-            {!!book.notes?.length && <ul className="bks-plain-list">{book.notes.map(n => <li key={n}>{n}</li>)}</ul>}</>}
+          <BookFiles copies={book.copies} admin={admin} />
+          {admin && !!book.notes?.length && <ul className="bks-plain-list">{book.notes.map(n => <li key={n}>{n}</li>)}</ul>}
         </section>}
         {tab === 'tools' && admin && <BookMetadata onRecordLoaded={refresh} />}
       </div>

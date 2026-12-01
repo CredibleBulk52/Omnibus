@@ -3,16 +3,20 @@ const { position } = require('./standard');
 
 function metadataSet(raw) {
   let values;
-  try { values = JSON.parse(raw); } catch { return new Set(); }
-  if (!Array.isArray(values)) return new Set();
-  return new Set(values.filter(v => typeof v === 'string').map(v => v.trim().toLowerCase()).filter(Boolean));
+  try { values = JSON.parse(raw); } catch { return new Map(); }
+  const labels = new Map();
+  for (const v of Array.isArray(values) ? values : []) {
+    if (typeof v !== 'string' || !v.trim()) continue;
+    const key = v.trim().toLowerCase();
+    if (!labels.has(key)) labels.set(key, v.trim());
+  }
+  return labels;
 }
 
-function sharedCount(source, raw) {
-  if (!source.size) return 0;
-  let shared = 0;
-  for (const value of metadataSet(raw)) if (source.has(value)) shared++;
-  return shared;
+function sharedLabels(source, raw) {
+  if (!source.size) return [];
+  const candidate = metadataSet(raw);
+  return [...source].filter(([key]) => candidate.has(key)).map(([, label]) => label);
 }
 
 function createDetailShelves(db, authorsOf) {
@@ -40,26 +44,26 @@ function createDetailShelves(db, authorsOf) {
       }
       if (seriesBooks.has(candidate.id)) continue;
       const sameAuthor = authorBooks.has(candidate.id);
-      const shared = sharedCount(sourceTags, candidate.tags);
-      if (sameAuthor || shared) {
+      const shared = sharedLabels(sourceTags, candidate.tags);
+      if (sameAuthor || shared.length) {
         matches.push({ candidate, sameAuthor, shared });
       } else if (!matches.length) {
-        const genres = sharedCount(sourceGenres, candidate.genres);
-        if (genres) genreMatches.push({ candidate, genres });
+        const genres = sharedLabels(sourceGenres, candidate.genres);
+        if (genres.length) genreMatches.push({ candidate, genres });
       }
     }
     // Stable sorts keep catalog title order within a tie.
     lineBooks.sort((a, b) => numberInLine(a) - numberInLine(b));
-    matches.sort((a, b) => b.sameAuthor - a.sameAuthor || b.shared - a.shared);
+    matches.sort((a, b) => b.sameAuthor - a.sameAuthor || b.shared.length - a.shared.length);
     return {
       lineBooks: lineBooks.map(b => ({ ...card(b), position: b.line_index })),
       recommendations: matches.length ? matches.slice(0, 10).map(({ candidate, sameAuthor, shared }) => {
-        let matchReason = shared === 1 ? '1 shared tag' : `${shared} shared tags`;
+        let matchReason = shared.length === 1 ? '1 shared tag' : `${shared.length} shared tags`;
         if (sameAuthor) matchReason = 'Same author';
-        else if (shared > 1 && shared === sourceTags.size) matchReason = `All ${shared} tags match`;
-        return { ...card(candidate), matchReason };
-      }) : genreMatches.sort((a, b) => b.genres - a.genres).slice(0, 10).map(({ candidate, genres }) => ({
-        ...card(candidate), matchReason: genres === 1 ? 'Shared genre' : `${genres} shared genres`,
+        else if (shared.length > 1 && shared.length === sourceTags.size) matchReason = `All ${shared.length} tags match`;
+        return { ...card(candidate), matchReason, matchLabels: shared };
+      }) : genreMatches.sort((a, b) => b.genres.length - a.genres.length).slice(0, 10).map(({ candidate, genres }) => ({
+        ...card(candidate), matchReason: genres.length === 1 ? 'Shared genre' : `${genres.length} shared genres`, matchLabels: genres,
       })),
     };
   };

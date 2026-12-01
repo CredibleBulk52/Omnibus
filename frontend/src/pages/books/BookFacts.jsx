@@ -15,7 +15,10 @@ const ID_LINKS = {
   openlibrary_edition: v => `https://openlibrary.org/books/${encodeURIComponent(v)}`, google: v => `https://books.google.com/books?id=${encodeURIComponent(v)}`,
   hardcover: v => (/^\d+$/.test(v) ? null : `https://hardcover.app/books/${encodeURIComponent(v)}`),
 };
-const SOURCES = { file: 'the book’s file', openlibrary: 'Open Library', hardcover: 'Hardcover', google: 'Google Books', edit: 'edited by hand', ai: 'the AI review' };
+const SOURCES = { file: 'Book file', openlibrary: 'Open Library', hardcover: 'Hardcover', google: 'Google Books',
+  edit: 'Manual edits', lookup: 'Catalog lookup', review: 'Reviewed match', ai: 'AI review', assistant: 'AI review', web: 'Web research' };
+const FILE_SOURCES = { 'metadata.opf': 'OPF sidecar', 'metadata.json': 'JSON sidecar', epub: 'EPUB metadata', pdf: 'PDF metadata', kindle: 'Kindle metadata', 'file name': 'Filename' };
+export const seriesTitle = entry => entry.position != null && entry.position !== '' ? `Book ${entry.position} · ${entry.title}` : entry.title;
 const date = s => (s ? new Date(String(s).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z')).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : null);
 const editionDate = s => {
   if (!s) return null;
@@ -27,14 +30,12 @@ const editionDate = s => {
 // About 1.7 minutes a page at an average reading pace (about 250 words a minute, about 400 words a page).
 const readingTime = pages => { if (!pages) return null; const h = pages * 1.7 / 60; return h < 1 ? 'under an hour' : `about ${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`; };
 
-function Group({ title, rows, children }) {
+function Group({ title, rows, collapsible = false }) {
   const shown = (rows || []).filter(([, v]) => v != null && v !== '' && v !== false && !(Array.isArray(v) && !v.length));
-  if (!shown.length && !children) return null;
-  return <section className="bks-facts-group" aria-label={title}>
-    <h3>{title}</h3>
-    {shown.length > 0 && <dl className="bks-facts">{shown.map(([label, value], i) => <React.Fragment key={i}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>}
-    {children}
-  </section>;
+  if (!shown.length) return null;
+  const facts = <dl className="bks-facts">{shown.map(([label, value], i) => <React.Fragment key={i}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>;
+  return collapsible ? <details className="bks-facts-group bks-facts-identifiers"><summary>{title} ({shown.length})</summary>{facts}</details>
+    : <section className="bks-facts-group" aria-label={title}><h3>{title}</h3>{facts}</section>;
 }
 const list = (items, sep = ', ') => items.map((x, i) => <React.Fragment key={i}>{i > 0 && sep}{x}</React.Fragment>);
 
@@ -57,10 +58,11 @@ export default function BookFacts({ book, mine, admin }) {
   const marks = mine && [mine.bookmarks && `${mine.bookmarks} bookmark${mine.bookmarks === 1 ? '' : 's'}`, mine.highlights && `${mine.highlights} highlight${mine.highlights === 1 ? '' : 's'}`,
     mine.notes && `${mine.notes} note${mine.notes === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   const size = book.copies.reduce((n, c) => n + (c.size || 0), 0);
+  const sources = [...new Set((book.sources || []).flatMap(s => s.split('+')).map(s => SOURCES[s.trim()] || s.trim()).filter(Boolean))];
 
   return <div className="bks-facts-grid">
     <Group title="This edition" rows={[
-      ['Title', book.subtitle ? `${book.title}: ${book.subtitle}` : book.title],
+      ...people,
       ['Publisher', book.publisher],
       ['Published', editionDate(book.editionDate) || book.year],
       ['First published', book.firstPublished && book.firstPublished !== book.year ? book.firstPublished : null],
@@ -68,10 +70,9 @@ export default function BookFacts({ book, mine, admin }) {
       ['Language', languageName(book.language)],
       ['Pages', book.pages && `${book.pages} · ${readingTime(book.pages)} to read`],
     ]} />
-    <Group title="Who made it" rows={people} />
     {book.series.length > 0 && <Group title="Series" rows={book.series.map(s => [s.name,
-      <>{s.position != null && s.position !== '' ? `Book ${s.position}` : 'In the series'}{s.count > 1 ? ` of ${s.count}` : ''} · <Link to={`/books/series/${encodeURIComponent(s.id)}`}>See the series</Link>
-        {s.next && <> · next: <Link to={`/books/book/${encodeURIComponent(s.next.id)}`}>{s.next.title}</Link></>}</>])} />}
+      <>{s.position != null && s.position !== '' && <>Book {s.position} · </>}<Link to={`/books/series/${encodeURIComponent(s.id)}`}>{s.count ? `${s.count} ${s.count === 1 ? 'title' : 'titles'} in your library` : 'See the series'}</Link>
+        {s.next && <div>Next in library · <Link to={`/books/book/${encodeURIComponent(s.next.id)}`}>{seriesTitle(s.next)}</Link></div>}</>])} />}
     <Group title="Shelved under" rows={[
       ['Shelf', shelfLabels[shelfOf(book)]],
       ['Audience', book.audience && book.audience[0].toUpperCase() + book.audience.slice(1)],
@@ -84,12 +85,12 @@ export default function BookFacts({ book, mine, admin }) {
       ['Library', book.library],
       ['Added', date(book.addedAt)],
       ['Formats', book.copies.length > 0 && `${book.copies.map(c => `${c.format.toUpperCase()} (${fileSize(c.size)})`).join(', ')}${book.copies.length > 1 ? ` · ${fileSize(size)} in all` : ''}`],
-      ['Details from', book.sources?.length > 0 && book.sources.map(s => SOURCES[s] || s).join(', ')],
+      ['Details from', sources.join(', ')],
+      ['Title identified from', admin && (FILE_SOURCES[book.identifiedBy] || book.identifiedBy)],
     ]} />
-    {ids.length > 0 && <Group title="Identifiers" rows={ids.map(({ scheme, value }) => {
+    {ids.length > 0 && <Group title="Identifiers" collapsible rows={ids.map(({ scheme, value }) => {
       const href = ID_LINKS[scheme]?.(value);
       return [ID_NAMES[scheme] || scheme, href ? <a href={href} target="_blank" rel="noopener noreferrer">{value}</a> : value];
     })} />}
-    {admin && book.identifiedBy && <p className="bks-muted bks-facts-note">Identified from {book.identifiedBy}.</p>}
   </div>;
 }

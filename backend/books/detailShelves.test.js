@@ -71,6 +71,7 @@ test('recommendations rank authors before descending distinct tag overlap and ex
   book('one', { tags: ['Sea', 'SEA', 'sea'] });
   book('unrelated');
   assert.deepEqual(detail().lineBooks, []);
+  assert.deepEqual(detail().recommendations.map(b => b.matchLabels), [[], ['Sea', 'Ice', 'Wind'], ['Ice', 'Wind'], ['Sea']]);
   assert.deepEqual(detail().recommendations.map(b => [b.id, b.matchReason]), [
     ['coauthor', 'Same author'], ['full', 'All 3 tags match'], ['two', '2 shared tags'], ['one', '1 shared tag'],
   ]);

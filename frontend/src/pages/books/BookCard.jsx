@@ -39,19 +39,23 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
   const librarySearch = location.pathname === '/books/library' ? location.search : location.state?.librarySearch;
   const by = book.author || authorLine(book.authors);
   const title = showTitle ? displayTitle(book.title) : book.title;
+  const labels = book.matchLabels || [];
+  const reason = [book.matchReason, ...labels].filter(Boolean).join(', ');
+  const caption = [book.matchReason === 'Same author' && book.matchReason, ...labels].filter(Boolean);
   const jacket = (
     <>
       <BookCover book={book} />
       {tag != null && tag !== '' && <span className="bks-tag" aria-hidden="true">{tag}</span>}
-      <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}{book.matchReason && <span>{book.matchReason}</span>}</span>
+      <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}{book.matchReason && <span>{caption.join(' · ') || book.matchReason}</span>}</span>
     </>
   );
   return (
-    <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={book.matchReason}
-      aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, book.matchReason].filter(Boolean).join(', ')}
+    <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
+      aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, reason].filter(Boolean).join(', ')}
       aria-current={current ? 'page' : undefined}>
       {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
       {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
+      {book.matchReason && <span className="bks-match-label" aria-hidden="true">{caption.slice(0, 2).join(' · ') || book.matchReason}{caption.length > 2 && ` +${caption.length - 2}`}</span>}
     </Link>
   );
 }

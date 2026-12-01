@@ -85,7 +85,7 @@ const ID_LINKS = {
   google: v => `https://books.google.com/books?id=${v}`, hardcover: v => (/^\d+$/.test(v) ? null : `https://hardcover.app/books/${v}`), asin: v => `https://www.amazon.com/dp/${v}`,
 };
 const ID_NAMES = { isbn: 'ISBN', asin: 'ASIN', google: 'Google Books', hardcover: 'Hardcover', openlibrary_work: 'Open Library work', openlibrary_edition: 'Open Library edition', calibre_uuid: 'Book id in its files' };
-function Identifiers({ rec, busy, act, id, reload }) {
+function Identifiers({ rec, busy, act, id, reload, editing }) {
   const remove = i => act(`id:${i.scheme}:${i.value}`, async () => { await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/identifiers?scheme=${encodeURIComponent(i.scheme)}&value=${encodeURIComponent(i.value)}`, { method: 'DELETE' }); await reload(); });
   const restore = i => act(`id:${i.scheme}:${i.value}`, async () => { await post(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/identifiers`, i); await reload(); });
   if (!rec.identifiers.length && !rec.removedIdentifiers?.length) return '—';
@@ -96,11 +96,11 @@ function Identifiers({ rec, busy, act, id, reload }) {
         <span className="bka-id-scheme">{ID_NAMES[i.scheme] || i.scheme}</span>
         {link ? <a href={link} target="_blank" rel="noopener noreferrer">{i.value}</a> : <span>{i.value}</span>}
         {i.alsoOn?.length > 0 && <span className="bka-id-also">also on {i.alsoOn.map((b, n) => <React.Fragment key={b.id}>{n > 0 && ', '}<Link to={`/books/book/${encodeURIComponent(b.id)}/metadata`}>{b.title}</Link></React.Fragment>)}</span>}
-        {i.scheme !== 'calibre_uuid' && <button type="button" className="bka-id-remove" disabled={!!busy} onClick={() => remove(i)}
+        {editing && i.scheme !== 'calibre_uuid' && <button type="button" className="bka-id-remove" disabled={!!busy} onClick={() => remove(i)}
           aria-label={`Remove ${ID_NAMES[i.scheme] || i.scheme} ${i.value}`} title="Not this book's: remove it (scans and lookups will not add it back)">×</button>}
       </li>;
     })}</ul>
-    {rec.removedIdentifiers?.length > 0 && <p className="bka-hint">Removed: {rec.removedIdentifiers.map((i, n) => <React.Fragment key={`${i.scheme}:${i.value}`}>{n > 0 && ' · '}
+    {editing && rec.removedIdentifiers?.length > 0 && <p className="bka-hint">Removed: {rec.removedIdentifiers.map((i, n) => <React.Fragment key={`${i.scheme}:${i.value}`}>{n > 0 && ' · '}
       {ID_NAMES[i.scheme] || i.scheme} {i.value} <button type="button" className="bka-linkbtn" disabled={!!busy} onClick={() => restore(i)}>put back</button></React.Fragment>)}</p>}
   </>;
 }
@@ -137,6 +137,7 @@ export default function BookMetadata({ onRecordLoaded }) {
   if (error && !rec) return <div className="bka-page"><BkError onRetry={load}>{error}</BkError></div>;
   if (!rec) return <div className="bka-page"><BkLoading /></div>;
   const locked = new Set(rec.locked || []);
+  const identifiers = <Identifiers rec={rec} busy={busy} act={act} id={id} editing={editing} reload={() => { setPlan(null); return load(); }} />;
   return (
     <div className="bka-page">
       <p className="bks-muted">{STATUS_TEXT[rec.status || 'new']}{rec.lookedUpAt && ` · looked up ${sqlTime(rec.lookedUpAt)}`}{rec.written.at && ` · written ${sqlTime(rec.written.at)}${rec.written.current ? '' : ' (changed since)'}`}</p>
@@ -146,21 +147,14 @@ export default function BookMetadata({ onRecordLoaded }) {
         <div className="bka-card-head">
           <h2>Record</h2>
           <div className="bka-actions">
-            <button type="button" className="bks-btn" disabled={!!busy} onClick={() => setConfirmReset(c => !c)}>Reset</button>
             <button type="button" className="bks-btn" onClick={() => setEditing(!editing)}>{editing ? 'Close editor' : 'Edit'}</button>
             <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={lookup}>{busy === 'lookup' ? 'Looking up…' : 'Look up'}</button>
           </div>
         </div>
-        {confirmReset && (
-          <div className="bka-confirm" role="alert">
-            <p>Return this book to what its files say? This clears what lookups found, your edits and locks, and a cover saved from a source; the book can then be looked up again. Files on disk are not changed{rec.written.at ? ' (this book was written, so its metadata.opf is read back)' : ''}.</p>
-            <div className="bka-actions">
-              <button type="button" className="bks-btn bks-btn-primary" disabled={!!busy} onClick={reset}>{busy === 'reset' ? 'Resetting…' : 'Yes, reset'}</button>
-              <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
-            </div>
-          </div>
-        )}
-        {editing ? <Editor rec={rec} onSaved={async () => { setEditing(false); setPlan(null); await load(); }} /> : (
+        {editing ? <>
+          <Editor rec={rec} onSaved={async () => { setEditing(false); setPlan(null); await load(); }} />
+          <section aria-label="Edit identifiers"><h3>Identifiers</h3>{identifiers}</section>
+        </> : (
           <table className="bka-record">
             <tbody>
               {ROWS.map(([k, label]) => (
@@ -179,7 +173,7 @@ export default function BookMetadata({ onRecordLoaded }) {
                   <CoverPicker id={id} current={rec.coverKey} onChosen={load} /></td>
                 <td className="bka-src">{rec.sources?.cover ? srcLabel(rec.sources.cover) : 'Files'}{locked.has('cover') && <button type="button" className="bka-lock" title="Locked: lookups leave it. Unlock?" onClick={() => unlock('cover')}>locked ✕</button>}</td>
               </tr>
-              <tr><th scope="row">Identifiers</th><td colSpan={2}><Identifiers rec={rec} busy={busy} act={act} id={id} reload={() => { setPlan(null); return load(); }} /></td></tr>
+              <tr><th scope="row">Identifiers</th><td colSpan={2}>{identifiers}</td></tr>
             </tbody>
           </table>
         )}
@@ -237,6 +231,17 @@ export default function BookMetadata({ onRecordLoaded }) {
           </div>
         )}
       </section>
+      <details className="bka-card" onToggle={e => { if (!e.currentTarget.open) setConfirmReset(false); }}>
+        <summary>Reset metadata</summary>
+        <p className="bka-hint">Rebuild the catalog record from this book’s files. This clears lookup results, edits, locks, and any cover chosen from a source.{rec.written.at && ' Omnibus will read the saved metadata.opf.'}</p>
+        {confirmReset ? <div className="bka-confirm" role="alert">
+          <p>Reset the metadata for “{rec.title}”?</p>
+          <div className="bka-actions">
+            <button type="button" className="bks-btn bka-danger" disabled={!!busy} onClick={reset}>{busy === 'reset' ? 'Resetting…' : 'Yes, reset'}</button>
+            <button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button>
+          </div>
+        </div> : <button type="button" className="bks-btn" disabled={!!busy} onClick={() => setConfirmReset(true)}>Reset from files…</button>}
+      </details>
     </div>
   );
 }
@@ -350,11 +355,12 @@ function SeriesRows({ list, onChange }) {
 
 // Edit by hand. Only changed fields are sent; they become locked.
 function Editor({ rec, onSaved }) {
+  const [isbnDraft, setIsbnDraft] = useState(null);
   const [lists, setLists] = useState({ genres: [], tags: [] });
   const [f, setF] = useState(() => ({
     title: rec.title || '', subtitle: rec.subtitle || '', people: (rec.people || []).map(p => `${p.name}${p.role !== 'author' ? ` (${p.role})` : ''}`).join('; '),
     seriesList: seriesListOf(rec), line: rec.line || '', lineIndex: rec.lineIndex || '', firstPublished: rec.firstPublished || '',
-    publisher: rec.publisher || '', editionDate: rec.editionDate || '', language: rec.language || '', isbn: rec.isbn || '', pages: rec.pages || '',
+    publisher: rec.publisher || '', editionDate: rec.editionDate || '', language: rec.language || '', pages: rec.pages || '',
     description: rec.description || '', genres: rec.genres || [], tags: rec.tags || [], kind: rec.kind || '', audience: rec.audience || '',
   }));
   const [error, setError] = useState(null);
@@ -365,7 +371,8 @@ function Editor({ rec, onSaved }) {
     e.preventDefault(); setSaving(true); setError(null);
     const fields = {};
     const same = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
-    for (const k of ['title', 'subtitle', 'publisher', 'editionDate', 'language', 'isbn', 'description', 'kind', 'audience']) if (!same(f[k], rec[k] || '')) fields[k] = f[k].trim() || null;
+    for (const k of ['title', 'subtitle', 'publisher', 'editionDate', 'language', 'description', 'kind', 'audience']) if (!same(f[k], rec[k] || '')) fields[k] = f[k].trim() || null;
+    if (isbnDraft !== null && isbnDraft.trim() !== (rec.isbn || '')) fields.isbn = isbnDraft.trim() || null;
     if (!same(f.firstPublished, rec.firstPublished || '')) fields.firstPublished = Number(f.firstPublished) || null;
     if (!same(f.pages, rec.pages || '')) fields.pages = Number(f.pages) || null;
     const list = f.seriesList.filter(x => x.name.trim()).map(x => ({ name: x.name.trim(), position: String(x.position || '').trim() || null, main: !!x.main }));
@@ -390,7 +397,8 @@ function Editor({ rec, onSaved }) {
         {input('line', 'Publisher line')}{input('lineIndex', 'Number in line')}
         {input('firstPublished', 'First published (year)', { inputMode: 'numeric' })}{input('editionDate', 'Edition date')}
         {input('publisher', 'Publisher')}{input('language', 'Language (en, fr …)')}
-        {input('isbn', 'ISBN')}{input('pages', 'Pages', { inputMode: 'numeric' })}
+        <label className="bka-field"><span>ISBN</span><input value={isbnDraft ?? rec.isbn ?? ''} onChange={e => setIsbnDraft(e.target.value)} /></label>
+        {input('pages', 'Pages', { inputMode: 'numeric' })}
         <label className="bka-field"><span>Kind</span><select value={f.kind} onChange={set('kind')}><option value="">—</option><option value="fiction">Fiction</option><option value="nonfiction">Nonfiction</option></select></label>
         <label className="bka-field"><span>Audience</span><select value={f.audience} onChange={set('audience')}><option value="">—</option><option value="adult">Adult</option><option value="young adult">Young adult</option><option value="children">Children</option></select></label>
         <label className="bka-field bka-span2"><span>Description</span><textarea rows={7} value={f.description} onChange={set('description')} /></label>

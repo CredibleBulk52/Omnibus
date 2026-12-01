@@ -2,9 +2,67 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import BookDetail from './BookDetail';
+import BookFiles from './BookFiles';
 import { chooseLibrary } from './booksApi';
 
 vi.mock('../../App', () => ({ isAdmin: () => false }));
+
+test('the legacy metadata link, synopsis disclosure and reader Files link work together', async () => {
+  const book = { id: 'gate', title: 'Gate', description: 'A long opening sentence. '.repeat(18).trim(),
+    authors: [], genres: [], isbn: '12345', sources: ['hardcover+google', 'google'],
+    series: [{ id: 'space', name: 'Space', position: 3, count: 17, next: { id: 'churn', position: 3.5, title: 'The Churn' } }],
+    copies: [{ id: 'ep', file: 'Gate.epub', format: 'epub', size: 1000 }] };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('fetch', async url => ({ ok: true, json: async () => url.includes('/series/') ? { books: [] } : url.includes('/gate/') ? {} : book }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/book/gate?tab=metadata']}><Routes>
+      <Route path="/books/book/:id" element={<BookDetail />} /></Routes></MemoryRouter>));
+    expect(host.querySelector('nav [aria-current]').textContent).toBe('Details');
+    expect(host.textContent).toContain('Book 3 · 17 titles in your library');
+    expect(host.textContent).toContain('Book 3.5 · The Churn');
+    expect(host.textContent).toContain('Hardcover, Google Books');
+    expect(host.querySelector('details.bks-facts-identifiers').open).toBe(false);
+    await act(async () => host.querySelector('nav a').click());
+    const toggle = host.querySelector('button[aria-controls="book-synopsis"]');
+    expect(host.querySelector('.bks-eyebrow a').getAttribute('href')).toBe('/books/series/space');
+    expect(host.querySelector('#book-synopsis').textContent.length).toBeLessThan(book.description.length);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('#book-synopsis').textContent).toBe(book.description);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => host.querySelector('.bks-read-formats').click());
+    expect(host.querySelector('.bks-single-copy').textContent).toContain('Gate.epub');
+    expect(host.querySelector('.bks-copy-path')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test('multiple copies retain their own admin-only relative paths', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  const copies = [{ id: 'a', file: 'Gate.epub', folder: '.', format: 'epub', size: 123 },
+    { id: 'b', file: 'Gate.pdf', folder: 'Fiction\\Space', format: 'pdf', size: 456 }];
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    await act(async () => root.render(<BookFiles copies={copies} admin />));
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
+    for (const button of host.querySelectorAll('button')) await act(async () => button.click());
+    expect(writeText.mock.calls).toEqual([['Gate.epub'], ['Fiction/Space/Gate.pdf']]);
+    await act(async () => root.render(<BookFiles copies={copies} admin={false} />));
+    expect(host.querySelector('button')).toBeNull();
+    expect(host.textContent).not.toContain('Fiction');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 test('opening a publishing-line book replaces the recommendations with that book’s matches or empty message', async () => {
   const first = { id: 'first', title: 'First volume' };
