@@ -311,3 +311,26 @@ test('standard record: titles tidied, publisher lines apart, PDFs read, edits an
   assert.equal(again.title, 'Leviathan Wakes (edited)'); assert.equal(again.description, 'From a lookup');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM books').get().n, 7);
 });
+
+test('a book with its own .opf keeps its files: a workbook filed beside its companion text stays a separate book', async t => {
+  // 2026-11-30 (live): "Applied Math for Wastewater Plant Operators - Workbook" was put in the series of its companion text and
+  // filed into the same folder; " - Workbook" read as an author, the two names gave one title, and the scan made them one book.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'books-own-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'Nonfiction/Joanne Kirkpatrick Price/Mathematics for water and wastewater treatment plant operators');
+  const opf = (title, isbn) => `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>${title}</dc:title><dc:creator opf:role="aut">Joanne Kirkpatrick Price</dc:creator><dc:identifier opf:scheme="ISBN">${isbn}</dc:identifier>
+    <meta name="calibre:series" content="Mathematics for water and wastewater treatment plant operators"/></metadata></package>`;
+  await epub(path.join(dir, 'Applied math for wastewater plant operators (1991).epub'), { title: 'Applied math for wastewater plant operators', author: 'Joanne Kirkpatrick Price' });
+  fs.writeFileSync(path.join(dir, 'Applied math for wastewater plant operators (1991).opf'), opf('Applied math for wastewater plant operators', '9780877628095'));
+  await epub(path.join(dir, 'Applied Math for Wastewater Plant Operators - Workbook (1991).epub'), { title: 'Applied Math for Wastewater Plant Operators - Workbook', author: 'Joanne Kirkpatrick Price' });
+  fs.writeFileSync(path.join(dir, 'Applied Math for Wastewater Plant Operators - Workbook (1991).opf'), opf('Applied Math for Wastewater Plant Operators - Workbook', '9780849387159'));
+  // A second format of the text with the same name joins it; a loose copy dropped in by hand joins the one book of its title.
+  await epub(path.join(dir, 'Applied math for wastewater plant operators (1991).kepub'), { title: 'x', author: 'y' }).catch(() => {});
+  fs.renameSync(path.join(dir, 'Applied math for wastewater plant operators (1991).kepub'), path.join(dir, 'Applied math for wastewater plant operators (1991).mobi'));
+  const res = await readLibrary(root);
+  const books = [...res.books.values()].map(b => [b.fields.title, b.copies.map(c => path.basename(c.path)).sort()]).sort();
+  assert.deepEqual(books, [
+    ['Applied Math for Wastewater Plant Operators - Workbook', ['Applied Math for Wastewater Plant Operators - Workbook (1991).epub']],
+    ['Applied math for wastewater plant operators', ['Applied math for wastewater plant operators (1991).epub', 'Applied math for wastewater plant operators (1991).mobi']],
+  ]);
+});

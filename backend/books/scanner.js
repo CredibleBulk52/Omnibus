@@ -14,7 +14,8 @@
 // replaced, and a book keeps its id when its title changes (its files say which book it is).
 // A sidecar is trusted for a file only when the folder holds one book, or when the sidecar's title matches
 // the file (14 folders in D:\Books hold several books and share one metadata.json).
-// Files in one folder whose names give the same title are copies of one book (an EPUB and a PDF of it).
+// Files in one folder whose names give the same title are copies of one book (an EPUB and a PDF of it); a file with
+// its own "<name>.opf" goes only with the files of its own name.
 // A book's id comes from its title and first author, so it stays the same across scans and formats.
 const fs = require('fs');
 const path = require('path');
@@ -82,13 +83,25 @@ async function readLibrary(root, { logger = null, only = null, libraryDirs = [] 
       else if (!N.BOOK_FORMATS.has(ext) && !SIDE_RE.test(f) && !COVER_RE.test(f) && !/\.(jpe?g|png|webp|opf|json|db|original_\w+)$/i.test(f)) { stats.skipped++; note(path.join(dir, f), 'skipped', `Not a book format (.${ext || '?'})`); }
     }
     if (!bookFiles.length) continue;
-    // Group the files by the title their names give: one group per book in this folder.
-    const groups = new Map();
-    for (const f of bookFiles) { const t = N.parseFileName(f).title; const key = (!t || N.GENERIC_TITLE.test(t)) ? f : N.titleKey(t); (groups.get(key) || groups.set(key, []).get(key)).push(f); }
-    const single = groups.size === 1;
     // Several books in one folder is normal once Omnibus files them (Author/Title (Year).epub, each with its own
     // "<name>.opf", 2026-11-27): a note only when a book there has no metadata file of its own.
     const ownOpfFor = f => files.some(x => x.toLowerCase() === `${N.stripExt(f)}.opf`.toLowerCase());
+    // Group the files into books: one group per book in this folder. A file with its own "<name>.opf" belongs with the
+    // files of the same name only (Omnibus names every format of a book alike): its name's title is not compared, so
+    // "Applied Math … - Workbook (1991).pdf" (" - Workbook" reads as an author) is not taken for a copy of "Applied math
+    // … (1991).pdf" in the same series folder (2026-11-30: the two were joined and the text renamed as the workbook).
+    // Other files go by the title their names give, joining a book of that title already here when there is one.
+    const groups = new Map();
+    const nameKey = f => { const t = N.parseFileName(f).title; return (!t || N.GENERIC_TITLE.test(t)) ? f : N.titleKey(t); };
+    const add = (key, f) => (groups.get(key) || groups.set(key, []).get(key)).push(f);
+    for (const f of bookFiles) if (ownOpfFor(f)) add('own:' + N.stripExt(f).toLowerCase(), f);
+    for (const f of bookFiles) {
+      if (ownOpfFor(f)) continue;
+      const key = nameKey(f);
+      const owned = [...groups.keys()].filter(k => k.startsWith('own:') && nameKey(groups.get(k)[0]) === key);
+      add(owned.length === 1 ? owned[0] : key, f);
+    }
+    const single = groups.size === 1;
     if (!single) { stats.multiBookFolders++; if (![...groups.values()].every(g => ownOpfFor(g[0]))) note(dir, 'warning', `${groups.size} different books in one folder; each file is read on its own and the folder's metadata files are used only where their title matches`); }
     const folderName = path.basename(dir), parentName = path.basename(path.dirname(dir));
     const calibreFolder = N.parseCalibreFolder(folderName);
