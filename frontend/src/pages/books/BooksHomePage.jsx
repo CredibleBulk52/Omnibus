@@ -112,8 +112,8 @@ export default function BooksHomePage() {
           <div className="bks-row-head"><h2 id="bks-discover" className="bks-h2">Find your next book</h2></div>
           <div className="bks-discover">
             <DiscoverCard to="/books/top-shelf" icon="top" title="Top Shelf" text="Award winners, essentials and picks for this library." />
-            <DiscoverCard to="/books/reading-orders" icon="orders" title="Reading Orders" text="Series in order, and the big shared universes." />
-            <DiscoverCard to="/books/shelves" icon="shelves" title="My Shelves" text="Shelves you make and share, and shelves that fill themselves." />
+            <DiscoverCard to="/books/series" icon="orders" title="Series in order" text="Every series in the library, in reading order." />
+            <DiscoverCard to="/books/shelves" icon="shelves" title="My Shelves" text="Your Nightstand, shelves you make and share, and the library's shelves." />
           </div>
         </section>
         {authors.length > 0 && (

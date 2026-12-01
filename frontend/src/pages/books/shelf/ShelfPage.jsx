@@ -1,0 +1,141 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { BkTitle, BkBack, BkLoading, BkError } from '../ui';
+import { Bookcase, WoodShelf } from '../shelves';
+import { getJson } from '../booksApi';
+import { useConfirm } from '../../../components/Confirm';
+import { ShelfContext } from './shelfContext';
+import { booksLayer } from './BookMenu';
+import { SHELVES_CHANGED } from './AddToShelf';
+import { countLine } from './MyShelves';
+
+// ─── A shelf (2026-12-01; claude/BOOKS_SHELVES_PLAN.md) ───
+// Books added on their own stand on the first bookcase, in the order the owner arranges; each series or publisher's
+// line added as a group has its own shelf below, in reading order (books joining the library join it). A book that
+// is also in one of those groups is shown there only. ✓ marks what this reader has finished. The owner renames,
+// shares, arranges and deletes; others follow (a live link) or copy.
+const post = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+function EditShelf({ shelf, onClose, onSaved }) {
+  const [name, setName] = useState(shelf.name), [description, setDescription] = useState(shelf.description || ''), [error, setError] = useState('');
+  async function save(e) {
+    e.preventDefault();
+    try { await post(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}`, { name, description }, 'PUT'); onSaved(); } catch (err) { setError(err.message); }
+  }
+  return createPortal(
+    <div className="bks-dialog-back" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <form className="bks-dialog" role="dialog" aria-modal="true" aria-labelledby="bks-edit-shelf" onSubmit={save}>
+        <header className="bks-dialog-head"><h2 id="bks-edit-shelf">Edit shelf</h2><button type="button" className="bks-iconbtn" aria-label="Close" onClick={onClose}>×</button></header>
+        {error && <p className="bks-dialog-error" role="alert">{error}</p>}
+        <label className="bks-field"><span>Name</span><input value={name} onChange={e => setName(e.target.value)} maxLength={120} disabled={shelf.kind === 'nightstand'} required /></label>
+        <label className="bks-field"><span>Description</span><textarea value={description} onChange={e => setDescription(e.target.value)} rows={3} maxLength={1000} /></label>
+        <div className="bks-dialog-actions"><button type="button" className="bks-btn" onClick={onClose}>Cancel</button><button type="submit" className="bks-btn bks-btn-primary">Save</button></div>
+      </form>
+    </div>, booksLayer());
+}
+
+// Arrange: the shelf's own books, moved up or down (keyboard and touch friendly), then saved in that order.
+function Arrange({ shelf, books, groups, onClose, onSaved }) {
+  const [list, setList] = useState(books);
+  const [busy, setBusy] = useState(false);
+  const moveBy = (i, d) => setList(l => { const j = i + d; if (j < 0 || j >= l.length) return l; const n = [...l]; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  async function save() {
+    setBusy(true);
+    await post(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/order`, { items: [...list.map(b => ({ type: 'book', id: b.id })), ...groups.map(g => ({ type: g.type, id: g.id }))] }, 'PUT').catch(() => {});
+    onSaved();
+  }
+  return <section className="bks-arrange" aria-label="Arrange this shelf">
+    <ol>{list.map((b, i) => <li key={b.id}><span className="bks-arrange-n">{i + 1}</span><span className="bks-arrange-t">{b.title}<small>{(b.authors || []).map(a => a.name).join(', ')}</small></span>
+      <button type="button" className="bks-iconbtn" aria-label={`Move ${b.title} up`} disabled={i === 0} onClick={() => moveBy(i, -1)}>↑</button>
+      <button type="button" className="bks-iconbtn" aria-label={`Move ${b.title} down`} disabled={i === list.length - 1} onClick={() => moveBy(i, 1)}>↓</button></li>)}</ol>
+    <div className="bks-dialog-actions"><button type="button" className="bks-btn" onClick={onClose}>Cancel</button><button type="button" className="bks-btn bks-btn-primary" disabled={busy} onClick={save}>Save this order</button></div>
+  </section>;
+}
+
+export default function ShelfPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const [note, setNote] = useState('');
+  const load = useCallback(() => getJson(`/api/bookshelf/shelves/${encodeURIComponent(id)}`).then(d => { setData(d); setError(null); }, e => setError(e.message)), [id]);
+  useEffect(() => { setData(null); load(); }, [load]);
+  useEffect(() => { window.addEventListener(SHELVES_CHANGED, load); return () => window.removeEventListener(SHELVES_CHANGED, load); }, [load]);
+  useEffect(() => { if (data) document.title = `${data.shelf.name} · Books · Omnibus`; }, [data]);
+  const shelf = data?.shelf;
+  const remove = useCallback(async (type, itemId) => {
+    await getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/items/${type}/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+    await load();
+  }, [shelf?.id, load]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, singles: new Set((data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
+  const back = <BkBack to="/books/shelves" label="My Shelves" />;
+  if (error) return <div className="bks-wrap">{back}<BkError onRetry={load}>{error}</BkError></div>;
+  if (!data) return <div className="bks-wrap">{back}<BkLoading /></div>;
+
+  async function act(fn, message) { setNote(''); try { await fn(); if (message) setNote(message); await load(); } catch (e) { setNote(e.message); } }
+  const share = () => act(() => post(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}`, { visibility: shelf.visibility === 'shared' ? 'private' : 'shared' }, 'PUT'),
+    shelf.visibility === 'shared' ? 'Private again: no one else sees it, and follows have ended.' : 'Shared: other readers can find it under Find shared shelves.');
+  const follow = () => act(() => getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/follow`, { method: shelf.following ? 'DELETE' : 'POST' }));
+  async function copy() {
+    try { const { shelf: made } = await post(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/copy`); navigate(`/books/shelves/${encodeURIComponent(made.id)}`); } catch (e) { setNote(e.message); }
+  }
+  async function del() {
+    if (!await confirm({ title: 'Delete this shelf?', message: `“${shelf.name}” goes for everyone${shelf.followers ? ` (${shelf.followers} following it)` : ''}. The books stay in the library.`, confirmLabel: 'Delete shelf', danger: true })) return;
+    try { await getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}`, { method: 'DELETE' }); navigate('/books/shelves'); } catch (e) { setNote(e.message); }
+  }
+  const eyebrow = shelf.kind === 'nightstand' ? (shelf.mine ? 'Yours' : `${shelf.owner?.name || 'A reader'}'s Nightstand`)
+    : shelf.visibility === 'library' ? 'Library shelf' : shelf.mine ? (shelf.visibility === 'shared' ? 'Yours · shared' : 'Yours · private') : `${shelf.owner?.name || 'A reader'}'s shelf`;
+  const empty = !data.books.length && !data.groups.length;
+  return (
+    <ShelfContext.Provider value={context}>
+      <div className="bks-wrap bks-shelf-page">
+        <BkTitle icon="shelves" eyebrow={eyebrow} back={back} title={shelf.name}
+          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}</>}>
+          <div className="bks-title-actions">
+            {shelf.canEdit && <button type="button" className="bks-btn" onClick={() => setEditing(true)}>Edit</button>}
+            {shelf.canEdit && data.books.length > 1 && <button type="button" className="bks-btn" onClick={() => setArranging(a => !a)} aria-pressed={arranging}>Arrange</button>}
+            {shelf.mine && shelf.visibility !== 'library' && <button type="button" className={`bks-btn${shelf.visibility === 'shared' ? ' is-on' : ''}`} aria-pressed={shelf.visibility === 'shared'} onClick={share}>
+              {shelf.visibility === 'shared' ? 'Shared ✓' : 'Share'}</button>}
+            {!shelf.mine && shelf.visibility === 'shared' && <button type="button" className={`bks-btn${shelf.following ? ' is-on' : ''}`} aria-pressed={shelf.following} onClick={follow}>{shelf.following ? '★ Following' : '☆ Follow'}</button>}
+            {(!shelf.mine || shelf.kind !== 'nightstand') && <button type="button" className="bks-btn" onClick={copy}>{shelf.mine ? 'Duplicate' : 'Copy to my shelves'}</button>}
+            {shelf.canEdit && shelf.kind !== 'nightstand' && <button type="button" className="bks-btn bks-btn-danger" onClick={del}>Delete</button>}
+          </div>
+        </BkTitle>
+        {note && <p className="bks-dev-note" role="status">{note}</p>}
+        {empty && <div className="bks-dev-empty">
+          <p>{shelf.canEdit ? 'Nothing on this shelf yet.' : 'This shelf is empty.'}</p>
+          {shelf.canEdit && <p className="bks-muted">Use a cover's ⋮ menu, or Manage book on a book's page, and choose <strong>Add to a shelf</strong>. For a book in a series, you can add the whole series; its books stay in order and new ones join it.</p>}
+          {shelf.canEdit && <Link className="bks-btn" to="/books/library">Browse the library</Link>}
+        </div>}
+        {arranging && <Arrange shelf={shelf} books={data.books} groups={data.groups} onClose={() => setArranging(false)} onSaved={() => { setArranging(false); load(); }} />}
+        {!arranging && data.books.length > 0 && <section className="bks-shelf-section" aria-label={data.groups.length ? 'Books on their own' : shelf.name}>
+          {data.groups.length > 0 && <h2 className="bks-h2">On their own</h2>}
+          <Bookcase books={data.books} label={`${shelf.name}: books on their own`} />
+        </section>}
+        {data.groups.length > 0 && <div className="bks-series-shelves bks-shelf-groups">
+          {data.groups.map(g => (
+            <section key={`${g.type}:${g.id}`} className="bks-series-shelf" aria-label={g.name}>
+              <header className="bks-series-head">
+                <h3>{g.type === 'series' ? <Link to={`/books/series/${encodeURIComponent(g.id)}`} className="bks-plate">{g.name}</Link> : <span className="bks-plate">{g.name}</span>}</h3>
+                <span className="bks-volume-count">{g.type === 'line' ? 'Line · ' : ''}{g.total} book{g.total === 1 ? '' : 's'}{g.finished ? ` · ${g.finished} finished` : ''}</span>
+                {shelf.canEdit && <button type="button" className="bks-linkbtn" onClick={() => remove(g.type, g.id)} aria-label={`Remove ${g.name} from this shelf`}>Remove</button>}
+              </header>
+              <WoodShelf books={g.books} tags label={`${g.name}, in reading order`} />
+            </section>
+          ))}
+        </div>}
+        {data.gone.length > 0 && <section className="bks-shelf-gone" aria-label="Not in the library any more">
+          <h2 className="bks-h2">Not found in the library</h2>
+          <p className="bks-note">These were on the shelf but are no longer in the library (deleted, or renamed outside Omnibus).</p>
+          <ul>{data.gone.map(g => <li key={`${g.type}:${g.id}`}><span>{g.label || g.id} <small>({g.type})</small></span>
+            {shelf.canEdit && <button type="button" className="bks-linkbtn" onClick={() => remove(g.type, g.id)}>Remove</button>}</li>)}</ul>
+        </section>}
+        {editing && <EditShelf shelf={shelf} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); load(); }} />}
+      </div>
+    </ShelfContext.Provider>
+  );
+}

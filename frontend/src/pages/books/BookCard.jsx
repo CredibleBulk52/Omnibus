@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { coverUrl, authorLine } from './booksApi';
+import BookMenu from './shelf/BookMenu';
+import { useFinished } from './shelf/readState';
 
 // Cloth bindings for books with no cover art (2026-11-25 visual pass): one colour per title, so the same
 // book always looks the same, with a gilt frame, the title and the author. Used everywhere a cover is shown.
@@ -33,8 +35,11 @@ export function BookCover({ book, className = '' }) {
 }
 
 // One book standing on a shelf: the cover, a brass tag for its place in a series, and its title and author
-// on hover or keyboard focus (the cover art usually shows them already).
+// on hover or keyboard focus (the cover art usually shows them already). 2026-12-01 (user: like comics): a ✓ when the
+// reader has finished it, and ⋮ for Mark as read / unread, Add to a shelf and Remove from this shelf.
 export function ShelfBook({ book, tag = null, current = false, showTitle = false }) {
+  const known = useFinished(book.id);
+  const finished = known ?? !!book.finished;
   const location = useLocation();
   const librarySearch = location.pathname === '/books/library' ? location.search : location.state?.librarySearch;
   const by = book.author || authorLine(book.authors);
@@ -50,12 +55,16 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
     </>
   );
   return (
-    <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
-      aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, reason].filter(Boolean).join(', ')}
-      aria-current={current ? 'page' : undefined}>
-      {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
-      {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
-      {book.matchReason && <span className="bks-match-label" aria-hidden="true">{caption.slice(0, 2).join(' · ') || book.matchReason}{caption.length > 2 && ` +${caption.length - 2}`}</span>}
-    </Link>
+    <div className={`bks-shelf-slot${current ? ' is-current' : ''}`}>
+      <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
+        aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, finished && 'finished', reason].filter(Boolean).join(', ')}
+        aria-current={current ? 'page' : undefined}>
+        {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
+        {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
+        {book.matchReason && <span className="bks-match-label" aria-hidden="true">{caption.slice(0, 2).join(' · ') || book.matchReason}{caption.length > 2 && ` +${caption.length - 2}`}</span>}
+      </Link>
+      {finished && <span className="bks-finished" title="Finished" aria-hidden="true">✓</span>}
+      <BookMenu book={book} finished={finished} />
+    </div>
   );
 }

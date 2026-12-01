@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BookCover, clothFor } from './BookCard';
-import { Bookcase } from './shelves';
+import { Bookcase, WoodShelf } from './shelves';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
 import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './booksApi';
 import { bookFilters, browseBooks } from './bookFilters';
@@ -12,6 +12,8 @@ const views = [
   { key: 'books', path: '/books/library', label: 'Books' },
   { key: 'series', path: '/books/series', label: 'Series' },
   { key: 'authors', path: '/books/authors', label: 'Authors' },
+  // Shelves by genre (2026-12-01; user: moved from My Shelves, a view beside the Genre filter).
+  { key: 'genres', path: '/books/genres', label: 'Genres' },
 ];
 const portraits = import.meta.glob('./assets/author-photos/*.{jpg,jpeg,png,webp}', {
   eager: true, import: 'default',
@@ -31,7 +33,7 @@ export default function BooksLibrary({ tab = 'books' }) {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') || '';
   const sort = params.get('sort') || (tab === 'books' ? 'title' : 'name');
-  const endpoint = tab === 'books' ? `/api/bookshelf/books?sort=${encodeURIComponent(sort)}` : `/api/bookshelf/${tab}`;
+  const endpoint = tab === 'books' ? `/api/bookshelf/books?sort=${encodeURIComponent(sort)}` : tab === 'genres' ? '/api/bookshelf/books?sort=title' : `/api/bookshelf/${tab}`;
   const [response, setResponse] = useState(null);
   const [totals, setTotals] = useState(null);
   const [retry, setRetry] = useState(0);
@@ -67,6 +69,12 @@ export default function BooksLibrary({ tab = 'books' }) {
   const rows = useMemo(() => {
     if (bookBrowse) return bookBrowse.rows;
     const needle = q.trim().toLocaleLowerCase();
+    if (tab === 'genres') {
+      const m = new Map();
+      for (const b of data?.books || []) for (const g of new Set(b.genres || [])) (m.get(g) || m.set(g, []).get(g)).push(b);
+      return [...m].map(([name, books]) => ({ name, books })).filter(g => textMatches([g.name], needle))
+        .sort((a, b) => (sort === 'count' ? b.books.length - a.books.length : 0) || a.name.localeCompare(b.name));
+    }
     const list = (data?.[tab] || []).filter(row => matches(row, tab, needle));
     if (tab === 'authors') list.sort((a, b) =>
       (sort === 'count' ? b.books - a.books : 0) || authorSortName(a).localeCompare(authorSortName(b)));
@@ -74,7 +82,7 @@ export default function BooksLibrary({ tab = 'books' }) {
   }, [bookBrowse, data, tab, q, sort]);
   const filtered = bookBrowse?.filtered ?? Boolean(q.trim());
   const activeFilters = bookBrowse?.filters.filter(filter => filter.value) || [];
-  const total = data?.[tab]?.length || 0;
+  const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : data?.[tab]?.length || 0;
   const shelfTotal = tab === 'books' ? counts[shelf] : total;
   const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
   const viewSearch = q ? new URLSearchParams({ q }).toString() : '';
@@ -147,6 +155,13 @@ export default function BooksLibrary({ tab = 'books' }) {
       {rows.length > 0 && tab === 'books' && <Bookcase books={rows} label="Library" showTitles />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
       {rows.length > 0 && tab === 'authors' && <AuthorDirectory authors={rows} grouped={sort !== 'count'} />}
+      {rows.length > 0 && tab === 'genres' && <div className="bks-series-shelves bks-genre-shelves">
+        {rows.map(g => <section key={g.name} className="bks-series-shelf" aria-label={g.name}>
+          <header className="bks-series-head"><h3><Link className="bks-plate" to={`/books/genre/${encodeURIComponent(g.name)}`}>{g.name}</Link></h3>
+            <span className="bks-volume-count">{g.books.length} book{g.books.length === 1 ? '' : 's'}</span></header>
+          <WoodShelf books={g.books.slice(0, 40)} label={g.name} />
+        </section>)}
+      </div>}
     </div>
   );
 }

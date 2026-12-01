@@ -13,6 +13,8 @@ import { reportProblem } from '../../components/ReportProblem';
 import { getJson, coverUrl } from './booksApi';
 import { savedMeta, offlineSupported, whyUnsupported, removeBook } from './reader/offlineBooks';
 import { saveForOffline } from './reader/offlineSave';
+import AddToShelf from './shelf/AddToShelf';
+import { setFinished } from './shelf/readState';
 
 // Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
 const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];
@@ -58,6 +60,7 @@ function BookPage({ id, toolsOpen }) {
   const [onDevice, setOnDevice] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const base = `/books/book/${encodeURIComponent(id)}`;
   const library = `/books/library${location.state?.librarySearch || ''}`;
@@ -116,6 +119,7 @@ function BookPage({ id, toolsOpen }) {
     setMarking(true);
     try {
       await getJson('/api/bookshelf/batch/mark-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookIds: [id], read }) });
+      setFinished(id, read);
       refresh();
     } catch (err) { setError(err.message); }
     setMarking(false);
@@ -186,6 +190,7 @@ function BookPage({ id, toolsOpen }) {
                 : <button type="button" disabled={marking} onClick={() => markRead(true)}>✓ Mark as read</button>}
               {mine?.place && !mine.place.finished && <button type="button" disabled={marking} onClick={() => markRead(false)}
                 title="Forgets where you are; your bookmarks and highlights stay">↺ Clear my place</button>}
+              <button type="button" onClick={() => { setManageOpen(false); setShelving(true); }}>＋ Add to a shelf…</button>
               {readable && (offlineSupported()
                 ? <button type="button" disabled={saving} onClick={toggleDevice}>{saving ? 'Saving…' : onDevice ? '✕ Remove from this device' : '⤓ Save for offline reading'}</button>
                 : <button type="button" onClick={() => { setManageOpen(false); setNotice(whyUnsupported()); }}>⤓ Save for offline reading…</button>)}
@@ -203,6 +208,7 @@ function BookPage({ id, toolsOpen }) {
       </section>
       <div className="bks-wrap bks-book-body">
         {error && <BkError>{error}</BkError>}
+        {shelving && <AddToShelf bookId={id} title={book.title} onClose={() => setShelving(false)} />}
         {notice && <p className="bks-dev-note" role="status">{notice}{onDevice && !saving && <Link to="/books/offline">See what is on this device</Link>}</p>}
         {tab === 'overview' && <>
           {book.series.map(s => (

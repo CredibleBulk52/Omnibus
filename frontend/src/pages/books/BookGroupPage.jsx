@@ -5,17 +5,19 @@ import { Bookcase, WoodShelf } from './shelves';
 import { getJson } from './booksApi';
 import { isAdmin, useAppSettings } from '../../App';
 import SeriesSettings from './admin/SeriesSettings';
+import AddToShelf from './shelf/AddToShelf';
 
 // A series in reading order on a bookcase, or an author's, a genre's or a tag's books: one shelf per series, then
 // the rest (2026-11-25 visual pass; genres and tags 2026-11-27).
 const API = { author: 'authors', series: 'series', genre: 'genres', tag: 'tags' };
-const BACK = { author: ['/books/authors', 'Authors'], series: ['/books/series', 'Series'], genre: ['/books/shelves', 'My Shelves'], tag: ['/books/shelves', 'My Shelves'] };
+const BACK = { author: ['/books/authors', 'Authors'], series: ['/books/series', 'Series'], genre: ['/books/genres', 'Genres'], tag: ['/books/genres', 'Genres'] };
 export default function BookGroupPage({ kind }) {
   const { id } = useParams();
   const settings = useAppSettings();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [rev, setRev] = useState(0);
+  const [adding, setAdding] = useState(false);
   useEffect(() => { setError(null); getJson(`/api/bookshelf/${API[kind]}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id, rev]);
   useEffect(() => { setData(null); }, [kind, id]);
   useEffect(() => { if (data) document.title = `${data.name} · Books · Omnibus`; }, [data]);
@@ -74,7 +76,9 @@ export default function BookGroupPage({ kind }) {
       <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : data.kind === 'world' ? 'World' : undefined} back={back} title={data.name} note={note}>
         {['series','author'].includes(kind) && (isAdmin() || settings.download_manager_admin_only !== 'true') &&
           <Link className="bks-btn" to={'/books/downloads?tab='+(kind==='author' ? 'authors' : 'series')+'&follow='+encodeURIComponent(data.name)}>Follow {kind}</Link>}
+        {kind === 'series' && data.books.length > 0 && <button type="button" className="bks-btn" onClick={() => setAdding(true)}>＋ Add series to a shelf</button>}
       </BkTitle>
+      {adding && <AddToShelf seriesId={id} title={data.name} onClose={() => setAdding(false)} />}
       {kind === 'series' && isAdmin() && <SeriesSettings series={data} onChanged={() => setRev(r => r + 1)} />}
       {body}
     </div>

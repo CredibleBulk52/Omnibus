@@ -89,6 +89,17 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     return cards;
   }
 
+  // Shelves (shelfRoutes.js, 2026-12-01): My Nightstand, readers' own shelves, shared and library shelves.
+  const cardColumns = `b.id, b.title, b.subtitle, b.kind, b.locked, b.first_published, b.year, b.publisher, b.language, b.audience, b.isbn, b.line, b.line_index,
+    b.genres, b.tags, b.cover_copy_id, b.cover_file`;
+  const cardsFor = ids => {
+    if (!ids.length) return [];
+    const rows = db.prepare(`SELECT ${cardColumns} FROM books b WHERE b.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids));
+    const byId = new Map(listCards(rows).map(c => [c.id, c]));
+    return ids.map(id => byId.get(id)).filter(Boolean);
+  };
+  require('./shelfRoutes').registerShelfRoutes({ app, db, requireAuth, cardsFor, logger });
+
   // Libraries (libraries.js, 2026-11-27): ?library=<id> narrows the browse routes to one ("all" or none: every book).
   const libsOf = () => { try { return db.prepare('SELECT id, name, folder, kind FROM book_libraries ORDER BY position, name').all(); } catch { return []; } };
   const libOf = req => { const id = String(req.query.library || ''); return id && id !== 'all' && libsOf().some(l => l.id === id) ? id : null; };

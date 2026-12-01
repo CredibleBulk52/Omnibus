@@ -8,7 +8,10 @@ import BooksLibrary from './BooksHome';
 import BookDetail from './BookDetail';
 import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
-import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
+import { TopShelfPage } from './Discover';
+import MyShelvesPage from './shelf/MyShelves';
+import ShelfPage from './shelf/ShelfPage';
+import { loadFinished } from './shelf/readState';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BooksSearch from './BooksSearch';
 import OfflineBooks from './OfflineBooks';
@@ -50,6 +53,8 @@ export default function BooksShell() {
     return () => { delete document.body.dataset.side; };
   }, []);
   useEffect(() => { chooseSide('books'); loadBooksFonts(); }, []);
+  // The ✓ on finished covers: read again on each visit (a book may have been finished in the reader).
+  useEffect(() => { loadFinished(true); }, []);
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!navOpen) return undefined;
@@ -73,14 +78,17 @@ export default function BooksShell() {
             <Route path="library" element={<BooksLibrary tab="books" />} />
             <Route path="authors" element={<BooksLibrary tab="authors" />} />
             <Route path="series" element={<BooksLibrary tab="series" />} />
+            <Route path="genres" element={<BooksLibrary tab="genres" />} />
             <Route path="book/:id" element={<BookDetail />} />
             <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
             <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
             <Route path="genre/:id" element={<BookGroupPage key="genre" kind="genre" />} />
             <Route path="tag/:id" element={<BookGroupPage key="tag" kind="tag" />} />
             <Route path="top-shelf" element={<TopShelfPage />} />
-            <Route path="reading-orders" element={<ReadingOrdersPage />} />
+            {/* Reading Orders retired (user, 2026-12-01): series are in order in the Library; reading orders are shelves. */}
+            <Route path="reading-orders" element={<Navigate to="/books/series" replace />} />
             <Route path="shelves" element={<MyShelvesPage />} />
+            <Route path="shelves/:id" element={<ShelfPage />} />
             <Route path="offline" element={<OfflineBooks />} />
             <Route path="report" element={isAdmin() ? <BooksScanReport /> : <Navigate to="/books" replace />} />
             {/* Admin (2026-11-26): Library, Metadata review, a book's metadata, and the shared settings in the Books look. */}
@@ -101,13 +109,13 @@ export default function BooksShell() {
 // and the scan report open from Manage library (its badge counts what waits for review).
 const GROUPS = [
   ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library']]],
-  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders'], ['/books/shelves', 'My Shelves', 'shelves'],
+  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'],
     ['/books/offline', 'On this device', 'device']]],
 ];
 
 function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
   const location = useLocation();
-  const librarySection = /^\/books\/(?:book|authors?|series)(?:\/|$)/.test(location.pathname);
+  const librarySection = /^\/books\/(?:book|authors?|series|genres?|tag)(?:\/|$)/.test(location.pathname);
   // Book management stays with its book in the Library.
   const careSection = /^\/books\/(?:admin|report)(?:\/|$)/.test(location.pathname);
   const admin = isAdmin();

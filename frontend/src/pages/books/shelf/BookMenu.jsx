@@ -1,0 +1,68 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { markRead, useFinished } from './readState';
+import { useShelf } from './shelfContext';
+import AddToShelf from './AddToShelf';
+
+// ─── ⋮ on a book's cover (2026-12-01; user: the same menu as comics, with add to and remove from a shelf) ───
+// Mark as read / unread, Add to a shelf…, and on one of the reader's own shelves, Remove from this shelf. The panel is
+// drawn in the Books shell (its colours), placed under the button so a shelf never clips it; it closes on a click
+// outside, Escape, scrolling or resizing.
+export const booksLayer = () => document.querySelector('.bks-shell') || document.body;
+
+export function MenuPanel({ anchor, onClose, heading, children }) {
+  const panel = useRef(null);
+  const [pos, setPos] = useState(null);
+  useEffect(() => {
+    const r = anchor.current?.getBoundingClientRect();
+    if (r) setPos({ top: Math.min(r.bottom + 6, window.innerHeight - 220), left: Math.max(8, Math.min(r.left, window.innerWidth - 238)) });
+    const outside = e => { if (!panel.current?.contains(e.target) && !anchor.current?.contains(e.target)) onClose(); };
+    const escape = e => { if (e.key === 'Escape') { onClose(); anchor.current?.focus(); } };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    window.addEventListener('scroll', onClose, true);
+    window.addEventListener('resize', onClose);
+    return () => {
+      document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape);
+      window.removeEventListener('scroll', onClose, true); window.removeEventListener('resize', onClose);
+    };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (pos) panel.current?.querySelector('button')?.focus(); }, [pos]);
+  if (!pos) return null;
+  return createPortal(
+    <div className="bks-menu-panel" role="menu" ref={panel} style={{ top: pos.top, left: pos.left }} onClick={e => e.stopPropagation()}>
+      {heading && <div className="bks-menu-panel-title">{heading}</div>}
+      {children}
+    </div>, booksLayer());
+}
+
+export default function BookMenu({ book, finished: given }) {
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const toggle = useRef(null);
+  const known = useFinished(book.id);
+  const finished = known ?? !!given;
+  const shelf = useShelf();
+  const removable = shelf?.canEdit && shelf.singles?.has(book.id);
+  const stop = e => { e.stopPropagation(); e.preventDefault(); };
+  async function act(fn) {
+    setBusy(true); setNote('');
+    try { await fn(); setOpen(false); } catch (e) { setNote(e.message || 'That did not work. Try again.'); }
+    setBusy(false);
+  }
+  return <>
+    <button type="button" ref={toggle} className={`bks-book-menu${open ? ' is-open' : ''}`} aria-label={`More for ${book.title}`} aria-haspopup="menu" aria-expanded={open}
+      onClick={e => { stop(e); setNote(''); setOpen(o => !o); }}><span aria-hidden="true">⋮</span></button>
+    {open && <MenuPanel anchor={toggle} heading={book.title} onClose={() => setOpen(false)}>
+      {finished
+        ? <button type="button" role="menuitem" disabled={busy} onClick={() => act(() => markRead(book.id, false))}>↺ Mark as unread</button>
+        : <button type="button" role="menuitem" disabled={busy} onClick={() => act(() => markRead(book.id, true))}>✓ Mark as read</button>}
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); setAdding(true); }}>＋ Add to a shelf…</button>
+      {removable && <button type="button" role="menuitem" className="bks-menu-danger" disabled={busy} onClick={() => act(() => shelf.remove(book))}>− Remove from this shelf</button>}
+      {note && <div className="bks-menu-note" role="alert">{note}</div>}
+    </MenuPanel>}
+    {adding && <AddToShelf bookId={book.id} title={book.title} onClose={() => setAdding(false)} />}
+  </>;
+}
