@@ -585,9 +585,14 @@ body[data-side="books"] { background: #121417; }
 a.bks-chip { text-decoration: none; }
 a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); color: var(--bk-head); }
 .bks-chip-tag { border-style: dashed; background: transparent; }
-.bks-formats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 22px; }
-.bks-format { display: inline-flex; align-items: baseline; gap: 8px; padding: 7px 13px; border-radius: 8px; background: rgba(0,0,0,.3); border: 1px solid var(--bk-line-strong); font-size: 13px; color: var(--bk-soft); }
-.bks-format strong { color: var(--bk-head); letter-spacing: .06em; }
+.bks-detail-preview { max-width: 65ch; margin-top: 18px; overflow-wrap: anywhere; }
+.bks-detail-preview p { margin: 0; color: var(--bk-paper); font: 400 clamp(1rem, 1.2vw, 1.2rem)/1.55 var(--bk-serif); }
+.bks-detail-preview a { display: inline-block; margin-top: 4px; font-size: .85rem; text-underline-offset: .22em; }
+.bks-book-hero .bks-chip-tag { border: 1px solid transparent; background: #ffffff0c; color: var(--bk-paper); }
+.bks-book-hero .bks-chip-tag:is(:hover, :focus-visible) { background: #ffffff18; text-decoration: underline; }
+.bks-shell a.bks-read-formats { color: var(--bk-paper); font-size: .78rem; letter-spacing: .08em; text-decoration: none; }
+.bks-shell a.bks-read-formats:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: .2em; }
+#book-synopsis { scroll-margin-top: 86px; }
 .bks-book-body { display: flex; flex-direction: column; gap: 40px; padding-top: 34px; }
 .bks-book-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 320px); gap: 24px 56px; align-items: start; }
 .bks-description { white-space: pre-line; line-height: 1.75; margin: 0; max-width: 72ch; color: var(--bk-text); font-family: var(--bk-serif); font-size: 17px; }
@@ -725,6 +730,7 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
   .bks-detail { grid-template-columns: clamp(75px, 22vw, 135px) minmax(0, 1fr); gap: 0 16px; align-items: center; }
   .bks-detail-art { grid-row: auto; }
   .bks-detail-meta { grid-column: 1 / -1; }
+  #book-synopsis { scroll-margin-top: 125px; }
   .bks-detail-title { font-size: clamp(1.5rem, 5.6vw, 2rem); }
   .bks-slips, .bks-orders-layout { grid-template-columns: minmax(0, 1fr); }
   .bks-book-cols { grid-template-columns: 1fr; }

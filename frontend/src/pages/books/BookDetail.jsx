@@ -24,11 +24,11 @@ function ReadButton({ book, revision = 0 }) {
     return () => { live = false; };
   }, [book.id, revision]);
   const label = place?.finished ? 'Read again' : place?.fraction > 0 ? `Continue reading · ${Math.round(place.fraction * 100)}%` : 'Read';
-  return <div className="bks-read-row">
+  return <>
     <button type="button" className="bks-btn bks-btn-primary bks-read-btn" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>{label}</button>
     {place?.chapter && !place.finished && <span className="bks-read-where">{place.chapter}</span>}
     {onDevice && <span className="bks-read-device" title="Opens without a connection">On this device</span>}
-  </div>;
+  </>;
 }
 
 export default function BookDetail({ toolsOpen = false }) {
@@ -109,6 +109,13 @@ function BookPage({ id, toolsOpen }) {
     } catch (err) { setError(err.message); setDeleting(false); }
   }
   if (!book) return <div className="bks-wrap"><BkBack to={library} label="Library" />{error ? <BkError onRetry={refresh}>{error}</BkError> : <BkLoading />}</div>;
+  const formats = [...new Set(book.copies.map(copy => copy.format.toUpperCase()))];
+  const description = (book.description || '').trim();
+  const summary = description.replace(/\s+/g, ' ');
+  const hasMore = summary.length > 235;
+  const opening = summary.slice(0, 236);
+  const firstSentences = opening.match(/^(.{80,234}[.!?])\s/u)?.[1];
+  const preview = hasMore ? firstSentences || opening.replace(/\s+\S*$/u, '') + '…' : summary;
   const tint = book.hasCover ? { '--bks-hero-img': `url("${coverUrl(book.id)}")` } : { '--bks-hero-tint': clothFor(book.title)[0] };
   return (
     <>
@@ -126,16 +133,21 @@ function BookPage({ id, toolsOpen }) {
               )}
             </div>
             <div className="bks-detail-meta">
+              {tab === 'overview' && preview && <div className="bks-detail-preview">
+                <p>{preview}</p>
+                {hasMore && <a href="#book-synopsis">Full synopsis <span aria-hidden="true">↓</span></a>}
+              </div>}
               {(book.genres.length > 0 || book.tags?.length > 0) && (
                 <div className="bks-chips">
                   {book.genres.map(g => <Link key={g} className="bks-chip" to={`/books/genre/${encodeURIComponent(g)}`}>{g}</Link>)}
                   {(book.tags || []).map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}
                 </div>
               )}
-              {book.copies.some(c => READABLE.includes(String(c.format).toLowerCase())) && <ReadButton book={book} revision={revision} />}
-              <div className="bks-formats" aria-label="Formats on hand">
-                {book.copies.map(c => <span key={c.id} className="bks-format"><strong>{c.format.toUpperCase()}</strong>{fileSize(c.size)}</span>)}
-              </div>
+              {formats.length > 0 && <div className="bks-read-row">
+                {formats.some(format => READABLE.includes(format.toLowerCase())) && <ReadButton book={book} revision={revision} />}
+                <Link className="bks-read-formats" to={base + '?tab=files'} state={location.state}
+                  aria-label={'View library files: ' + formats.join(', ')}>{formats.join(' · ')}</Link>
+              </div>}
             </div>
           </div>
           <div className="bks-detail-rail">
@@ -166,9 +178,9 @@ function BookPage({ id, toolsOpen }) {
       <div className="bks-wrap bks-book-body">
         {error && <BkError>{error}</BkError>}
         {tab === 'overview' && <>
-          <section aria-labelledby="book-synopsis"><h2 className="bks-h2" id="book-synopsis">Synopsis</h2>
-            <p className="bks-description">{book.description || 'No description available.'}</p>
-          </section>
+          {hasMore && <section aria-labelledby="book-synopsis"><h2 className="bks-h2" id="book-synopsis" tabIndex={-1}>Synopsis</h2>
+            <p className="bks-description">{description}</p>
+          </section>}
           {book.series.map(s => (
             <section className="bks-book-series" key={s.id} aria-label={`${s.name} series`}>
               <div className="bks-row-head">
