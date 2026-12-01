@@ -62,9 +62,14 @@ function parseFileName(fileName) {
   const wp = /^microsoft (word|powerpoint|excel)\s*-\s*/i.exec(s);
   if (wp) return { title: stripExt(s.slice(wp[0].length)).trim() || null, author: null, year: null, position: null };
   let year = null, position = null, author = null;
+  // "Title (2003) (2)": a second copy Omnibus filed beside the first; the "(2)" is not part of the name.
+  s = s.replace(/(\(\d{4}\))\s*\(\d{1,2}\)$/, '$1');
   const y = /\s*\((\d{4})\)\s*$/.exec(s);
   if (y) { year = Number(y[1]); s = s.slice(0, y.index).trim(); }
-  const p = /^(\d{1,3}(?:\.\d+)?)\.\s+(.+)$/.exec(s);
+  // "1. Dragonsblood" (Calibre) or "07.5 - A Trail of Fire" (how Omnibus names a book in a series folder). Read as an
+  // author before (2026-12-01): every book numbered 07.5 in a folder then had the title "07.5" and they were taken for
+  // one book (The Space Between filed as a second copy of A Trail of Fire).
+  const p = /^(\d{1,3}(?:\.\d+)?)(?:\.\s+|\s+-\s+)(.+)$/.exec(s);
   if (p) { position = p[1]; s = p[2]; }
   const dash = s.lastIndexOf(' - ');
   if (dash > 0) { author = s.slice(dash + 3).trim(); s = s.slice(0, dash).trim(); }

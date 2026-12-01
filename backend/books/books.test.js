@@ -334,3 +334,10 @@ test('a book with its own .opf keeps its files: a workbook filed beside its comp
     ['Applied math for wastewater plant operators', ['Applied math for wastewater plant operators (1991).epub', 'Applied math for wastewater plant operators (1991).mobi']],
   ]);
 });
+
+test('names: Omnibus\'s own series names ("07.5 - Title (Year)", second copies "(2)") give the title, not an author', () => {
+  assert.deepEqual(N.parseFileName('00.5 - Virgins (2013).epub'), { title: 'Virgins', author: null, year: 2013, position: '00.5' });
+  assert.deepEqual(N.parseFileName("17 - Dragon's Kin (2003) (2).epub"), { title: "Dragon's Kin", author: null, year: 2003, position: '17' });
+  assert.notEqual(N.titleKey(N.parseFileName('07.5 - The Space Between (2012).epub').title), N.titleKey(N.parseFileName('07.5 - A Trail of Fire (2012).epub').title));
+  assert.deepEqual(N.parseFileName('1. Dragonsblood - Anne McCaffrey (2006).epub'), { title: 'Dragonsblood', author: 'Anne McCaffrey', year: 2006, position: '1' });
+});
