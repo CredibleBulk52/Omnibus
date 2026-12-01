@@ -1113,3 +1113,12 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-placement-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--bk-soft); }
 .bks-placement-form select { min-height: 34px; background: var(--bk-bg); border: 1px solid var(--bk-line-strong); border-radius: 6px; color: var(--bk-text); font: inherit; font-size: 14px; padding: 4px 8px; max-width: 100%; }
 .bks-placement-error { color: var(--bk-danger) !important; }
+/* The Non-fiction Library (2026-12-01): section and shelf rows; a shelf's crumb */
+.bks-shell button.bks-plate { padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.bks-shell button.bks-plate:hover { color: var(--bk-accent-hi); text-decoration: underline; text-underline-offset: .16em; }
+.bks-nf-rows .bks-series-byline { flex-basis: 100%; }
+.bks-nf-crumb { margin: 0 0 12px; color: var(--bk-soft); font-size: .95rem; }
+.bks-nf-crumb .bks-linkbtn { font-size: .95rem; padding: 0; }
+.bks-nf-crumb strong { color: var(--bk-head); }
+/* Sections and shelves run the full width, like an aisle: more books in view on each row. */
+.bks-series-shelves.bks-nf-rows { grid-template-columns: minmax(0, 1fr); gap: 26px; }

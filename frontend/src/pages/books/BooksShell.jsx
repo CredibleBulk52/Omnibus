@@ -83,6 +83,10 @@ export default function BooksShell() {
             <Route path="fiction" element={<BooksLibrary key="fiction-books" tab="books" dept="fiction" />} />
             <Route path="fiction/series" element={<BooksLibrary key="fiction-series" tab="series" dept="fiction" />} />
             <Route path="fiction/authors" element={<BooksLibrary key="fiction-authors" tab="authors" dept="fiction" />} />
+            {/* The Non-fiction Library (2026-12-01): sections and shelves like a library's stacks (placement.js). */}
+            <Route path="nonfiction" element={<BooksLibrary key="nonfiction-books" tab="books" dept="nonfiction" />} />
+            <Route path="nonfiction/series" element={<BooksLibrary key="nonfiction-series" tab="series" dept="nonfiction" />} />
+            <Route path="nonfiction/authors" element={<BooksLibrary key="nonfiction-authors" tab="authors" dept="nonfiction" />} />
             <Route path="book/:id" element={<BookDetail />} />
             <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
             <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
@@ -112,7 +116,8 @@ export default function BooksShell() {
 // Orders and the reader's own shelves were two groups); for admins one Library care group of two. Metadata review
 // and the scan report open from Manage library (its badge counts what waits for review).
 const GROUPS = [
-  ['Browse', [['/books', 'Home', 'home', true], ['/books/fiction', 'Fiction', 'fiction'], ['/books/library', 'Library', 'library']]],
+  // Fiction and Non-fiction replace the Library entry (2026-12-01); /books/library still works for links and unsorted books.
+  ['Browse', [['/books', 'Home', 'home', true], ['/books/fiction', 'Fiction', 'fiction'], ['/books/nonfiction', 'Non-fiction', 'library']]],
   ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'],
     ['/books/offline', 'On this device', 'device']]],
 ];

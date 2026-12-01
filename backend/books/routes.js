@@ -150,6 +150,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     // meta=1: the genre and tag lists, so a department shows its own genres and a genre its subgenres.
     const meta = req.query.meta ? (() => { const T = G.taxonomy(); return {
       genres: T.genres.map(g => ({ name: g.name, kind: g.kind })), tags: T.tags.map(t => ({ name: t.name, genre: t.genre || null, kind: t.kind || null })) }; })() : undefined;
+    // A non-fiction book's home (placement.js): its section and shelf, for the Non-fiction Library (2026-12-01).
+    if (meta) {
+      const homes = new Map(db.prepare('SELECT book_id, section, shelf FROM book_placement').all().map(r => [r.book_id, r]));
+      for (const c of out) if (c.kind === 'nonfiction') { const h = homes.get(c.id) || placement.homeOf(c.id); if (h) c.home = { section: h.section, shelf: h.shelf }; }
+      meta.scheme = require('./placement').scheme();
+    }
     res.json({ books: out, ...(meta ? { taxonomy: meta } : {}) });
   });
 

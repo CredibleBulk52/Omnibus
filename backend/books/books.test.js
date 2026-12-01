@@ -196,6 +196,8 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.ok(shelf.books.every(b => typeof b.letter === 'string'));
   assert.ok(shelf.taxonomy.genres.some(g => g.name === 'Science Fiction' && g.kind === 'fiction'));
   assert.ok(shelf.taxonomy.tags.some(t => t.name === 'Space Opera' && t.genre === 'Science Fiction'));
+  assert.ok(shelf.taxonomy.scheme.sections.some(s => s.name === 'History & World Regions'), 'the shelving scheme comes with the lists');
+  assert.ok(shelf.books.every(b => b.kind !== 'nonfiction' || b.home?.section), 'every non-fiction card has its home');
   // ?kind= scopes Authors and Series to a department: only Children of Memory and Project Hail Mary are fiction here.
   assert.deepEqual((await get('/api/bookshelf/authors?kind=fiction')).body.authors.map(a => [a.name, a.books]), [['Adrian Tchaikovsky', 1], ['Andy Weir', 1]]);
   assert.deepEqual((await get('/api/bookshelf/series?kind=fiction')).body.series.map(s => [s.name, s.books]), [['Children of Time', 1]], 'Outlander has no fiction books here');
