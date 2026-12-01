@@ -616,3 +616,64 @@ export function LibrariesPanel({ onChanged, onOpenFiling, onOpenFolder }) {
     </div>
   );
 }
+
+// ── Non-fiction shelving (2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md, phase 2) ──
+// Where each non-fiction book stands, like a call number: a section and a shelf, from a Library of Congress call number
+// in the lookups' saved records, else its genres and region tags; an admin's choice (on the book's page) stays. A dry run
+// first: nothing moves until Apply.
+const SOURCE_LABEL = { lcc: 'Call number', tags: 'Genres & tags', admin: 'Chosen by an admin' };
+export function ShelvingPanel({ onChanged }) {
+  const [d, error, load, setError] = usePolled('/api/admin/bookshelf/placement', useCallback(() => false, []));
+  const [busy, setBusy] = useState(false), [note, setNote] = useState(''), [open, setOpen] = useState(null), [onlyChanges, setOnlyChanges] = useState(false);
+  async function apply() {
+    setBusy(true); setNote(''); setError('');
+    try { const r = await post('/api/admin/bookshelf/placement/apply'); setNote(`Shelved: ${plural(r.written, 'book')} placed or moved.`); await load(); onChanged?.(); }
+    catch (e) { setError(e.message); }
+    setBusy(false);
+  }
+  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
+  const sections = new Map();
+  for (const r of d.rows) {
+    const s = sections.get(r.next.section) || sections.set(r.next.section, new Map()).get(r.next.section);
+    (s.get(r.next.shelf) || s.set(r.next.shelf, []).get(r.next.shelf)).push(r);
+  }
+  const order = d.scheme.sections.map(s => s.name);
+  const list = [...sections].sort((a, b) => [...b[1].values()].flat().length - [...a[1].values()].flat().length || order.indexOf(a[0]) - order.indexOf(b[0]));
+  const shown = rows => (onlyChanges ? rows.filter(r => r.changed) : rows);
+  return (
+    <div className="bka-shelving">
+      <p className="bka-hint">Each non-fiction book has one home, like a library call number: a section, then a shelf. A Library of Congress call number from the
+        lookups' saved records decides first ({plural(d.fromCallNumbers, 'book')}); otherwise the book's first genre and its region tags.
+        A region's history and politics stand together under <em>History &amp; World Regions</em>. Change one book from its page (Details › Shelved under); that choice stays.</p>
+      <p className="bka-hint"><strong>{plural(d.books, 'non-fiction book')}</strong> · {d.placed ? `${plural(d.placed, 'book')} shelved` : 'none shelved yet'}
+        {d.locked ? ` · ${d.locked} chosen by an admin` : ''} · {d.changes ? <strong>{plural(d.changes, 'book')} to place or move</strong> : 'all in place'}</p>
+      <div className="bka-actions">
+        <button type="button" className="bks-btn bks-btn-primary" disabled={busy || !d.changes} onClick={apply}>{busy ? 'Shelving…' : d.changes ? `Apply: shelve ${plural(d.changes, 'book')}` : 'Nothing to apply'}</button>
+        {d.changes > 0 && d.placed > 0 && <label className="bka-check"><input type="checkbox" checked={onlyChanges} onChange={e => setOnlyChanges(e.target.checked)} /> Only books that would move</label>}
+      </div>
+      {note && <p className="bka-job" role="status">{note}</p>}
+      {error && <p className="bka-error" role="alert">{error}</p>}
+      <div className="bka-shelving-list">
+        {list.map(([section, shelves]) => {
+          const all = [...shelves.values()].flat();
+          if (onlyChanges && !all.some(r => r.changed)) return null;
+          return <section key={section} className="bka-shelving-section">
+            <h4>{section} <span>{plural(all.length, 'book')}{all.length < 5 ? ' · shown under Other subjects until it has 5' : ''}</span></h4>
+            <ul>{[...shelves].sort((a, b) => b[1].length - a[1].length).map(([shelf, rows]) => {
+              const key = `${section}|${shelf}`, rs = shown(rows);
+              if (!rs.length) return null;
+              return <li key={shelf}>
+                <button type="button" className="bka-linkbtn" aria-expanded={open === key} onClick={() => setOpen(o => (o === key ? null : key))}>
+                  {shelf} <span>{rows.length}{rows.some(r => r.changed) ? ` · ${rows.filter(r => r.changed).length} to place` : ''}</span></button>
+                {open === key && <ul className="bka-shelving-books">{rs.map(r => <li key={r.id}>
+                  <Link to={`/books/book/${encodeURIComponent(r.id)}?tab=details`}>{r.title}</Link>
+                  <small>{r.next.source === 'admin' ? SOURCE_LABEL.admin : r.next.reason}
+                    {r.changed && r.now ? ` · now ${r.now.section} › ${r.now.shelf}` : ''}</small></li>)}</ul>}
+              </li>;
+            })}</ul>
+          </section>;
+        })}
+      </div>
+    </div>
+  );
+}

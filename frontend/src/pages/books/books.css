@@ -1099,3 +1099,17 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 }
 .bks-subgenre-sep { align-self: center; margin: 0 2px 0 8px; color: var(--bk-muted); font: 500 .78rem var(--bk-sans); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
 .bks-subgenre.is-general { background: transparent; border-style: dashed; }
+/* The department toolbar (user, 2026-12-01: spacing): search, Filters and Select together on the left, Sort on the right. */
+.bks-catalog-dept .bks-toolbar { gap: 10px; padding: 14px 0 4px; }
+.bks-catalog-dept .bks-toolbar .bks-search-field { flex: 0 1 26rem; }
+.bks-catalog-dept .bks-toolbar .bks-find { width: 100%; }
+.bks-catalog-dept .bks-toolbar .bks-sort { width: 10rem; }
+/* A non-fiction book's section and shelf on its Details tab (2026-12-01) */
+.bks-placement { display: flex; flex-direction: column; gap: 2px; }
+.bks-placement small { color: var(--bk-muted); font-size: 12.5px; }
+.bks-placement-actions { display: flex; gap: 14px; }
+.bks-placement-actions .bks-linkbtn { padding: 2px 0; font-size: 13px; }
+.bks-placement-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 6px; }
+.bks-placement-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--bk-soft); }
+.bks-placement-form select { min-height: 34px; background: var(--bk-bg); border: 1px solid var(--bk-line-strong); border-radius: 6px; color: var(--bk-text); font: inherit; font-size: 14px; padding: 4px 8px; max-width: 100%; }
+.bks-placement-error { color: var(--bk-danger) !important; }

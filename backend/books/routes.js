@@ -101,6 +101,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   };
   // Who may download (auth.js requireDownloadAccess): an admin, or anyone unless downloads are the admin's only.
   const canDownload = req => req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true';
+  // Where each non-fiction book is shelved (placement.js, 2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md phase 2).
+  const placement = require('./placement').registerPlacementRoutes({ app, db, requireAdmin, logger });
   const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, logger });
   require('./shelfRoutes').registerShelfRoutes({ app, db, requireAuth, cardsFor, logger, monitor: downloads?.monitor || null, canDownload, requests });
 
@@ -163,7 +165,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
-      kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date,
+      kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date, placement: shelfKind(b) === 'nonfiction' ? placement.homeOf(b.id) : null,
       ...detailShelves(b, series.length > 0, libOf(req)),
       isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,

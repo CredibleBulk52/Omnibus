@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { fileSize, shelfLabels, shelfOf } from './booksApi';
+import PlacementRow from './PlacementRow';
 
 // The book page's Metadata tab (2026-12-01; user: "sparse and not useful"): what a reader looks for, in groups:
 // this edition, who made it, its series, where it is shelved, your reading, the library's copy and its identifiers
@@ -75,6 +76,7 @@ export default function BookFacts({ book, mine, admin }) {
         {s.next && <div>Next in library · <Link to={`/books/book/${encodeURIComponent(s.next.id)}`}>{seriesTitle(s.next)}</Link></div>}</>])} />}
     <Group title="Shelved under" rows={[
       ['Shelf', shelfLabels[shelfOf(book)]],
+      ['Section', book.placement && <PlacementRow key={book.id} bookId={book.id} placement={book.placement} admin={admin} />],
       ['Audience', book.audience && book.audience[0].toUpperCase() + book.audience.slice(1)],
       ['Genres', book.genres.length > 0 && <span className="bks-chips">{book.genres.map(g => <Link key={g} className="bks-chip" to={`/books/genre/${encodeURIComponent(g)}`}>{g}</Link>)}</span>],
       ['Tags', book.tags?.length > 0 && <span className="bks-chips">{book.tags.map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}</span>],
