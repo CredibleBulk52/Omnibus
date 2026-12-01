@@ -444,7 +444,7 @@ export function BooksReviewPage() {
     </div>
   );
 }
-export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup', assistant: 'Assistant', web: 'Web' };
+export const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books', file: 'Files', edit: 'Edited', review: 'Review pick', lookup: 'Lookup', assistant: 'Assistant', web: 'Web', text: 'Book text' };
 
 // The settings both sides share, in the Books look (user, 2026-11-26). The sections are the comics ones; only
 // their colours and type change (booksAdmin.css .bks-shared).

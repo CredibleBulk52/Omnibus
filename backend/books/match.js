@@ -12,6 +12,7 @@ const N = require('./names');
 const STD = require('./standard');
 const { mapSubjects } = require('./genres');
 const SER = require('./series');
+const { looksForeign } = require('./language');
 
 const words = s => new Set(N.titleKey(s).split(' ').filter(w => w.length > 1));
 // A series named inside the title ("Dark Agent: Time's Shadow Book 2", "Leviathan Wakes (The Expanse #1)",
@@ -68,12 +69,30 @@ const fullness = c => (c.description ? 2 : 0) + (c.coverUrl ? 1 : 0) + (c.series
 // Equal scores: the fuller record first (Hardcover keeps thin copies made by imports beside the main record).
 // The lead a sure candidate needs is over the next candidate that is a different book, not over another
 // edition of the same one.
+// The book's text language decides (textLanguage.js, 2026-12-01: an English Antony and Cleopatra matched a Spanish
+// edition by its ISBN). A candidate in another language is never sure and ranks below the rest; Hardcover gives no
+// language, so a title in another language says it (only judged for English texts, language.js). A subtitle in
+// another language is dropped (Hardcover's "Le Serpent d'Alexandrie" on the English book).
+function otherLanguage(book, c) {
+  const text = STD.language(book.textLanguage);
+  if (!text) return null;
+  const lang = STD.language(c.language);
+  if (lang) return lang !== text ? lang : null;
+  // (A book whose own title is in another language, "Les Misérables", keeps candidates with that title.)
+  return text === 'en' && looksForeign(c.title) && !looksForeign(book.title) ? 'another language' : null;
+}
 function rank(book, candidates) {
-  const scored = candidates.filter(c => c && !c.error).map(c => ({ ...c, match: scoreCandidate(book, c) }))
+  const scored = candidates.filter(c => c && !c.error).map(c => {
+    const out = { ...c, match: scoreCandidate(book, c) };
+    const other = otherLanguage(book, out);
+    if (other) out.match = { ...out.match, score: Math.min(out.match.score, 0.45), byIsbn: false, wrongLanguage: other };
+    if (STD.language(book.textLanguage) === 'en' && out.subtitle && looksForeign(out.subtitle)) out.subtitle = null;
+    return out;
+  })
     .sort((a, b) => (b.match.score - a.match.score) || (fullness(b) - fullness(a)) || ((b.popularity || 0) - (a.popularity || 0)));
   scored.forEach((c, i) => {
     const next = scored.slice(i + 1).find(o => !sameWork(o, c))?.match.score ?? 0;
-    c.sure = c.match.byIsbn || (!book.junkTitle && c.match.title >= 0.85 && c.match.author === 1 && i === 0 && c.match.score - next >= 0.1);
+    c.sure = !c.match.wrongLanguage && (c.match.byIsbn || (!book.junkTitle && c.match.title >= 0.85 && c.match.author === 1 && i === 0 && c.match.score - next >= 0.1));
   });
   return scored;
 }
@@ -83,7 +102,7 @@ function rank(book, candidates) {
 // source as close, and an ISBN in common or (when both give a year) no year that contradicts the other.
 // A junk title never gets this (sure only by ISBN).
 function corroborates(book, cand, others, sure) {
-  if (book.junkTitle || !cand || cand.sure || !sure.length) return false;
+  if (book.junkTitle || !cand || cand.sure || !sure.length || cand.match?.wrongLanguage) return false;
   const m = cand.match;
   if (!(m.title === 1 && m.author === 1 && m.score >= 0.9)) return false;
   if (others.some(o => o !== cand && o.match.title === 1 && o.match.author === 1 && !sameWork(o, cand))) return false;
@@ -124,7 +143,12 @@ function merge(file, sure) {
   const set = (k, v, src) => { if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) { rec[k] = v; from[k] = src; } };
   // The book's own values (from its files, not from an earlier lookup): its edition facts win (user, 2026-11-26).
   let fileSrc = {}; try { fileSrc = typeof file.field_sources === 'string' ? JSON.parse(file.field_sources || '{}') : (file.field_sources || {}); } catch { /* none */ }
-  const own = (k, v) => v != null && v !== '' && [undefined, null, 'file'].includes(fileSrc[k]);
+  // The text's own language (textLanguage.js) is the book's. When the record's language says otherwise, its edition
+  // facts (ISBN, publisher, dates, pages) describe another edition, a translation: they are not the book's own and
+  // are cleared unless a sure edition gives them (2026-12-01).
+  const textLang = STD.language(file.text_language ?? file.textLanguage);
+  const otherEdition = !!textLang && !!STD.language(file.language) && STD.language(file.language) !== textLang;
+  const own = (k, v) => !otherEdition && v != null && v !== '' && [undefined, null, 'file'].includes(fileSrc[k]);
   // The edition with the book's ISBN gives the edition facts (publisher, date, pages, language, ISBN) the files lack.
   const ed = sure.find(c => c.match?.byIsbn && c.source !== 'hardcover') || sure.find(c => c.match?.byIsbn) || null;
 
@@ -141,7 +165,9 @@ function merge(file, sure) {
   if (t) {
     const n = STD.normalizeTitle(t.title, { subtitle: t.subtitle, series: seriesName, line: lineName });
     set('title', n.title, t.source); set('subtitle', n.subtitle, t.source);
-    if (!n.subtitle && !n.line && file.subtitle && !STD.lineFromSubtitle(file.subtitle) && N.titleKey(file.title) === N.titleKey(n.title)) set('subtitle', file.subtitle, 'file');
+    const foreignSub = textLang === 'en' && file.subtitle && looksForeign(file.subtitle);
+    if (!n.subtitle && !n.line && file.subtitle && !foreignSub && !STD.lineFromSubtitle(file.subtitle) && N.titleKey(file.title) === N.titleKey(n.title)) set('subtitle', file.subtitle, 'file');
+    if (!n.subtitle && foreignSub && rec.subtitle === undefined) { rec.subtitle = null; from.subtitle = 'text'; }
     if (!n.subtitle && t.subtitle && rec.subtitle === undefined) { rec.subtitle = null; from.subtitle = t.source; }   // a line or a series tail, not a subtitle
     if (n.line && !lineName) { lineName = n.line; lineFrom = t.source; }
   }
@@ -193,8 +219,12 @@ function merge(file, sure) {
     const years = sure.map(yearOf).filter(Boolean);
     if (years.length >= 2 && years.every(y => y === years[0]) && !own('year', file.year)) set('year', years[0], sure.filter(yearOf).map(c => c.source).join('+'));
   }
-  // Language belongs to the text more than the edition: any sure source's, when neither the files nor the edition gave one.
-  if (!rec.language && !own('language', file.language)) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
+  // Language belongs to the text more than the edition: the text's own when it could be read; else any sure source's,
+  // when neither the files nor the edition gave one.
+  if (textLang) { rec.language = textLang; from.language = 'text'; }
+  else if (!rec.language && !own('language', file.language)) { const lc = sure.find(c => STD.language(c.language)); if (lc) set('language', STD.language(lc.language), lc.source); }
+  // Another edition's facts that no sure edition replaced: cleared.
+  if (otherEdition) for (const k of ['isbn', 'publisher', 'editionDate', 'year', 'pages']) if (rec[k] === undefined) { rec[k] = null; from[k] = 'text'; }
   // No first publication from any source: the earliest edition any sure source lists stands in as the first
   // published year (an upper bound, usually right). The year of this file's edition is not guessed (2026-11-26:
   // edition facts only from the book's own pages or the edition with its ISBN).

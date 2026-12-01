@@ -478,6 +478,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       for (const ch of ordered) {
         const field = ch.field, col = COL[field] || field;
         if (locked.has(col) || (field === 'seriesIndex' && locked.has('series'))) { log.push({ ...ch, status: 'locked' }); continue; }
+        // The language read from the book's own text (textLanguage.js) is not the AI's to change (2026-12-01).
+        if (field === 'language' && srcOf.language === 'text') { log.push({ ...ch, status: 'rejected', why: 'the language was read from the book\'s own text' }); continue; }
         // A publisher's line given as the series (2026-11-27: China and the Great War's "Studies in the Social and
         // Cultural History of Modern Warfare", from its series page): it becomes the book's line, on the same evidence.
         if (field === 'series' && STD.isPublisherLine(ch.value)) {

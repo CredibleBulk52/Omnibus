@@ -305,10 +305,11 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   const newLookups = () => { const ids = new Set(enricher.newImports()); return ids.size ? dueLookups().never.filter(id => ids.has(id)) : []; };
   // scope: 'backlog' (never looked up + unmatched due again) or 'new' (new imports only). deadline: ms; the run
   // stops there (the overnight window's end) and goes on the next night.
-  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null, rename = renameOn() } = {}) {
+  // scope 'list': the books in ids (the language check). keepFrom: sources whose fields a lookup leaves (apply).
+  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null, rename = renameOn(), ids = [], keepFrom = [] } = {}) {
     if (job?.running) return job;
     const due = lookup && scope === 'backlog' ? dueLookups() : null;
-    const needLookup = !lookup ? [] : scope === 'new' ? newLookups() : [...due.never, ...due.recheck];
+    const needLookup = !lookup ? [] : scope === 'list' ? ids : scope === 'new' ? newLookups() : [...due.never, ...due.recheck];
     job = { running: true, reason, scope, willWrite: !!write, writing: false, writeAgain: null, startedAt: new Date().toISOString(), total: 0, done: 0, looked: 0, applied: 0, review: 0, none: 0, unavailable: 0, written: 0, rechecked: 0,
       errors: [], current: null, stop: false };
     const recheckSet = new Set(due?.recheck || []);
@@ -323,8 +324,15 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
         try {
           const r = await L.lookup(id);
           job.looked++; if (recheckSet.has(id)) job.rechecked++;
-          if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); job.applied++; }
-          else job[r.status]++;
+          if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup', keepFrom }); job.applied++; }
+          else {
+            job[r.status]++;
+            // No sure match, but the book's text said what its language is (textLanguage.js): that, the other
+            // edition's facts cleared and its identifiers removed are applied anyway; the book's status stays.
+            const fix = Object.fromEntries(Object.entries(r.record || {}).filter(([k]) => r.from?.[k] === 'text'));
+            if (r.record?.dropIdentifiers?.length) fix.dropIdentifiers = r.record.dropIdentifiers;
+            if (Object.keys(fix).length) await L.apply(id, fix, r.from, { by: 'lookup', keepStatus: true, keepFrom });
+          }
           // No source reachable: stop rather than ask for every book (the books stay "not looked up").
           if (r.status === 'unavailable' && ++unreachable >= 3) { job.errors.push('No metadata source could be reached; stopped. Check Settings › Connections.'); break; }
           if (r.status !== 'unavailable') unreachable = 0;
@@ -371,6 +379,51 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       none: job.none, rechecked: job.rechecked, stoppedEarly: job.stoppedEarly || null, errors: job.errors.length }));
     return job;
   }
+
+  // ── The language check (2026-12-01; user: an English Antony and Cleopatra recorded as a Spanish edition) ──
+  // Every book's text language (textLanguage.js, read once per file) against its record. A book recorded in another
+  // language, or matched to an edition in another language by its ISBN, is looked up again: the text's language,
+  // the translation's ISBN and ids removed, a match in the right language (lookup.js, match.js). The AI's and the web's
+  // fields stay; locked (edited) languages are left alone. A book with no language gets the text's. No AI, no cost.
+  // Runs once on its own (LANGUAGE_CHECK below), and again when an admin asks.
+  async function languageCheck({ write = on(getSetting('books_auto_write')) } = {}) {
+    if (job?.running || !L.textLanguageOf) return null;
+    const differs = (a, b) => !!(STD.language(a) && STD.language(b) && STD.language(a) !== STD.language(b));
+    const due = []; let filled = 0, read = 0;
+    for (const b of db.prepare('SELECT id, language, locked, field_sources FROM books').all()) {
+      if (parse(b.locked, []).includes('language')) continue;
+      const t = await L.textLanguageOf(b.id).catch(() => null);
+      if (!t) continue;
+      read++;
+      const wrongEdition = db.prepare('SELECT data FROM book_candidates WHERE book_id = ?').all(b.id).map(r => parse(r.data, {}))
+        .some(c => c.match?.byIsbn && differs(c.language, t));
+      if (differs(b.language, t) || wrongEdition) due.push(b.id);
+      else if (!STD.language(b.language)) {
+        const src = parse(b.field_sources, {}); src.language = 'text';
+        db.prepare("UPDATE books SET language = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?").run(t, JSON.stringify(src), b.id);
+        filled++;
+      }
+    }
+    logger?.info?.('books-language', 'Language check', { read, otherLanguage: due.length, filled });
+    if (!due.length) { if (filled && write) requestWrite('after the language check'); return { read, due: 0, filled }; }
+    const j = await runFlow({ lookup: true, write, reason: 'language check', scope: 'list', ids: due, keepFrom: ['assistant', 'web'] });
+    return { read, due: due.length, filled, applied: j?.applied ?? 0 };
+  }
+  const LANGUAGE_CHECK = '1';
+  if (timers) {
+    const once = () => {
+      if (getSetting('books_language_check') === LANGUAGE_CHECK) return;
+      if (job?.running || enricher.busy() || scanBusy()) { const t = setTimeout(once, 10 * 60 * 1000); t.unref?.(); return; }
+      languageCheck().then(r => { if (r) setSetting('books_language_check', LANGUAGE_CHECK); else { const t = setTimeout(once, 10 * 60 * 1000); t.unref?.(); } })
+        .catch(e => logger?.warn?.('books-language', 'Language check failed', e.message));
+    };
+    const t = setTimeout(once, 2 * 60 * 1000); t.unref?.();
+  }
+  app.post('/api/admin/bookshelf/metadata/language-check', requireAdmin, (req, res) => {
+    if (job?.running) return res.status(409).json({ error: 'A metadata run is going; try again when it ends' });
+    languageCheck().catch(e => logger?.warn?.('books-language', 'Language check failed', e.message));
+    res.json({ started: true });
+  });
 
   // ── Overnight: the code backfill between 01:00 and 06:00 (server time), once a night ──
   const dayOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -581,7 +634,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
     return 'started';
   }
-  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, organizer: O, people: P, libraries: LIB, lookup: L, writer: W, lane, enricher };
+  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, languageCheck, organizer: O, people: P, libraries: LIB, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

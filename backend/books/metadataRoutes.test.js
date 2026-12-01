@@ -252,3 +252,25 @@ test('identifiers: a stray one is removed for good (scans and lookups do not add
   assert.ok(db.prepare("SELECT 1 FROM book_identifiers WHERE book_id = 'trail' AND value = '428477'").get());
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_identifiers_removed WHERE book_id = 'trail'").get().n, 1);
 });
+
+test('the language check (2026-12-01): a book recorded in another language than its text is looked up again; the text\'s language is applied even with no match; a book with none gets it; an edited one is left', async () => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(k, v);
+  const add = (id, language, locked = '[]') => db.prepare("INSERT INTO books (id, title, sort_title, language, metadata_status, field_sources, locked) VALUES (?, ?, ?, ?, 'settled', '{}', ?)").run(id, id, id, language, locked);
+  add('spanish-record', 'es'); add('fine', 'en'); add('empty', null); add('edited', 'es', '["language"]'); add('no-text', 'es');
+  const looked = [], applied = [];
+  const L = { textLanguageOf: async id => (id === 'no-text' ? null : 'en'),
+    lookup: async id => { looked.push(id); return { status: 'none', bySource: {}, record: { language: 'en', isbn: null, dropIdentifiers: [{ scheme: 'isbn', value: '978' }] }, from: { language: 'text', isbn: 'text' } }; },
+    apply: async (id, record, from, opts) => { applied.push([id, record, opts.keepStatus]); }, facts: () => null, sources: {} };
+  const M = registerMetadataRoutes({ app: express(), db, dbDir: os.tmpdir(), getSetting, setSetting, logger: null, requireAdmin: (q, s, n) => n(), getRoot: () => os.tmpdir(), lookupImpl: L, timers: false });
+  const r = await M.languageCheck({ write: false });
+  assert.deepEqual(looked, ['spanish-record']);
+  assert.deepEqual(applied.map(a => a[0]), ['spanish-record']);
+  assert.deepEqual(applied[0][1], { language: 'en', isbn: null, dropIdentifiers: [{ scheme: 'isbn', value: '978' }] }, 'no sure match: the text\'s fields still applied');
+  assert.equal(applied[0][2], true, 'its status kept');
+  assert.equal(db.prepare("SELECT language FROM books WHERE id = 'empty'").get().language, 'en');
+  assert.equal(JSON.parse(db.prepare("SELECT field_sources FROM books WHERE id = 'empty'").get().field_sources).language, 'text');
+  assert.deepEqual([r.read, r.due, r.filled], [3, 1, 1], "the edited book is not read; the one with no text says nothing");
+});

@@ -17,6 +17,7 @@ const SER = require('./series');
 const { createOpenLibrary } = require('./sources/openlibrary');
 const { createGoogleBooks } = require('./sources/google');
 const { createHardcover } = require('./sources/hardcover');
+const { createTextLanguage } = require('./textLanguage');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
@@ -29,7 +30,10 @@ let sharp = null; try { sharp = require('sharp'); } catch { /* no image library:
 const MIN_COVER_H = 400;
 const coverShapeOk = ({ width, height }) => width > 0 && height >= MIN_COVER_H && height / width >= 1.2 && height / width <= 1.9;
 
-function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir, logger = null, fetchImpl = (...a) => fetch(...a) }) {
+function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir, logger = null, fetchImpl = (...a) => fetch(...a), readText = undefined }) {
+  // The language of the book's own text (textLanguage.js): it decides the record's language and rules out editions
+  // in other languages (2026-12-01).
+  const textLanguageOf = createTextLanguage(db, { logger, ...(readText ? { read: readText } : {}) });
   const sources = {
     hardcover: createHardcover({ lane, token: () => getSecret('hardcover_api_token') }),
     openlibrary: createOpenLibrary({ lane, contact: () => getSetting('openlibrary_contact') || '' }),
@@ -55,9 +59,16 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
 
   // Ask every source. → { status: 'matched' | 'review' | 'none', bySource, sure, record, from }
   async function lookup(bookId, { keepRaw = false } = {}) {
+    if (!db.prepare('SELECT 1 FROM books WHERE id = ?').get(bookId)) throw new Error('Book not found');
+    let textLang = null;
+    try { textLang = await textLanguageOf(bookId); } catch (e) { logger?.warn?.('books-language', 'Could not read the text language', e.message); }
     const book = facts(bookId);
     if (!book) throw new Error('Book not found');
+    book.textLanguage = textLang;
     const bySource = {}, sure = [];
+    // ISBNs that lead to an edition in another language than the text (a translation's), and that edition's ids.
+    const badIsbns = new Set(), dropIds = [];
+    const otherLang = c => { const l = STD.language(c?.language); return textLang && l && l !== textLang ? l : null; };
     for (const name of ORDER) {
       const src = sources[name], out = { candidates: [], error: null, asked: [] };
       try {
@@ -66,6 +77,13 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
           out.asked.push(`ISBN ${isbn}`);
           const c = await src.byIsbn(isbn);
           if (c?.error) { out.error = c.error; break; }
+          // A translation's ISBN: not this book's edition. Its record is set aside and the title is searched instead.
+          if (c && otherLang(c)) {
+            out.asked.push(`ISBN ${isbn} is a ${otherLang(c)} edition; the book's text is ${textLang}`);
+            badIsbns.add(isbn);
+            for (const [scheme, value] of Object.entries(c.identifiers || {})) if (value) dropIds.push({ scheme, value: String(value) });
+            continue;
+          }
           if (c) { found.push(c); break; }
         }
         if (!found.length && !out.error && !book.junkTitle && book.title) {
@@ -74,7 +92,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
           found = await src.search({ title: book.title, author, limit: 5 });
           if (found[0]?.error) { out.error = found[0].error; found = []; }
         }
-        out.candidates = rank({ title: book.title, authors: book.authors, isbns: book.isbns, junkTitle: book.junkTitle }, found);
+        out.candidates = rank({ title: book.title, authors: book.authors, isbns: book.isbns.filter(i => !badIsbns.has(i)), junkTitle: book.junkTitle, textLanguage: textLang }, found);
         // A sure candidate from a search has no description yet: ask for the whole record.
         if (out.candidates[0]?.sure) { out.candidates[0] = await whole(src, out.candidates[0]); sure.push(out.candidates[0]); }
         if (src.problems?.length) out.problems = src.problems.splice(0);
@@ -104,6 +122,15 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       c.editionYears = list.filter(o => o === c || sameWork(o, c)).map(o => STD.validYear(o.editionDate) || STD.validYear(o.firstPublished)).filter(Boolean);
     }
     const { record, from } = merge(book, sure);
+    // The record's language was not the text's: the ISBN it came with belongs to that other edition too, unless a sure
+    // edition has it. Such ISBNs and a translation's ids are removed for good (apply), so scans do not bring them back.
+    const sureIsbns = new Set(sure.flatMap(c => [c.matchedIsbn, c.isbn13, STD.isbn13(c.isbn10), ...(c.isbns || [])].filter(Boolean)));
+    let fileSrc = {}; try { fileSrc = JSON.parse(book.field_sources || '{}') || {}; } catch { /* none */ }
+    if (textLang && STD.language(book.language) && STD.language(book.language) !== textLang && book.isbn && !sureIsbns.has(book.isbn)
+      && [undefined, null, 'file'].includes(fileSrc.isbn)) badIsbns.add(book.isbn);
+    for (const i of badIsbns) if (!sureIsbns.has(i)) dropIds.push({ scheme: 'isbn', value: i });
+    if (dropIds.length) record.dropIdentifiers = dropIds.filter((d, i) => dropIds.findIndex(x => x.scheme === d.scheme && x.value === d.value) === i
+      && !Object.entries(record.identifiers || {}).some(([k, v]) => k === d.scheme && String(v) === d.value));
     // The main series as apply will choose it (series.js), so the lab shows what will be kept.
     if (record.seriesList?.length) { const m = SER.pickMain(record.seriesList, SER.authorCounts(db, bookId)); record.series = m?.name || null; record.seriesIndex = m?.position ?? null; }
     // Keep the possible matches for the review list (the best five per source: the AI review reads them).
@@ -118,7 +145,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
       if (status !== 'unavailable') db.prepare("UPDATE books SET looked_up_at = datetime('now'), metadata_status = CASE WHEN metadata_status IN ('edited', 'settled') THEN metadata_status ELSE ? END WHERE id = ?").run(status, bookId);
     })();
     logger?.info?.('books-lookup', `Looked up "${book.title}"`, { status, sure: sure.map(c => c.source) });
-    return { book: { id: book.id, title: book.title, isbns: book.isbns, junkTitle: book.junkTitle }, status, bySource, sure: sure.map(c => c.source), record, from };
+    return { book: { id: book.id, title: book.title, isbns: book.isbns, junkTitle: book.junkTitle, textLanguage: textLang }, status, bySource, sure: sure.map(c => c.source), record, from };
   }
 
   // The height of the cover the files have (cover.jpg or the EPUB's own image); null when there is none or it
@@ -225,6 +252,11 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
         sources.series = src('series'); if (lockEdited) locked.add('series');
         seriesChanged = true;
       }
+      // Another edition's identifiers (lookup: a translation's ISBN): removed, and kept out (metadataRoutes' removed list).
+      for (const { scheme, value } of record.dropIdentifiers || []) {
+        db.prepare('DELETE FROM book_identifiers WHERE book_id = ? AND scheme = ? AND value = ?').run(bookId, scheme, value);
+        try { db.prepare('INSERT OR IGNORE INTO book_identifiers_removed (book_id, scheme, value) VALUES (?, ?, ?)').run(bookId, scheme, value); } catch { /* no removed list (tests) */ }
+      }
       for (const [scheme, value] of Object.entries(record.identifiers || {})) if (value) db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)').run(bookId, scheme, String(value));
       if (record.isbn) db.prepare("INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, 'isbn', ?)").run(bookId, record.isbn);
       db.prepare('UPDATE books SET field_sources = ?, locked = ? WHERE id = ?').run(JSON.stringify(sources), JSON.stringify([...locked]), bookId);
@@ -268,7 +300,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     return { file };
   }
 
-  return { lookup, apply, facts, sources, coverChoices, chooseCover };
+  return { lookup, apply, facts, sources, coverChoices, chooseCover, textLanguageOf };
 }
 
 module.exports = { createBookLookup };

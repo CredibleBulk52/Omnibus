@@ -16,7 +16,7 @@ const ID_LINKS = {
   hardcover: v => (/^\d+$/.test(v) ? null : `https://hardcover.app/books/${encodeURIComponent(v)}`),
 };
 const SOURCES = { file: 'Book file', openlibrary: 'Open Library', hardcover: 'Hardcover', google: 'Google Books',
-  edit: 'Manual edits', lookup: 'Catalog lookup', review: 'Reviewed match', ai: 'AI review', assistant: 'AI review', web: 'Web research' };
+  edit: 'Manual edits', lookup: 'Catalog lookup', review: 'Reviewed match', ai: 'AI review', assistant: 'AI review', web: 'Web research', text: 'Book text' };
 const FILE_SOURCES = { 'metadata.opf': 'OPF sidecar', 'metadata.json': 'JSON sidecar', epub: 'EPUB metadata', pdf: 'PDF metadata', kindle: 'Kindle metadata', 'file name': 'Filename' };
 export const seriesTitle = entry => entry.position != null && entry.position !== '' ? `Book ${entry.position} · ${entry.title}` : entry.title;
 const date = s => (s ? new Date(String(s).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z')).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : null);
