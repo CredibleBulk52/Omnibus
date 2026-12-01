@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FolderPicker } from './FolderPicker';
 
 const endpoint = '/api/settings/ebook-downloads';
 const clients = [
@@ -19,6 +20,7 @@ export default function EbookDownloadConnections() {
   const [results, setResults] = useState({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [looking, setLooking] = useState(null);
   const dirty = Object.keys(draft).length > 0;
 
   useEffect(() => {
@@ -68,6 +70,7 @@ export default function EbookDownloadConnections() {
     setResults(prev => ({ ...prev, [client.id]: result }));
   }
   return <div className="settings-card" style={{gridColumn:'1 / -1'}}>
+    {looking && <FolderPicker viewOnly start={looking} title={'What Omnibus sees in ' + looking} onClose={() => setLooking(null)} />}
     <h3 className="settings-card-title">Ebook downloads</h3>
     {!config?.fields ? <p className="form-hint" role="status">{message || 'Loading ebook settings…'}</p> : <>
       <p className="form-hint">Uses the shared Prowlarr, SABnzbd and qBittorrent logins above. Save changed logins with Save Changes before testing.</p>
@@ -76,10 +79,14 @@ export default function EbookDownloadConnections() {
           <h4>{client.name} · Books</h4>
           {field('books_' + client.id + '_category', 'Ebook category')}
           {field('books_' + client.id + '_client_dir', client.id === 'qbt' ? 'Ebook save path in qBittorrent' : 'Completed ebook folder in SABnzbd', 'Use the path the client reports')}
-          <p className="form-hint">Docker mount · <code>{config[client.id].host || 'See Docker Compose'}</code> → <code>{config[client.id].mount}</code></p>
+          {/* The client path is the client's own (Omnibus cannot browse it); the test fills it from what the client reports. The mount is Omnibus's side. */}
+          <p className="form-hint">Docker mount · <code>{config[client.id].host || 'See Docker Compose'}</code> → <code>{config[client.id].mount}</code>{' '}
+            <button type="button" className="adm-btn adm-btn-ghost" onClick={() => setLooking(config[client.id].mount)}>Look inside</button></p>
           <button type="button" className="adm-btn" disabled={busy || dirty} onClick={() => run(() => test(client))}>Test {client.name} for books</button>
           {results[client.id] && <p role="status" className="form-hint">{results[client.id].ok ? '' : 'Check failed · '}{results[client.id].message}
-            {results[client.id].reported && <> · Client reported <code>{results[client.id].reported}</code></>}</p>}
+            {results[client.id].reported && <> · Client reported <code>{results[client.id].reported}</code>
+              {results[client.id].reported !== (draft['books_' + client.id + '_client_dir'] ?? config.fields['books_' + client.id + '_client_dir'].value) &&
+                <> <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => edit('books_' + client.id + '_client_dir', results[client.id].reported)}>Use this path</button></>}</>}</p>}
         </div>)}
       </div>
       <details><summary>LibGen direct downloads</summary>
