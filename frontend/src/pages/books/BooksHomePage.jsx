@@ -83,7 +83,7 @@ export default function BooksHomePage() {
         {reading.length > 0 && (
           <section aria-labelledby="bks-continue">
             <div className="bks-row-head"><h2 id="bks-continue" className="bks-h2">Continue reading</h2></div>
-            <div className="bks-continue">{reading.map(b => {
+            <div className="bks-shelf-frame bks-continue">{reading.map(b => {
               const percent = Math.round(b.fraction * 100);
               return <Link key={b.id} to={`/books/read/${encodeURIComponent(b.id)}`} className="bks-continue-card">
                 <div className="bks-continue-jacket"><BookCover book={b} />

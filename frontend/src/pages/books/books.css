@@ -161,22 +161,46 @@ body[data-side="books"] { background: #121417; }
 .bks-cn-title { font-family: var(--bk-serif); font-weight: 600; font-size: clamp(9px, 12cqw, 22px); line-height: 1.18; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .bks-cn-author { font-size: clamp(7px, 7.5cqw, 13px); letter-spacing: .08em; text-transform: uppercase; color: rgba(244,231,204,.75); }
 
-/* Wood: a darkened back with books standing on a lighter board. One shelf (.bks-woodcase) or a whole bookcase. */
-.bks-woodcase, .bks-bookcase { position: relative; border-radius: 10px; background-image: linear-gradient(95deg, #181414ba, #211c18a6 50%, #171312b8), var(--bk-wood); background-color: #2A1E14; background-size: auto, 790px;
+/* The transparent borders reserve the joinery outside the measured grid and scrolling rail. */
+.bks-shelf-frame {
+  --bks-stile: clamp(14px, 1.15vw, 21px);
+  --bks-crown: clamp(12px, 1vw, 18px);
+  --bks-fluting: linear-gradient(to right, #22150ccf, #bd935c77 10%, #78553555 18%, #261a1099 24%,
+    #a6804d55 34%, #33201599 41%, #ae885c55 54%, #36231699 62%, #926d4755 74%, #26170dcc 89%, #140e09);
+  --bks-molding: linear-gradient(to bottom, #c9a06a88, #79563555 2px, #301d11b0 3px, #936e4255 4px,
+    #482e1b66 58%, #24150ed9 74%, #bf936155 83%, #23160de8);
+  position: relative; isolation: isolate; box-sizing: border-box;
+  border-inline: var(--bks-stile) solid transparent; border-top: var(--bks-crown) solid transparent;
+  border-radius: 5px;
+}
+.bks-shelf-frame::before, .bks-shelf-frame::after {
+  content: ''; position: absolute; inset-inline: calc(-1 * var(--bks-stile)); pointer-events: none;
+}
+.bks-shelf-frame::before {
+  top: calc(-1 * var(--bks-crown)); height: var(--bks-crown); border-radius: 5px 5px 1px 1px;
+  background: var(--bks-molding), var(--bk-wood) center 42% / 620px, #523a26;
+  box-shadow: inset 0 1px #d8ae784d, 0 3px 5px #110c0870; z-index: 1;
+}
+.bks-shelf-frame::after {
+  inset-block: 0; border-radius: 0 0 4px 4px;
+  background: var(--bks-fluting) left / var(--bks-stile) 100% no-repeat,
+    var(--bks-fluting) right / var(--bks-stile) 100% no-repeat,
+    var(--bk-wood) left top / var(--bks-stile) 260px repeat-y,
+    var(--bk-wood) right top / var(--bks-stile) 260px repeat-y;
+}
+.bks-woodcase, .bks-bookcase { background-image: linear-gradient(95deg, #181414ba, #211c18a6 50%, #171312b8), var(--bk-wood); background-color: #2A1E14; background-size: auto, 790px;
   box-shadow: inset 0 18px 30px rgba(0,0,0,.55), inset 0 -6px 18px rgba(0,0,0,.4), 0 5px 12px rgba(0,0,0,.24); }
-.bks-woodcase { padding: 12px var(--bks-case-pad) 0; }
-.bks-bookcase { padding: 0 var(--bks-case-pad); border-left: 10px solid #3A281A; border-right: 10px solid #3A281A; }
+.bks-woodcase, .bks-bookcase { padding-inline: var(--bks-interior-pad); }
+.bks-woodcase { --bks-interior-pad: max(4px, calc(var(--bks-case-pad) - var(--bks-stile))); padding-top: 12px; }
+.bks-bookcase { --bks-interior-pad: calc(var(--bks-case-pad) + 10px - var(--bks-stile)); }
 .bks-case-shelf { padding-top: 14px; }
 .bks-shelf-row, .bks-case-row { display: flex; gap: var(--bks-book-gap); align-items: flex-end; padding: 16px 8px 0; }
 .bks-case-row { display: grid; grid-template-columns: repeat(var(--bks-per-shelf), minmax(0, 1fr)); justify-items: center; }
 .bks-shelf-row { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #6B4C2E transparent; }
-.bks-board { height: 11px; margin: 0 calc(var(--bks-case-pad) * -1); background-image: linear-gradient(rgba(255,230,190,.06), rgba(0,0,0,.25)), var(--bk-wood); background-color: #4A3320; background-size: auto, 700px; background-position: 0 0, 0 -340px;
-  box-shadow: 0 10px 16px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,235,200,.18), inset 0 -3px 0 rgba(0,0,0,.35); position: relative; z-index: 1; }
-.bks-woodcase > .bks-board, .bks-case-shelf:last-child > .bks-board { border-radius: 0 0 10px 10px; }
+.bks-board { height: 12px; margin: 0 calc(-1 * var(--bks-interior-pad)); background: var(--bks-molding), var(--bk-wood) 0 -340px / 700px, #4a3320;
+  box-shadow: 0 5px 9px #140c0880; position: relative; z-index: 1; }
 .bks-recommendations .bks-woodcase { background: transparent; box-shadow: none; }
-.bks-recommendations .bks-board { height: 6px; border-radius: 2px; box-shadow: inset 0 1px #c7a16b70, 0 4px 8px #0005; }
-.bks-bookcase .bks-board { margin: 0 calc(var(--bks-case-pad) * -1 - 10px); }
-.bks-case-shelf:last-child > .bks-board { border-radius: 0 0 8px 8px; }
+.bks-recommendations .bks-board { height: 8px; }
 
 /* A book on a shelf */
 .bks-shell .bks-shelf-book { position: relative; flex: none; width: var(--bks-book-w); display: block; color: var(--bk-text); text-decoration: none; transition: transform .16s ease; }
@@ -199,14 +223,14 @@ body[data-side="books"] { background: #121417; }
 .bks-shelf-book:hover .bks-shelf-cap, .bks-shelf-book:focus-visible .bks-shelf-cap { opacity: 1; }
 .bks-shelf-book:has(.bks-cover-none) .bks-shelf-cap { display: none; }
 
-/* The paper slip sits between brass ends on the shelf face, independent of the jacket. */
+/* A stepped brass holder surrounds the warm paper insert. The jacket can lift independently. */
 .bks-bookcase-titled { --bks-board-height: 50px; }
 .bks-bookcase-titled .bks-case-shelf { position: relative; isolation: isolate; padding-top: 0; }
 .bks-bookcase-titled .bks-case-row { position: relative; z-index: 1; padding-top: 16px; }
 .bks-bookcase-titled .bks-board {
   position: absolute; inset: auto 0 0; z-index: 0; height: var(--bks-board-height); pointer-events: none;
-  background-image: linear-gradient(to bottom, #e0bc8159 0, #c698584a 2px, #38241699 3px, #28180fba 85%, #190f0bde), var(--bk-wood);
-  box-shadow: inset 0 1px #ead2a77a, inset 0 -1px #190f0d, 0 6px 10px #0006;
+  background-image: linear-gradient(to bottom, #e0bc817a, #7a54317a 2px, #28180ec9 3px, #38241677 5px,
+    #31201480 calc(100% - 5px), #1c100bc9 calc(100% - 4px), #ab804e66 calc(100% - 2px), #25160c), var(--bk-wood);
 }
 .bks-bookcase-titled .bks-shelf-book { display: grid; justify-items: center; width: 100%; min-width: 0; transform: none; }
 .bks-shelf-jacket { position: relative; width: var(--bks-book-w); max-width: 100%; }
@@ -216,15 +240,20 @@ body[data-side="books"] { background: #121417; }
   color: var(--bk-paper-ink); font: 600 13px/1.16 var(--bk-serif); text-align: center;
 }
 .bks-board-title::before {
-  content: ''; position: absolute; inset: 5px 0; z-index: -1; pointer-events: none; border-radius: 2px;
-  border: 1px solid #655236;
-  background: linear-gradient(100deg, #d4c5a6, var(--bk-paper) 16%, #e5d9c1 89%, #cdbd9c);
-  box-shadow: 0 1px 2px #100a0499, inset 0 1px #fff6df99;
+  content: ''; position: absolute; inset: 4px 0; z-index: -1; pointer-events: none; border-radius: 4px;
+  border: 2px solid transparent;
+  background: linear-gradient(104deg, #bc9e76, #dfcba7 15%, #e1cfaf 52%, #d9c29d 87%, #b59a72) padding-box,
+    linear-gradient(155deg, #58412a, #c9a575 12%, #856843 44%, #49351f 70%, #ad895d) border-box;
+  box-shadow: inset 0 0 0 1px #75583880, inset 0 2px 3px #6e4c292b, 0 1px 2px #100a04bf;
 }
 .bks-board-title::after {
-  content: ''; position: absolute; inset: 8px 0; pointer-events: none;
-  background: linear-gradient(90deg, #463722, #ac9164, #695336) left / 3px 100% no-repeat,
-    linear-gradient(90deg, #695336, #ac9164, #463722) right / 3px 100% no-repeat;
+  content: ''; position: absolute; inset: 5px 1px; pointer-events: none;
+  --bks-corner: #8e704b 18%, #c7a576 34%, #93734b 66%, #56402a 83%, transparent 100%;
+  border-radius: 3px;
+  background: radial-gradient(ellipse 8px 7px at 0 0, var(--bks-corner)),
+    radial-gradient(ellipse 8px 7px at 100% 0, var(--bks-corner)),
+    radial-gradient(ellipse 8px 7px at 0 100%, var(--bks-corner)),
+    radial-gradient(ellipse 8px 7px at 100% 100%, var(--bks-corner));
 }
 .bks-board-title > span {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
@@ -745,8 +774,8 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
   .bks-letter-section { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .bks-letter-section h2 { scroll-margin-top: 125px; font-size: 27px; }
   .bks-wrap.bks-home { gap: 32px; }
-  .bks-bookcase { border-left-width: 6px; border-right-width: 6px; }
-  .bks-bookcase .bks-board { margin: 0 calc(var(--bks-case-pad) * -1 - 6px); }
+  .bks-shelf-frame { --bks-stile: 10px; --bks-crown: 10px; }
+  .bks-bookcase { --bks-interior-pad: calc(var(--bks-case-pad) + 6px - var(--bks-stile)); }
   .bks-bookcase-titled .bks-case-row { padding-top: 12px; }
   .bks-case-shelf, .bks-woodcase { padding-top: 6px; }
   .bks-tag { min-width: 20px; height: 20px; font-size: 11px; }
@@ -797,7 +826,7 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 /* Continue reading on Books home (2026-12-01) */
 .bks-continue {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px;
-  padding: 12px; border: 1px solid #39483a; border-radius: 10px;
+  padding: 12px; border-bottom: 3px ridge #57412b;
   background: repeating-linear-gradient(90deg, transparent 0 3px, #dddbc604 3px 4px), var(--bk-binding);
   box-shadow: inset 0 7px 14px #0a1a145c;
 }

@@ -10,7 +10,7 @@ import { ShelfBook } from './BookCard';
 export function WoodShelf({ books, tags = false, currentId = null, label }) {
   const id = useId();
   return (
-    <div className="bks-woodcase">
+    <div className="bks-shelf-frame bks-woodcase">
       <ShelfScroller label={label} id={id} count={books.length} cardSelector=".bks-shelf-book"
         stylePrefix="bks" railClassName="bks-shelf-row" itemLabel="books" hideWhenFits renderHeader={controls => controls}>
         {books.map(b => <ShelfBook key={b.id} book={b} tag={tags ? (b.position ?? b.series?.position ?? null) : null} current={b.id === currentId} />)}
@@ -46,7 +46,7 @@ export function Bookcase({ books, tags = false, showTitles = false, label }) {
   const shelves = [];
   for (let i = 0; i < books.length; i += perShelf) shelves.push(books.slice(i, i + perShelf));
   return (
-    <div className={`bks-bookcase${showTitles ? ' bks-bookcase-titled' : ''}`} ref={ref} style={{ '--bks-per-shelf': perShelf }} role="group" aria-label={label}>
+    <div className={`bks-shelf-frame bks-bookcase${showTitles ? ' bks-bookcase-titled' : ''}`} ref={ref} style={{ '--bks-per-shelf': perShelf }} role="group" aria-label={label}>
       {shelves.map((row, i) => (
         <div className="bks-case-shelf" key={i}>
           <div className="bks-case-row">
