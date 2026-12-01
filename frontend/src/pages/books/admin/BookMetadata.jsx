@@ -77,6 +77,34 @@ function valueOf(r, k) {
   return r[k];
 }
 
+// A book's identifiers (2026-12-01): each with a link to its source where there is one, the other books that have it
+// too, and × to remove one that is not this book's (a number left over from a book once joined to it). Removed ones are
+// never added back by scans or lookups; they can be put back here.
+const ID_LINKS = {
+  isbn: v => `https://openlibrary.org/isbn/${v}`, openlibrary_work: v => `https://openlibrary.org/works/${v}`, openlibrary_edition: v => `https://openlibrary.org/books/${v}`,
+  google: v => `https://books.google.com/books?id=${v}`, hardcover: v => (/^\d+$/.test(v) ? null : `https://hardcover.app/books/${v}`), asin: v => `https://www.amazon.com/dp/${v}`,
+};
+const ID_NAMES = { isbn: 'ISBN', asin: 'ASIN', google: 'Google Books', hardcover: 'Hardcover', openlibrary_work: 'Open Library work', openlibrary_edition: 'Open Library edition', calibre_uuid: 'Book id in its files' };
+function Identifiers({ rec, busy, act, id, reload }) {
+  const remove = i => act(`id:${i.scheme}:${i.value}`, async () => { await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/identifiers?scheme=${encodeURIComponent(i.scheme)}&value=${encodeURIComponent(i.value)}`, { method: 'DELETE' }); await reload(); });
+  const restore = i => act(`id:${i.scheme}:${i.value}`, async () => { await post(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/identifiers`, i); await reload(); });
+  if (!rec.identifiers.length && !rec.removedIdentifiers?.length) return '—';
+  return <>
+    <ul className="bka-ids">{rec.identifiers.map(i => {
+      const link = ID_LINKS[i.scheme]?.(i.value);
+      return <li key={`${i.scheme}:${i.value}`} className={i.alsoOn?.length ? 'is-shared' : ''}>
+        <span className="bka-id-scheme">{ID_NAMES[i.scheme] || i.scheme}</span>
+        {link ? <a href={link} target="_blank" rel="noopener noreferrer">{i.value}</a> : <span>{i.value}</span>}
+        {i.alsoOn?.length > 0 && <span className="bka-id-also">also on {i.alsoOn.map((b, n) => <React.Fragment key={b.id}>{n > 0 && ', '}<Link to={`/books/book/${encodeURIComponent(b.id)}/metadata`}>{b.title}</Link></React.Fragment>)}</span>}
+        {i.scheme !== 'calibre_uuid' && <button type="button" className="bka-id-remove" disabled={!!busy} onClick={() => remove(i)}
+          aria-label={`Remove ${ID_NAMES[i.scheme] || i.scheme} ${i.value}`} title="Not this book's: remove it (scans and lookups will not add it back)">×</button>}
+      </li>;
+    })}</ul>
+    {rec.removedIdentifiers?.length > 0 && <p className="bka-hint">Removed: {rec.removedIdentifiers.map((i, n) => <React.Fragment key={`${i.scheme}:${i.value}`}>{n > 0 && ' · '}
+      {ID_NAMES[i.scheme] || i.scheme} {i.value} <button type="button" className="bka-linkbtn" disabled={!!busy} onClick={() => restore(i)}>put back</button></React.Fragment>)}</p>}
+  </>;
+}
+
 export default function BookMetadata({ onRecordLoaded }) {
   const { id } = useParams();
   const [rec, setRec] = useState(null);
@@ -151,7 +179,7 @@ export default function BookMetadata({ onRecordLoaded }) {
                   <CoverPicker id={id} current={rec.coverKey} onChosen={load} /></td>
                 <td className="bka-src">{rec.sources?.cover ? srcLabel(rec.sources.cover) : 'Files'}{locked.has('cover') && <button type="button" className="bka-lock" title="Locked: lookups leave it. Unlock?" onClick={() => unlock('cover')}>locked ✕</button>}</td>
               </tr>
-              <tr><th scope="row">Identifiers</th><td colSpan={2}>{rec.identifiers.length ? rec.identifiers.map(i => `${i.scheme}: ${i.value}`).join(' · ') : '—'}</td></tr>
+              <tr><th scope="row">Identifiers</th><td colSpan={2}><Identifiers rec={rec} busy={busy} act={act} id={id} reload={() => { setPlan(null); return load(); }} /></td></tr>
             </tbody>
           </table>
         )}

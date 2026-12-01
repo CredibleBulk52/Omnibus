@@ -344,3 +344,13 @@
 .bka-libroot code { font: 13px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--bk-text); }
 .bka-libsmall { font-size: 12px; color: var(--bk-soft); }
 .bka-libadd .fp-field input { width: 100%; }
+/* Identifiers on a book's metadata page (2026-12-01) */
+.bka-ids { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.bka-ids li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.bka-ids li.is-shared { color: var(--bk-head); }
+.bka-id-scheme { color: var(--bk-muted); min-width: 140px; font-size: 13px; }
+.bka-ids a { color: var(--bk-accent); overflow-wrap: anywhere; }
+.bka-id-also { font-size: 12.5px; color: var(--bk-danger, #d0574a); }
+.bka-id-also a { color: inherit; text-decoration: underline; }
+.bka-id-remove { border: 0; background: none; color: var(--bk-muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
+.bka-id-remove:hover:not(:disabled), .bka-id-remove:focus-visible { color: var(--bk-danger, #d0574a); }

@@ -216,3 +216,39 @@ test('libraries (2026-11-27): Fiction and Nonfiction folders; books filed into t
   const er = db.prepare("SELECT b.library_id, p.name FROM books b JOIN book_credits c ON c.book_id = b.id JOIN book_people p ON p.id = c.person_id WHERE b.title = 'Elder Race'").get();
   assert.equal(er.name, 'Adrian Tchaikovsky'); assert.equal(er.library_id, libs.Fiction);
 });
+
+test('identifiers: a stray one is removed for good (scans and lookups do not add it back), the ISBN follows, and it can be put back', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-ids-')), data = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-idsd-'));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(data, { recursive: true, force: true }); });
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, isbn, field_sources) VALUES ('trail', 'A Trail of Fire', 'trail of fire', '9780553392111', '{"isbn":"file"}'), ('space', 'The Space Between', 'space between', NULL, '{}');
+    INSERT INTO book_identifiers VALUES ('trail', 'isbn', '9780553392111'), ('trail', 'isbn', '9781409144489'), ('trail', 'hardcover', '428477'), ('trail', 'hardcover', '428249'),
+      ('trail', 'calibre_uuid', 'trail'), ('space', 'hardcover', '428477'), ('space', 'isbn', '9780553392111');`);
+  const app = express(); app.use(express.json());
+  registerMetadataRoutes({ app, db, dbDir: data, getSetting: () => null, setSetting: () => {}, logger: null, requireAdmin: (req, res, next) => next(), getRoot: () => root, rescan: async () => ({}), rescanFolders: async () => ({}), timers: false });
+  const server = await new Promise(r => { const s = app.listen(0, () => r(s)); }); t.after(() => server.close());
+  const call = async (u, method = 'GET', body) => { const r = await fetch(`http://127.0.0.1:${server.address().port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  // The record shows which numbers another book has too.
+  let rec = (await call('/api/admin/bookshelf/books/trail/record')).body;
+  assert.deepEqual(rec.identifiers.filter(i => i.alsoOn.length).map(i => [i.scheme, i.value, i.alsoOn.map(b => b.title)]),
+    [['hardcover', '428477', ['The Space Between']], ['isbn', '9780553392111', ['The Space Between']]]);
+  // Removed: gone, the record's ISBN moves to its other one (as an edit), and nothing adds it back.
+  assert.equal((await call('/api/admin/bookshelf/books/trail/identifiers?scheme=isbn&value=9780553392111', 'DELETE')).status, 200);
+  assert.equal((await call('/api/admin/bookshelf/books/trail/identifiers?scheme=hardcover&value=428477', 'DELETE')).status, 200);
+  const b = db.prepare("SELECT isbn, field_sources FROM books WHERE id = 'trail'").get();
+  assert.equal(b.isbn, '9781409144489'); assert.equal(JSON.parse(b.field_sources).isbn, 'edit');
+  db.prepare("INSERT OR IGNORE INTO book_identifiers VALUES ('trail', 'isbn', '9780553392111')").run();   // a scan of the old metadata file, a lookup
+  db.prepare("INSERT OR IGNORE INTO book_identifiers VALUES ('space', 'isbn', '9780553392111')").run();   // the novella keeps its own
+  rec = (await call('/api/admin/bookshelf/books/trail/record')).body;
+  assert.deepEqual(rec.identifiers.map(i => i.value).sort(), ['428249', '9781409144489', 'trail']);
+  assert.deepEqual(rec.removedIdentifiers.map(i => i.value).sort(), ['428477', '9780553392111']);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_identifiers WHERE book_id = 'space'").get().n, 2);
+  // Not the book's own id in its files; not one it does not have.
+  assert.equal((await call('/api/admin/bookshelf/books/trail/identifiers?scheme=calibre_uuid&value=trail', 'DELETE')).status, 400);
+  assert.equal((await call('/api/admin/bookshelf/books/trail/identifiers?scheme=isbn&value=123', 'DELETE')).status, 404);
+  // Put back.
+  assert.equal((await call('/api/admin/bookshelf/books/trail/identifiers', 'POST', { scheme: 'hardcover', value: '428477' })).status, 200);
+  assert.ok(db.prepare("SELECT 1 FROM book_identifiers WHERE book_id = 'trail' AND value = '428477'").get());
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_identifiers_removed WHERE book_id = 'trail'").get().n, 1);
+});

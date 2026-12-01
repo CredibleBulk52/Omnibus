@@ -178,6 +178,48 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
       res.json({ ok: true, book: recordFor(db, req.params.id) });
     } catch (e) { fail(res, e); }
   });
+  // Identifiers an admin removed (2026-12-01: two collections kept their novellas' ISBN, Hardcover, Open Library and
+  // Google numbers from when each pair was one record, so the duplicate check paired them). A removed one is never
+  // added back to that book: not by a scan (the old metadata file still has it until the next write), a lookup, an
+  // import or an AI review's Undo. The trigger covers every place that adds identifiers.
+  db.exec(`CREATE TABLE IF NOT EXISTS book_identifiers_removed (book_id TEXT NOT NULL, scheme TEXT NOT NULL, value TEXT NOT NULL, at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (book_id, scheme, value));
+    CREATE TRIGGER IF NOT EXISTS book_identifiers_keep_removed BEFORE INSERT ON book_identifiers
+      WHEN EXISTS (SELECT 1 FROM book_identifiers_removed r WHERE r.book_id = NEW.book_id AND r.scheme = NEW.scheme AND r.value = NEW.value)
+      BEGIN SELECT RAISE(IGNORE); END;`);
+  function changeIdentifier(id, scheme, value, remove) {
+    scheme = String(scheme || ''); value = String(value || '');
+    const b = db.prepare('SELECT id, title, isbn, asin, field_sources FROM books WHERE id = ?').get(id);
+    if (!b) throw Object.assign(new Error('Book not found'), { status: 404 });
+    if (!scheme || !value) throw Object.assign(new Error('Which identifier?'), { status: 400 });
+    if (scheme === 'calibre_uuid') throw Object.assign(new Error('That one is the book\'s own id in its files.'), { status: 400 });
+    db.transaction(() => {
+      if (remove) {
+        if (!db.prepare('DELETE FROM book_identifiers WHERE book_id = ? AND scheme = ? AND value = ?').run(id, scheme, value).changes) throw Object.assign(new Error('Not on this book'), { status: 404 });
+        db.prepare('INSERT OR IGNORE INTO book_identifiers_removed (book_id, scheme, value) VALUES (?, ?, ?)').run(id, scheme, value);
+      } else {
+        db.prepare('DELETE FROM book_identifiers_removed WHERE book_id = ? AND scheme = ? AND value = ?').run(id, scheme, value);
+        db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id, scheme, value) VALUES (?, ?, ?)').run(id, scheme, value);
+      }
+      // The record's own ISBN or ASIN follows: another of its ISBNs (the 13-digit one first), else none; set by an edit, so
+      // a scan of the old metadata file does not put it back.
+      const col = scheme === 'isbn' ? 'isbn' : scheme === 'asin' ? 'asin' : null;
+      if (col && (remove ? b[col] === value : !b[col])) {
+        const next = remove ? db.prepare('SELECT value FROM book_identifiers WHERE book_id = ? AND scheme = ? ORDER BY length(value) DESC, value LIMIT 1').get(id, scheme)?.value || null : value;
+        db.prepare(`UPDATE books SET ${col} = ?, field_sources = ? WHERE id = ?`).run(next, JSON.stringify({ ...parse(b.field_sources, {}), [col]: 'edit' }), id);
+      }
+    })();
+    dueCache = null;
+    logger?.info?.('books-metadata', `${remove ? 'Identifier removed' : 'Identifier put back'}: "${b.title}"`, { id, scheme, value });
+    if (on(getSetting('books_auto_write'))) requestWrite(remove ? 'after removing an identifier' : 'after putting an identifier back');
+    return recordFor(db, id);
+  }
+  app.delete('/api/admin/bookshelf/books/:id/identifiers', requireAdmin, (req, res) => {
+    try { res.json({ ok: true, book: changeIdentifier(req.params.id, req.query.scheme, req.query.value, true) }); } catch (e) { fail(res, e, e.status || 500); }
+  });
+  app.post('/api/admin/bookshelf/books/:id/identifiers', requireAdmin, (req, res) => {
+    try { res.json({ ok: true, book: changeIdentifier(req.params.id, req.body?.scheme, req.body?.value, false) }); } catch (e) { fail(res, e, e.status || 500); }
+  });
   // Covers the lookups found, and an admin's pick (2026-11-27).
   app.get('/api/admin/bookshelf/books/:id/covers', requireAdmin, (req, res) => { try { res.json({ covers: L.coverChoices(req.params.id) }); } catch (e) { fail(res, e); } });
   app.put('/api/admin/bookshelf/books/:id/cover', requireAdmin, async (req, res) => {
@@ -193,7 +235,11 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     const R = SER.rules(db);
     const seriesAll = db.prepare(`SELECT s.id, s.name, e.position, e.main FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC, s.name`)
       .all(req.params.id).map(s => ({ ...s, main: !!s.main, kind: R.get(s.id)?.kind || 'series' }));
-    res.json({ ...r, seriesAll, coverKey: b.cover_file ? path.basename(b.cover_file) : 'file', written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
+    // Each identifier with the other books that have it too (a number left over from another book shows itself).
+    const others = db.prepare('SELECT b.id, b.title FROM book_identifiers i JOIN books b ON b.id = i.book_id WHERE i.scheme = ? AND i.value = ? AND i.book_id <> ? ORDER BY b.title LIMIT 3');
+    const identifiers = r.identifiers.map(i => ({ ...i, alsoOn: i.scheme === 'calibre_uuid' ? [] : others.all(i.scheme, i.value, req.params.id) }));
+    const removed = db.prepare('SELECT scheme, value FROM book_identifiers_removed WHERE book_id = ? ORDER BY at DESC').all(req.params.id);
+    res.json({ ...r, identifiers, removedIdentifiers: removed, seriesAll, coverKey: b.cover_file ? path.basename(b.cover_file) : 'file', written: { at: b.written_at, current: !!b.written_hash && b.written_hash === recordHash(r) }, lookedUpAt: b.looked_up_at, junkTitle: !!b.junk_title,
       library: libs.length ? { now: b.library_id, pin: b.library_pin, target: LIB.target(b)?.id || null, options: libs.map(l => ({ id: l.id, name: l.name, kind: l.kind })) } : null });
   });
   app.get('/api/admin/bookshelf/books/:id/write-plan', requireAdmin, (req, res) => {
