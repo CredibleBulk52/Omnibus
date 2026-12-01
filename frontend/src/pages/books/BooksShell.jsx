@@ -11,6 +11,7 @@ import BooksScanReport from './BooksScanReport';
 import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BooksSearch from './BooksSearch';
+import OfflineBooks from './OfflineBooks';
 import BkIcon from './icons';
 import { getJson, chosenLibrary, chooseLibrary, BOOKS_ATTENTION_EVENT } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
@@ -37,6 +38,13 @@ export default function BooksShell() {
   // The library being browsed (2026-11-27): changing it reloads the page shown (the routes remount).
   const [library, setLibrary] = useState(chosenLibrary);
   const pickLibrary = id => { chooseLibrary(id); setLibrary(id); };
+  // No connection: a banner points to the books saved on this device (2026-12-01).
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
   useEffect(() => {
     document.body.dataset.side = 'books';
     return () => { delete document.body.dataset.side; };
@@ -56,6 +64,7 @@ export default function BooksShell() {
       <BooksSidebar onClose={() => setNavOpen(false)} library={library} onLibrary={pickLibrary} canDownload={canDownload} />
       {navOpen && <button type="button" className="bks-scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
       <div className="bks-body">
+        {!online && <div className="bks-offline-banner" role="status">You are offline. <Link to="/books/offline">Books on this device</Link> still open.</div>}
         <BooksTopbar onMenu={() => setNavOpen(true)} />
         <main className="bks-main" id="bks-main">
           <Routes key={library || 'all'}>
@@ -72,6 +81,7 @@ export default function BooksShell() {
             <Route path="top-shelf" element={<TopShelfPage />} />
             <Route path="reading-orders" element={<ReadingOrdersPage />} />
             <Route path="shelves" element={<MyShelvesPage />} />
+            <Route path="offline" element={<OfflineBooks />} />
             <Route path="report" element={isAdmin() ? <BooksScanReport /> : <Navigate to="/books" replace />} />
             {/* Admin (2026-11-26): Library, Metadata review, a book's metadata, and the shared settings in the Books look. */}
             <Route path="admin" element={isAdmin() ? <BooksLibraryAdmin /> : <Navigate to="/books" replace />} />
@@ -91,7 +101,8 @@ export default function BooksShell() {
 // and the scan report open from Manage library (its badge counts what waits for review).
 const GROUPS = [
   ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library']]],
-  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders'], ['/books/shelves', 'My Shelves', 'shelves']]],
+  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/reading-orders', 'Reading Orders', 'orders'], ['/books/shelves', 'My Shelves', 'shelves'],
+    ['/books/offline', 'On this device', 'device']]],
 ];
 
 function BooksSidebar({ onClose, library, onLibrary, canDownload }) {

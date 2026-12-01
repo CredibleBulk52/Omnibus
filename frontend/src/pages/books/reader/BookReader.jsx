@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import * as api from './readerApi';
 import * as store from './offlineBooks';
+// The engine's files are fetched once when a book is saved, so the service worker has them offline (offlineSave.js).
+import { FOLIATE, cacheEngine, fetchCover } from './offlineSave';
 import { reportProblem } from '../../../components/ReportProblem';
 import './bookReader.css';
 
@@ -11,11 +13,6 @@ import './bookReader.css';
 // /foliate/ (frontend/public/foliate/VENDORED.md); books open in frames that inherit the app's Content Security Policy,
 // so a book's own scripts never run. Each reader's place, notes and settings are theirs (readerRoutes.js). A book
 // saved on the device (offlineBooks.js) opens with no connection; changes made then are sent when it is back.
-const FOLIATE = '/foliate/';
-// Everything the engine may load, fetched once when a book is saved so the service worker has it for offline use.
-const ENGINE_FILES = ['view.js', 'paginator.js', 'fixed-layout.js', 'epub.js', 'epubcfi.js', 'mobi.js', 'fb2.js', 'comic-book.js', 'overlayer.js',
-  'progress.js', 'search.js', 'text-walker.js', 'footnotes.js', 'vendor/zip.js', 'vendor/fflate.js'];
-const PDF_FILES = ['pdf.js', 'vendor/pdfjs/pdf.mjs', 'vendor/pdfjs/pdf.worker.mjs'];
 
 const THEMES = {
   light: { label: 'Light', bg: '#fbf8f1', fg: '#22201c', link: '#7a4410', soft: '#6d665a' },
@@ -217,7 +214,7 @@ function Reader({ id }) {
   // ── Inside the book: keys, taps, selection ──
   // Turning past the last page shows the end card (like the comics reader's): marked as finished, and the next book.
   const turn = useCallback(async dir => {
-    const v = viewRef.current; if (!v) return;
+    const v = viewRef.current; if (!v?.book) return;
     const forward = (v.book?.dir === 'rtl') ? dir < 0 : dir > 0;
     const before = locRef.current;
     if (forward && v.renderer?.atEnd && prefsRef.current.flow !== 'scrolled') { setEndCard(true); return; }
@@ -397,10 +394,9 @@ function Reader({ id }) {
     setSavingOffline(true);
     try {
       const d = dataRef.current;
-      await store.saveBook(id, { blob: blobRef.current, format: d.copy.format, copyId: d.copy.id,
+      await store.saveBook(id, { blob: blobRef.current, format: d.copy.format, copyId: d.copy.id, cover: await fetchCover(id, d.book.hasCover),
         snapshot: { book: d.book, copies: d.copies, place: { ...(d.place || {}), cfi: locRef.current?.cfi, fraction: locRef.current?.fraction, format: d.copy.format }, annotations: notesRef.current, prefs: prefsRef.current } });
-      const files = [...ENGINE_FILES, ...(d.copy.format === 'pdf' ? PDF_FILES : [])];
-      await Promise.allSettled(files.map(f => fetch(FOLIATE + f)));
+      await cacheEngine(d.copy.format);
       setSaved(await store.savedMeta(id));
       say('Saved on this device: it opens here without a connection.');
     } catch (e) { say(`Could not save on this device: ${e.message}`); }
@@ -512,6 +508,7 @@ function Reader({ id }) {
         {panel === 'notes' && <NotesPanel notes={notes} onGo={n => { viewRef.current?.goTo(n.cfi); close(); }} onOpen={n => setPopover({ kind: 'note', note: n, editing: true })} />}
         {panel === 'settings' && <Settings prefs={prefs} set={setPref} isPdf={isPdf} copies={data?.copies || []} format={data?.copy.format}
           onFormat={f => { setPanel(null); setFormat(f); }} finished={finished} onFinished={markFinished} turns={turns} setTurn={setTurn}
+          offline={store.offlineSupported() ? { saved: !!saved, busy: savingOffline, toggle: toggleOffline } : null}
           onReport={() => { setPanel(null); reportProblem({ type: 'page', id, label: `Book: ${data?.book.title || id}`, kinds: ['file', 'metadata', 'other'] }); }} />}
       </aside>}
     </div>
@@ -603,7 +600,7 @@ function Switch({ on, label, desc, onChange }) {
   </button>;
 }
 
-function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport }) {
+function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport, offline }) {
   const touch = touchDevice(), paged = prefs.flow !== 'scrolled' || isPdf;
   const Seg = ({ k, options }) => <div className="bkr-seg">{options.map(([v, l]) =>
     <button key={String(v)} type="button" aria-pressed={prefs[k] === v} className={prefs[k] === v ? 'is-on' : ''} onClick={() => set(k, v)}>{l}</button>)}</div>;
@@ -633,6 +630,8 @@ function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFin
       <small className="bkr-soft">Kept on this device.</small>
     </div>
     <div className="bkr-field"><span>This book</span><button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => onFinished(!finished)}>{finished ? 'Finished ✓ (undo)' : 'Mark as finished'}</button>
+      {offline && <button type="button" className={`bkr-btn${offline.saved ? ' is-on' : ''}`} disabled={offline.busy} onClick={offline.toggle}>
+        {offline.busy ? 'Saving…' : offline.saved ? 'On this device ✓ (remove)' : '⤓ Save on this device'}</button>}
       <button type="button" className="bkr-link bkr-report" onClick={onReport}>⚑ Report a problem with this book</button></div>
   </div>;
 }

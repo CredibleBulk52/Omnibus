@@ -1,8 +1,9 @@
 // ─── Books saved on this device (2026-12-01; user: offline in the first version) ───
 // Like the comics' Offline (offlineStorage.js), in the browser's private file storage (OPFS), in its own folder:
 //   omnibus-books/<bookId>/book.<format>   the file the reader opened
-//   omnibus-books/<bookId>/meta.json       { id, format, copyId, size, savedAt, snapshot }  (snapshot: the reader's
-//                                          last /reading answer: title, place, notes, settings)
+//   omnibus-books/<bookId>/meta.json       { id, format, copyId, size, savedAt, hasCover, snapshot }  (snapshot: the
+//                                          reader's last /reading answer: title, place, notes, settings)
+//   omnibus-books/<bookId>/cover           the cover image, for the On this device page with no connection
 //   omnibus-books/pending.json             changes made with no connection, sent in order when it is back
 // The reader opens a saved book from here first, so it works with no connection; the place and notes made offline are
 // kept in the snapshot and queued for the server.
@@ -11,6 +12,12 @@ const ROOT = 'omnibus-books';
 const PENDING = 'pending.json';
 
 export const offlineSupported = () => typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
+// Why this browser cannot save books, in words for the reader (null when it can).
+export function whyUnsupported() {
+  if (offlineSupported()) return null;
+  if (typeof window !== 'undefined' && window.isSecureContext === false) return 'Saving books needs a secure address: open Omnibus over https, or at localhost on this computer.';
+  return 'This browser does not offer the storage saved books need. A private window often does not; a current Chrome, Edge, Firefox or Safari does.';
+}
 
 async function root() {
   const top = await navigator.storage.getDirectory();
@@ -30,10 +37,11 @@ async function bookDir(id, create = false) {
 }
 
 // Save the open book. The file is written before meta.json, so a half-saved book never looks saved.
-export async function saveBook(id, { blob, format, copyId, snapshot }) {
+export async function saveBook(id, { blob, format, copyId, snapshot, cover = null }) {
   const dir = await bookDir(id, true);
   await writeFile(dir, `book.${format}`, blob);
-  await writeFile(dir, 'meta.json', JSON.stringify({ id, format, copyId, size: blob.size, savedAt: new Date().toISOString(), snapshot }));
+  if (cover) { try { await writeFile(dir, 'cover', cover); } catch { cover = null; } }
+  await writeFile(dir, 'meta.json', JSON.stringify({ id, format, copyId, size: blob.size, savedAt: new Date().toISOString(), hasCover: !!cover, snapshot }));
   try { await navigator.storage.persist?.(); } catch { /* the browser decides */ }
 }
 export async function savedMeta(id) {
@@ -54,6 +62,15 @@ export async function updateSnapshot(id, change) {
   if (!meta) return;
   meta.snapshot = typeof change === 'function' ? change(meta.snapshot || {}) : { ...meta.snapshot, ...change };
   await writeFile(dir, 'meta.json', JSON.stringify(meta));
+}
+export async function loadCover(id) {
+  const dir = await bookDir(id);
+  try { return dir ? await (await dir.getFileHandle('cover')).getFile() : null; } catch { return null; }
+}
+// Changes made offline that wait to be sent.
+export async function pendingCount() {
+  if (!offlineSupported()) return 0;
+  try { return (await readJson(await root(), PENDING, [])).length; } catch { return 0; }
 }
 export async function removeBook(id) {
   try { await (await root()).removeEntry(id, { recursive: true }); } catch { /* not saved */ }

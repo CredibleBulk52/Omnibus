@@ -10,6 +10,7 @@ const P = {
   orders: <><path d="M10 6h10M10 12h10M10 18h10" /><path d="M4.5 5.2 5.6 4.6V8M4.4 11.2c.6-.7 2-.6 2 .4 0 .9-2 1.6-2 2.6h2.1M4.4 16.4c.5-.5 2-.5 2 .4s-1 .7-1 .7 1.1.1 1.1 1-1.6 1-2.2.4" /></>,
   shelves: <><path d="M3 9h18M3 19h18" /><path d="M6 9V4.5h2.5V9M9.5 9V5.5H12V9M15 9l1-4.3 2.4.6L17.5 9" /><path d="M6 19v-5h2.5v5M10 19v-4.2h2.6V19" /></>,
   report: <><path d="M7 3.5h7l4 4v13H7z" /><path d="M14 3.5v4h4M10 12h5M10 15.5h5" /></>,
+  device: <><rect x="6" y="3" width="12" height="18" rx="2" /><path d="M12 7.5v6M9.5 11l2.5 2.5 2.5-2.5M10 17.5h4" /></>,
   menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
   close: <><path d="m6 6 12 12M18 6 6 18" /></>,
   search: <><circle cx="11" cy="11" r="6" /><path d="m20 20-4.3-4.3" /></>,

@@ -37,6 +37,19 @@ test('a saved book opens from the device with its snapshot; removing it forgets 
   expect(await store.loadBook('b1')).toBe(null);
 });
 
+test('a cover is kept with the book for the On this device page; changes waiting are counted', async () => {
+  await store.saveBook('b2', { blob: new Blob(['PDF']), format: 'pdf', copyId: 'c2', cover: new Blob(['JPG']), snapshot: { book: { title: 'Maps' } } });
+  expect((await store.savedMeta('b2')).hasCover).toBe(true);
+  expect(await (await store.loadCover('b2')).text()).toBe('JPG');
+  await store.saveBook('b3', { blob: new Blob(['EPUB']), format: 'epub', copyId: 'c3', snapshot: {} });
+  expect((await store.savedMeta('b3')).hasCover).toBe(false);
+  expect(await store.loadCover('b3')).toBe(null);
+  expect(await store.pendingCount()).toBe(0);
+  await store.queue({ kind: 'place', bookId: 'b2', body: { fraction: 0.4 } });
+  expect(await store.pendingCount()).toBe(1);
+  expect(store.whyUnsupported()).toBe(null);
+});
+
 test('changes made offline go in order; a newer place replaces an older one; a failure stops and keeps the rest; a gone one is dropped', async () => {
   await store.queue({ kind: 'place', bookId: 'b1', body: { fraction: 0.1 } });
   await store.queue({ kind: 'add', bookId: 'b1', body: { id: 'an_1' } });

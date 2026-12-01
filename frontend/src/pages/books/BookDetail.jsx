@@ -11,7 +11,8 @@ import BookFacts, { seriesTitle } from './BookFacts';
 import BookFiles from './BookFiles';
 import { reportProblem } from '../../components/ReportProblem';
 import { getJson, coverUrl } from './booksApi';
-import { savedMeta, offlineSupported } from './reader/offlineBooks';
+import { savedMeta, offlineSupported, whyUnsupported, removeBook } from './reader/offlineBooks';
+import { saveForOffline } from './reader/offlineSave';
 
 // Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
 const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];
@@ -53,6 +54,10 @@ function BookPage({ id, toolsOpen }) {
   // This reader and the book (readerRoutes.js /mine): finished or not, for Mark as read / unread and the Metadata tab.
   const [mine, setMine] = useState(null);
   const [marking, setMarking] = useState(false);
+  // Saved on this device for offline reading (2026-12-01: from the Manage menu too, not only the reader's ⤓).
+  const [onDevice, setOnDevice] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const base = `/books/book/${encodeURIComponent(id)}`;
   const library = `/books/library${location.state?.librarySearch || ''}`;
@@ -92,6 +97,19 @@ function BookPage({ id, toolsOpen }) {
     setManageOpen(false);
     navigate(base + '/metadata' + (edit ? '?edit=1' : ''), { state: location.state });
   }
+  useEffect(() => {
+    let live = true;
+    if (offlineSupported()) savedMeta(id).then(m => { if (live) setOnDevice(!!m); }, () => {});
+    return () => { live = false; };
+  }, [id, revision]);
+  async function toggleDevice() {
+    setManageOpen(false);
+    if (onDevice) { await removeBook(id); setNotice('Removed from this device.'); refresh(); return; }
+    setSaving(true); setNotice('Saving on this device…');
+    try { await saveForOffline(id); setNotice('Saved on this device: it opens here with no connection.'); refresh(); }
+    catch (err) { setNotice(`Could not save on this device: ${err.message}`); }
+    setSaving(false);
+  }
   // Mark as read or unread (2026-12-01, like comics). Unread starts the book again; bookmarks and highlights stay.
   async function markRead(read) {
     setManageOpen(false);
@@ -119,6 +137,7 @@ function BookPage({ id, toolsOpen }) {
   const opening = summary.slice(0, 236);
   const firstSentences = opening.match(/^(.{80,234}[.!?])\s/u)?.[1];
   const preview = hasMore ? firstSentences || opening.replace(/\s+\S*$/u, '') + '…' : summary;
+  const readable = book.copies.some(c => READABLE.includes(String(c.format).toLowerCase()));
   const tint = book.hasCover ? { '--bks-hero-img': `url("${coverUrl(book.id)}")` } : { '--bks-hero-tint': clothFor(book.title)[0] };
   return (
     <>
@@ -167,6 +186,9 @@ function BookPage({ id, toolsOpen }) {
                 : <button type="button" disabled={marking} onClick={() => markRead(true)}>✓ Mark as read</button>}
               {mine?.place && !mine.place.finished && <button type="button" disabled={marking} onClick={() => markRead(false)}
                 title="Forgets where you are; your bookmarks and highlights stay">↺ Clear my place</button>}
+              {readable && (offlineSupported()
+                ? <button type="button" disabled={saving} onClick={toggleDevice}>{saving ? 'Saving…' : onDevice ? '✕ Remove from this device' : '⤓ Save for offline reading'}</button>
+                : <button type="button" onClick={() => { setManageOpen(false); setNotice(whyUnsupported()); }}>⤓ Save for offline reading…</button>)}
               <div className="manage-menu-label">Help</div>
               <button type="button" onClick={() => { setManageOpen(false); reportProblem({ type: 'page', id: book.id, label: `Book: ${book.title}`, kinds: ['file', 'metadata', 'other'] }); }}>⚑ Report a problem</button>
               {admin && <>
@@ -181,6 +203,7 @@ function BookPage({ id, toolsOpen }) {
       </section>
       <div className="bks-wrap bks-book-body">
         {error && <BkError>{error}</BkError>}
+        {notice && <p className="bks-dev-note" role="status">{notice}{onDevice && !saving && <Link to="/books/offline">See what is on this device</Link>}</p>}
         {tab === 'overview' && <>
           {book.series.map(s => (
             <section className="bks-book-series" key={s.id} aria-label={`${s.name} series`}>
