@@ -15,6 +15,7 @@
     linear-gradient(110deg, var(--bk-cloth) 4%, #29463a 45%, var(--bk-cloth-dark));
   --bk-wood: url('./assets/wood-dark-oak.jpg');
   --bk-cherry-stain: linear-gradient(100deg, #792e2880, #67261f73 50%, #461a188c);
+  --bk-cherry-glaze: linear-gradient(95deg, #23161355, #21131088);
   --bk-binding-edge: #77654b; --bk-binding-rule: #a68e626e;
   --bks-sidebar-w: 248px;
   /* Books on shelves: width and gap grow with the screen (see the media queries at the end). */
@@ -55,7 +56,7 @@ body[data-side="books"] { background: #121417; }
 .bks-sidegroup-label, .bks-libswitch > span {
   position: relative; box-sizing: border-box; width: 84%; margin: 0 0 4px;
   padding: 4px 16px; border: 1px solid #5e4034; border-radius: 2px;
-  background: linear-gradient(95deg, #23161355, #21131088), var(--bk-cherry-stain), var(--bk-wood) center 38% / 350px, #38231e;
+  background: var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) center 38% / 350px, #38231e;
   box-shadow: inset 0 1px #f5d5a51c, 0 1px 2px #0006;
   color: var(--bk-paper); font: 600 11px/1.3 var(--bk-sans); letter-spacing: .14em; text-transform: uppercase;
 }
@@ -166,10 +167,10 @@ body[data-side="books"] { background: #121417; }
 .bks-shelf-frame {
   --bks-stile: clamp(14px, 1.15vw, 21px);
   --bks-crown: clamp(12px, 1vw, 18px);
-  --bks-fluting: linear-gradient(to right, #27120ecf, #c28b7080 10%, #965b4655 18%, #32171199 24%,
-    #ae765b66 34%, #3b1b1599 41%, #b0795f66 54%, #41201a99 62%, #95634d55 74%, #311712cc 89%, #1e100d);
-  --bks-molding: linear-gradient(to bottom, #d5a58a80, #86523d55 2px, #321914b0 3px, #ab725855 4px,
-    #5b302566 58%, #2e1612d9 74%, #c78d7055 83%, #291713e8);
+  --bks-fluting: linear-gradient(to right, #27120ecf, #a1705755 10%, #73453644 18%, #32171199 24%,
+    #8c5b4744 34%, #3b1b1599 41%, #925c4944 54%, #41201a99 62%, #774c3c44 74%, #311712cc 89%, #1e100d);
+  --bks-molding: linear-gradient(to bottom, #ac7e6355, #75453544 2px, #321914b0 3px, #925d4644 4px,
+    #512a2066 58%, #2e1612d9 74%, #a6715544 83%, #291713e8);
   position: relative; isolation: isolate; box-sizing: border-box;
   border-inline: var(--bks-stile) solid transparent; border-top: var(--bks-crown) solid transparent;
   border-radius: 5px;
@@ -179,12 +180,14 @@ body[data-side="books"] { background: #121417; }
 }
 .bks-shelf-frame::before {
   top: calc(-1 * var(--bks-crown)); height: var(--bks-crown); border-radius: 5px 5px 1px 1px;
-  background: var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) center 42% / 620px, #593027;
-  box-shadow: inset 0 1px #d5a68c4d, 0 3px 5px #110c0870; z-index: 1;
+  background: var(--bk-cherry-glaze), var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) center 42% / 620px, #593027;
+  box-shadow: inset 0 1px #f5d5a51c, 0 3px 5px #110c0870; z-index: 1;
 }
 .bks-shelf-frame::after {
   inset-block: 0; border-radius: 0 0 4px 4px;
-  background: var(--bks-fluting) left / var(--bks-stile) 100% no-repeat,
+  background: var(--bk-cherry-glaze) left / var(--bks-stile) 100% no-repeat,
+    var(--bk-cherry-glaze) right / var(--bks-stile) 100% no-repeat,
+    var(--bks-fluting) left / var(--bks-stile) 100% no-repeat,
     var(--bks-fluting) right / var(--bks-stile) 100% no-repeat,
     var(--bk-cherry-stain) left / var(--bks-stile) 100% no-repeat,
     var(--bk-cherry-stain) right / var(--bks-stile) 100% no-repeat,
@@ -200,7 +203,7 @@ body[data-side="books"] { background: #121417; }
 .bks-shelf-row, .bks-case-row { display: flex; gap: var(--bks-book-gap); align-items: flex-end; padding: 16px 8px 0; }
 .bks-case-row { display: grid; grid-template-columns: repeat(var(--bks-per-shelf), minmax(0, 1fr)); justify-items: center; }
 .bks-shelf-row { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #6B4C2E transparent; }
-.bks-board { height: 12px; margin: 0 calc(-1 * var(--bks-interior-pad)); background: var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) 0 -340px / 700px, #4b2920;
+.bks-board { height: 12px; margin: 0 calc(-1 * var(--bks-interior-pad)); background: var(--bk-cherry-glaze), var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) 0 -340px / 700px, #4b2920;
   box-shadow: 0 5px 9px #140c0880; position: relative; z-index: 1; }
 .bks-recommendations .bks-woodcase { background: transparent; box-shadow: none; }
 .bks-recommendations .bks-board { height: 8px; }
@@ -232,7 +235,7 @@ body[data-side="books"] { background: #121417; }
 .bks-bookcase-titled .bks-case-row { position: relative; z-index: 1; padding-top: 16px; }
 .bks-bookcase-titled .bks-board {
   position: absolute; inset: auto 0 0; z-index: 0; height: var(--bks-board-height); pointer-events: none;
-  background-image: linear-gradient(to bottom, #dbac8e7a, #90523e7a 2px, #321711c9 3px, #421f1777 5px,
+  background-image: var(--bk-cherry-glaze), linear-gradient(to bottom, #dbac8e7a, #90523e7a 2px, #321711c9 3px, #421f1777 5px,
     #361d1580 calc(100% - 5px), #25110dc9 calc(100% - 4px), #b7795e66 calc(100% - 2px), #2d1510), var(--bk-cherry-stain), var(--bk-wood);
 }
 .bks-bookcase-titled .bks-shelf-book { display: grid; justify-items: center; width: 100%; min-width: 0; transform: none; }
