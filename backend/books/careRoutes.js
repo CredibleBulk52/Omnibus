@@ -117,6 +117,9 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
   });
 
   // ── Genres: the list and an AI retag (like comics Library › Genres) ──
+  // Books due a retag, by kind (2026-12-01: the new nonfiction tags are retagged for nonfiction only).
+  const kindOf = db.prepare('SELECT kind FROM books WHERE id = ?');
+  const pendingByKind = () => { const n = { fiction: 0, nonfiction: 0 }; for (const id of enricher.genresPending()) { const k = kindOf.get(id)?.kind; if (k in n) n[k]++; } return n; };
   const TEST_SIZE = 30;
   app.get('/api/admin/bookshelf/genres/status', requireAdmin, (req, res) => {
     const job = enricher.job();
@@ -125,7 +128,7 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     const count = new Map();
     for (const r of db.prepare('SELECT genres, tags FROM books').all()) for (const n of [...parse(r.genres, []), ...parse(r.tags, [])]) count.set(n, (count.get(n) || 0) + 1);
     res.json({ ...L, genres: L.genres.map(g => ({ ...g, definition: g.note || '', books: count.get(g.name) || 0 })), tags: L.tags.map(t => ({ ...t, books: count.get(t.name) || 0 })),
-      pending: enricher.genresPending().length, ready: enricher.ready(), model: enricher.model(), perBook: enricher.perBook('genres'), job: job?.kind === 'genres' ? job : null });
+      pending: enricher.genresPending().length, pendingByKind: pendingByKind(), ready: enricher.ready(), model: enricher.model(), perBook: enricher.perBook('genres'), job: job?.kind === 'genres' ? job : null });
   });
   // The lists, edited: renamed names follow on every book, removed ones go (genres.js saveLists).
   app.put('/api/admin/bookshelf/genres', requireAdmin, (req, res) => {
@@ -140,10 +143,11 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     try {
       if (enricher.busy()) return res.status(409).json({ error: 'The book enricher is already running' });
       if (!enricher.ready()) return res.status(400).json({ error: 'No AI key for the Book Enricher\'s model (Settings › AI)' });
-      const ids = enricher.genresPending();
+      const want = ['fiction', 'nonfiction'].includes(req.body?.kind) ? req.body.kind : null;
+      const ids = enricher.genresPending().filter(id => !want || kindOf.get(id)?.kind === want);
       const list = req.body?.test ? ids.slice(0, TEST_SIZE) : ids;
       if (!list.length) return res.json({ started: false });
-      enricher.run(list, { kind: 'genres', userId: userOf(req), label: `Book genres retag${req.body?.test ? ' (test)' : ''}: ${list.length} book${list.length === 1 ? '' : 's'}` })
+      enricher.run(list, { kind: 'genres', userId: userOf(req), label: `Book genres retag${want ? ` (${want})` : ''}${req.body?.test ? ' (test)' : ''}: ${list.length} book${list.length === 1 ? '' : 's'}` })
         .catch(e => logger?.warn?.('books-enricher', 'Genres retag failed', e.message));
       res.json({ started: true, total: list.length });
     } catch (e) { fail(res, e); }

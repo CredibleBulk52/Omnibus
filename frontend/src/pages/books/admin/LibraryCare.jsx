@@ -149,10 +149,10 @@ export function GenresPanel() {
   const chip = t => <li key={t.name}><Link to={`/books/tag/${encodeURIComponent(t.name)}`}>{t.name}</Link> <span>{t.books}</span></li>;
   return (
     <div className="bka-genrepanel">
-      <p className="bka-hint">Books use {d.genres.length} broad genres (1 to 3 a book: the shelves) and {d.tags.length} tags (up to 6: the specifics, such as Space Opera).
+      <p className="bka-hint">Books use {d.genres.length} broad genres (1 to 3 a book: the shelves) and {d.tags.length} tags (up to 8: the specifics, such as Space Opera; for nonfiction also the region and country).
         {' '}A tag belongs to a genre and brings it with it. Lookups map the sources' subjects onto both lists; a retag asks the AI instead.{d.edited ? ' The lists have been edited.' : ''}{' '}
         <button type="button" className="bka-linkbtn" onClick={() => setShow(s => !s)}>{show ? 'Hide the lists' : 'Show the lists'}</button>{' · '}
-        <button type="button" className="bka-linkbtn" onClick={() => { setDraft(draft ? null : { genres: d.genres.map(({ id, name, kind, note, words: w }) => ({ id, name, kind, note, words: (w || []).join(', ') })), tags: d.tags.map(({ id, name, genre, words: w }) => ({ id, name, genre, words: (w || []).join(', ') })) }); setShow(false); setSaved(''); }}>{draft ? 'Close the editor' : 'Edit the lists'}</button></p>
+        <button type="button" className="bka-linkbtn" onClick={() => { setDraft(draft ? null : { genres: d.genres.map(({ id, name, kind, note, words: w }) => ({ id, name, kind, note, words: (w || []).join(', ') })), tags: d.tags.map(({ books, words: w, ...t }) => ({ ...t, words: (w || []).join(', ') })) }); setShow(false); setSaved(''); }}>{draft ? 'Close the editor' : 'Edit the lists'}</button></p>
       {show && !draft && (
         <div className="bka-genre-list">
           {Object.entries(GKIND).map(([k, label]) => (
@@ -162,7 +162,10 @@ export function GenresPanel() {
                   {tagsOf(g.name).length > 0 && <ul className="bka-tag-list">{tagsOf(g.name).map(chip)}</ul>}</li>
               ))}</ul></div>
           ))}
-          <div><h4>Tags for any genre</h4><ul className="bka-tag-list">{tagsOf(null).map(chip)}</ul></div>
+          <div><h4>Tags for any genre</h4><ul className="bka-tag-list">{tagsOf(null).filter(t => !t.group).map(chip)}</ul></div>
+          {[...new Set(d.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => (
+            <div key={g}><h4>{g === 'Region' ? 'Regions' : g === 'Country' ? 'Countries' : g} <span className="bka-hint">(nonfiction only{g === 'Country' ? '; a country brings its region' : ''})</span></h4>
+              <ul className="bka-tag-list">{d.tags.filter(t => !t.genre && t.group === g).map(chip)}</ul></div>))}
         </div>
       )}
       {draft && <ListsEditor draft={draft} setDraft={setDraft} saving={saving} onSave={() => save({ genres: draft.genres.map(g => ({ ...g, words: words(g.words) })), tags: draft.tags.map(t => ({ ...t, genre: t.genre || null, words: words(t.words) })) })}
@@ -172,7 +175,9 @@ export function GenresPanel() {
       <p className="bka-hint">{d.pending ? `${plural(d.pending, 'book')} not yet tagged by the AI from these lists (all: ${estimate(d.pending, d.perBook)}).` : 'Every book is tagged from these lists.'}</p>
       <div className="bka-actions">
         <button type="button" className="bks-btn" disabled={running || !d.ready || !d.pending} onClick={() => go({ test: true })}>Retag 30 (test)</button>
-        <button type="button" className="bks-btn bks-btn-primary" disabled={running || !d.ready || !d.pending} onClick={() => go({})}>Retag all {d.pending ? d.pending.toLocaleString() : ''}</button>
+        {d.pendingByKind?.nonfiction > 0 && <button type="button" className="bks-btn bks-btn-primary" disabled={running || !d.ready} onClick={() => go({ kind: 'nonfiction' })}
+          title={`The nonfiction tags were extended on 2026-12-01 (regions, countries, religions, topics): ${estimate(d.pendingByKind.nonfiction, d.perBook)}`}>Retag nonfiction {d.pendingByKind.nonfiction.toLocaleString()}</button>}
+        <button type="button" className={`bks-btn${d.pendingByKind?.nonfiction ? '' : ' bks-btn-primary'}`} disabled={running || !d.ready || !d.pending} onClick={() => go({})}>Retag all {d.pending ? d.pending.toLocaleString() : ''}</button>
         {running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/enricher/stop').then(load)}>Stop</button>}
       </div>
       <JobLine job={d.job} />
@@ -197,7 +202,8 @@ function ListsEditor({ draft, setDraft, saving, onSave, onReset }) {
   const dropT = i => setDraft(x => ({ ...x, tags: x.tags.filter((_, j) => j !== i) }));
   const addG = kind => setDraft(x => ({ ...x, genres: [...x.genres, { id: '', name: '', kind, note: '', words: '' }] }));
   const addT = genre => setDraft(x => ({ ...x, tags: [...x.tags, { id: '', name: '', genre, words: '' }] }));
-  const tagRows = genre => draft.tags.map((t, i) => [t, i]).filter(([t]) => (t.genre || null) === genre).map(([t, i]) => (
+  // group: the regions and countries (nonfiction only, 2026-12-01) are listed in their own sections.
+  const tagRows = (genre, group = null) => draft.tags.map((t, i) => [t, i]).filter(([t]) => (t.genre || null) === genre && (t.group || null) === group).map(([t, i]) => (
     <div key={`t${i}`} className="bka-list-row bka-list-tag">
       <input aria-label="Tag" value={t.name} placeholder="Tag name" onChange={e => setT(i, 'name', e.target.value)} />
       <select aria-label="Its genre" value={t.genre || ''} onChange={e => setT(i, 'genre', e.target.value || null)}>
@@ -228,6 +234,8 @@ function ListsEditor({ draft, setDraft, saving, onSave, onReset }) {
         </section>
       ))}
       <section><h4>Tags for any genre</h4>{tagRows(null)}<button type="button" className="bka-linkbtn" onClick={() => addT(null)}>Add a tag</button></section>
+      {[...new Set(draft.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => <section key={g}><h4>{g === 'Region' ? 'Regions' : g === 'Country' ? 'Countries' : g} (nonfiction only)</h4>{tagRows(null, g)}
+        <button type="button" className="bka-linkbtn" onClick={() => setDraft(x => ({ ...x, tags: [...x.tags, { id: '', name: '', genre: null, words: '', kind: 'nonfiction', group: g }] }))}>Add a {g === 'Country' ? 'country' : 'region'}</button></section>)}
       <p className="bka-hint">Saving puts every book on the lists: a renamed genre or tag follows on its books, a removed one comes off them. A removed genre's tags become tags for any genre.</p>
       <div className="bka-actions">
         <button type="button" className="bks-btn bks-btn-primary" disabled={saving} onClick={onSave}>{saving ? 'Saving…' : 'Save the lists'}</button>

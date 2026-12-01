@@ -79,7 +79,7 @@ test('two lists: broad genres, tags that bring their genre; old one-level names 
   m = G.mapSubjects(['Space opera']);
   assert.deepEqual(m.genres, ['Science Fiction'], 'a tag alone still puts the book on its shelf');
   m = G.mapSubjects(['History', 'World War, 1939-1945', 'Iraq']);
-  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Military History']);
+  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Iraq', 'Middle East & North Africa', 'Military History']);
   assert.deepEqual(G.relabel(['Space Opera', 'Military SF', 'Adventure'], []), { genres: ['Science Fiction'], tags: ['Space Opera', 'Military SF', 'Adventure'] });
   assert.deepEqual(G.relabel(['Mystery', 'Crime', 'Economics'], ['kindle-import']).genres, ['Mystery & Crime', 'Economics & Business']);
   // At most 3 genres; a tag's genre is never the one dropped.
@@ -240,4 +240,31 @@ test('filing: an author folder spelled in other capitals is renamed, its other b
   const dh = db.prepare("SELECT id, path FROM book_copies WHERE book_id = 'dh'").get();
   assert.deepEqual(dh, { id: copyIdFor(path.join(now, '20 - Dragonheart (2008).epub')), path: path.join(now, '20 - Dragonheart (2008).epub') }, 'the other book in the folder follows');
   assert.equal(O.due().length, 0, 'nothing left to move, no "(2)"');
+});
+
+test('nonfiction tags (2026-12-01): regions and countries for nonfiction only, a country brings its region; the once-pass adds them from titles and subjects', () => {
+  const Database = require('better-sqlite3');
+  const { initBooksSchema } = require('./schema');
+  G.setTaxonomy(null);
+  assert.deepEqual(G.settle(['History'], ['Egypt']).tags, ['Egypt', 'Middle East & North Africa']);
+  assert.deepEqual(G.settle(['Historical Fiction'], ['Egypt', 'Time Travel']).tags, ['Time Travel'], 'a novel set in Egypt takes no country tag');
+  assert.deepEqual(G.mapSubjects(['Middle East -- Politics and government', 'Africa, North -- Politics', 'Nonfiction']).tags, ['Middle East & North Africa'], '"North Africa" is not Africa');
+  assert.ok(!G.mapSubjects(['Latin America -- History', 'History']).tags.includes('United States'));
+  assert.ok(G.mapSubjects(['Islam -- History', 'Religion']).tags.includes('Islam'));
+  assert.equal(G.MAX_TAGS, 8);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`INSERT INTO books (id, title, subtitle, genres, tags, kind, locked, field_sources) VALUES
+    ('a', 'Iran Reframed', 'Anxieties of Power in the Islamic Republic', '["Politics & Government"]', '["International Relations"]', 'nonfiction', '[]', '{}'),
+    ('b', 'Hamas Contained', NULL, '["Politics & Government"]', '[]', 'nonfiction', '[]', '{"tags":"edit"}'),
+    ('c', 'The Mummy', NULL, '["Horror"]', '[]', 'fiction', '[]', '{}'),
+    ('d', 'Diplomacy', NULL, '["Politics & Government"]', '[]', 'nonfiction', '[]', '{}');
+    INSERT INTO book_candidates (book_id, source, source_id, score, data) VALUES ('d', 'openlibrary', 'x', 1, '{"subjects":["Europe -- Foreign relations","European federation"]}');`);
+  const set = {};
+  assert.deepEqual(G.nonfictionTagsOnce(db, k => set[k] || null, (k, v) => { set[k] = v; }), { tagged: 2 });
+  const tags = id => JSON.parse(db.prepare('SELECT tags FROM books WHERE id = ?').get(id).tags);
+  assert.deepEqual(tags('a'), ['International Relations', 'Islam', 'Iran', 'Middle East & North Africa']);
+  assert.deepEqual(tags('b'), [], 'tags set by hand are left alone');
+  assert.deepEqual(tags('c'), [], 'fiction is not touched');
+  assert.deepEqual(tags('d'), ['Europe'], 'two subjects name it');
+  assert.equal(G.nonfictionTagsOnce(db, k => set[k] || null, (k, v) => { set[k] = v; }), null, 'once');
 });

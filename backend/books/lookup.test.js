@@ -153,7 +153,8 @@ test('matching and genres', () => {
   assert.equal(M.authorScore([{ name: 'J.R.R. Tolkien' }], [{ name: 'J. R. R. Tolkien' }]), 1);
   const g = mapSubjects(['History', 'Politics and government', 'Iraq', 'World War, 1939-1945']);
   assert.equal(g.kind, 'nonfiction'); assert.ok(g.genres.includes('History') && g.tags.includes('Military History'));
-  assert.ok(!g.tags.includes('Iraq'), 'subjects off the lists are dropped');
+  assert.ok(g.tags.includes('Iraq') && g.tags.includes('Middle East & North Africa'), 'a country on the lists is a tag and brings its region (2026-12-01)');
+  assert.ok(!mapSubjects(['History', 'Werbung', 'series:The Expanse']).tags.length, 'subjects off the lists are dropped');
 });
 
 test('Dark Agent (first real run): the fuller Hardcover copy; Google sure despite a series-titled edition; dates and covers kept right', async t => {

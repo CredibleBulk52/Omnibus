@@ -14,7 +14,7 @@
 // with setTaxonomy at start and on every save). genreVersion() changes with the lists, so books can be mapped again.
 const crypto = require('crypto');
 
-const BASE_VERSION = '2026-11-27';
+const BASE_VERSION = '2026-12-01';   // 2026-12-01: nonfiction tags, regions and countries (user)
 // [name, kind, words the sources use, what it covers]
 const DEFAULT_GENRES = [
   ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b|speculative fiction/i, 'Futures, space, science and technology'],
@@ -68,19 +68,58 @@ const DEFAULT_TAGS = [
   ['Ancient History', 'History', /ancient (history|world|greece|rome|egypt)|antiquity|classical civili[sz]ation/i],
   ['Medieval History', 'History', /medieval|middle ages/i],
   ['Cold War', 'History', /cold war/i],
-  ['International Relations', 'Politics & Government', /international relations|foreign (policy|relations)|international law|geopolitic|globali[sz]ation/i],
+  ['International Relations', 'Politics & Government', /international relations|foreign (policy|relations)|geopolitic|globali[sz]ation|world politics|diplomacy/i],
   ['Political Theory', 'Politics & Government', /political (theory|philosophy|thought)/i],
+  // Nonfiction, 2026-12-01 (user: "we may have to firm up the tags for non-fiction especially"; only eight were in use
+  // on 206 nonfiction books, so the AI review chose near misses: Police Procedural on a geopolitics book).
+  ['Political Economy', 'Politics & Government', /political economy|economic policy|international economic relations/i],
+  ['Security & Terrorism', 'Politics & Government', /terroris|national security|security, international|international security|counterterror|insurgen|intelligence service/i],
+  ['Conflict & Peace', 'Politics & Government', /\bpeace\b|peace-?building|conflict (resolution|management)|civil war|ethnic conflict|political violence|arab-israeli conflict/i],
+  ['Development', 'Politics & Government', /economic development|developing countries|development studies|resource curse|foreign aid|poverty/i],
+  ['Human Rights', 'Politics & Government', /human rights|civil rights/i],
+  ['International Law', 'Law', /international law|law of nations|public international law/i],
+  ['Modern History', 'History', /modern history|history,? modern|20th century|twentieth century|19th century|nineteenth century|contemporary history/i],
+  ['Colonialism & Empire', 'History', /coloni[sz]|imperialis|\bempires?\b|decoloni/i],
+  ['Revolutions', 'History', /\brevolutions?\b(?! in (science|technology))|arab spring/i],
+  ['Islam', 'Religion', /\bislam|muslim|qur.?an|koran|wahhab|sharia/i],
+  ['Christianity', 'Religion', /christian|church history|protestant|catholic|evangelical|\bbible\b|new testament/i],
+  ['Judaism', 'Religion', /judaism|jewish|\bjews\b|torah|talmud/i],
+  ['Buddhism', 'Religion', /buddhis/i],
+  ['Hinduism', 'Religion', /hindu/i],
+  ['Gender & Women', 'Society & Culture', /\bwomen\b|feminis|\bgender\b/i],
+  ['Migration & Diaspora', 'Society & Culture', /emigration|immigration|migration|diaspora|refugee|exile/i],
+  ['Race & Ethnicity', 'Society & Culture', /race relations|racism|\bethnicity\b|ethnic (groups|relations)|african americans/i],
+  ['Business & Marketing', 'Economics & Business', /marketing|advertising|branding|entrepreneur|business management|^management\b/i],
   // Forms and themes found in any genre (Time Travel: Outlander is romance, not science fiction).
   ['Time Travel', null, /time travel/i],
   ['Short Stories', null, /short stories/i],
   ['Anthology', null, /antholog/i],
   ['Classics', null, /\bclassics?\b/i],
   ['Adventure', null, /adventure (stories|fiction)|action (&|and) adventure/i],
+  // Regions and countries (nonfiction only: a novel set in Egypt is not tagged Egypt). A country brings its region,
+  // as a tag brings its genre. Countries are the ones the library has several books on (2026-12-01).
+  ['Middle East & North Africa', null, /middle east|\barab (countries|states|world|spring)|\barabs?\b|north africa|maghreb|levant|persian gulf|gulf states|\bmena\b|algeri|morocc|tunisi|libya|syria|leban|jordan|yemen|saudi|kuwait|qatar|emirates|bahrain|\boman\b|kurd/i, { kind: 'nonfiction', group: 'Region' }],
+  ['Europe', null, /\beurope|european union/i, { kind: 'nonfiction', group: 'Region' }],
+  ['Russia & Eurasia', null, /eurasia|soviet union|former soviet|caucasus|central asia/i, { kind: 'nonfiction', group: 'Region' }],
+  ['East Asia', null, /east asia|far east|korea|japan|taiwan|mongolia/i, { kind: 'nonfiction', group: 'Region' }],
+  ['South Asia', null, /south asia|india|pakistan|afghanistan|bangladesh|sri lanka|nepal/i, { kind: 'nonfiction', group: 'Region' }],
+  ['Southeast Asia', null, /southeast asia|south-east asia|vietnam|indonesia|thailand|burma|myanmar|philippines|malaysia|cambodia|laos/i, { kind: 'nonfiction', group: 'Region' }],
+  ['Africa', null, /(?<!north )\bafrica(?!n[- ]americans?)(?!,? north)|sub-saharan/i, { kind: 'nonfiction', group: 'Region' }],
+  ['Latin America', null, /latin america|south america|central america|caribbean|mexic|brazil|argentin|chile|cuba|colombia|venezuela|peru/i, { kind: 'nonfiction', group: 'Region' }],
+  ['North America', null, /north america|canada/i, { kind: 'nonfiction', group: 'Region' }],
+  ['United States', null, /united states|\bu\.\s?s\.(?! army)|(?<!(?:latin|south|central|north) )\bamerica'?s?\b|american (foreign|politics|history|military|presiden|cultural|revolution)/i, { kind: 'nonfiction', group: 'Country', within: 'North America' }],
+  ['China', null, /\bchina\b|chinese|\bprc\b|taiwan strait|tibet/i, { kind: 'nonfiction', group: 'Country', within: 'East Asia' }],
+  ['Russia', null, /\brussia|soviet|\bussr\b|kremlin/i, { kind: 'nonfiction', group: 'Country', within: 'Russia & Eurasia' }],
+  ['Israel & Palestine', null, /israel|palestin|zionis|\bgaza\b|west bank/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Iraq', null, /\biraq/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Iran', null, /\biran\b|iranian|persia\b/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Egypt', null, /egypt/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['United Kingdom', null, /united kingdom|great britain|\bbritain|\bbritish\b|\bengland\b|\bscotland\b|\bnorthern ireland\b/i, { kind: 'nonfiction', group: 'Country', within: 'Europe' }],
 ];
 // Old one-level names (before 2026-11-27) → what they are now, for books tagged before the split.
 const RENAMED = { Mystery: 'Mystery & Crime', Crime: 'Mystery & Crime', Economics: 'Economics & Business', 'Dystopian & Post-Apocalyptic': 'Science Fiction' };
 
-const MAX_GENRES = 3, MAX_TAGS = 6;
+const MAX_GENRES = 3, MAX_TAGS = 8;   // 8 tags since 2026-12-01 (a region and a country beside the subject tags)
 // Labels that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
 // subdivision, "Classics" on a reissue): they need two mentions (a source's own name counts as three) when
 // others have them (2026-11-26).
@@ -99,9 +138,13 @@ let saved = null, cache = null;
 function defaults() {
   return {
     genres: DEFAULT_GENRES.map(([name, kind, , note]) => ({ id: name, name, kind, note, words: [] })),
-    tags: DEFAULT_TAGS.map(([name, genre]) => ({ id: name, name, genre, words: [] })),
+    tags: DEFAULT_TAGS.map(([name, genre, , extra]) => ({ id: name, name, genre, words: [], ...(extra || {}) })),
   };
 }
+// A tag's extras (2026-12-01): kind 'nonfiction' / 'fiction' (only books of that kind take it), group (Region,
+// Country: how the lists show it) and within (a country's region, brought with it).
+const tagExtra = t => ({ ...(['fiction', 'nonfiction'].includes(t.kind) ? { kind: t.kind } : {}), ...(t.group ? { group: tidyName(t.group).slice(0, 20) } : {}),
+  ...(t.within ? { within: tidyName(t.within) } : {}) });
 // The admin's lists, checked: names unique, every tag's genre on the list, kinds known.
 function check(s) {
   if (!s || typeof s !== 'object' || !Array.isArray(s.genres) || !Array.isArray(s.tags)) throw new Error('The lists are not readable');
@@ -110,7 +153,9 @@ function check(s) {
   const genres = s.genres.map(g => ({ id: tidyName(g.id) || tidyName(g.name), name: uniq(tidyName(g.name)), kind: g.kind === 'nonfiction' ? 'nonfiction' : 'fiction', note: String(g.note || '').trim().slice(0, 120), words: (Array.isArray(g.words) ? g.words : []).map(tidyName).filter(Boolean).slice(0, 12) }));
   if (!genres.length) throw new Error('Keep at least one genre');
   const gnames = new Set(genres.map(g => g.name));
-  const tags = s.tags.map(t => ({ id: tidyName(t.id) || tidyName(t.name), name: uniq(tidyName(t.name)), genre: t.genre && gnames.has(t.genre) ? t.genre : null, words: (Array.isArray(t.words) ? t.words : []).map(tidyName).filter(Boolean).slice(0, 12) }));
+  const tags = s.tags.map(t => ({ id: tidyName(t.id) || tidyName(t.name), name: uniq(tidyName(t.name)), genre: t.genre && gnames.has(t.genre) ? t.genre : null, words: (Array.isArray(t.words) ? t.words : []).map(tidyName).filter(Boolean).slice(0, 12) , ...tagExtra(t) }));
+  const tnames = new Set(tags.map(t => t.name));
+  for (const t of tags) if (t.within && !tnames.has(t.within)) delete t.within;
   return { genres, tags };
 }
 function setTaxonomy(s) { try { saved = s ? check(typeof s === 'string' ? JSON.parse(s) : s) : null; } catch { saved = null; } cache = null; }
@@ -130,10 +175,15 @@ const lists = () => { const T = taxonomy(); return { genres: T.genres.map(({ tes
 
 // A genre list and a tag list made consistent: names from the lists (any case), every tag's genre on the book,
 // at most 3 genres (a tag's genre is never the one dropped) and 6 tags.
-function settle(genres, tags, { maxGenres = MAX_GENRES, maxTags = MAX_TAGS } = {}) {
+function settle(genres, tags, { maxGenres = MAX_GENRES, maxTags = MAX_TAGS, kind = null } = {}) {
   const T = taxonomy();
   const g = [...new Set((genres || []).map(n => T.genreOf.get(String(n || '').toLowerCase())?.name).filter(Boolean))];
-  let t = [...new Set((tags || []).map(n => T.tagOf.get(String(n || '').toLowerCase())?.name).filter(Boolean))].slice(0, maxTags);
+  // A book's kind: from its genres when not given. Tags for the other kind come off (a region on a novel).
+  const k = kind || (g.length && g.every(n => T.genreOf.get(n.toLowerCase())?.kind === 'fiction') ? 'fiction' : g.length && g.every(n => T.genreOf.get(n.toLowerCase())?.kind === 'nonfiction') ? 'nonfiction' : null);
+  let t = [...new Set((tags || []).map(n => T.tagOf.get(String(n || '').toLowerCase())).filter(x => x && !(k && x.kind && x.kind !== k)).map(x => x.name))];
+  // A country brings its region (right after it), as a tag brings its genre.
+  t = t.flatMap(n => { const w = T.tagOf.get(n.toLowerCase())?.within; return w && T.tagOf.has(w.toLowerCase()) && !t.includes(w) ? [n, w] : [n]; });
+  t = [...new Set(t)].slice(0, maxTags);
   const parent = n => T.tagOf.get(n.toLowerCase())?.genre || null;
   for (;;) {
     const need = [...new Set(t.map(parent).filter(Boolean))];
@@ -183,7 +233,7 @@ function mapSubjects(subjects, { maxGenres = MAX_GENRES, maxTags = MAX_TAGS } = 
   const genres = [...gh].filter(([n]) => !kind || kindOf(n) === kind).sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, maxGenres);
   // Tags of the genres the book has (a stray "Space Opera" does not put a romance on the science-fiction shelf).
   const tags = [...th].filter(([n]) => { const p = parentOf(n); return !p || genres.includes(p); }).sort((a, b) => b[1] - a[1]).map(([n]) => n);
-  const out = settle(genres, tags, { maxGenres, maxTags });
+  const out = settle(genres, tags, { maxGenres, maxTags, kind });
   return { ...out, kind, audience: audience || (kind ? 'adult' : null) };
 }
 
@@ -255,8 +305,51 @@ function initTaxonomy(db, getSetting, setSetting) {
   return n;
 }
 
+// ── Once (2026-12-01): the new nonfiction tags put on the books the words already show ──
+// The new tags (regions, countries, religions, topics) are added to nonfiction books whose title or subtitle names
+// them, or which two of their matched records' subjects name; nothing is taken off, and tags an admin edited are left
+// alone. The AI review of nonfiction (Manage library › Genres › Retag nonfiction, on a click) decides the final tags.
+// → { tagged }
+const NEW_TAGS_2026_12 = new Set(['Political Economy', 'Security & Terrorism', 'Conflict & Peace', 'Development', 'Human Rights', 'International Law', 'Modern History',
+  'Colonialism & Empire', 'Revolutions', 'Islam', 'Christianity', 'Judaism', 'Buddhism', 'Hinduism', 'Gender & Women', 'Migration & Diaspora', 'Race & Ethnicity',
+  'Business & Marketing', 'Middle East & North Africa', 'Europe', 'Russia & Eurasia', 'East Asia', 'South Asia', 'Southeast Asia', 'Africa', 'Latin America', 'North America',
+  'United States', 'China', 'Russia', 'Israel & Palestine', 'Iraq', 'Iran', 'Egypt', 'United Kingdom']);
+function newTagsFor(texts, subjects) {
+  const T = taxonomy(), score = new Map();
+  for (const t of T.tags) {
+    if (!NEW_TAGS_2026_12.has(t.id)) continue;
+    let n = texts.some(x => x && t.test(x)) ? 3 : 0;
+    n += new Set(subjects.filter(x => t.test(x)).map(x => x.toLowerCase())).size;
+    if (n >= 2) score.set(t.name, n);
+  }
+  return [...score].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+}
+function nonfictionTagsOnce(db, getSetting, setSetting, logger = null) {
+  const KEY = 'books_tags_2026_12';
+  if (getSetting(KEY) === '1') return null;
+  const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
+  const subjectsOf = id => { try { return db.prepare('SELECT data FROM book_candidates WHERE book_id = ? AND score >= 0.9').all(id).flatMap(r => parse(r.data, {}).subjects || []).map(String); } catch { return []; } };
+  const up = db.prepare('UPDATE books SET genres = ?, tags = ? WHERE id = ?');
+  let tagged = 0;
+  db.transaction(() => {
+    for (const b of db.prepare("SELECT id, title, subtitle, genres, tags, kind, locked, field_sources FROM books WHERE kind = 'nonfiction'").all()) {
+      const locked = parse(b.locked, []), src = parse(b.field_sources, {});
+      if (locked.includes('tags') || src.tags === 'edit') continue;
+      const add = newTagsFor([b.title, b.subtitle], subjectsOf(b.id));
+      if (!add.length) continue;
+      const oldG = parse(b.genres, []), oldT = parse(b.tags, []);
+      const out = settle(oldG, [...oldT, ...add], { kind: 'nonfiction' });
+      if (locked.includes('genres') || src.genres === 'edit') out.genres = oldG;
+      if (JSON.stringify(out.tags) !== JSON.stringify(oldT) || JSON.stringify(out.genres) !== JSON.stringify(oldG)) { up.run(JSON.stringify(out.genres), JSON.stringify(out.tags), b.id); tagged++; }
+    }
+  })();
+  setSetting(KEY, '1');
+  logger?.info?.('books', 'New nonfiction tags put on books from their titles and subjects', { tagged });
+  return { tagged };
+}
+
 // The old flat list's shape [name, kind, re] for callers that list genres (kept: name and kind).
 const GENRES = DEFAULT_GENRES.map(([name, kind, re]) => [name, kind, re]);
 const GENRE_VERSION = BASE_VERSION;
 
-module.exports = { relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };
+module.exports = { nonfictionTagsOnce, newTagsFor, relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };

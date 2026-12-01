@@ -47,6 +47,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // The genre and tag lists (genres.js): the saved ones, and books put on them once after a change.
   try { const n = G.initTaxonomy(db, getSetting, setSetting); if (n) logger?.info?.('books', `Genres and tags: ${n} book(s) moved onto the lists`); }
   catch (e) { logger?.warn?.('books', 'Genre lists could not be applied', e.message); }
+  // Once: the nonfiction tags added 2026-12-01 (regions, countries, religions, topics) put on books from their titles and subjects.
+  try { G.nonfictionTagsOnce(db, getSetting, setSetting, logger); } catch (e) { logger?.warn?.('books', 'New nonfiction tags not applied', e.message); }
   // Once: each book in every series its record lists, an author's books sharing a main series (series.js, 2026-11-27).
   try { require('./series').applySeriesOnce(db, getSetting, setSetting, logger); } catch (e) { logger?.warn?.('books', 'Series rebuild failed', { error: e.message }); }
   // Sort names that took a suffix for the surname ("Jr., Eddie S. Glaude", 2026-11-27): made again from the name.

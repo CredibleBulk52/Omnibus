@@ -32,6 +32,10 @@ const { mobiText, KINDLE } = require('./mobi');
 const SER = require('./series');
 
 const TASK = 'book_enricher';
+// How tags are chosen (2026-12-01; user: nonfiction regions; earlier reviews put Cold War on books not about it).
+const TAG_RULES = 'A period tag (Ancient History, Medieval History, Modern History, Cold War) only when the book is mainly about that period. ' +
+  'For nonfiction, add the region the book is mainly about, and its country when that country is on the list (a country brings its region); none for a book about the whole world or about no place. ' +
+  'Fiction takes no region or country tags. Leave a tag out rather than pick a near miss.';
 // 3 (2026-11-27): Kindle files and copyright pages at the back are read; genres and tags are two lists.
 const REVIEW_VERSION = 3;      // books reviewed by an older version are backlog again (on a click only)
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -230,13 +234,18 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
     c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series.map(x => `${x.name}${x.position ? ` #${x.position}` : ''}`).join('; ')}` : null,
     c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description && !STD.isPlaceholderDescription(c.description) ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
-  // The two lists, as the AI sees them: genres by kind, and each genre's tags; then the tags for any genre.
+  // The two lists, as the AI sees them: genres by kind, and each genre's tags; then the tags for any genre, and the
+  // region and country tags (nonfiction only, 2026-12-01).
   const genreList = () => {
     const T = G.taxonomy();
     const tagsOf = g => T.tags.filter(t => t.genre === g).map(t => t.name);
     const lines = ['fiction', 'nonfiction'].map(k => `${k} genres: ${T.genres.filter(g => g.kind === k).map(g => `${g.name}${tagsOf(g.name).length ? ` [tags: ${tagsOf(g.name).join(', ')}]` : ''}`).join('; ')}`);
-    const any = T.tags.filter(t => !t.genre).map(t => t.name);
+    const any = T.tags.filter(t => !t.genre && !t.group).map(t => t.name + (t.kind ? ` (${t.kind} only)` : ''));
     if (any.length) lines.push(`tags for any genre: ${any.join(', ')}`);
+    for (const group of [...new Set(T.tags.filter(t => !t.genre && t.group).map(t => t.group))]) {
+      const list = T.tags.filter(t => !t.genre && t.group === group);
+      lines.push(`${group.toLowerCase()} tags (${list[0].kind || 'any'} only): ${list.map(t => t.name + (t.within ? ` [in ${t.within}]` : '')).join(', ')}`);
+    }
     return lines.join('\n');
   };
 
@@ -272,7 +281,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         + 'A record may list several series, each with its own numbers: series and seriesIndex must be one name with its own number from one record, never a name from one list and a number from another; a reading order ("… (Chronological Order)") is not a series. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"); "write" only when no record and no current description exists: from the pages when they make clear what it is about ("from": "page"), else from what you know of this book ("from": "knowledge"; only when you are sure which book it is) — 2-4 plain, factual sentences, no spoilers, no praise; or "keep".',
-      '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 6 tags from the lists for what kind of book it is within them (subgenre, form) — a tag\'s genre must be among the genres; '
+      '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 8 tags from the lists for what kind of book it is within them (subgenre, form; for nonfiction its topics and the region or country it is mainly about) — a tag\'s genre must be among the genres; ' +
+      `${TAG_RULES} `
         + '"newTags": only when an important, well-known subgenre of this book is missing from the tag lists, up to 2 as {"name", "genre"} (an admin decides); usually []. '
         + 'Judge the book itself, not its catalogue subjects word for word. "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").',
     ];
@@ -634,7 +644,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       if (!aiReady()) throw new Error('No AI key for the Book Enricher\'s model (Settings › AI)');
       const prompt = [`A book in the library:\n${recordBlock(id, b)}`,
         `The genres and tags:\n${genreList()}`,
-        'Choose 1 to 3 broad genres from the list for this book (the main one first) and up to 6 tags from the lists (a tag\'s genre must be among the genres), and say whether it is fiction or nonfiction and who it is for.',
+        `Choose 1 to 3 broad genres from the list for this book (the main one first) and up to 8 tags from the lists (a tag's genre must be among the genres), and say whether it is fiction or nonfiction and who it is for. ${TAG_RULES}`,
         'Reply with JSON: {"genres": ["…"], "tags": ["…"], "kind": "fiction" | "nonfiction", "audience": "adult" | "young adult" | "children"}'].join('\n\n');
       const r = await ai.complete({ task: TASK, prompt, maxTokens: 400, thinking: 'off', source: 'books', jobId, timeout: 60000 });
       answer = clean(parseAnswer(r.text)); model = r.model; cost = callCost(r) || 0;
