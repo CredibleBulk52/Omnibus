@@ -83,15 +83,19 @@ export default function BooksHomePage() {
         {reading.length > 0 && (
           <section aria-labelledby="bks-continue">
             <div className="bks-row-head"><h2 id="bks-continue" className="bks-h2">Continue reading</h2></div>
-            <div className="bks-continue">{reading.map(b => (
-              <Link key={b.id} to={`/books/read/${encodeURIComponent(b.id)}`} className="bks-continue-card">
-                <BookCover book={b} />
+            <div className="bks-continue">{reading.map(b => {
+              const percent = Math.round(b.fraction * 100);
+              return <Link key={b.id} to={`/books/read/${encodeURIComponent(b.id)}`} className="bks-continue-card">
+                <div className="bks-continue-jacket"><BookCover book={b} />
+                  <span className="bks-continue-ribbon">{percent}%<span className="bks-sr-only"> read</span></span>
+                </div>
                 <span className="bks-continue-copy"><strong>{b.title}</strong>
                   <span>{b.authors?.join(', ')}</span>
                   {b.chapter && <span className="bks-continue-where">{b.chapter}</span>}
-                  <span className="bks-continue-bar" aria-label={`${Math.round(b.fraction * 100)}% read`}><i style={{ width: `${Math.round(b.fraction * 100)}%` }} /></span>
+                  <span className="bks-continue-bar" aria-hidden="true"><i style={{ width: `${percent}%` }} /></span>
                 </span>
-              </Link>))}</div>
+              </Link>;
+            })}</div>
           </section>
         )}
         <section aria-labelledby="bks-new">

@@ -221,7 +221,7 @@ function BookPage({ id, toolsOpen }) {
             <h2 className="bks-h2" id="book-line">More in {book.line.name}</h2>
             <WoodShelf books={book.lineBooks} tags label={`Other books in the ${book.line.name} publishing line`} />
           </section>}
-          <section className="bks-book-series" aria-labelledby="book-recommendations">
+          <section className="bks-book-series bks-recommendations" aria-labelledby="book-recommendations">
             <h2 className="bks-h2" id="book-recommendations">More like this</h2>
             {book.recommendations?.length
               ? <WoodShelf books={book.recommendations} label="Recommended books" />

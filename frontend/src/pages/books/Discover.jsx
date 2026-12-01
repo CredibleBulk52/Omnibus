@@ -25,7 +25,7 @@ function Plan({ icon, title, children, link }) {
 export function TopShelfPage() {
   useEffect(() => { document.title = 'Top Shelf · Books · Omnibus'; }, []);
   return (
-    <div className="bks-wrap">
+    <div className="bks-wrap bks-top-shelf">
       <BkTitle icon="top" eyebrow="Discover" title="Top Shelf" note="Award winners, essentials and picks for your library. These collections are coming soon." />
       <div className="bks-slips">
         <Plan icon="top" title="Award winners">
