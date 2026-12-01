@@ -24,7 +24,8 @@ export function WoodShelf({ books, tags = false, currentId = null, label }) {
 
 // A bookcase: every book, shelf after shelf, as many per shelf as fit the width. The book width and gap come
 // from the CSS (--bks-book-w, --bks-book-gap) so they can grow on wide screens.
-export function Bookcase({ books, tags = false, showTitles = false, label }) {
+// markers (2026-12-01, the Fiction Library): a letter tab on the first book of each author letter (book.letter).
+export function Bookcase({ books, tags = false, showTitles = false, label, markers = false }) {
   const ref = useRef(null);
   const [perShelf, setPerShelf] = useState(8);
   useLayoutEffect(() => {
@@ -47,12 +48,15 @@ export function Bookcase({ books, tags = false, showTitles = false, label }) {
   }, []);
   const shelves = [];
   for (let i = 0; i < books.length; i += perShelf) shelves.push(books.slice(i, i + perShelf));
+  const firstOfLetter = new Set();
+  if (markers) { let last = null; for (const b of books) { if (b.letter && b.letter !== last) firstOfLetter.add(b.id); last = b.letter; } }
   return (
     <div className={`bks-shelf-frame bks-bookcase${showTitles ? ' bks-bookcase-titled' : ''}`} ref={ref} style={{ '--bks-per-shelf': perShelf }} role="group" aria-label={label}>
       {shelves.map((row, i) => (
         <div className="bks-case-shelf" key={i}>
           <div className="bks-case-row">
-            {row.map(b => <ShelfBook key={b.id} book={b} showTitle={showTitles} tag={tags ? (b.position ?? b.series?.position ?? null) : null} />)}
+            {row.map(b => <ShelfBook key={b.id} book={b} showTitle={showTitles} tag={tags ? (b.position ?? b.series?.position ?? null) : null}
+              marker={markers && b.letter && firstOfLetter.has(b.id) ? b.letter : null} />)}
           </div>
           <div className="bks-board" aria-hidden="true" />
         </div>

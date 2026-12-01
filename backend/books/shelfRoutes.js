@@ -90,11 +90,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   }
   // Each series' lead author: the one with most books in it (then the one of its first book).
   function seriesLeads(memo) {
-    if (memo.leads) return memo.leads;
-    memo.leads = new Map();
-    for (const r of db.prepare(`SELECT e.series_id, p.name, p.sort_name, COUNT(*) AS n, MIN(COALESCE(e.sort, 1e9)) AS first FROM book_series_entries e
-      JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0 JOIN book_people p ON p.id = c.person_id
-      GROUP BY e.series_id, p.id ORDER BY e.series_id, n DESC, first`).iterate()) if (!memo.leads.has(r.series_id)) memo.leads.set(r.series_id, { name: r.name, sortName: r.sort_name });
+    if (!memo.leads) memo.leads = R.seriesLeads(db);
     return memo.leads;
   }
   // The library picker (?library=): rule shelves and Home rows show that library's books; hand-made shelves show all.

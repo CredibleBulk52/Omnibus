@@ -79,6 +79,10 @@ export default function BooksShell() {
             <Route path="authors" element={<BooksLibrary tab="authors" />} />
             <Route path="series" element={<BooksLibrary tab="series" />} />
             <Route path="genres" element={<BooksLibrary tab="genres" />} />
+            {/* The Fiction Library (2026-12-01; claude/BOOKS_ROADMAP.md): genres as a bookstore's sections, books by author. */}
+            <Route path="fiction" element={<BooksLibrary key="fiction-books" tab="books" dept="fiction" />} />
+            <Route path="fiction/series" element={<BooksLibrary key="fiction-series" tab="series" dept="fiction" />} />
+            <Route path="fiction/authors" element={<BooksLibrary key="fiction-authors" tab="authors" dept="fiction" />} />
             <Route path="book/:id" element={<BookDetail />} />
             <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
             <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
@@ -108,7 +112,7 @@ export default function BooksShell() {
 // Orders and the reader's own shelves were two groups); for admins one Library care group of two. Metadata review
 // and the scan report open from Manage library (its badge counts what waits for review).
 const GROUPS = [
-  ['Browse', [['/books', 'Home', 'home', true], ['/books/library', 'Library', 'library']]],
+  ['Browse', [['/books', 'Home', 'home', true], ['/books/fiction', 'Fiction', 'fiction'], ['/books/library', 'Library', 'library']]],
   ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'],
     ['/books/offline', 'On this device', 'device']]],
 ];

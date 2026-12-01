@@ -190,6 +190,16 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.deepEqual((await get('/api/bookshelf/books?library=scope-test')).body.books, [member]);
   assert.deepEqual(list.map(b => b.authors[0]?.name ?? null), ['Malcolm David Evans', 'Diana Gabaldon', 'Diana Gabaldon', 'Some One', 'Adrian Tchaikovsky', 'Andy Weir', 'Andy Weir', null, null, null], 'by sort name, no author last');
   assert.deepEqual((await get('/api/bookshelf/books?q=outlander')).body.books.map(b => b.title).sort(), ['A Fugitive Green', 'Outlander']);
+  // The bookstore order and department scopes (2026-12-01, the Fiction Library).
+  const shelf = (await get('/api/bookshelf/books?sort=shelf&meta=1')).body;
+  assert.deepEqual(shelf.books.filter(b => b.series?.name === 'Outlander').map(b => b.title), ['Outlander', 'A Fugitive Green'], 'a series together, in reading order');
+  assert.ok(shelf.books.every(b => typeof b.letter === 'string'));
+  assert.ok(shelf.taxonomy.genres.some(g => g.name === 'Science Fiction' && g.kind === 'fiction'));
+  assert.ok(shelf.taxonomy.tags.some(t => t.name === 'Space Opera' && t.genre === 'Science Fiction'));
+  // ?kind= scopes Authors and Series to a department: only Children of Memory and Project Hail Mary are fiction here.
+  assert.deepEqual((await get('/api/bookshelf/authors?kind=fiction')).body.authors.map(a => [a.name, a.books]), [['Adrian Tchaikovsky', 1], ['Andy Weir', 1]]);
+  assert.deepEqual((await get('/api/bookshelf/series?kind=fiction')).body.series.map(s => [s.name, s.books]), [['Children of Time', 1]], 'Outlander has no fiction books here');
+  assert.ok((await get('/api/bookshelf/authors?kind=unclassified')).body.authors.some(a => a.name === 'Diana Gabaldon'));
   const book = (await get(`/api/bookshelf/books/${com}`)).body;
   assert.equal(list.find(b => b.id === com).kind, 'fiction');
   assert.equal(book.kind, 'fiction');

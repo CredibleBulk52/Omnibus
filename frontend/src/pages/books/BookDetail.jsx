@@ -63,7 +63,9 @@ function BookPage({ id, toolsOpen }) {
   const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const base = `/books/book/${encodeURIComponent(id)}`;
-  const library = `/books/library${location.state?.librarySearch || ''}`;
+  const libraryPath = /^\/books\/(?:library|fiction|nonfiction)$/.test(location.state?.libraryPath || '') ? location.state.libraryPath : '/books/library';
+  const library = `${libraryPath}${location.state?.librarySearch || ''}`;
+  const libraryLabel = libraryPath === '/books/fiction' ? 'Fiction' : libraryPath === '/books/nonfiction' ? 'Non-fiction' : 'Library';
   const admin = isAdmin();
   const sections = [['overview', 'Overview', base], ['details', 'Details', base + '?tab=details'], ['files', 'Files', base + '?tab=files']];
   if (toolsOpen && admin) sections.push(['tools', 'Metadata tools', base + '/metadata']);
@@ -133,7 +135,7 @@ function BookPage({ id, toolsOpen }) {
       navigate(library, { replace: true });
     } catch (err) { setError(err.message); setDeleting(false); }
   }
-  if (!book) return <div className="bks-wrap"><BkBack to={library} label="Library" />{error ? <BkError onRetry={refresh}>{error}</BkError> : <BkLoading />}</div>;
+  if (!book) return <div className="bks-wrap"><BkBack to={library} label={libraryLabel} />{error ? <BkError onRetry={refresh}>{error}</BkError> : <BkLoading />}</div>;
   const formats = [...new Set(book.copies.map(copy => copy.format.toUpperCase()))];
   const description = (book.description || '').trim();
   const summary = description.replace(/\s+/g, ' ');
@@ -147,7 +149,7 @@ function BookPage({ id, toolsOpen }) {
     <>
       <section className={`bks-book-hero${book.hasCover ? ' has-art' : ''}`} style={tint}>
         <div className="bks-wrap bks-book-hero-inner">
-          <BkBack to={library} label="Library" />
+          <BkBack to={library} label={libraryLabel} />
           <div className="bks-detail">
             <div className="bks-detail-art"><BookCover book={book} className="bks-cover-large" /></div>
             <div className="bks-detail-main">

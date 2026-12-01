@@ -32,11 +32,20 @@ function matches(row, tab, needle) {
   return textMatches(fields, needle);
 }
 
-export default function BooksLibrary({ tab = 'books' }) {
+// A department's own views (2026-12-01): the Fiction Library is Books, Series and Authors of fiction only.
+const DEPTS = { fiction: { title: 'Fiction Library', all: 'All fiction', noun: 'fiction' }, nonfiction: { title: 'Non-fiction Library', all: 'All non-fiction', noun: 'non-fiction' } };
+const deptViews = dept => [{ key: 'books', path: `/books/${dept}`, label: 'Books' }, { key: 'series', path: `/books/${dept}/series`, label: 'Series' },
+  { key: 'authors', path: `/books/${dept}/authors`, label: 'Authors' }];
+
+export default function BooksLibrary({ tab = 'books', dept = null }) {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') || '';
-  const sort = params.get('sort') || (tab === 'books' ? 'title' : 'name');
-  const endpoint = tab === 'books' ? `/api/bookshelf/books?sort=${encodeURIComponent(sort)}` : tab === 'genres' ? '/api/bookshelf/books?sort=title' : `/api/bookshelf/${tab}`;
+  // A department's books stand in the bookstore order: by author, a series together in reading order.
+  const sort = params.get('sort') || (tab === 'books' ? (dept ? 'shelf' : 'title') : 'name');
+  const endpoint = tab === 'books' ? `/api/bookshelf/books?sort=${encodeURIComponent(sort)}${dept ? '&meta=1' : ''}`
+    : tab === 'genres' ? '/api/bookshelf/books?sort=title' : `/api/bookshelf/${tab}${dept ? `?kind=${dept}` : ''}`;
+  const D = dept ? DEPTS[dept] : null;
+  const viewList = dept ? deptViews(dept) : views;
   const [response, setResponse] = useState(null);
   const [totals, setTotals] = useState(null);
   const [retry, setRetry] = useState(0);
@@ -66,13 +75,13 @@ export default function BooksLibrary({ tab = 'books' }) {
     });
     return () => { active = false; };
   }, [endpoint, retry]);
-  const view = views.find(v => v.key === tab);
-  useEffect(() => { document.title = `${view.label} · Library · Omnibus`; }, [view]);
+  const view = viewList.find(v => v.key === tab);
+  useEffect(() => { document.title = `${view.label} · ${D ? D.title : 'Library'} · Omnibus`; }, [view, D]);
 
   const result = response?.endpoint === endpoint ? response : null;
   const data = result?.data;
   const selected = params.get('shelf');
-  const shelf = tab === 'books' && Object.keys(shelfLabels).includes(selected) ? selected : 'all';
+  const shelf = dept && tab === 'books' ? dept : tab === 'books' && Object.keys(shelfLabels).includes(selected) ? selected : 'all';
   const counts = useMemo(() => {
     const counts = { all: 0, fiction: 0, nonfiction: 0, unclassified: 0 };
     for (const book of data?.books || []) { counts.all++; counts[shelfOf(book)]++; }
@@ -96,7 +105,7 @@ export default function BooksLibrary({ tab = 'books' }) {
   }, [bookBrowse, data, tab, q, sort]);
   const filtered = bookBrowse?.filtered ?? Boolean(q.trim());
   const activeFilters = bookBrowse?.filters.filter(filter => filter.value) || [];
-  const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : data?.[tab]?.length || 0;
+  const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : dept && tab === 'books' ? counts[dept] : data?.[tab]?.length || 0;
   const shelfTotal = tab === 'books' ? counts[shelf] : total;
   const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
   const viewSearch = q ? new URLSearchParams({ q }).toString() : '';
@@ -113,17 +122,18 @@ export default function BooksLibrary({ tab = 'books' }) {
   };
 
   return (
-    <div className={`bks-wrap bks-catalog${bookBrowse ? ' bks-catalog-books' : ''}`}>
-      <BkTitle title="Library" icon="library">
+    <div className={`bks-wrap bks-catalog${bookBrowse ? ' bks-catalog-books' : ''}${dept && bookBrowse ? ' bks-catalog-dept' : ''}`}>
+      <BkTitle title={D ? D.title : 'Library'} icon={dept ? 'fiction' : 'library'}>
         <nav aria-label="Library views" className="bks-view-switch">
-          {views.map(v => {
-            const count = v.key === tab && data ? total : totals?.[v.key];
+          {viewList.map(v => {
+            const count = v.key === tab && data ? total : dept ? null : totals?.[v.key];
             return <Link key={v.key} to={{ pathname: v.path, search: v.key === tab ? params.toString() : viewSearch }} aria-current={v.key === tab ? 'page' : undefined}>
               {v.label}{count != null && <span className="bks-tab-count">{count}</span>}
             </Link>;
           })}
         </nav>
-        {tab === 'books' && <div className="bks-shelf-switch" role="group" aria-label="Book classification">
+        {dept && tab === 'books' && data && <GenreBar dept={dept} books={data.books || []} taxonomy={data.taxonomy} params={params} update={update} replaceParams={next => setParams(next, { replace: true })} />}
+        {!dept && tab === 'books' && <div className="bks-shelf-switch" role="group" aria-label="Book classification">
           {Object.entries(shelfLabels).map(([key, name]) => <button key={key} type="button" aria-pressed={shelf === key}
             onClick={() => update('shelf', key === 'all' ? '' : key)}>
             {name}{data && <span className="bks-tab-count">{counts[key]}</span>}
@@ -141,7 +151,7 @@ export default function BooksLibrary({ tab = 'books' }) {
           {tab === 'books' && <button type="button" className="bks-filter-toggle" aria-pressed={!!chosen} onClick={() => { setSelNote(''); setChosen(s => (s ? null : new Set())); }}>
             {chosen ? 'Done' : 'Select'}</button>}
           {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
-            {tab === 'books' ? <><option value="title">Title</option><option value="author">Author</option><option value="recent">Recently added</option><option value="year">Year</option></> :
+            {tab === 'books' ? <>{dept ? <option value="shelf">Author A–Z</option> : null}<option value="title">Title</option>{!dept && <option value="author">Author</option>}<option value="recent">Recently added</option><option value="year">Year</option></> :
               <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
           </select></label>}
         </div>
@@ -167,7 +177,9 @@ export default function BooksLibrary({ tab = 'books' }) {
       </div>}
       {result?.error && <BkError onRetry={() => { setResponse(null); setRetry(n => n + 1); }}>{result.error}</BkError>}
       {!result && <BkLoading />}
-      {data && !rows.length && <BkEmpty title={filtered ? 'Nothing matches' : shelf === 'all' ? 'Nothing here yet' : 'This shelf is empty'}>{filtered ? (bookBrowse ? 'Try another search or clear a filter.' : 'Try another search.') : shelf === 'all' ? 'Books appear here after a library scan.' : 'Choose another shelf to keep browsing.'}</BkEmpty>}
+      {dept && tab === 'books' && data && <DeptNotes dept={dept} counts={counts} />}
+      {dept && tab === 'books' && sort === 'shelf' && rows.length > 24 && <LetterJump books={rows} />}
+      {data && !(dept && tab === 'books' && !counts[dept]) && !rows.length && <BkEmpty title={filtered ? 'Nothing matches' : shelf === 'all' ? 'Nothing here yet' : 'This shelf is empty'}>{filtered ? (bookBrowse ? 'Try another search or clear a filter.' : 'Try another search.') : shelf === 'all' ? 'Books appear here after a library scan.' : 'Choose another shelf to keep browsing.'}</BkEmpty>}
       {chosen && <div className="bks-select-bar" role="toolbar" aria-label="Selected books">
         <span>{chosen.size ? `${chosen.size} selected` : 'Pick books on the shelves'}</span>
         <button type="button" className="bks-linkbtn" onClick={() => setChosen(new Set(rows.map(b => b.id)))}>All {rows.length}</button>
@@ -179,7 +191,8 @@ export default function BooksLibrary({ tab = 'books' }) {
         </>}
         {selNote && <small role="status">{selNote}</small>}
       </div>}
-      {rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={rows} label="Library" showTitles /></SelectContext.Provider>}
+      {rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={rows} label={D ? D.title : 'Library'} showTitles
+        tags={dept && sort === 'shelf'} markers={dept && sort === 'shelf'} /></SelectContext.Provider>}
       {adding && chosen && <AddManyToShelf bookIds={[...chosen]} onClose={() => setAdding(false)} />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
       {rows.length > 0 && tab === 'authors' && <AuthorDirectory authors={rows} grouped={sort !== 'count'} />}
@@ -192,6 +205,69 @@ export default function BooksLibrary({ tab = 'books' }) {
       </div>}
     </div>
   );
+}
+
+// ── The Fiction Library's header (2026-12-01; the user's browsing brief) ──
+// All fiction and the department's genres in this library, the largest first; the rest under More genres. A genre
+// shows its subgenres (its tags, then tags any genre may have) as filters; the author order is kept.
+const GENRES_SHOWN = 6;
+function GenreBar({ dept, books, taxonomy, params, update, replaceParams }) {
+  const D = DEPTS[dept];
+  const kindOf = new Map((taxonomy?.genres || []).map(g => [g.name.toLowerCase(), g.kind]));
+  const tagGenre = new Map((taxonomy?.tags || []).map(t => [t.name.toLowerCase(), t.genre]));
+  const mine = books.filter(b => shelfOf(b) === dept);
+  const counts = new Map();
+  for (const b of mine) for (const g of new Set(b.genres || [])) if (!kindOf.has(g.toLowerCase()) || kindOf.get(g.toLowerCase()) === dept) counts.set(g, (counts.get(g) || 0) + 1);
+  const genres = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const current = (params.get('genre') || '').toLowerCase();
+  const shown = genres.slice(0, GENRES_SHOWN);
+  const more = genres.slice(GENRES_SHOWN);
+  const inMore = more.find(([g]) => g.toLowerCase() === current);
+  const choose = g => { const next = new URLSearchParams(params); if (g) next.set('genre', g); else next.delete('genre'); next.delete('tag'); replaceParams(next); };
+  // Subgenres: the chosen genre's own tags first, then tags any genre may have, each with how many of its books.
+  const tagCounts = new Map();
+  if (current) for (const b of mine) if ((b.genres || []).some(g => g.toLowerCase() === current)) for (const t of b.tags || []) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+  const own = t => (tagGenre.get(t.toLowerCase()) || '').toLowerCase() === current;
+  const tags = [...tagCounts].filter(([t]) => own(t) || !tagGenre.get(t.toLowerCase())).sort((a, b) => own(b[0]) - own(a[0]) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  const tag = (params.get('tag') || '').toLowerCase();
+  return <>
+    <div className="bks-shelf-switch bks-genre-bar" role="group" aria-label={`${D.title} sections`}>
+      <button type="button" aria-pressed={!current} onClick={() => choose('')}>{D.all}<span className="bks-tab-count">{mine.length}</span></button>
+      {shown.map(([g, n]) => <button key={g} type="button" aria-pressed={g.toLowerCase() === current} onClick={() => choose(g)}>{g}<span className="bks-tab-count">{n}</span></button>)}
+      {more.length > 0 && <details className="bks-more-genres">
+        <summary aria-label="More genres" className={inMore ? 'is-on' : ''}>{inMore ? inMore[0] : 'More genres'}</summary>
+        <div role="menu">{more.map(([g, n]) => <button key={g} type="button" role="menuitem" aria-pressed={g.toLowerCase() === current}
+          onClick={e => { e.currentTarget.closest('details').open = false; choose(g); }}>{g}<span className="bks-tab-count">{n}</span></button>)}</div>
+      </details>}
+      {/* On a phone the sections scroll sideways instead, with every genre in the row. */}
+      {more.map(([g, n]) => <button key={g} type="button" className="bks-genre-overflow" aria-pressed={g.toLowerCase() === current} onClick={() => choose(g)}>{g}<span className="bks-tab-count">{n}</span></button>)}
+    </div>
+    {current && tags.length > 0 && <div className="bks-subgenres" role="group" aria-label="Subgenres">
+      {/* The genre's own subgenres, then (set apart: user, 2026-12-01, useful but not how the shelves are organised) the
+          tags any genre may have: Adventure, Classics, Time Travel… */}
+      {tags.map(([t, n], i) => <React.Fragment key={t}>
+        {!own(t) && (i === 0 || own(tags[i - 1][0])) && <span className="bks-subgenre-sep">Across genres</span>}
+        <button type="button" className={`bks-subgenre${own(t) ? '' : ' is-general'}`} aria-pressed={t.toLowerCase() === tag}
+          onClick={() => update('tag', t.toLowerCase() === tag ? '' : t)}>{t}<span>{n}</span></button>
+      </React.Fragment>)}
+    </div>}
+  </>;
+}
+
+// What is not in this department: books not yet sorted into fiction or non-fiction, or a library with none of it.
+function DeptNotes({ dept, counts }) {
+  const D = DEPTS[dept];
+  if (!counts[dept]) return <BkEmpty title={`No ${D.noun} in this library`}>Choose another library in the sidebar, or <Link to="/books/library">browse every book</Link>.</BkEmpty>;
+  if (!counts.unclassified) return null;
+  return <p className="bks-dept-note">{counts.unclassified} book{counts.unclassified === 1 ? ' is' : 's are'} not sorted into fiction or non-fiction yet. <Link to="/books/library?shelf=unclassified">See {counts.unclassified === 1 ? 'it' : 'them'}</Link></p>;
+}
+
+// Jump to an author letter (the first book of each letter carries its tab on the shelf).
+function LetterJump({ books }) {
+  const letters = [...new Set(books.map(b => b.letter).filter(Boolean))];
+  if (letters.length < 3) return null;
+  return <nav className="bks-alphabet bks-letter-jump" aria-label="Jump to authors by letter">{letters.map(l => <a key={l} href={`#bks-letter-${l}`}
+    onClick={e => { e.preventDefault(); document.getElementById(`bks-letter-${l}`)?.closest('.bks-shelf-slot')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>{l}</a>)}</nav>;
 }
 
 function SeriesCatalog({ series, filtered }) {

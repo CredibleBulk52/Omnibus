@@ -4,6 +4,8 @@ import React from 'react';
 const P = {
   home: <><path d="M4 11.5 12 5l8 6.5" /><path d="M6.5 10v9h11v-9" /><path d="M10 19v-5h4v5" /></>,
   library: <><path d="M5 4v16M9 4v16" /><path d="m13 5.2 3.8-1 4 15.2-3.8 1z" /><path d="M3 20h18" /></>,
+  // An open book (2026-12-01, the Fiction Library).
+  fiction: <><path d="M12 6.5c-2-1.6-4.9-2-8-1.5v13c3.1-.5 6 0 8 1.5 2-1.5 4.9-2 8-1.5v-13c-3.1-.5-6-.1-8 1.5z" /><path d="M12 6.5v13" /></>,
   authors: <><circle cx="12" cy="8" r="3.4" /><path d="M5 20c.8-3.6 3.6-5.6 7-5.6s6.2 2 7 5.6" /></>,
   series: <><rect x="4" y="5" width="4" height="14" rx=".6" /><rect x="10" y="5" width="4" height="14" rx=".6" /><rect x="16" y="5" width="4" height="14" rx=".6" /><path d="M6 8h0M12 8h0M18 8h0" /></>,
   top: <><path d="M12 4.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L4.8 9.8l5-.7z" /></>,

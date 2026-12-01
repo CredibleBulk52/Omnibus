@@ -128,4 +128,13 @@ function orderBooks(cards, sort = 'author', { leads = new Map(), added = new Map
   return keyed.map(k => ({ ...k.b, letter: k.author ? letterOf(k.author) : '#' }));
 }
 
-module.exports = { FIELDS, SORTS, normalizeRules, hasRule, matches, orderBooks, surnameKey, sortTitle };
+// Each series' lead author (the one with most books in it, then the one of its first book): Map series id → { name, sortName }.
+function seriesLeads(db) {
+  const leads = new Map();
+  for (const r of db.prepare(`SELECT e.series_id, p.name, p.sort_name, COUNT(*) AS n, MIN(COALESCE(e.sort, 1e9)) AS first FROM book_series_entries e
+    JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0 JOIN book_people p ON p.id = c.person_id
+    GROUP BY e.series_id, p.id ORDER BY e.series_id, n DESC, first`).iterate()) if (!leads.has(r.series_id)) leads.set(r.series_id, { name: r.name, sortName: r.sort_name });
+  return leads;
+}
+
+module.exports = { FIELDS, SORTS, normalizeRules, hasRule, matches, orderBooks, surnameKey, sortTitle, seriesLeads };

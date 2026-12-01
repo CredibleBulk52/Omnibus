@@ -38,13 +38,16 @@ export function BookCover({ book, className = '' }) {
 // One book standing on a shelf: the cover, a brass tag for its place in a series, and its title and author
 // on hover or keyboard focus (the cover art usually shows them already). 2026-12-01 (user: like comics): a ✓ when the
 // reader has finished it, and ⋮ for Mark as read / unread, Add to a shelf and Remove from this shelf.
-export function ShelfBook({ book, tag = null, current = false, showTitle = false }) {
+export function ShelfBook({ book, tag = null, current = false, showTitle = false, marker = null }) {
   const known = useFinished(book.id);
   const finished = known ?? !!book.finished;
   const select = useSelect();
   const picked = !!select?.selected.has(book.id);
   const location = useLocation();
-  const librarySearch = location.pathname === '/books/library' ? location.search : location.state?.librarySearch;
+  // Back from a book goes to the library page it came from (the Library, or the Fiction Library: 2026-12-01).
+  const fromLibrary = /^\/books\/(?:library|fiction|nonfiction)$/.test(location.pathname);
+  const librarySearch = fromLibrary ? location.search : location.state?.librarySearch;
+  const libraryPath = fromLibrary ? location.pathname : location.state?.libraryPath;
   const by = book.author || authorLine(book.authors);
   const title = showTitle ? displayTitle(book.title) : book.title;
   const labels = book.matchLabels || [];
@@ -59,7 +62,7 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
   );
   return (
     <div className={`bks-shelf-slot${current ? ' is-current' : ''}${select ? ' is-selecting' : ''}${picked ? ' is-picked' : ''}`}>
-      <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
+      <Link to={`/books/book/${book.id}`} state={{ librarySearch, libraryPath }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
         aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, finished && 'finished', reason].filter(Boolean).join(', ')}
         aria-current={current ? 'page' : undefined} aria-pressed={select ? picked : undefined}
         onClick={select ? e => { e.preventDefault(); select.toggle(book.id); } : undefined}>
@@ -67,6 +70,7 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
         {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
         {book.matchReason && <span className="bks-match-label" aria-hidden="true">{caption.slice(0, 2).join(' · ') || book.matchReason}{caption.length > 2 && ` +${caption.length - 2}`}</span>}
       </Link>
+      {marker && <span className="bks-letter-tab" id={`bks-letter-${marker}`} aria-hidden="true">{marker}</span>}
       {finished && <span className="bks-finished" title="Finished" aria-hidden="true">✓</span>}
       {select ? <span className="bks-pick" aria-hidden="true">{picked ? '✓' : ''}</span> : <BookMenu book={book} finished={finished} />}
     </div>

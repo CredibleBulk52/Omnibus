@@ -1044,3 +1044,58 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   .bks-rule > :nth-child(3) { grid-column: 1 / 3; grid-row: 2; }
   .bks-rule > .bks-iconbtn { grid-column: 3; grid-row: 1; }
 }
+
+/* ── The Fiction Library (2026-12-01): genre sections, subgenres, author letters ── */
+.bks-genre-bar { position: relative; }
+.bks-more-genres { position: relative; }
+.bks-more-genres > summary {
+  list-style: none; display: inline-flex; align-items: baseline; gap: 6px; min-height: 44px; box-sizing: border-box; padding: 12px 0 9px;
+  border-bottom: 2px solid transparent; color: #d2dccc; font: 550 .94rem var(--bk-sans); cursor: pointer; }
+.bks-more-genres > summary::-webkit-details-marker { display: none; }
+.bks-more-genres > summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-3px) rotate(45deg); }
+.bks-more-genres > summary.is-on { color: var(--bk-paper); border-bottom-color: var(--bk-accent); }
+.bks-more-genres > summary:hover { color: white; }
+.bks-more-genres [role="menu"] {
+  position: absolute; z-index: 30; top: 100%; left: 0; min-width: 14rem; display: flex; flex-direction: column; padding: 6px;
+  background: var(--bk-panel); border: 1px solid var(--bk-line-strong); border-radius: 8px; box-shadow: 0 14px 36px rgba(0,0,0,.5); }
+.bks-shelf-switch .bks-more-genres [role="menu"] button {
+  justify-content: space-between; min-height: 38px; padding: 8px 10px; border-bottom: 0; border-radius: 5px; color: var(--bk-text); }
+.bks-shelf-switch .bks-more-genres [role="menu"] button:hover { background: #ffffff10; }
+.bks-shelf-switch .bks-more-genres [role="menu"] button[aria-pressed="true"] { color: var(--bk-accent-hi); }
+.bks-subgenres { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; }
+.bks-subgenre {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 11px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #76857585; background: #142720; color: #d2dccc; font: 500 .85rem var(--bk-sans); }
+.bks-subgenre span { color: var(--bk-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.bks-subgenre:hover { border-color: var(--bk-gilt); color: white; }
+.bks-subgenre[aria-pressed="true"] { border-color: var(--bk-accent); background: color-mix(in srgb, var(--bk-accent) 18%, #142720); color: var(--bk-paper); }
+.bks-dept-note { margin: 0 0 12px; color: var(--bk-soft); font-size: .9rem; }
+.bks-letter-jump { margin-bottom: 14px; }
+.bks-letter-tab {
+  position: absolute; z-index: 2; top: -11px; right: -6px; min-width: 22px; height: 22px; display: grid; place-items: center; padding: 0 4px; box-sizing: border-box;
+  border-radius: 4px; background: var(--bk-panel); border: 1px solid var(--bk-gilt); color: var(--bk-accent-hi);
+  font: 700 12px/1 var(--bk-serif); box-shadow: 0 2px 6px rgba(0,0,0,.45); pointer-events: none; scroll-margin: 120px; }
+@container (max-width: 580px) { .bks-more-genres > summary { font-size: .875rem; } }
+/* A department's header: the genre sections get their own row, then search, filters and sort. */
+.bks-catalog-dept .bks-genre-bar { grid-area: 2 / 2 / 3 / -2; padding-right: 0; margin-bottom: 0; }
+.bks-catalog-dept .bks-subgenres { grid-area: 3 / 2 / 4 / -2; padding: 2px 0 6px; }
+.bks-catalog-dept .bks-toolbar { grid-area: 4 / 2 / 5 / -2; justify-content: flex-start; }
+.bks-catalog-dept .bks-toolbar .bks-search-field { flex: 0 1 24rem; }
+.bks-catalog-dept .bks-toolbar .bks-sort-label { margin-left: auto; }
+@container (max-width: 1000px) { .bks-catalog-dept .bks-toolbar { grid-area: 4 / 1 / 5 / -1; } }
+.bks-genre-bar .bks-genre-overflow { display: none; }
+.bks-catalog-dept .bks-subgenres { padding-top: 12px; }
+@container (max-width: 580px) {
+  .bks-catalog-dept .bks-genre-bar { flex-wrap: nowrap; justify-content: flex-start; gap: 0 18px; overflow-x: auto; scrollbar-width: none; margin-inline: -4px; padding-inline: 4px; }
+  .bks-catalog-dept .bks-genre-bar::-webkit-scrollbar { display: none; }
+  .bks-catalog-dept .bks-genre-bar button { flex: none; white-space: nowrap; }
+  .bks-catalog-dept .bks-genre-bar .bks-tab-count { display: inline; }
+  .bks-genre-bar .bks-more-genres { display: none; }
+  .bks-genre-bar .bks-genre-overflow { display: inline-flex; }
+  .bks-catalog-dept .bks-subgenres { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+  .bks-catalog-dept .bks-subgenres::-webkit-scrollbar { display: none; }
+  .bks-subgenre { flex: none; white-space: nowrap; }
+  .bks-catalog-dept .bks-toolbar .bks-sort { width: 8.5rem; }
+}
+.bks-subgenre-sep { align-self: center; margin: 0 2px 0 8px; color: var(--bk-muted); font: 500 .78rem var(--bk-sans); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+.bks-subgenre.is-general { background: transparent; border-style: dashed; }
