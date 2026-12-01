@@ -10,6 +10,7 @@ import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
 import { TopShelfPage, ReadingOrdersPage, MyShelvesPage } from './Discover';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
+import BooksSearch from './BooksSearch';
 import BkIcon from './icons';
 import { getJson, chosenLibrary, chooseLibrary, BOOKS_ATTENTION_EVENT } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
@@ -175,7 +176,6 @@ function LibrarySwitch({ library, onLibrary }) {
 function BooksTopbar({ onMenu }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [q, setQ] = useState('');
   const [menu, setMenu] = useState(false);
   const user = getUser();
   useEffect(() => { setMenu(false); }, [location.pathname]);
@@ -185,15 +185,11 @@ function BooksTopbar({ onMenu }) {
     document.addEventListener('click', close);
     return () => document.removeEventListener('click', close);
   }, [menu]);
-  const search = e => { e.preventDefault(); navigate(`/books/library${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`); };
   return (
     <header className="bks-topbar">
       <button type="button" className="bks-iconbtn bks-menu-btn" aria-label="Open menu" onClick={onMenu}><BkIcon name="menu" /></button>
       <BooksBrand mobile />
-      <form className="bks-search" role="search" onSubmit={search}>
-        <BkIcon name="search" size={18} />
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search books, authors, series" aria-label="Search books" />
-      </form>
+      <BooksSearch />
       {/* The AI activity feed (shared with comics; admins only, Appearance switch). */}
       <AiActivity />
       {user && (

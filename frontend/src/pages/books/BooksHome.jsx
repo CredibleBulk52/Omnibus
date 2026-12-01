@@ -5,6 +5,7 @@ import { Bookcase } from './shelves';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
 import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './booksApi';
 import { bookFilters, browseBooks } from './bookFilters';
+import { textMatches } from './searchMatch';
 import BkIcon from './icons';
 
 const views = [
@@ -23,7 +24,7 @@ function matches(row, tab, needle) {
   if (!needle) return true;
   const fields = [row.name, row.title, row.series?.name, ...(row.authors || []).map(a => a.name)];
   if (tab === 'series') fields.push(...(row.entries || []).map(book => book.title));
-  return fields.some(text => text?.toLocaleLowerCase().includes(needle));
+  return textMatches(fields, needle);
 }
 
 export default function BooksLibrary({ tab = 'books' }) {

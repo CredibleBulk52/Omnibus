@@ -78,6 +78,16 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     return r ? { ...r, finished: !!r.finished } : null;
   };
 
+  // The next book in the book's main series, for the reader's end card (2026-12-01, like the comics' next issue).
+  const nextInSeries = id => {
+    const e = db.prepare('SELECT e.series_id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC LIMIT 1').get(id);
+    if (!e) return null;
+    const list = db.prepare(`SELECT b.id, b.title, e.position, b.cover_copy_id, b.cover_file FROM book_series_entries e JOIN books b ON b.id = e.book_id
+      WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`).all(e.series_id);
+    const n = list[list.findIndex(x => x.id === id) + 1];
+    return n ? { id: n.id, title: n.title, position: n.position, series: e.name, hasCover: !!(n.cover_copy_id || n.cover_file),
+      readable: copiesOf(n.id).length > 0 } : null;
+  };
   // Everything the reader opens with. ?format= asks for a copy in that format (the reader's choice).
   app.get('/api/bookshelf/books/:id/reading', requireAuth, send(req => {
     const user = mine(req), b = bookRow(req.params.id);
@@ -88,7 +98,7 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     const want = String(req.query.format || place?.format || '').toLowerCase();
     const copy = copies.find(c => c.format.toLowerCase() === want) || copies[0];
     return {
-      book: { id: b.id, title: b.title, subtitle: b.subtitle, authors: authorsOf.all(b.id).map(a => a.name), hasCover: !!(b.cover_copy_id || b.cover_file) },
+      book: { id: b.id, title: b.title, subtitle: b.subtitle, authors: authorsOf.all(b.id).map(a => a.name), hasCover: !!(b.cover_copy_id || b.cover_file), next: nextInSeries(b.id) },
       copy: { id: copy.id, format: copy.format.toLowerCase(), size: copy.size },
       copies: copies.map(c => ({ id: c.id, format: c.format.toLowerCase(), size: c.size })),
       place, annotations: annotationsOf(user, b.id), prefs: prefsOf(user),
@@ -165,6 +175,30 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     const user = mine(req), prefs = { ...prefsOf(user), ...cleanPrefs(req.body || {}) };
     db.prepare("INSERT INTO book_reader_prefs (user_id, prefs) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, updated_at = datetime('now')").run(user, JSON.stringify(prefs));
     return { prefs };
+  }));
+
+  // Mark as read or unread from the book page or a list (2026-12-01, like comics' batch mark-read). Read: finished,
+  // the place kept. Unread: the place cleared, so the book starts again; bookmarks and highlights stay.
+  app.post('/api/bookshelf/batch/mark-read', requireAuth, send(req => {
+    const user = mine(req), body = req.body || {};
+    const ids = [...new Set((Array.isArray(body.bookIds) ? body.bookIds : []).map(String))].slice(0, 500);
+    if (!ids.length || typeof body.read !== 'boolean') throw fail('Books and read (true or false) are needed.');
+    const known = ids.filter(i => bookRow(i));
+    const read = db.prepare(`INSERT INTO book_reading (user_id, book_id, fraction, finished, finished_at) VALUES (?, ?, 1, 1, datetime('now'))
+      ON CONFLICT(user_id, book_id) DO UPDATE SET finished = 1, finished_at = COALESCE(finished_at, datetime('now')), fraction = 1, updated_at = datetime('now')`);
+    const unread = db.prepare('DELETE FROM book_reading WHERE user_id = ? AND book_id = ?');
+    db.transaction(() => { for (const b of known) (body.read ? read : unread).run(user, b); })();
+    return { ok: true, updated: known.length };
+  }));
+  // This reader and one book, for the book page: place, dates, and how many bookmarks, highlights and notes.
+  app.get('/api/bookshelf/books/:id/mine', requireAuth, send(req => {
+    const user = mine(req);
+    if (!bookRow(req.params.id)) throw fail('Book not found', 404);
+    const r = db.prepare(`SELECT format, fraction, chapter, finished, started_at AS startedAt, updated_at AS updatedAt, finished_at AS finishedAt
+      FROM book_reading WHERE user_id = ? AND book_id = ?`).get(user, req.params.id);
+    const n = db.prepare(`SELECT SUM(kind = 'bookmark') AS bookmarks, SUM(kind = 'highlight') AS highlights, SUM(note IS NOT NULL AND note != '') AS notes
+      FROM book_annotations WHERE user_id = ? AND book_id = ?`).get(user, req.params.id);
+    return { place: r ? { ...r, finished: !!r.finished } : null, bookmarks: n.bookmarks || 0, highlights: n.highlights || 0, notes: n.notes || 0 };
   }));
 
   // Continue Reading: books started and not finished, most recent first.

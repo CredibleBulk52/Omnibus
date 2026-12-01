@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import * as api from './readerApi';
 import * as store from './offlineBooks';
+import { reportProblem } from '../../../components/ReportProblem';
 import './bookReader.css';
 
 // ─── The Books reader (2026-12-01; user: EPUB, AZW3, MOBI and PDF; paged by default; reading comfort; bookmarks and
@@ -25,6 +26,17 @@ const FONTS = { book: ['Book’s own', null], serif: ['Serif', "Georgia, 'Iowan 
 const DEFAULTS = { theme: 'dark', font: 'book', size: 100, spacing: 1.5, margin: 40, flow: 'paginated', columns: 'auto', justify: true };
 const HIGHLIGHTS = { yellow: '#f2cf3d', green: '#6fcf7c', blue: '#6aaef0', pink: '#f28cb8' };
 const pct = f => `${Math.round((f || 0) * 100)}%`;
+// How pages turn (2026-12-01, the comics reader's "Turn pages with"): tap or click zones (the sides, or the whole page
+// for the next page), swipe, keyboard, mouse wheel. Kept per device like the comics reader, since a phone and a
+// desktop want different ones; only choices that differ from the defaults are stored.
+const TURNS_KEY = 'omnibus.bookreader.turns.v1';
+const TURN_DEFAULTS = { zones: true, zoneMode: 'sides', swipe: true, keyboard: true, wheel: true };
+function loadTurns() { try { return { ...TURN_DEFAULTS, ...JSON.parse(localStorage.getItem(TURNS_KEY) || '{}') }; } catch { return { ...TURN_DEFAULTS }; } }
+function saveTurns(t) {
+  const changed = Object.fromEntries(Object.entries(t).filter(([k, v]) => TURN_DEFAULTS[k] !== v));
+  try { localStorage.setItem(TURNS_KEY, JSON.stringify(changed)); } catch { /* private window */ }
+}
+const touchDevice = () => !!window.matchMedia?.('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0;
 const newId = () => 'an_' + (globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 const oneWord = s => /^[\p{L}][\p{L}'’-]{0,39}$/u.test(String(s || '').trim());
 
@@ -56,8 +68,13 @@ function applyLayout(view, p) {
   r.setStyles?.(bookCss(p));
 }
 
+// A new book (the end card's next in the series) starts a fresh reader: its own format, place and notes.
 export default function BookReader() {
   const { id } = useParams();
+  return <Reader key={id} id={id} />;
+}
+
+function Reader({ id }) {
   const navigate = useNavigate();
   const host = useRef(null), viewRef = useRef(null), engine = useRef({}), dataRef = useRef(null), blobRef = useRef(null);
   const [status, setStatus] = useState('loading');
@@ -77,8 +94,13 @@ export default function BookReader() {
   const [popover, setPopover] = useState(null);
   const [finished, setFinished] = useState(false);
   const [message, setMessage] = useState('');
-  const prefsRef = useRef(prefs), notesRef = useRef(notes), locRef = useRef(loc), savedRef = useRef(saved);
-  prefsRef.current = prefs; notesRef.current = notes; locRef.current = loc; savedRef.current = saved;
+  const [turns, setTurns] = useState(loadTurns);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [endCard, setEndCard] = useState(false);
+  const [scrub, setScrub] = useState(null);   // { fraction, x }: the position slider's tooltip
+  const chapters = useRef([]);                 // [{ index, label }] in book order, for the slider's tooltip
+  const prefsRef = useRef(prefs), notesRef = useRef(notes), locRef = useRef(loc), savedRef = useRef(saved), turnsRef = useRef(turns);
+  prefsRef.current = prefs; notesRef.current = notes; locRef.current = loc; savedRef.current = saved; turnsRef.current = turns;
 
   const say = useCallback(text => { setMessage(text); setTimeout(() => setMessage(m => (m === text ? '' : m)), 3500); }, []);
 
@@ -160,6 +182,11 @@ export default function BookReader() {
       view.addEventListener('external-link', e => { e.preventDefault(); window.open(e.detail.a.href, '_blank', 'noopener'); });
       applyLayout(view, p);
       setToc(view.book.toc || []);
+      chapters.current = flatToc(view.book.toc || []).map(t => { try { return { index: view.resolveNavigation(t.href)?.index, label: t.label?.trim() }; } catch { return null; } })
+        .filter(t => Number.isInteger(t?.index) && t.label).sort((a, b) => a.index - b.index);
+      // Swipe and the wheel over the page's edges (outside the book's frame).
+      view.addEventListener('touchmove', blockSwipe, { capture: true, passive: false });
+      view.addEventListener('wheel', onWheel, { passive: false });
       document.title = `${d.book.title} · Omnibus`;
       // Where to start: the saved place in this format; another format's place by its fraction; else the text.
       const place = d.place;
@@ -188,18 +215,54 @@ export default function BookReader() {
   }, [say]);
 
   // ── Inside the book: keys, taps, selection ──
-  const turn = useCallback(dir => { const v = viewRef.current; if (!v) return; dir < 0 ? v.goLeft() : v.goRight(); }, []);
+  // Turning past the last page shows the end card (like the comics reader's): marked as finished, and the next book.
+  const turn = useCallback(async dir => {
+    const v = viewRef.current; if (!v) return;
+    const forward = (v.book?.dir === 'rtl') ? dir < 0 : dir > 0;
+    const before = locRef.current;
+    if (forward && v.renderer?.atEnd && prefsRef.current.flow !== 'scrolled') { setEndCard(true); return; }
+    await (dir < 0 ? v.goLeft() : v.goRight());
+    if (forward && before) setTimeout(() => { const now = locRef.current; if (now?.cfi === before.cfi && (now?.fraction || 0) > 0.9) setEndCard(true); }, 250);
+  }, []);
+  const exitRef = useRef(null), openRef = useRef({});
+  openRef.current = { endCard, selection, popover, panel };
   const onKey = useCallback(e => {
-    if (e.target?.closest?.('input, textarea, select')) return;
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); turn(-1); }
-    else if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) { e.preventDefault(); turn(1); }
-    else if (e.key === ' ' && e.shiftKey) { e.preventDefault(); turn(-1); }
-    else if (e.key === 'Escape') { setSelection(null); setPopover(null); setPanel(p => (p ? null : p)); }
+    // Typing in a field is left alone; the position slider turns pages like the rest of the reader.
+    if (e.target?.closest?.('input:not([type=range]), textarea, select') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key, keys = turnsRef.current.keyboard;
+    if (keys && (k === 'ArrowLeft' || k === 'PageUp' || k === 'a' || k === 'A' || (k === ' ' && e.shiftKey))) { e.preventDefault(); turn(-1); }
+    else if (keys && (k === 'ArrowRight' || k === 'PageDown' || k === 'd' || k === 'D' || k === ' ')) { e.preventDefault(); turn(1); }
+    else if (k === 'f' || k === 'F') { e.preventDefault(); toggleFullscreen(); }
+    else if (k === 'Escape') {
+      // Close what is open first; with nothing open, back to the book's page (as in the comics reader).
+      const u = openRef.current;
+      if (u.endCard || u.selection || u.popover || u.panel) { setEndCard(false); setSelection(null); setPopover(null); setPanel(null); }
+      else if (!document.fullscreenElement) exitRef.current?.();
+    }
   }, [turn]);
   useEffect(() => { window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [onKey]);
 
+  // Swipe off: the engine's own swipe is stopped before it sees the finger (pinch zoom still works).
+  function blockSwipe(e) {
+    if (turnsRef.current.swipe || prefsRef.current.flow === 'scrolled' || e.touches?.length > 1) return;
+    e.preventDefault(); e.stopPropagation();
+  }
+  // The mouse wheel or a trackpad turns pages (paged only; scrolling books scroll). One turn per gesture.
+  const wheelAt = useRef(0);
+  function onWheel(e) {
+    if (!turnsRef.current.wheel || prefsRef.current.flow === 'scrolled' || e.ctrlKey) return;
+    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (Math.abs(d) < 8) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - wheelAt.current < 450) { wheelAt.current = now; return; }
+    wheelAt.current = now;
+    turn(d > 0 ? 1 : -1);
+  }
   function attachDoc(doc, index) {
     doc.addEventListener('keydown', onKey);
+    doc.defaultView?.addEventListener('touchmove', blockSwipe, { capture: true, passive: false });
+    doc.addEventListener('wheel', onWheel, { passive: false });
     const frame = () => doc.defaultView?.frameElement?.getBoundingClientRect?.() || { left: 0, top: 0 };
     doc.addEventListener('pointerup', () => setTimeout(() => {
       const sel = doc.getSelection();
@@ -213,10 +276,13 @@ export default function BookReader() {
     doc.addEventListener('click', e => {
       const sel = doc.getSelection();
       if ((sel && !sel.isCollapsed) || e.target.closest?.('a')) return;
-      const x = frame().left + e.clientX, w = window.innerWidth;
-      if (prefsRef.current.flow !== 'scrolled' && x < w * 0.28) turn(-1);
-      else if (prefsRef.current.flow !== 'scrolled' && x > w * 0.72) turn(1);
-      else { setChrome(c => !c); setSelection(null); }
+      const x = frame().left + e.clientX, y = frame().top + e.clientY, w = window.innerWidth;
+      const t = turnsRef.current, paged = prefsRef.current.flow !== 'scrolled';
+      const menu = () => { setChrome(c => !c); setSelection(null); };
+      if (!paged || !t.zones) return menu();
+      // Whole page: a tap anywhere is the next page; the top fifth shows the menu.
+      if (t.zoneMode === 'whole') return y < window.innerHeight * 0.2 ? menu() : turn(1);
+      if (x < w * 0.28) turn(-1); else if (x > w * 0.72) turn(1); else menu();
     });
   }
 
@@ -288,6 +354,35 @@ export default function BookReader() {
     prefsTimer.current = setTimeout(() => api.putPrefs(next).catch(() => {}), 800);
   }
 
+  function setTurn(key, value) { const next = { ...turnsRef.current, [key]: value }; setTurns(next); saveTurns(next); }
+
+  // ── Full screen (button or F) ──
+  useEffect(() => {
+    const on = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  function toggleFullscreen() {
+    if (!document.fullscreenEnabled) return;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+
+  // The chapter at a position of the slider (its tooltip).
+  function chapterAt(fraction) {
+    const v = viewRef.current, starts = v?.getSectionFractions?.() || [];
+    let section = 0;
+    for (let i = 0; i < starts.length; i++) if (starts[i] <= fraction) section = i;
+    let label = '';
+    for (const c of chapters.current) { if (c.index <= section) label = c.label; else break; }
+    return label;
+  }
+  function scrubAt(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    setScrub({ fraction: f, x: e.clientX });
+  }
+
   // ── Finished ──
   async function markFinished(done) {
     setFinished(done);
@@ -316,6 +411,10 @@ export default function BookReader() {
   const isPdf = data?.copy.format === 'pdf';
   const style = { '--bkr-bg': theme.bg, '--bkr-fg': theme.fg, '--bkr-soft': theme.soft, '--bkr-link': theme.link };
   const exit = () => navigate(`/books/book/${encodeURIComponent(id)}`);
+  exitRef.current = exit;
+  // The end card marks the book finished (the reader turned past its last page); it can be undone there.
+  useEffect(() => { if (endCard && !finished) markFinished(true); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [endCard]);
+  const next = data?.book.next;
   const close = () => setPanel(null);
 
   return (
@@ -329,6 +428,8 @@ export default function BookReader() {
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'notes' ? null : 'notes'))} aria-label="Bookmarks and highlights" title="Bookmarks and highlights" disabled={status !== 'ready'}>✎</button>
           <button type="button" className={`bkr-icon${bookmarkHere ? ' is-on' : ''}`} onClick={toggleBookmark} aria-pressed={!!bookmarkHere} aria-label={bookmarkHere ? 'Remove the bookmark on this page' : 'Bookmark this page'} title="Bookmark" disabled={status !== 'ready'}>{bookmarkHere ? '★' : '☆'}</button>
           <button type="button" className="bkr-icon bkr-aa" onClick={() => setPanel(p => (p === 'settings' ? null : 'settings'))} aria-label="Reading settings" title="Reading settings" disabled={status !== 'ready'}>Aa</button>
+          {document.fullscreenEnabled && <button type="button" className={`bkr-icon${fullscreen ? ' is-on' : ''}`} onClick={toggleFullscreen} aria-pressed={fullscreen}
+            aria-label={fullscreen ? 'Leave full screen' : 'Full screen'} title="Full screen (F)">⛶</button>}
           {store.offlineSupported() && <button type="button" className={`bkr-icon${saved ? ' is-on' : ''}`} onClick={toggleOffline} disabled={status !== 'ready' || savingOffline}
             aria-pressed={!!saved} aria-label={saved ? 'Remove from this device' : 'Save on this device for offline reading'} title={saved ? 'On this device' : 'Save for offline'}>{savingOffline ? '…' : saved ? '⤓✓' : '⤓'}</button>}
         </div>
@@ -347,8 +448,14 @@ export default function BookReader() {
       <footer className="bkr-bottom" aria-label="Progress">
         {status === 'ready' && <>
           <span className="bkr-chapter">{loc?.chapter || ''}</span>
-          <input type="range" min="0" max="1" step="0.001" value={loc?.fraction || 0} aria-label="Position in the book"
-            onChange={e => viewRef.current?.goToFraction(Number(e.target.value))} />
+          <span className="bkr-scrub">
+            <input type="range" min="0" max="1" step="0.001" value={loc?.fraction || 0} aria-label="Position in the book"
+              aria-valuetext={`${pct(loc?.fraction)}${loc?.chapter ? `, ${loc.chapter}` : ''}`}
+              onPointerMove={scrubAt} onPointerDown={scrubAt} onPointerLeave={() => setScrub(null)} onBlur={() => setScrub(null)}
+              onChange={e => viewRef.current?.goToFraction(Number(e.target.value))} />
+            {scrub && <span className="bkr-scrub-tip" style={{ left: Math.min(Math.max(scrub.x, 110), window.innerWidth - 110) }} aria-hidden="true">
+              {chapterAt(scrub.fraction) && <b>{chapterAt(scrub.fraction)}</b>}<span>{pct(scrub.fraction)}</span></span>}
+          </span>
           <span className="bkr-pct">{loc?.page ? `p. ${loc.page} · ` : ''}{pct(loc?.fraction)}</span>
           {!online && <span className="bkr-offline" title="Changes are kept and sent when the connection is back">Offline</span>}
           {(finished || (loc?.fraction || 0) >= 0.98) && <button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => markFinished(!finished)}>{finished ? 'Finished ✓' : 'Mark as finished'}</button>}
@@ -356,6 +463,26 @@ export default function BookReader() {
       </footer>
 
       {message && <div className="bkr-toast" role="status">{message}</div>}
+
+      {endCard && <div className="bkr-end" role="dialog" aria-label="The end of the book">
+        <div className="bkr-end-card">
+          <p className="bkr-soft">You reached the end of</p>
+          <strong className="bkr-end-title">{data?.book.title}</strong>
+          <p className="bkr-end-done">{finished ? <>Marked as finished ✓ <button type="button" className="bkr-link" onClick={() => markFinished(false)}>Undo</button></>
+            : <button type="button" className="bkr-btn" onClick={() => markFinished(true)}>Mark as finished</button>}</p>
+          {next && <div className="bkr-end-next">
+            <span className="bkr-soft">Next in {next.series}{next.position ? ` · Book ${next.position}` : ''}</span>
+            <strong>{next.title}</strong>
+            {next.readable && online
+              ? <button type="button" className="bkr-btn is-on" onClick={() => navigate(`/books/read/${encodeURIComponent(next.id)}`)}>Start reading</button>
+              : <button type="button" className="bkr-btn" onClick={() => navigate(`/books/book/${encodeURIComponent(next.id)}`)}>See the book</button>}
+          </div>}
+          <div className="bkr-pop-actions">
+            <button type="button" className="bkr-btn" onClick={exit}>Back to the book</button>
+            <button type="button" className="bkr-btn" onClick={() => setEndCard(false)}>Keep reading</button>
+          </div>
+        </div>
+      </div>}
 
       {selection && <div className="bkr-select" style={{ left: Math.min(Math.max(selection.x, 150), window.innerWidth - 150), top: selection.y > 120 ? selection.y - 12 : selection.bottom + 56 }}
         role="toolbar" aria-label="Selected text">
@@ -384,11 +511,14 @@ export default function BookReader() {
         {panel === 'search' && <SearchPanel view={viewRef.current} onGo={cfi => { viewRef.current?.goTo(cfi); }} />}
         {panel === 'notes' && <NotesPanel notes={notes} onGo={n => { viewRef.current?.goTo(n.cfi); close(); }} onOpen={n => setPopover({ kind: 'note', note: n, editing: true })} />}
         {panel === 'settings' && <Settings prefs={prefs} set={setPref} isPdf={isPdf} copies={data?.copies || []} format={data?.copy.format}
-          onFormat={f => { setPanel(null); setFormat(f); }} finished={finished} onFinished={markFinished} />}
+          onFormat={f => { setPanel(null); setFormat(f); }} finished={finished} onFinished={markFinished} turns={turns} setTurn={setTurn}
+          onReport={() => { setPanel(null); reportProblem({ type: 'page', id, label: `Book: ${data?.book.title || id}`, kinds: ['file', 'metadata', 'other'] }); }} />}
       </aside>}
     </div>
   );
 }
+
+const flatToc = items => items.flatMap(t => [t, ...flatToc(t.subitems || [])]);
 
 function Toc({ items, current, onGo, depth = 0 }) {
   if (!items?.length) return depth ? null : <p className="bkr-soft">This book has no table of contents.</p>;
@@ -467,7 +597,14 @@ function NotePopover({ note, editing, onClose, onSave, onDelete }) {
   </div>;
 }
 
-function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished }) {
+function Switch({ on, label, desc, onChange }) {
+  return <button type="button" role="switch" aria-checked={on} className="bkr-switch" onClick={() => onChange(!on)}>
+    <span className="bkr-switch-text"><b>{label}</b><small>{desc}</small></span><span className={`bkr-switch-track${on ? ' is-on' : ''}`} aria-hidden="true"><span /></span>
+  </button>;
+}
+
+function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport }) {
+  const touch = touchDevice(), paged = prefs.flow !== 'scrolled' || isPdf;
   const Seg = ({ k, options }) => <div className="bkr-seg">{options.map(([v, l]) =>
     <button key={String(v)} type="button" aria-pressed={prefs[k] === v} className={prefs[k] === v ? 'is-on' : ''} onClick={() => set(k, v)}>{l}</button>)}</div>;
   return <div className="bkr-settings">
@@ -484,6 +621,18 @@ function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFin
     {copies.length > 1 && <label className="bkr-field"><span>Format</span><select value={format} onChange={e => onFormat(e.target.value)}>
       {copies.map(c => <option key={c.id} value={c.format}>{c.format.toUpperCase()}</option>)}</select>
       <small className="bkr-soft">Bookmarks and highlights belong to the format they were made in.</small></label>}
-    <div className="bkr-field"><span>This book</span><button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => onFinished(!finished)}>{finished ? 'Finished ✓ (undo)' : 'Mark as finished'}</button></div>
+    <div className="bkr-field" role="group" aria-label="Turn pages with"><span>Turn pages with</span>
+      {!paged && <small className="bkr-soft">The book scrolls; these apply when it turns pages.</small>}
+      <Switch on={turns.zones} label={touch ? 'Tap zones' : 'Click zones'} onChange={v => setTurn('zones', v)}
+        desc={!turns.zones ? 'A tap only shows or hides the menu.' : turns.zoneMode === 'whole' ? 'Tap anywhere for the next page; the top of the page shows the menu.' : 'The left and right edges turn the page; the middle shows the menu.'} />
+      {turns.zones && <div className="bkr-seg bkr-seg-sub">{[['sides', 'Sides'], ['whole', 'Whole page = next']].map(([m, l]) =>
+        <button key={m} type="button" aria-pressed={turns.zoneMode === m} className={turns.zoneMode === m ? 'is-on' : ''} onClick={() => setTurn('zoneMode', m)}>{l}</button>)}</div>}
+      {touch && <Switch on={turns.swipe} label="Swipe" desc="Swipe sideways to turn the page." onChange={v => setTurn('swipe', v)} />}
+      <Switch on={turns.keyboard} label="Keyboard" desc="← → or A / D, Space, Page Up / Down." onChange={v => setTurn('keyboard', v)} />
+      {!touch && <Switch on={turns.wheel} label="Mouse wheel" desc="Scrolling the wheel or trackpad turns the page." onChange={v => setTurn('wheel', v)} />}
+      <small className="bkr-soft">Kept on this device.</small>
+    </div>
+    <div className="bkr-field"><span>This book</span><button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => onFinished(!finished)}>{finished ? 'Finished ✓ (undo)' : 'Mark as finished'}</button>
+      <button type="button" className="bkr-link bkr-report" onClick={onReport}>⚑ Report a problem with this book</button></div>
   </div>;
 }

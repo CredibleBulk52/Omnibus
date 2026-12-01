@@ -1,4 +1,5 @@
 import { shelfOf } from './booksApi';
+import { textMatches } from './searchMatch';
 
 export const bookFilters = [
   { key: 'genre', label: 'Genre', values: book => book.genres || [] },
@@ -37,7 +38,7 @@ export function browseBooks(books, params, shelf) {
     if (needle) {
       const terms = [book.title, book.subtitle, book.series?.name, book.line?.name, book.isbn,
         ...(book.authors || []).map(person => person.name), ...values.flat()];
-      if (!terms.some(term => keyOf(term).includes(needle))) continue;
+      if (!textMatches(terms, needle)) continue;
     }
     const matches = values.map((items, index) => !selected[index] || items.some(item => keyOf(item) === selected[index]));
     const misses = matches.filter(match => !match).length;

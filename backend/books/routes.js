@@ -109,6 +109,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       lastScan: last && { ...last, stats: last.stats ? JSON.parse(last.stats) : null } });
   });
 
+  // Search suggestions for the top bar (bookSearch.js, 2026-12-01): books, series, authors, genres; forgiving matching.
+  const { suggestBooks } = require('./bookSearch');
+  app.get('/api/bookshelf/suggest', requireAuth, (req, res) => {
+    res.json({ results: suggestBooks(db, String(req.query.q || '').slice(0, 200), { library: libOf(req), limit: Math.min(20, Number(req.query.limit) || 8) }) });
+  });
+
   app.get('/api/bookshelf/books', requireAuth, (req, res) => {
     const sort = req.query.sort === 'recent' ? 'b.created_at DESC, b.sort_title' : req.query.sort === 'year' ? 'b.year IS NULL, b.year DESC, b.sort_title' : 'b.sort_title';
     const library = libOf(req);
@@ -143,7 +149,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       // The standard record's other fields (2026-11-26).
       line: b.line ? { name: b.line, number: b.line_index || null } : null, firstPublished: b.first_published || null, pages: b.pages || null,
       identifiers: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme').all(b.id),
-      metadataStatus: b.metadata_status || null, junkTitle: !!b.junk_title });
+      metadataStatus: b.metadata_status || null, junkTitle: !!b.junk_title,
+      // For the Metadata tab (2026-12-01): everyone credited, the library, when it was added, where the details came from.
+      credits: db.prepare(`SELECT p.id, p.name, c.role FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.role = 'author' DESC, c.role, c.position`).all(b.id),
+      library: (libsOf().find(l => l.id === b.library_id) || null)?.name || null, addedAt: b.created_at || null,
+      sources: [...new Set(Object.values((() => { try { return JSON.parse(b.field_sources || '{}') || {}; } catch { return {}; } })()))].filter(v => typeof v === 'string') });
   });
 
   app.get('/api/bookshelf/authors', requireAuth, (req, res) => {

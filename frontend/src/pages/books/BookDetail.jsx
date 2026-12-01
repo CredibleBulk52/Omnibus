@@ -7,12 +7,14 @@ import { useConfirm } from '../../components/Confirm';
 import { BookCover, clothFor } from './BookCard';
 import { WoodShelf } from './shelves';
 import BookMetadata from './admin/BookMetadata';
-import { getJson, fileSize, coverUrl, shelfOf, shelfLabels } from './booksApi';
+import BookFacts from './BookFacts';
+import { reportProblem } from '../../components/ReportProblem';
+import { getJson, fileSize, coverUrl } from './booksApi';
 import { savedMeta, offlineSupported } from './reader/offlineBooks';
 
 // Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
 const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];
-function ReadButton({ book }) {
+function ReadButton({ book, revision = 0 }) {
   const navigate = useNavigate();
   const [place, setPlace] = useState(undefined), [onDevice, setOnDevice] = useState(false);
   useEffect(() => {
@@ -20,7 +22,7 @@ function ReadButton({ book }) {
     getJson(`/api/bookshelf/books/${encodeURIComponent(book.id)}/reading`).then(d => { if (live) setPlace(d.place || null); }, () => { if (live) setPlace(null); });
     if (offlineSupported()) savedMeta(book.id).then(m => { if (live) setOnDevice(!!m); }, () => {});
     return () => { live = false; };
-  }, [book.id]);
+  }, [book.id, revision]);
   const label = place?.finished ? 'Read again' : place?.fraction > 0 ? `Continue reading · ${Math.round(place.fraction * 100)}%` : 'Read';
   return <div className="bks-read-row">
     <button type="button" className="bks-btn bks-btn-primary bks-read-btn" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>{label}</button>
@@ -46,6 +48,9 @@ function BookPage({ id, toolsOpen }) {
   const [shelves, setShelves] = useState({});
   const [manageOpen, setManageOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // This reader and the book (readerRoutes.js /mine): finished or not, for Mark as read / unread and the Metadata tab.
+  const [mine, setMine] = useState(null);
+  const [marking, setMarking] = useState(false);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const base = `/books/book/${encodeURIComponent(id)}`;
   const library = `/books/library${location.state?.librarySearch || ''}`;
@@ -58,6 +63,12 @@ function BookPage({ id, toolsOpen }) {
     getJson(`/api/bookshelf/books/${encodeURIComponent(id)}`, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) { setBook(data); setError(null); } },
         err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  }, [id, revision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/mine`, { signal: controller.signal })
+      .then(d => { if (!controller.signal.aborted) setMine(d); }, () => {});
     return () => controller.abort();
   }, [id, revision]);
   useEffect(() => { if (book) document.title = `${book.title} · Books · Omnibus`; }, [book]);
@@ -78,6 +89,16 @@ function BookPage({ id, toolsOpen }) {
     setManageOpen(false);
     navigate(base + '/metadata' + (edit ? '?edit=1' : ''), { state: location.state });
   }
+  // Mark as read or unread (2026-12-01, like comics). Unread starts the book again; bookmarks and highlights stay.
+  async function markRead(read) {
+    setManageOpen(false);
+    setMarking(true);
+    try {
+      await getJson('/api/bookshelf/batch/mark-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookIds: [id], read }) });
+      refresh();
+    } catch (err) { setError(err.message); }
+    setMarking(false);
+  }
   async function remove() {
     setManageOpen(false);
     if (!await confirm({ title: 'Delete from library?', message: `Remove “${book.title}” and its catalog edits? Its ${book.copies.length === 1 ? 'ebook file stays' : 'ebook files stay'} on disk. Future scans skip the current file paths.`, confirmLabel: 'Delete from library', danger: true })) return;
@@ -88,12 +109,6 @@ function BookPage({ id, toolsOpen }) {
     } catch (err) { setError(err.message); setDeleting(false); }
   }
   if (!book) return <div className="bks-wrap"><BkBack to={library} label="Library" />{error ? <BkError onRetry={refresh}>{error}</BkError> : <BkLoading />}</div>;
-  const facts = [['Shelf', shelfLabels[shelfOf(book)]], ['First published', book.firstPublished], ['Edition year', book.year],
-    ['Edition date', book.editionDate], ['Publisher', book.publisher], ['Language', book.language], ['Pages', book.pages],
-    ['Audience', book.audience], ['Publisher line', [book.line?.name, book.line?.number].filter(Boolean).join(' · ')], ['ISBN', book.isbn], ['ASIN', book.asin]];
-  for (const { scheme, value } of book.identifiers || []) {
-    if (!facts.some(([k, v]) => k.toLowerCase() === scheme.toLowerCase() && v === value)) facts.push([scheme, value]);
-  }
   const tint = book.hasCover ? { '--bks-hero-img': `url("${coverUrl(book.id)}")` } : { '--bks-hero-tint': clothFor(book.title)[0] };
   return (
     <>
@@ -117,7 +132,7 @@ function BookPage({ id, toolsOpen }) {
                   {(book.tags || []).map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}
                 </div>
               )}
-              {book.copies.some(c => READABLE.includes(String(c.format).toLowerCase())) && <ReadButton book={book} />}
+              {book.copies.some(c => READABLE.includes(String(c.format).toLowerCase())) && <ReadButton book={book} revision={revision} />}
               <div className="bks-formats" aria-label="Formats on hand">
                 {book.copies.map(c => <span key={c.id} className="bks-format"><strong>{c.format.toUpperCase()}</strong>{fileSize(c.size)}</span>)}
               </div>
@@ -128,11 +143,23 @@ function BookPage({ id, toolsOpen }) {
               {sections.map(([key, label, to]) => <Link key={key} to={to} state={location.state}
                 aria-current={tab === key ? 'page' : undefined}>{label}</Link>)}
             </nav>
-            {admin && <ManageMenu id="book-manage-panel" className="bks-manage" open={manageOpen} setOpen={setManageOpen} label="Manage book">
-              <button type="button" onClick={() => openTools(true)}>Edit metadata</button>
-              <button type="button" onClick={() => openTools(false)}>Metadata tools</button>
-              <button type="button" className="manage-menu-danger" disabled={deleting} onClick={remove}>Delete from library…</button>
-            </ManageMenu>}
+            {/* Reading tools for everyone, admin tools for admins (like the comics' series menu). */}
+            <ManageMenu id="book-manage-panel" className="bks-manage" open={manageOpen} setOpen={setManageOpen} label="Manage book">
+              <div className="manage-menu-label">Reading</div>
+              {mine?.place?.finished
+                ? <button type="button" disabled={marking} onClick={() => markRead(false)} title="Starts the book again; your bookmarks and highlights stay">↺ Mark as unread</button>
+                : <button type="button" disabled={marking} onClick={() => markRead(true)}>✓ Mark as read</button>}
+              {mine?.place && !mine.place.finished && <button type="button" disabled={marking} onClick={() => markRead(false)}
+                title="Forgets where you are; your bookmarks and highlights stay">↺ Clear my place</button>}
+              <div className="manage-menu-label">Help</div>
+              <button type="button" onClick={() => { setManageOpen(false); reportProblem({ type: 'page', id: book.id, label: `Book: ${book.title}`, kinds: ['file', 'metadata', 'other'] }); }}>⚑ Report a problem</button>
+              {admin && <>
+                <div className="manage-menu-label">Admin</div>
+                <button type="button" onClick={() => openTools(true)}>Edit metadata</button>
+                <button type="button" onClick={() => openTools(false)}>Metadata tools</button>
+                <button type="button" className="manage-menu-danger" disabled={deleting} onClick={remove}>Delete from library…</button>
+              </>}
+            </ManageMenu>
           </div>
         </div>
       </section>
@@ -166,9 +193,8 @@ function BookPage({ id, toolsOpen }) {
           </section>
         </>}
         {tab === 'metadata' && <section aria-labelledby="book-metadata">
-          <h2 className="bks-h2" id="book-metadata">Book metadata</h2>
-          <dl className="bks-facts">{facts.filter(([, v]) => v != null && v !== '').map(([label, value]) =>
-            <React.Fragment key={label + value}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
+          <h2 className="bks-h2" id="book-metadata">About this book</h2>
+          <BookFacts book={book} mine={mine} admin={admin} />
         </section>}
         {tab === 'files' && <section aria-labelledby="book-files"><h2 className="bks-h2" id="book-files">Library files</h2>
           <table className="bks-table"><thead><tr><th>Format</th><th>Size</th>{admin && <><th>File</th><th>Folder</th></>}</tr></thead>

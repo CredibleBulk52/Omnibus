@@ -1,0 +1,107 @@
+'use strict';
+// ─── Books: search suggestions for the top bar (2026-12-01, like the comics' search) ───
+// Forgiving matching from the comics search (search.js scoreName: exact, without spaces, starts with, a whole word,
+// inside, every word): "wheel of time", "wheeloftime", "sanderson", "Herbert, Frank" and "dune herbert" all find their
+// books. Books, series, authors and genres; an ISBN finds its book; "<series> 3" jumps to that book of the series.
+// No AI. Results: { type, id, label, sub, url, thumb, score }, best first.
+const { scoreName, norm } = require('../search');
+const G = require('./genres');
+
+const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
+const cover = id => `/api/bookshelf/covers/${encodeURIComponent(id)}`;
+const enc = encodeURIComponent;
+// Every query word starts a word somewhere in the text ("dune herb" in "dune frank herbert").
+function allWords(text, q) {
+  const words = norm(text).split(' ');
+  const want = norm(q).split(' ').filter(Boolean);
+  return want.length > 1 && want.every(w => words.some(x => x === w || (w.length >= 2 && x.startsWith(w))));
+}
+
+function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
+  const q = norm(raw);
+  if (q.length < 2) return [];
+  const inLib = library ? ' AND b.library_id = @library' : '';
+  const books = db.prepare(`SELECT b.id, b.title, b.subtitle, b.year, b.first_published, b.isbn, b.genres, b.tags, b.cover_copy_id, b.cover_file,
+      (SELECT group_concat(p.name, ', ') FROM (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id
+        WHERE c.book_id = b.id AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position) p) AS authors,
+      (SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = b.id ORDER BY e.main DESC LIMIT 1) AS series,
+      (SELECT e.position FROM book_series_entries e WHERE e.book_id = b.id ORDER BY e.main DESC LIMIT 1) AS position
+    FROM books b WHERE 1 = 1${inLib}`).all(library ? { library } : {});
+  const out = [];
+  const bookHit = (b, score) => {
+    const by = b.authors ? b.authors : '';
+    const year = b.first_published || b.year;
+    const sub = [by, b.series ? `${b.series}${b.position ? ` #${b.position}` : ''}` : '', year].filter(Boolean).join(' · ');
+    out.push({ type: 'book', id: b.id, label: b.title, sub, url: `/books/book/${enc(b.id)}`, thumb: b.cover_copy_id || b.cover_file ? cover(b.id) : null, score });
+  };
+
+  // An ISBN (with or without dashes): its book, first.
+  const digits = String(raw).replace(/[\s-]/g, '');
+  if (/^(97[89])?\d{9}[\dXx]$/.test(digits)) {
+    const ids = new Set(db.prepare("SELECT book_id FROM book_identifiers WHERE scheme = 'isbn' AND replace(value, '-', '') = ?").all(digits).map(r => r.book_id));
+    for (const b of books) if (ids.has(b.id) || String(b.isbn || '').replace(/-/g, '') === digits) bookHit(b, 120);
+  }
+
+  for (const b of books) {
+    if (out.some(x => x.id === b.id)) continue;
+    let s = Math.max(scoreName(b.title, q), b.subtitle ? scoreName(`${b.title} ${b.subtitle}`, q) - 3 : 0);
+    // Title and author, or title and series, in one query ("dune herbert", "mistborn final empire").
+    if (s < 42 && allWords(`${b.title} ${b.subtitle || ''} ${b.authors || ''} ${b.series || ''}`, q)) s = 44;
+    if (s) bookHit(b, s);
+  }
+
+  // Series, and "<series> <number>" for one of its books.
+  const series = db.prepare(`SELECT s.id, s.name, COUNT(*) AS n, MIN(CASE WHEN b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL THEN b.id END) AS coverBook,
+      (SELECT p.name FROM book_series_entries e2 JOIN book_credits c ON c.book_id = e2.book_id AND c.role = 'author' AND c.position = 0
+        JOIN book_people p ON p.id = c.person_id WHERE e2.series_id = s.id LIMIT 1) AS author
+    FROM book_series s JOIN book_series_entries e ON e.series_id = s.id JOIN books b ON b.id = e.book_id WHERE 1 = 1${inLib} GROUP BY s.id`).all(library ? { library } : {});
+  const numbered = q.match(/^(.*\S)\s+#?(\d+(?:\.\d+)?)$/);
+  for (const s of series) {
+    const score = scoreName(s.name, q);
+    if (score) out.push({ type: 'series', id: s.id, label: s.name, sub: [`${s.n} book${s.n === 1 ? '' : 's'}`, s.author].filter(Boolean).join(' · '),
+      url: `/books/series/${enc(s.id)}`, thumb: s.coverBook ? cover(s.coverBook) : null, score: score + (score < 95 ? Math.min(4, s.n / 3) : -1) });
+    if (numbered && scoreName(s.name, numbered[1]) >= 75) {
+      const pos = Number(numbered[2]);
+      const hit = books.find(b => b.series === s.name && Number(b.position) === pos);
+      if (hit && !out.some(x => x.type === 'book' && x.id === hit.id && x.score >= 96)) {
+        const i = out.findIndex(x => x.type === 'book' && x.id === hit.id);
+        if (i >= 0) out.splice(i, 1);
+        bookHit(hit, 96);
+      }
+    }
+  }
+
+  // Authors: by name, by sort name ("Herbert, Frank") or by last name.
+  const authors = db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(DISTINCT c.book_id) AS n,
+      MIN(CASE WHEN b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL THEN b.id END) AS coverBook
+    FROM book_people p JOIN book_credits c ON c.person_id = p.id JOIN books b ON b.id = c.book_id WHERE 1 = 1${inLib} GROUP BY p.id`).all(library ? { library } : {});
+  for (const a of authors) {
+    const score = Math.max(scoreName(a.name, q), a.sort_name ? scoreName(a.sort_name, q) : 0);
+    if (score) out.push({ type: 'author', id: a.id, label: a.name, sub: `${a.n} book${a.n === 1 ? '' : 's'}`, url: `/books/author/${enc(a.id)}`,
+      thumb: a.coverBook ? cover(a.coverBook) : null, score: score + (score < 95 ? 1 + Math.min(4, a.n / 3) : -2) });
+  }
+
+  // Genres and tags the books carry.
+  const counts = new Map();
+  for (const b of books) for (const g of json(b.genres)) counts.set(g, (counts.get(g) || 0) + 1);
+  for (const [g, n] of counts) {
+    const score = scoreName(g, q);
+    if (score >= 65) out.push({ type: 'genre', id: g, label: g, sub: `${n} book${n === 1 ? '' : 's'}${G.taxonomy().genreOf.get(g.toLowerCase())?.kind === 'nonfiction' ? ' · Non-fiction' : ''}`,
+      url: `/books/genre/${enc(g)}`, thumb: null, score: score - 6 });
+  }
+
+  // Best first (a book before a series or an author of the same name); at most five books so series and authors still show.
+  const order = { book: 0, series: 1, author: 2, genre: 3 };
+  out.sort((a, b) => b.score - a.score || order[a.type] - order[b.type] || a.label.localeCompare(b.label));
+  const picked = [];
+  let nBooks = 0;
+  for (const x of out) {
+    if (x.type === 'book' && nBooks >= 5) continue;
+    if (x.type === 'book') nBooks++;
+    picked.push({ ...x, score: Math.round(x.score) });
+    if (picked.length >= limit) break;
+  }
+  return picked;
+}
+
+module.exports = { suggestBooks };

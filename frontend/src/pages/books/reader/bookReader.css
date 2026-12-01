@@ -40,7 +40,6 @@
 @media (hover: none) { .bkr-turn { display: none; } }
 
 .bkr-chapter { flex: 0 1 30%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bkr-soft); font-size: 12px; }
-.bkr-bottom input[type=range] { flex: 1; min-width: 60px; accent-color: var(--bkr-link); }
 .bkr-pct { flex: none; color: var(--bkr-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .bkr-offline { flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bkr-soft); color: var(--bkr-soft); }
 
@@ -101,3 +100,29 @@
   .bkr-icon { min-width: 32px; padding: 0 5px; font-size: 17px; }
   .bkr-chapter { display: none; }
 }
+
+/* Turn pages with, full screen, the slider's tooltip and the end card (2026-12-01, from the comics reader). */
+.bkr-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; text-align: left; border: 0; background: none; padding: 6px 0; cursor: pointer; }
+.bkr-switch-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bkr-switch-text small { color: var(--bkr-soft); font-size: 12px; }
+.bkr-switch-track { position: relative; flex: none; width: 40px; height: 22px; border-radius: 999px; background: color-mix(in srgb, var(--bkr-fg) 22%, transparent); transition: background .15s; }
+.bkr-switch-track span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--bkr-bg); transition: left .15s; }
+.bkr-switch-track.is-on { background: var(--bkr-link); }
+.bkr-switch-track.is-on span { left: 21px; }
+.bkr-switch:focus-visible { outline: 2px solid var(--bkr-link); outline-offset: 2px; border-radius: 6px; }
+.bkr-seg-sub { margin: 0 0 4px; font-size: 13px; }
+.bkr-report { align-self: flex-start; padding-left: 0; font-size: 13px; }
+.bkr-scrub { flex: 1; min-width: 60px; display: flex; position: relative; }
+.bkr-scrub input[type=range] { flex: 1; min-width: 0; accent-color: var(--bkr-link); }
+.bkr-scrub-tip { position: fixed; bottom: 54px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 10px; border-radius: 8px;
+  background: var(--bkr-fg); color: var(--bkr-bg); font-size: 12px; white-space: nowrap; max-width: 220px; pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 9; }
+.bkr-scrub-tip b { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.bkr-end { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--bkr-bg) 70%, transparent); backdrop-filter: blur(3px); }
+.bkr-end-card { width: min(420px, 100%); box-sizing: border-box; padding: 22px 22px 18px; border-radius: 16px; text-align: center;
+  background: color-mix(in srgb, var(--bkr-bg) 88%, var(--bkr-fg)); box-shadow: 0 18px 50px rgba(0,0,0,.4); }
+.bkr-end-card > p { margin: 0; }
+.bkr-end-title { display: block; margin: 4px 0 10px; font-family: Georgia, serif; font-size: 22px; line-height: 1.25; }
+.bkr-end-done { display: flex; justify-content: center; align-items: center; gap: 6px; }
+.bkr-end-next { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 16px 0 4px; padding: 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--bkr-fg) 14%, transparent); }
+.bkr-end-next strong { font-family: Georgia, serif; font-size: 17px; }
+.bkr-end .bkr-pop-actions { justify-content: center; margin-top: 14px; }

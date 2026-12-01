@@ -16,6 +16,7 @@ test('the reader: the file, each reader\'s own place, notes and settings, Contin
   fs.writeFileSync(path.join(root, 'Fiction', 'Dune (1965).pdf'), 'PDF-BYTES');
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`INSERT INTO books (id, title, sort_title) VALUES ('b1', 'Dune', 'dune'), ('b2', 'Notes', 'notes');
+    INSERT INTO book_series (id, name) VALUES ('s', 'Dune'); INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('b1', 's', '1', 1), ('b2', 's', '2', 2);
     INSERT INTO book_people (id, name) VALUES ('p', 'Frank Herbert'); INSERT INTO book_credits VALUES ('b1', 'p', 'author', 0);`);
   db.prepare("INSERT INTO book_copies (id, book_id, format, path, size) VALUES ('c-pdf', 'b1', 'pdf', ?, 9), ('c-epub', 'b1', 'epub', ?, 10), ('c-out', 'b2', 'epub', ?, 6)")
     .run(path.join(root, 'Fiction', 'Dune (1965).pdf'), path.join(root, 'Fiction', 'Dune (1965).epub'), outside);
@@ -37,6 +38,7 @@ test('the reader: the file, each reader\'s own place, notes and settings, Contin
   assert.equal(r.body.copy.format, 'epub', 'EPUB before PDF');
   assert.deepEqual(r.body.copies.map(c => c.format), ['epub', 'pdf']);
   assert.deepEqual(r.body.book.authors, ['Frank Herbert']);
+  assert.deepEqual(r.body.book.next, { id: 'b2', title: 'Notes', position: '2', series: 'Dune', hasCover: false, readable: true }, 'the next in its series, for the end card');
   r = await call('ann', '/copies/c-epub/file');
   assert.equal(r.body, 'EPUB-BYTES'); assert.match(r.type, /application\/epub\+zip/);
   assert.equal((await call('ann', '/copies/c-out/file')).status, 403, 'nothing outside the books folder');
@@ -65,6 +67,21 @@ test('the reader: the file, each reader\'s own place, notes and settings, Contin
   assert.deepEqual((await call('ann', '/books/b1/reading')).body.annotations[0].note, 'changed');
   await call('ann', '/annotations/an_offline-0001', 'DELETE');
   assert.equal((await call('ann', '/books/b1/reading')).body.annotations.length, 1);
+
+  // Mark as read and unread (the book page): read keeps the place; unread clears it, notes stay; each reader's own.
+  r = await call('ann', '/books/b1/mine');
+  assert.deepEqual([r.body.place.finished, r.body.bookmarks, r.body.highlights, r.body.notes], [true, 1, 0, 0]);
+  assert.equal((await call('ann', '/batch/mark-read', 'POST', { bookIds: ['b1'] })).status, 400, 'read must be true or false');
+  assert.equal((await call('ann', '/batch/mark-read', 'POST', { bookIds: ['b1', 'nope'], read: false })).body.updated, 1);
+  assert.equal((await call('ann', '/books/b1/mine')).body.place, null, 'unread: starts again');
+  assert.equal((await call('ann', '/books/b1/mine')).body.bookmarks, 1, 'bookmarks stay');
+  await call('ann', '/books/b1/reading', 'PUT', { cfi: 'epubcfi(/6/12!/4)', fraction: 0.4, format: 'epub' });
+  await call('ann', '/batch/mark-read', 'POST', { bookIds: ['b1', 'b2'], read: true });
+  r = await call('ann', '/books/b1/reading');
+  assert.deepEqual([r.body.place.finished, r.body.place.fraction, r.body.place.cfi], [true, 1, 'epubcfi(/6/12!/4)'], 'read: finished, place kept');
+  assert.ok((await call('ann', '/books/b1/mine')).body.place.finishedAt);
+  assert.equal((await call('bob', '/books/b2/mine')).body.place, null);
+  assert.equal((await call('ann', '/books/zz/mine')).status, 404);
 
   // Settings: only known ones, within limits.
   assert.deepEqual(cleanPrefs({ theme: 'sepia', size: 500, font: 'comic', flow: 'scrolled', evil: 1 }), { theme: 'sepia', size: 200, flow: 'scrolled' });
