@@ -7,6 +7,9 @@ import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './books
 import { bookFilters, browseBooks } from './bookFilters';
 import { textMatches } from './searchMatch';
 import BkIcon from './icons';
+import { SelectContext } from './shelf/selectContext';
+import { AddManyToShelf } from './shelf/AddToShelf';
+import { markRead } from './shelf/readState';
 
 const views = [
   { key: 'books', path: '/books/library', label: 'Books' },
@@ -38,6 +41,17 @@ export default function BooksLibrary({ tab = 'books' }) {
   const [totals, setTotals] = useState(null);
   const [retry, setRetry] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Select (2026-12-01): pick books on the bookcase, then add them to a shelf or mark them read or unread.
+  const [chosen, setChosen] = useState(null);   // Set of ids while selecting, else null
+  const [adding, setAdding] = useState(false);
+  const [selNote, setSelNote] = useState('');
+  const selection = useMemo(() => (chosen ? { selected: chosen, toggle: id => setChosen(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }) } : null), [chosen]);
+  useEffect(() => { setChosen(null); }, [tab]);
+  async function markSelected(read) {
+    setSelNote('');
+    try { await markRead([...chosen], read); setSelNote(`${chosen.size} book${chosen.size === 1 ? '' : 's'} marked as ${read ? 'read' : 'unread'}.`); }
+    catch (e) { setSelNote(e.message); }
+  }
   useEffect(() => {
     const controller = new AbortController();
     getJson('/api/bookshelf/summary', { signal: controller.signal }).then(setTotals, () => {});
@@ -124,6 +138,8 @@ export default function BooksLibrary({ tab = 'books' }) {
             aria-controls="book-filter-fields" onClick={() => setFiltersOpen(open => !open)}>
             Filters{activeFilters.length > 0 && <span className="bks-tab-count">{activeFilters.length}</span>}
           </button>}
+          {tab === 'books' && <button type="button" className="bks-filter-toggle" aria-pressed={!!chosen} onClick={() => { setSelNote(''); setChosen(s => (s ? null : new Set())); }}>
+            {chosen ? 'Done' : 'Select'}</button>}
           {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
             {tab === 'books' ? <><option value="title">Title</option><option value="author">Author</option><option value="recent">Recently added</option><option value="year">Year</option></> :
               <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
@@ -152,7 +168,19 @@ export default function BooksLibrary({ tab = 'books' }) {
       {result?.error && <BkError onRetry={() => { setResponse(null); setRetry(n => n + 1); }}>{result.error}</BkError>}
       {!result && <BkLoading />}
       {data && !rows.length && <BkEmpty title={filtered ? 'Nothing matches' : shelf === 'all' ? 'Nothing here yet' : 'This shelf is empty'}>{filtered ? (bookBrowse ? 'Try another search or clear a filter.' : 'Try another search.') : shelf === 'all' ? 'Books appear here after a library scan.' : 'Choose another shelf to keep browsing.'}</BkEmpty>}
-      {rows.length > 0 && tab === 'books' && <Bookcase books={rows} label="Library" showTitles />}
+      {chosen && <div className="bks-select-bar" role="toolbar" aria-label="Selected books">
+        <span>{chosen.size ? `${chosen.size} selected` : 'Pick books on the shelves'}</span>
+        <button type="button" className="bks-linkbtn" onClick={() => setChosen(new Set(rows.map(b => b.id)))}>All {rows.length}</button>
+        {chosen.size > 0 && <>
+          <button type="button" className="bks-btn bks-btn-primary" onClick={() => setAdding(true)}>＋ Add to a shelf</button>
+          <button type="button" className="bks-btn" onClick={() => markSelected(true)}>✓ Mark as read</button>
+          <button type="button" className="bks-btn" onClick={() => markSelected(false)}>↺ Mark as unread</button>
+          <button type="button" className="bks-linkbtn" onClick={() => setChosen(new Set())}>Clear</button>
+        </>}
+        {selNote && <small role="status">{selNote}</small>}
+      </div>}
+      {rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={rows} label="Library" showTitles /></SelectContext.Provider>}
+      {adding && chosen && <AddManyToShelf bookIds={[...chosen]} onClose={() => setAdding(false)} />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
       {rows.length > 0 && tab === 'authors' && <AuthorDirectory authors={rows} grouped={sort !== 'count'} />}
       {rows.length > 0 && tab === 'genres' && <div className="bks-series-shelves bks-genre-shelves">

@@ -126,8 +126,10 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   app.get(api, access, handle(() => db.prepare(`SELECT f.*,(SELECT COUNT(*) FROM book_download_members m WHERE m.follow=f.id) AS total,
     (SELECT json_group_array(COALESCE(a.name, a.external)) FROM book_download_follow_aliases a WHERE a.follow=f.id) AS aliases
     FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all().map(f => ({ ...f, aliases: JSON.parse(f.aliases || '[]') }))));
-  app.get(api + '/search', access, handle(async req => {
-    const kind = kindOf(req.query.kind), q = String(req.query.q || '').trim();
+  app.get(api + '/search', access, handle(req => searchGroups(req.query.kind, req.query.q)));
+  // Search Hardcover for a series or an author to follow (also used by My Nightstand, 2026-12-01).
+  async function searchGroups(kindIn, qIn) {
+    const kind = kindOf(kindIn), q = String(qIn || '').trim();
     if (q.length < 2 || q.length > 200) throw fault('Enter 2 to 200 characters.',400);
     // Ranked for relevance: the name typed, then what is in the library already, then readers and size; empty
     // records (no books) last, other-language series records (Hardcover's translations) after the rest (2026-11-30).
@@ -166,9 +168,11 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
       if (searchHits.size > 1000) searchHits.delete(searchHits.keys().next().value);
     }
     return grouped;
-  }));
-  app.post(api, access, handle(req => {
-    const kind = kindOf(req.body?.kind), external = String(req.body?.external);
+  }
+  app.post(api, access, handle(req => followHit(req.body?.kind, req.body?.external)));
+  // Follow a series or author found by a search in the last 15 minutes. future: new books only (the default).
+  function followHit(kindIn, externalIn) {
+    const kind = kindOf(kindIn), external = String(externalIn);
     const hit = searchHits.get(kind+'/'+external);
     if (!hit || hit.until < Date.now()) throw fault('Search for the name again.');
     const inserted = db.prepare('INSERT OR IGNORE INTO book_download_follows(id,kind,external,name,since) VALUES (?,?,?,?,?)').run(randomUUID(),kind,external,hit.name,today());
@@ -178,7 +182,26 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (inserted.changes) log.run(group.id,group.name,kind,'Started following '+kind+'.',Date.now());
     if (!group.checked && startWorker) refresh(group.id).catch(() => {});
     return group;
-  }));
+  }
+  // The followed series of this name (its own record or another record followed with it), for shelves.
+  const flatName = t => String(t || '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\b(the|series|novels|saga|books?)\b/g,' ').replace(/\s+/g,' ').trim();
+  function followOf(name) {
+    const want = flatName(name);
+    if (!want) return null;
+    return db.prepare("SELECT * FROM book_download_follows WHERE kind='series'").all().find(f => flatName(f.name) === want
+      || db.prepare('SELECT name FROM book_download_follow_aliases WHERE follow=?').all(f.id).some(a => flatName(a.name) === want)) || null;
+  }
+  // A follow's books with what the library has of them (the same rows as the Downloads page).
+  const membersOf = id => memberList.all(id).map(row => {
+    const book = JSON.parse(row.book);
+    return { ...book, work: row.work, position: row.position, released: row.released, owned: owned(book), status: row.status, upcoming: row.released > today(), extra: row.extra || null };
+  });
+  const fillOne = (id, work) => {
+    const group = requireFollow(id);
+    const row = memberList.all(id).find(r => r.work === work);
+    if (!row) throw fault('That book is not in the followed series.',404);
+    enqueue(group, JSON.parse(row.book), row.released);
+  };
   app.get(api+'/:id/books', access, handle(req => {
     requireFollow(req.params.id);
     return memberList.all(req.params.id).map(row => {
@@ -216,6 +239,6 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     })();
     return { ok:true };
   }));
-  return { tick };
+  return { tick, searchGroups, followHit, followOf, membersOf, fillOne, refresh };
 }
 module.exports = { registerMonitoring };

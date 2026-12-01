@@ -8,7 +8,14 @@ import AddToShelf from './AddToShelf';
 // Mark as read / unread, Add to a shelf…, and on one of the reader's own shelves, Remove from this shelf. The panel is
 // drawn in the Books shell (its colours), placed under the button so a shelf never clips it; it closes on a click
 // outside, Escape, scrolling or resizing.
-export const booksLayer = () => document.querySelector('.bks-shell') || document.body;
+// Outside the Books shell (the reader), a layer that only carries the shell's colours (display: contents).
+export const booksLayer = () => {
+  const shell = document.querySelector('.bks-shell:not(.bks-float)');
+  if (shell) return shell;
+  let layer = document.getElementById('bks-float');
+  if (!layer) { layer = document.createElement('div'); layer.id = 'bks-float'; layer.className = 'bks-shell bks-float'; document.body.appendChild(layer); }
+  return layer;
+};
 
 export function MenuPanel({ anchor, onClose, heading, children }) {
   const panel = useRef(null);

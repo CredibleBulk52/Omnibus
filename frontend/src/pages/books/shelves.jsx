@@ -2,6 +2,7 @@ import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ShelfScroller from '../../components/ShelfScroller';
 import { ShelfBook } from './BookCard';
+import MissingBook from './shelf/MissingBook';
 
 // Wood shelves for the Books side (2026-11-25 visual pass; claude/BOOKS_DESIGN.md "Shells"). The library,
 // series, authors and home all show books standing on the same shelves.
@@ -13,7 +14,8 @@ export function WoodShelf({ books, tags = false, currentId = null, label }) {
     <div className="bks-shelf-frame bks-woodcase">
       <ShelfScroller label={label} id={id} count={books.length} cardSelector=".bks-shelf-book"
         stylePrefix="bks" railClassName="bks-shelf-row" itemLabel="books" hideWhenFits renderHeader={controls => controls}>
-        {books.map(b => <ShelfBook key={b.id} book={b} tag={tags ? (b.position ?? b.series?.position ?? null) : null} current={b.id === currentId} />)}
+        {books.map(b => (b.missing ? <MissingBook key={b.id} book={b} />
+          : <ShelfBook key={b.id} book={b} tag={tags ? (b.position ?? b.series?.position ?? null) : null} current={b.id === currentId} />))}
       </ShelfScroller>
       <div className="bks-board" aria-hidden="true" />
     </div>

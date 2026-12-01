@@ -91,7 +91,11 @@ export default function MyShelvesPage() {
   const [error, setError] = useState(null);
   const [making, setMaking] = useState(null);    // 'mine' | 'library'
   const [finding, setFinding] = useState(false);
-  const load = useCallback(() => getJson('/api/bookshelf/shelves').then(d => { setData(d); setError(null); }, e => setError(e.message)), []);
+  const [requests, setRequests] = useState([]);   // books this reader asked for (2026-12-01)
+  const load = useCallback(() => {
+    getJson('/api/bookshelf/requests/mine').then(d => setRequests(d.requests || []), () => {});
+    return getJson('/api/bookshelf/shelves').then(d => { setData(d); setError(null); }, e => setError(e.message));
+  }, []);
   useEffect(() => { document.title = 'My Shelves · Books · Omnibus'; load(); }, [load]);
   useEffect(() => { window.addEventListener(SHELVES_CHANGED, load); return () => window.removeEventListener(SHELVES_CHANGED, load); }, [load]);
   const admin = isAdmin();
@@ -119,6 +123,11 @@ export default function MyShelvesPage() {
         {data.following.length > 0 && <section className="bks-shelf-section" aria-labelledby="bks-follow-head">
           <h2 className="bks-h2" id="bks-follow-head">Following</h2>
           <div className="bks-shelf-grid">{data.following.map(s => <ShelfCard key={s.id} shelf={s} />)}</div>
+        </section>}
+        {requests.length > 0 && <section className="bks-shelf-section" aria-labelledby="bks-req-head">
+          <h2 className="bks-h2" id="bks-req-head">Books you asked for</h2>
+          <ul className="bks-request-list">{requests.slice(0, 20).map(r => <li key={r.id}><strong>{r.title}</strong>
+            <span>{r.series ? `${r.series}${r.position ? ` #${r.position}` : ''} · ` : ''}{r.status === 'open' ? 'Waiting for the admin' : r.status === 'done' ? 'Done' : 'Not added'}{r.adminNote ? ` · “${r.adminNote}”` : ''}</span></li>)}</ul>
         </section>}
         {(data.library.length > 0 || admin) && <section className="bks-shelf-section" aria-labelledby="bks-lib-head">
           <div className="bks-row-head"><h2 className="bks-h2" id="bks-lib-head">Library shelves</h2>

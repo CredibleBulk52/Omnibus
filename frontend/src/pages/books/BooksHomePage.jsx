@@ -27,6 +27,9 @@ export default function BooksHomePage() {
   useEffect(() => { document.title = 'Books · Omnibus'; }, []);
   const [reading, setReading] = useState([]);
   useEffect(() => { getJson('/api/bookshelf/reading').then(d => setReading(d.books || []), () => {}); }, []);
+  // New in your series (2026-12-01): books that joined a series on this reader's Nightstand.
+  const [fresh, setFresh] = useState([]);
+  useEffect(() => { getJson('/api/bookshelf/shelves/nightstand/new').then(d => setFresh(d.books || []), () => {}); }, []);
   useEffect(() => {
     if (!scanning) return undefined;
     const t = setInterval(async () => { try { const s = await getJson('/api/bookshelf/summary'); if (!s.scanning) { setScanning(false); load(); } } catch {} }, 3000);
@@ -96,6 +99,12 @@ export default function BooksHomePage() {
                 </span>
               </Link>;
             })}</div>
+          </section>
+        )}
+        {fresh.length > 0 && (
+          <section aria-labelledby="bks-fresh">
+            <div className="bks-row-head"><h2 id="bks-fresh" className="bks-h2">New in your series</h2><Link to="/books/shelves/nightstand">My Nightstand</Link></div>
+            <WoodShelf books={fresh} tags label="New in the series on your Nightstand" />
           </section>
         )}
         <section aria-labelledby="bks-new">

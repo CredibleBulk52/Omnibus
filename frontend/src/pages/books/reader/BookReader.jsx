@@ -5,6 +5,8 @@ import * as store from './offlineBooks';
 // The engine's files are fetched once when a book is saved, so the service worker has them offline (offlineSave.js).
 import { FOLIATE, cacheEngine, fetchCover } from './offlineSave';
 import { reportProblem } from '../../../components/ReportProblem';
+import AddToShelf from '../shelf/AddToShelf';
+import '../books.css';   // the Add to a shelf dialog's look (2026-12-01)
 import './bookReader.css';
 
 // ─── The Books reader (2026-12-01; user: EPUB, AZW3, MOBI and PDF; paged by default; reading comfort; bookmarks and
@@ -94,7 +96,8 @@ function Reader({ id }) {
   const [turns, setTurns] = useState(loadTurns);
   const [fullscreen, setFullscreen] = useState(false);
   const [endCard, setEndCard] = useState(false);
-  const [scrub, setScrub] = useState(null);   // { fraction, x }: the position slider's tooltip
+  const [scrub, setScrub] = useState(null);
+  const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)   // { fraction, x }: the position slider's tooltip
   const chapters = useRef([]);                 // [{ index, label }] in book order, for the slider's tooltip
   const prefsRef = useRef(prefs), notesRef = useRef(notes), locRef = useRef(loc), savedRef = useRef(saved), turnsRef = useRef(turns);
   prefsRef.current = prefs; notesRef.current = notes; locRef.current = loc; savedRef.current = saved; turnsRef.current = turns;
@@ -459,6 +462,7 @@ function Reader({ id }) {
       </footer>
 
       {message && <div className="bkr-toast" role="status">{message}</div>}
+      {shelving && data && <AddToShelf bookId={id} title={data.book.title} onClose={() => setShelving(false)} />}
 
       {endCard && <div className="bkr-end" role="dialog" aria-label="The end of the book">
         <div className="bkr-end-card">
@@ -509,6 +513,7 @@ function Reader({ id }) {
         {panel === 'settings' && <Settings prefs={prefs} set={setPref} isPdf={isPdf} copies={data?.copies || []} format={data?.copy.format}
           onFormat={f => { setPanel(null); setFormat(f); }} finished={finished} onFinished={markFinished} turns={turns} setTurn={setTurn}
           offline={store.offlineSupported() ? { saved: !!saved, busy: savingOffline, toggle: toggleOffline } : null}
+          onShelf={online ? () => { setPanel(null); setShelving(true); } : null}
           onReport={() => { setPanel(null); reportProblem({ type: 'page', id, label: `Book: ${data?.book.title || id}`, kinds: ['file', 'metadata', 'other'] }); }} />}
       </aside>}
     </div>
@@ -600,7 +605,7 @@ function Switch({ on, label, desc, onChange }) {
   </button>;
 }
 
-function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport, offline }) {
+function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport, offline, onShelf }) {
   const touch = touchDevice(), paged = prefs.flow !== 'scrolled' || isPdf;
   const Seg = ({ k, options }) => <div className="bkr-seg">{options.map(([v, l]) =>
     <button key={String(v)} type="button" aria-pressed={prefs[k] === v} className={prefs[k] === v ? 'is-on' : ''} onClick={() => set(k, v)}>{l}</button>)}</div>;
@@ -632,6 +637,7 @@ function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFin
     <div className="bkr-field"><span>This book</span><button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => onFinished(!finished)}>{finished ? 'Finished ✓ (undo)' : 'Mark as finished'}</button>
       {offline && <button type="button" className={`bkr-btn${offline.saved ? ' is-on' : ''}`} disabled={offline.busy} onClick={offline.toggle}>
         {offline.busy ? 'Saving…' : offline.saved ? 'On this device ✓ (remove)' : '⤓ Save on this device'}</button>}
+      {onShelf && <button type="button" className="bkr-btn" onClick={onShelf}>＋ Add to a shelf…</button>}
       <button type="button" className="bkr-link bkr-report" onClick={onReport}>⚑ Report a problem with this book</button></div>
   </div>;
 }

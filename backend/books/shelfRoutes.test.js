@@ -7,7 +7,7 @@ const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { registerShelfRoutes } = require('./shelfRoutes');
 
-function setup(t) {
+function setup(t, { monitor = null, canDownload = () => false } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT);
     INSERT INTO users VALUES ('ann', 'ann', 'user'), ('bob', 'bob', 'user'), ('root', 'root', 'admin');
@@ -22,11 +22,13 @@ function setup(t) {
     INSERT INTO book_reading VALUES ('ann', 'p1', 1), ('bob', 'p2', 1);`);
   const app = express(); app.use(express.json());
   const roles = { ann: 'user', bob: 'user', root: 'admin' };
-  registerShelfRoutes({ app, db, cardsFor: ids => ids.map(id => ({ id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title })).filter(c => c.title),
+  const requests = require('./bookRequests').registerBookRequests({ app, db, monitor, requireAuth: (req, res, next) => { req.user = { sub: req.headers['x-user'], role: roles[req.headers['x-user']] }; next(); },
+    requireAdmin: (req, res, next) => { req.user = { sub: req.headers['x-user'], role: roles[req.headers['x-user']] }; return req.user.role === 'admin' ? next() : res.status(403).end(); } });
+  registerShelfRoutes({ app, db, monitor, canDownload, requests, cardsFor: ids => ids.map(id => ({ id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title })).filter(c => c.title),
     requireAuth: (req, res, next) => { const u = req.headers['x-user']; if (!u) return res.status(401).end(); req.user = { sub: u, role: roles[u] }; next(); } });
   const server = app.listen(0); t.after(() => server.close());
   const call = async (user, url, method = 'GET', body) => {
-    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/bookshelf${url}`, { method, headers: { 'x-user': user, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(`http://127.0.0.1:${server.address().port}${url.startsWith('/api/') ? '' : '/api/bookshelf'}${url}`, { method, headers: { 'x-user': user, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, body: await r.json().catch(() => null) };
   };
   return { db, call };
@@ -115,4 +117,55 @@ test('the Add to a shelf dialog: the book\'s series and line, and what each shel
   assert.deepEqual(r.shelves.map(s => [s.name, s.hasBook, s.series]), [['My Nightstand', false, ['s-pern']]]);
   assert.deepEqual((await call('ann', '/books/k/shelves')).body.line, { id: 'very short introductions', name: 'Very Short Introductions' });
   assert.equal((await call('ann', '/series/s-pern/shelves')).body.shelves[0].hasSeries, true);
+});
+
+test('missing books on a series shelf: numbered gaps when not followed; the downloader\'s list when it is (Get, Request); a Nightstand series is followed for new books', async t => {
+  const fills = [], follows = [];
+  const members = [{ work: 'w1', title: 'Dragonflight', position: 1, owned: 'p1' }, { work: 'w4', title: 'Moreta', position: 4, released: '1983-01-01', authors: ['Anne McCaffrey'] },
+    { work: 'w9', title: 'Pern Boxed Set', position: null, extra: 'Box set or collection' }, { work: 'w30', title: 'Dragon\'s Code', position: 30, released: '2099-01-01', upcoming: true }];
+  let followed = null;
+  const monitor = {
+    followOf: name => (followed && name === 'Pern' ? followed : null),
+    membersOf: () => members,
+    searchGroups: async () => [{ id: 'hc-pern', name: 'Pern', author: 'Anne McCaffrey', books: 24, owned: 3 }, { id: 'hc-other', name: 'Pern', author: 'Someone Else', books: 2, owned: 0 }],
+    followHit: (kind, external) => { follows.push(external); followed = { id: 'f1', name: 'Pern', future: 1, checked: 1 }; return followed; },
+    fillOne: (id, work) => fills.push([id, work]),
+  };
+  const { db, call } = setup(t, { monitor, canDownload: req => req.user.sub === 'root' });
+  db.exec("DELETE FROM book_series_entries WHERE book_id = 'p2'; UPDATE book_series_entries SET position = '6' WHERE book_id = 'p3';");
+  const { body: { shelf } } = await call('ann', '/shelves', 'POST', { name: 'Pern' });
+  await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'series', id: 's-pern' });
+  let g = (await call('ann', `/shelves/${shelf.id}`)).body.groups[0];
+  assert.deepEqual(g.missing.map(m => m.position), ['2', '3', '4', '5'], 'not followed: the gaps in its numbers');
+  assert.equal(g.follow, null);
+  // Ann may not download: her Nightstand series is not followed. Root's is.
+  assert.equal((await call('ann', '/shelves/nightstand/items', 'POST', { type: 'series', id: 's-pern' })).body.follow, null);
+  const r = (await call('root', '/shelves/nightstand/items', 'POST', { type: 'series', id: 's-pern' })).body.follow;
+  assert.deepEqual(r, { status: 'followed', name: 'Pern' }); assert.deepEqual(follows, ['hc-pern'], 'the one by the same author');
+  g = (await call('root', '/shelves/nightstand')).body.groups[0];
+  assert.deepEqual(g.follow, { id: 'f1', name: 'Pern', future: true, checked: true, error: null });
+  assert.deepEqual(g.missing.map(m => [m.title, m.upcoming]), [['Moreta', false], ['Dragon\'s Code', true]], 'owned and box sets left out');
+  assert.equal((await call('ann', '/missing/get', 'POST', { followId: 'f1', work: 'w4' })).status, 403);
+  await call('root', '/missing/get', 'POST', { followId: 'f1', work: 'w4' });
+  assert.deepEqual(fills, [['f1', 'w4']]);
+  // Ann requests Moreta; the placeholder says so; the admin gets it.
+  await call('ann', '/requests', 'POST', { title: 'Moreta', series: 'Pern', followId: 'f1', work: 'w4' });
+  assert.equal((await call('ann', '/requests', 'POST', { title: 'Moreta', series: 'Pern' })).body.already, true, 'one open request per book');
+  assert.equal((await call('ann', `/shelves/${shelf.id}`)).body.groups[0].missing.find(m => m.title === 'Moreta').requested, true);
+  const list = (await call('root', '/api/admin/bookshelf/requests')).body.requests;
+  assert.deepEqual(list.map(x => [x.title, x.user, x.canGet]), [['Moreta', 'ann', true]]);
+  await call('root', `/api/admin/bookshelf/requests/${list[0].id}/get`, 'POST');
+  assert.deepEqual(fills.at(-1), ['f1', 'w4']);
+  assert.equal((await call('ann', '/requests/mine')).body.requests[0].status, 'done');
+});
+
+test('New in your series: a book that joined a Nightstand series after it was added, not one made again, not one started', async t => {
+  const { db, call } = setup(t);
+  await call('ann', '/shelves/nightstand/items', 'POST', { type: 'series', id: 's-pern' });
+  db.exec(`UPDATE book_shelf_items SET added_at = '2026-01-01 00:00:00';
+    INSERT INTO books (id, title, sort_title, created_at) VALUES ('p4', 'Moreta', 'moreta', '2026-06-01 00:00:00'), ('p1b', 'Dragonflight', 'dragonflight', '2026-06-02 00:00:00'), ('p5', 'Nerilka', 'nerilka', '2026-06-03 00:00:00');
+    INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('p4', 's-pern', '4', 4), ('p1b', 's-pern', '1', 1), ('p5', 's-pern', '5', 5);
+    INSERT INTO book_reading VALUES ('ann', 'p5', 0);`);
+  assert.deepEqual((await call('ann', '/shelves/nightstand/new')).body.books.map(b => [b.id, b.newIn]), [['p4', 'Pern']]);
+  assert.deepEqual((await call('bob', '/shelves/nightstand/new')).body.books, []);
 });

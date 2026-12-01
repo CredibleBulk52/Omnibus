@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { coverUrl, authorLine } from './booksApi';
 import BookMenu from './shelf/BookMenu';
 import { useFinished } from './shelf/readState';
+import { useSelect } from './shelf/selectContext';
 
 // Cloth bindings for books with no cover art (2026-11-25 visual pass): one colour per title, so the same
 // book always looks the same, with a gilt frame, the title and the author. Used everywhere a cover is shown.
@@ -40,6 +41,8 @@ export function BookCover({ book, className = '' }) {
 export function ShelfBook({ book, tag = null, current = false, showTitle = false }) {
   const known = useFinished(book.id);
   const finished = known ?? !!book.finished;
+  const select = useSelect();
+  const picked = !!select?.selected.has(book.id);
   const location = useLocation();
   const librarySearch = location.pathname === '/books/library' ? location.search : location.state?.librarySearch;
   const by = book.author || authorLine(book.authors);
@@ -55,16 +58,17 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
     </>
   );
   return (
-    <div className={`bks-shelf-slot${current ? ' is-current' : ''}`}>
+    <div className={`bks-shelf-slot${current ? ' is-current' : ''}${select ? ' is-selecting' : ''}${picked ? ' is-picked' : ''}`}>
       <Link to={`/books/book/${book.id}`} state={{ librarySearch }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
         aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, finished && 'finished', reason].filter(Boolean).join(', ')}
-        aria-current={current ? 'page' : undefined}>
+        aria-current={current ? 'page' : undefined} aria-pressed={select ? picked : undefined}
+        onClick={select ? e => { e.preventDefault(); select.toggle(book.id); } : undefined}>
         {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
         {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
         {book.matchReason && <span className="bks-match-label" aria-hidden="true">{caption.slice(0, 2).join(' · ') || book.matchReason}{caption.length > 2 && ` +${caption.length - 2}`}</span>}
       </Link>
       {finished && <span className="bks-finished" title="Finished" aria-hidden="true">✓</span>}
-      <BookMenu book={book} finished={finished} />
+      {select ? <span className="bks-pick" aria-hidden="true">{picked ? '✓' : ''}</span> : <BookMenu book={book} finished={finished} />}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useConfirm } from '../../components/Confirm';
 import { BkEmpty, BkError, BkLoading, BkTitle } from './ui';
 import { fileSize, getJson } from './booksApi';
+import BookRequests from './BookRequests';
 import BookMonitoring from './BookMonitoring';
 import { isAdmin } from '../../App';
 import './bookDownloads.css';
@@ -31,7 +32,8 @@ export default function BookDownloads() {
   const searchText = [query, options.title, options.author, options.isbn, options.series, options.publisher].some(v => v.trim().length >= 2);
   const [jobs, setJobs] = useState(null), [groups,setGroups] = useState([]);
   const [params,setParams] = useSearchParams();
-  const tabs = ['Series','Authors','Wanted','Queue',...(isAdmin() ? ['Logs'] : [])];
+  // Requests (2026-12-01): books readers asked for from their shelves (BookRequests.jsx), for admins.
+  const tabs = ['Series','Authors','Wanted','Queue',...(isAdmin() ? ['Requests','Logs'] : [])];
   const tab = tabs.find(t => t.toLowerCase()===params.get('tab')) || 'Series';
   const setTab = name => { setParams({tab:name.toLowerCase()}); setPanel(''); setPicker(null); };
   const [panel,setPanel] = useState(params.get('follow') ? 'follow' : '');
@@ -149,7 +151,7 @@ export default function BookDownloads() {
     <section aria-label="Book requests">
       {queueError && <BkError onRetry={refresh}>{queueError}</BkError>}
       {!jobs ? !queueError && <BkLoading /> : monitoring ? <BookMonitoring key={kind} kind={kind} groups={groups.filter(g => g.kind===kind)} refresh={refresh}
-        finding={panel==='follow'} initialQuery={params.get('follow')} initialGroup={params.get('group')} onFollowed={() => setPanel('')} /> : tab === 'Logs' ? <>
+        finding={panel==='follow'} initialQuery={params.get('follow')} initialGroup={params.get('group')} onFollowed={() => setPanel('')} /> : tab === 'Requests' ? <BookRequests /> : tab === 'Logs' ? <>
         <input className="bks-dl-log-search" placeholder="Filter log" aria-label="Filter log" value={logQuery} onChange={e => setLogQuery(e.target.value)} />{
         filteredEvents.length ? <ol className="bks-dl-list">{filteredEvents.map(item => <li key={item.seq} className="bks-dl-row"><div className="bks-dl-copy">
           <small><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time></small>

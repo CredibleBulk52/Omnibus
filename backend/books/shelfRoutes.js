@@ -39,13 +39,20 @@ function initShelvesSchema(db) {
   `);
 }
 
-// cardsFor(ids): the library's book cards in that order (routes.js listCards).
-function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) {
+// cardsFor(ids): the library's book cards in that order (routes.js listCards). monitor: the downloader's series
+// follows (downloadMonitoring.js; null when downloads are not set up). canDownload(req): may this reader download.
+// requests: bookRequests.js (a reader's open requests, for placeholders).
+const flat = t => String(t || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .replace(/\b(the|series|novels|saga|books?)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const lastName = n => String(n || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L} ]+/gu, ' ').trim().split(/\s+/).pop() || '';
+const MAX_GAP = 60;   // numbered gaps shown for a series not followed (a series numbered past this is a line or an error)
+
+function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, monitor = null, canDownload = () => false, requests = null }) {
   initShelvesSchema(db);
   const userOf = req => { const u = String(req.user?.sub || req.user?.id || ''); if (!u) throw fail('Sign in again.', 401); return u; };
   const isAdmin = req => req.user?.role === 'admin';
-  const send = fn => (req, res) => {
-    try { const out = fn(req, res); if (out !== undefined) res.set('Cache-Control', 'no-store').json(out); }
+  const send = fn => async (req, res) => {
+    try { const out = await fn(req, res); if (out !== undefined) res.set('Cache-Control', 'no-store').json(out); }
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The shelf could not be updated. Please try again.' }); if (!e.status) logger?.warn?.('books-shelves', e.message); }
   };
   const userName = id => { try { return db.prepare('SELECT username FROM users WHERE id = ?').get(id)?.username || null; } catch { return null; } };
@@ -134,7 +141,33 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) 
   const itemsOf = shelfId => db.prepare('SELECT * FROM book_shelf_items WHERE shelf_id = ? ORDER BY position IS NULL, position, added_at').all(shelfId);
 
   // The shelf as its page shows it: single books (not inside a group on the shelf), then each group in order.
-  function view(s, user, admin) {
+  // A series' downloader follow, as the shelf shows it.
+  const followView = name => {
+    const f = monitor?.followOf(name);
+    return f ? { id: f.id, name: f.name, future: !!f.future, checked: !!f.checked, error: f.error || null } : null;
+  };
+  // What a series on a shelf is missing (user: placeholders, like comics): from the downloader's list when the series is
+  // followed (titles and dates), else the gaps in its numbers. → [{ missing: true, title, position, released, upcoming, ... }]
+  function missingOf(group, books, follow, user) {
+    const have = new Set(books.map(b => flat(b.title)));
+    const open = requests?.mineOpen(user) || new Map();
+    const requested = title => open.has(`${String(title || '').toLowerCase()}|${String(group.name || '').toLowerCase()}`);
+    if (follow?.checked) {
+      try {
+        return monitor.membersOf(follow.id).filter(m => !m.extra && !m.owned && !have.has(flat(m.title)))
+          .map(m => ({ missing: true, id: `missing:${m.work}`, title: m.title, authors: (m.authors || []).map(a => ({ name: typeof a === 'string' ? a : a.name })), position: m.position ?? null,
+            released: m.released || null, upcoming: !!m.upcoming, work: m.work, followId: follow.id, wanted: m.status || null, requested: requested(m.title) }));
+      } catch (e) { logger?.warn?.('books-shelves', 'Could not list a followed series', e.message); }
+    }
+    const nums = books.map(b => Number(b.position)).filter(n => Number.isInteger(n) && n > 0);
+    if (!nums.length) return [];
+    const max = Math.max(...nums);
+    if (max > MAX_GAP) return [];
+    const out = [];
+    for (let n = 1; n <= max; n++) if (!nums.includes(n)) out.push({ missing: true, id: `missing:${group.id}:${n}`, title: null, position: String(n), requested: requested(`${group.name} #${n}`) });
+    return out;
+  }
+  function view(s, user, admin, { mayDownload = false } = {}) {
     const resolved = itemsOf(s.id).map(resolve);
     const inGroups = new Set(resolved.filter(r => !r.gone && r.item.item_type !== 'book').flatMap(r => r.books.map(b => b.id)));
     const singles = resolved.filter(r => !r.gone && r.item.item_type === 'book' && !inGroups.has(r.books[0].id));
@@ -148,8 +181,11 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) 
       books: singles.map(r => card(r.books[0].id)).filter(Boolean),
       groups: groups.map(r => {
         const books = r.books.map(b => card(b.id, { position: b.position ?? null })).filter(Boolean);
-        return { type: r.item.item_type, id: r.item.item_id, name: r.name || r.item.label, books, total: books.length, finished: books.filter(b => b.finished).length, addedAt: r.item.added_at };
+        const g = { type: r.item.item_type, id: r.item.item_id, name: r.name || r.item.label, books, total: books.length, finished: books.filter(b => b.finished).length, addedAt: r.item.added_at };
+        if (g.type === 'series') { g.follow = followView(g.name); g.missing = missingOf(g, books, g.follow, user); }
+        return g;
       }),
+      canDownload: !!monitor && mayDownload,
       gone: resolved.filter(r => r.gone).map(r => ({ type: r.item.item_type, id: r.item.item_id, label: r.item.label })),
     };
   }
@@ -200,7 +236,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) 
       .run(id, user, name, String(b.description || '').trim().slice(0, 1000) || null, library ? 'library' : 'private');
     return { shelf: summary(shelfRow(id), user, isAdmin(req)) };
   }));
-  app.get('/api/bookshelf/shelves/:id', requireAuth, send(req => { const s = shelfFor(req, req.params.id); return view(s, userOf(req), isAdmin(req)); }));
+  app.get('/api/bookshelf/shelves/:id', requireAuth, send(req => { const s = shelfFor(req, req.params.id); return view(s, userOf(req), isAdmin(req), { mayDownload: canDownload(req) }); }));
   // Rename, describe, share or stop sharing. Stopping sharing ends every follow at once.
   app.put('/api/bookshelf/shelves/:id', requireAuth, send(req => {
     const s = shelfFor(req, req.params.id, { edit: true }), b = req.body || {}, user = userOf(req);
@@ -232,7 +268,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) 
   }));
 
   // Add a book, a whole series or a publisher's line (id: the book id, the series id, or the line's name).
-  app.post('/api/bookshelf/shelves/:id/items', requireAuth, send(req => {
+  app.post('/api/bookshelf/shelves/:id/items', requireAuth, send(async req => {
     const s = shelfFor(req, req.params.id, { edit: true }), b = req.body || {};
     const type = String(b.type || '');
     if (!TYPES.has(type)) throw fail('A book, a series or a line.');
@@ -255,7 +291,9 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) 
     const added = db.prepare('INSERT OR IGNORE INTO book_shelf_items (shelf_id, item_type, item_id, label, position, snapshot, last_ids) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(s.id, type, id, label, pos, snapshot, lastIds).changes > 0;
     touch(s.id);
-    return { ok: true, added, shelf: summary(shelfRow(s.id), userOf(req), isAdmin(req)) };
+    // A series put on the Nightstand by a reader who may download: the downloader follows it, new books only (user).
+    const follow = added && type === 'series' && s.kind === 'nightstand' && monitor && canDownload(req) ? await followSeries(id) : null;
+    return { ok: true, added, follow, shelf: summary(shelfRow(s.id), userOf(req), isAdmin(req)) };
   }));
   app.delete('/api/bookshelf/shelves/:id/items/:type/:itemId', requireAuth, send(req => {
     const s = shelfFor(req, req.params.id, { edit: true });
@@ -324,6 +362,66 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null }) 
     const has = db.prepare("SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'series' AND item_id = ?");
     return { series: { id: req.params.id, name: seriesName(req.params.id) }, shelves: shelves.map(s => ({ id: s.id, name: s.name, kind: s.kind, visibility: s.visibility, hasSeries: !!has.get(s.id, req.params.id) })) };
   }));
+  // ── The downloader follows a series (new books only) ──
+  // Hardcover's series of this name by this series' author: followed when one is clearly it; else the choices.
+  // → { status: 'following' | 'followed' | 'choose' | 'none' | 'error', name?, choices?, message? }
+  async function followSeries(seriesId) {
+    const name = seriesName(seriesId);
+    if (!name) return { status: 'none' };
+    const had = monitor.followOf(name);
+    if (had) return { status: 'following', name: had.name };
+    const author = db.prepare(`SELECT p.name FROM book_series_entries e JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0
+      JOIN book_people p ON p.id = c.person_id WHERE e.series_id = ? GROUP BY p.id ORDER BY COUNT(*) DESC LIMIT 1`).get(seriesId)?.name || '';
+    try {
+      const hits = (await monitor.searchGroups('series', name)).filter(h => h.books > 0);
+      const byAuthor = hits.filter(h => !author || !h.author || lastName(h.author) === lastName(author));
+      const exact = byAuthor.filter(h => flat(h.name) === flat(name));
+      if (exact.length === 1 || (exact.length > 1 && exact[0].owned > 0 && !exact.slice(1).some(h => h.owned > 0))) {
+        const f = monitor.followHit('series', exact[0].id);
+        logger?.info?.('books-shelves', `Following "${f.name}" for new books (added to a Nightstand)`, { series: name });
+        return { status: 'followed', name: f.name };
+      }
+      const choices = (byAuthor.length ? byAuthor : hits).slice(0, 6).map(h => ({ external: String(h.id), name: h.name, author: h.author || null, books: h.books, owned: h.owned || 0 }));
+      return choices.length ? { status: 'choose', name, choices } : { status: 'none', name };
+    } catch (e) { return { status: 'error', message: e.message }; }
+  }
+  // Follow a series for its new books: the clear match, or the one the reader chose from the choices (external).
+  app.post('/api/bookshelf/series/:id/follow', requireAuth, send(async req => {
+    if (!monitor || !canDownload(req)) throw fail('Downloads are not available to you.', 403);
+    if (!seriesName(req.params.id)) throw fail('Series not found', 404);
+    const external = req.body?.external ? String(req.body.external) : null;
+    if (!external) return followSeries(req.params.id);
+    const f = monitor.followHit('series', external);
+    return { status: 'followed', name: f.name };
+  }));
+  // Get one missing book of a followed series (it goes to Wanted).
+  app.post('/api/bookshelf/missing/get', requireAuth, send(req => {
+    if (!monitor || !canDownload(req)) throw fail('Downloads are not available to you.', 403);
+    monitor.fillOne(String(req.body?.followId || ''), String(req.body?.work || ''));
+    return { ok: true };
+  }));
+  // New in your series (Books Home): books that joined a Nightstand series after it was added, with a title the series
+  // did not have then (a record made again is not new), not yet opened by this reader.
+  app.get('/api/bookshelf/shelves/nightstand/new', requireAuth, send(req => {
+    const user = userOf(req), ns = nightstandOf(user, false);
+    if (!ns) return { books: [] };
+    const out = [];
+    for (const it of db.prepare("SELECT * FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'series'").all(ns.id)) {
+      const r = resolve(it);
+      if (r.gone) continue;
+      const known = new Set(parse(r.item.snapshot, []));
+      for (const b of r.books) {
+        const row = db.prepare('SELECT title, created_at FROM books WHERE id = ?').get(b.id);
+        if (!row || known.has(N.titleKey(row.title)) || !(row.created_at > r.item.added_at)) continue;
+        let opened = null; try { opened = db.prepare('SELECT 1 FROM book_reading WHERE user_id = ? AND book_id = ?').get(user, b.id); } catch { /* no reader yet */ }
+        if (!opened) out.push({ id: b.id, position: b.position, series: r.name, at: row.created_at });
+      }
+    }
+    out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const cards = new Map(cardsFor(out.map(x => x.id)).map(c => [c.id, c]));
+    return { books: out.slice(0, 24).map(x => cards.get(x.id) && { ...cards.get(x.id), position: x.position, newIn: x.series }).filter(Boolean) };
+  }));
+
   // The books this reader has finished (the ✓ on covers everywhere).
   app.get('/api/bookshelf/me/finished', requireAuth, send(req => {
     let ids = [];

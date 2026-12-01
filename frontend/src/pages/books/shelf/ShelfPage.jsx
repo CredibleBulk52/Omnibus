@@ -35,6 +35,38 @@ function EditShelf({ shelf, onClose, onSaved }) {
     </div>, booksLayer());
 }
 
+// A series' books with its missing ones in their places (numbers in order; unnumbered ones last).
+const num = p => { const n = parseFloat(p); return Number.isFinite(n) ? n : 1e9; };
+const withMissing = g => [...g.books, ...(g.missing || []).map(m => ({ ...m, series: g.name }))].sort((a, b) => num(a.position) - num(b.position));
+
+// The downloader and a series on the shelf (2026-12-01): following its new books, or a Follow button for readers who
+// may download. When Hardcover has more than one series of that name, the reader picks.
+function FollowNote({ group, canDownload, onChanged }) {
+  const [busy, setBusy] = useState(false), [choices, setChoices] = useState(null), [note, setNote] = useState('');
+  async function follow(external) {
+    setBusy(true); setNote('');
+    try {
+      const r = await post(`/api/bookshelf/series/${encodeURIComponent(group.id)}/follow`, external ? { external } : {});
+      if (r.status === 'choose') setChoices(r.choices);
+      else if (r.status === 'followed' || r.status === 'following') { setChoices(null); onChanged(); }
+      else setNote(r.status === 'none' ? 'Hardcover has no series of that name to follow.' : r.message || 'The downloader could not follow it.');
+    } catch (e) { setNote(e.message); }
+    setBusy(false);
+  }
+  if (group.follow) return <span className="bks-follow-note" title="The downloader adds its new books to Wanted as they come out">{group.follow.error ? 'Downloader: could not check' : 'Downloader: following new books'}</span>;
+  if (!canDownload) return null;
+  return <span className="bks-follow-note">
+    <button type="button" className="bks-linkbtn" disabled={busy} onClick={() => follow(null)}>{busy ? 'Looking…' : 'Follow for new books'}</button>
+    {note && <small role="status"> {note}</small>}
+    {choices && <span className="bks-follow-choices" role="group" aria-label="Which series?">
+      <small>Which series on Hardcover?</small>
+      {choices.map(c => <button key={c.external} type="button" className="bks-btn" disabled={busy} onClick={() => follow(c.external)}>
+        {c.name}{c.author ? ` · ${c.author}` : ''} · {c.books} book{c.books === 1 ? '' : 's'}{c.owned ? ` · ${c.owned} here` : ''}</button>)}
+      <button type="button" className="bks-linkbtn" onClick={() => setChoices(null)}>Cancel</button>
+    </span>}
+  </span>;
+}
+
 // Arrange: the shelf's own books, moved up or down (keyboard and touch friendly), then saved in that order.
 function Arrange({ shelf, books, groups, onClose, onSaved }) {
   const [list, setList] = useState(books);
@@ -62,6 +94,7 @@ export default function ShelfPage() {
   const [editing, setEditing] = useState(false);
   const [arranging, setArranging] = useState(false);
   const [note, setNote] = useState('');
+  const [showMissing, setShowMissing] = useState(true);
   const load = useCallback(() => getJson(`/api/bookshelf/shelves/${encodeURIComponent(id)}`).then(d => { setData(d); setError(null); }, e => setError(e.message)), [id]);
   useEffect(() => { setData(null); load(); }, [load]);
   useEffect(() => { window.addEventListener(SHELVES_CHANGED, load); return () => window.removeEventListener(SHELVES_CHANGED, load); }, [load]);
@@ -71,7 +104,7 @@ export default function ShelfPage() {
     await getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/items/${type}/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
     await load();
   }, [shelf?.id, load]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, singles: new Set((data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
+  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, canDownload: !!data.canDownload, singles: new Set((data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
   const back = <BkBack to="/books/shelves" label="My Shelves" />;
   if (error) return <div className="bks-wrap">{back}<BkError onRetry={load}>{error}</BkError></div>;
   if (!data) return <div className="bks-wrap">{back}<BkLoading /></div>;
@@ -116,6 +149,8 @@ export default function ShelfPage() {
           {data.groups.length > 0 && <h2 className="bks-h2">On their own</h2>}
           <Bookcase books={data.books} label={`${shelf.name}: books on their own`} />
         </section>}
+        {data.groups.some(g => g.missing?.length) && <label className="bks-missing-toggle"><input type="checkbox" checked={showMissing} onChange={e => setShowMissing(e.target.checked)} />
+          Show books the library does not have ({data.groups.reduce((n, g) => n + (g.missing?.length || 0), 0)})</label>}
         {data.groups.length > 0 && <div className="bks-series-shelves bks-shelf-groups">
           {data.groups.map(g => (
             <section key={`${g.type}:${g.id}`} className="bks-series-shelf" aria-label={g.name}>
@@ -123,8 +158,9 @@ export default function ShelfPage() {
                 <h3>{g.type === 'series' ? <Link to={`/books/series/${encodeURIComponent(g.id)}`} className="bks-plate">{g.name}</Link> : <span className="bks-plate">{g.name}</span>}</h3>
                 <span className="bks-volume-count">{g.type === 'line' ? 'Line · ' : ''}{g.total} book{g.total === 1 ? '' : 's'}{g.finished ? ` · ${g.finished} finished` : ''}</span>
                 {shelf.canEdit && <button type="button" className="bks-linkbtn" onClick={() => remove(g.type, g.id)} aria-label={`Remove ${g.name} from this shelf`}>Remove</button>}
+                {g.type === 'series' && <FollowNote group={g} canDownload={!!data.canDownload} onChanged={load} />}
               </header>
-              <WoodShelf books={g.books} tags label={`${g.name}, in reading order`} />
+              <WoodShelf books={showMissing ? withMissing(g) : g.books} tags label={`${g.name}, in reading order`} />
             </section>
           ))}
         </div>}
