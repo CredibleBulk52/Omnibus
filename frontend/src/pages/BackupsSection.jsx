@@ -2,6 +2,7 @@
 // Nightly database backups (backend/backups.js): back up now, a second folder
 // on another drive, pin, and restore (applied when Omnibus restarts). Also
 // shows whether the stored API keys are encrypted (backend/secrets.js).
+import { FolderInput } from '../components/FolderPicker';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useConfirm } from '../components/Confirm';
 import '../backupsSection.css';
@@ -101,7 +102,7 @@ export default function BackupsSection() {
       <h3 className="bk-h">Second copy</h3>
       <p className="bk-help">A copy of every backup in another folder, so one failing drive does not take both. The folder must be mounted into Omnibus: set <code>BACKUP_COPY_HOST_PATH</code> in <code>.env</code> to a folder on another drive or a NAS (for example <code>E:\OmnibusBackups</code>), run <code>.\deploy.ps1</code>, then use <code>/backup-copy</code> here.</p>
       <div className="bk-row">
-        <input className="adm-input" value={dirDraft} placeholder="/backup-copy" aria-label="Second backup folder" onChange={e => setDirDraft(e.target.value)} />
+        <FolderInput value={dirDraft} onChange={setDirDraft} placeholder="/backup-copy" ariaLabel="Second backup folder" title="Choose the second backup folder" needWrite inputClassName="adm-input" />
         <button type="button" className="adm-btn" disabled={busy || !dirDraft.trim()} onClick={saveDir}>Test and save</button>
         {data.copy.dir && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={offDir}>Turn off</button>}
       </div>

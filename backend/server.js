@@ -5543,6 +5543,9 @@ app.get('/api/filesystem/browse', requireDownloadAccess, (req, res) => {
   }
 });
 
+// Folder picker for settings (folderBrowser.js, 2026-11-30): admins browse the folders mounted into the container.
+require('./folderBrowser').registerFolderBrowser({ app, requireAdmin, fallback: [COMICS_PATH, '/books', '/downloads', '/backup-copy', '/media', '/data'] });
+
 // ─── Monitored series: annuals.js and monitorRoutes.js (server.js split step 7A, 2026-11-19) ───
 // Names declared further down or wrapped at the end of the file are passed as calls.
 const annuals = require('./annuals').createAnnuals({ ai, app, cvApiGet, db, getCVKey, getSetting, logger, requireAdmin, runRefreshDirectory: (...a) => runRefreshDirectory(...a), setAiJobOutcome });

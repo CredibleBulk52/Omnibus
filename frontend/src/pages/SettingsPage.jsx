@@ -5,7 +5,7 @@ import { useConfirm } from '../components/Confirm';
 import '../comicSettings.css';
 import { Navigate, Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
-import Modal from '../components/Modal';
+import { FolderInput } from '../components/FolderPicker';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { InfoTip, isAdmin, authHeader } from '../App';
 import AssistantSettings from './AssistantSettings';
@@ -15,13 +15,6 @@ import BackupsSection from './BackupsSection';
 import AdminGroup, { useOpenGroups, AdminGroupStyles } from '../components/AdminGroup';
 
 // ─── Icons ────────────────────────────────────────────────────────
-const FolderIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-    strokeLinecap="round" strokeLinejoin="round" width="14" height="14">
-    <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
-  </svg>
-);
-
 const ScanIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
     strokeLinecap="round" strokeLinejoin="round" width="14" height="14">
@@ -44,84 +37,6 @@ const CheckIcon = () => (
     <polyline points="20 6 9 17 4 12"/>
   </svg>
 );
-
-// ─── Directory Picker Modal ───────────────────────────────────────
-function DirectoryPicker({ onSelect, onClose }) {
-  const [currentPath, setCurrentPath] = useState('/comics');
-  const [dirs, setDirs] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState([]);
-
-  const browse = useCallback(async (p) => {
-    setLoading(true);
-    try {
-      const r = await fetch(`/api/filesystem/browse?path=${encodeURIComponent(p)}`);
-      const d = await r.json();
-      if (!d.error) { setCurrentPath(d.path); setDirs(d.dirs); }
-    } catch {}
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { browse('/comics'); }, [browse]);
-
-  const navigate = (p) => { setHistory(h => [...h, currentPath]); browse(p); };
-  const goUp = () => {
-    if (!history.length) return;
-    const prev = history[history.length - 1];
-    setHistory(h => h.slice(0, -1));
-    browse(prev);
-  };
-
-  return (
-    <Modal title="Browse Filesystem" onClose={onClose} width={520}
-      footer={<>
-          <button className="adm-btn" onClick={() => onSelect(currentPath)}>
-            Select: <code className="a-accent a-ml-6 a-fs-11">{currentPath.split('/').pop()}/</code>
-          </button>
-          <button className="adm-btn adm-btn-ghost" onClick={onClose}>Cancel</button>
-      </>}>
-      <div className="adm-modal-content">
-        <div style={{ padding: '10px 22px', borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-elevated)' }}>
-          <code className="a-fs-12 a-accent" style={{ opacity: 0.8 }}>{currentPath}</code>
-        </div>
-
-        <div className="a-grow" style={{ overflowY: 'auto', padding: '8px 0' }}>
-          {history.length > 0 && (
-            <button onClick={goUp} style={pickerRowStyle}>
-              <FolderIcon />
-              <span style={{ color: 'var(--color-accent)' }}>← Back</span>
-            </button>
-          )}
-          {loading && <div className="a-muted a-ta-c" style={{ padding: 20 }}>Loading…</div>}
-          {!loading && dirs.length === 0 && (
-            <div className="a-muted a-ta-c a-fs-15" style={{ padding: 20 }}>No subdirectories</div>
-          )}
-          {dirs.map(d => (
-            <div key={d.path} className="a-flex a-ai-c" style={{ padding: '0 8px' }}>
-              <button style={pickerRowStyle} onClick={() => navigate(d.path)}>
-                <FolderIcon />
-                <span className="a-grow a-ta-l">{d.name}</span>
-                <span className="a-muted a-fs-12">›</span>
-              </button>
-              <button
-                onClick={() => onSelect(d.path)}
-                className="a-noshrink a-ptr a-fs-10 a-fw7 a-ml-6" style={{ background: 'transparent', border: '1px solid var(--border-active)', borderRadius: 3, color: 'var(--color-accent)', padding: '2px 8px', letterSpacing: '0.04em' }}>
-                Use
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-const pickerRowStyle = {
-  width: '100%', display: 'flex', alignItems: 'center', gap: 8,
-  background: 'none', border: 'none', color: 'var(--text-secondary)',
-  fontSize: 13, padding: '7px 10px', cursor: 'pointer', borderRadius: 4,
-  transition: 'color 0.15s', fontFamily: 'inherit',
-};
 
 // ─── Libraries Section ────────────────────────────────────────────
 // ─── Users Section ────────────────────────────────────────────────
@@ -254,7 +169,6 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
   const [showAdd, setShowAdd]       = useState(false);
   const [addName, setAddName]       = useState('');
   const [addPath, setAddPath]       = useState('');
-  const [showPicker, setShowPicker] = useState(false);
   const [saving, setSaving]         = useState(false);
   const [scanningId, setScanningId] = useState(null);
   const [cbrStatus, setCbrStatus]   = useState(null); // { running, total, cached, remaining }
@@ -450,16 +364,9 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
           </div>
           <div className="form-group">
             <label className="form-label">Root Path</label>
-            <div className="a-flex a-gap-8">
-              <input
-                className="form-input a-grow a-mono a-fs-13"
-                placeholder="/comics/DC Comics"
-                value={addPath}
-                onChange={e => setAddPath(e.target.value)}
-              />
-              <button className="adm-btn" onClick={() => setShowPicker(true)}>Browse</button>
-            </div>
-            <p className="form-hint">Container path. A scan starts automatically after adding.</p>
+            <FolderInput value={addPath} onChange={setAddPath} placeholder="/comics" ariaLabel="Root Path" title="Choose the library folder"
+              inputClassName="form-input a-grow a-mono a-fs-13" />
+            <p className="form-hint">A folder inside the container. A scan starts automatically after adding.</p>
           </div>
           <div className="a-flex a-gap-8 a-mt-4">
             <button
@@ -538,12 +445,6 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
 
       {compact && libraries.length > 3 && !isScanning && <button className="adm-btn adm-btn-ghost library-show-all" onClick={() => setShowAll(v => !v)}>{showAll ? 'Show fewer libraries ▴' : `Show all ${libraries.length} libraries ▾`}</button>}
       {compact && <div className="library-scores"><div><strong>Comic Book Roundup</strong>{cbrStatus && <small>{cbrStatus.cached} of {cbrStatus.total} series have ratings</small>}</div><button className="adm-btn" onClick={triggerCbrQueue} disabled={cbrRunning}>{cbrRunning ? 'Fetching scores…' : 'Fetch scores'}</button></div>}
-      {showPicker && (
-        <DirectoryPicker
-          onSelect={p => { setAddPath(p); setShowPicker(false); }}
-          onClose={() => setShowPicker(false)}
-        />
-      )}
     </section>
   );
 }
@@ -585,15 +486,17 @@ export function ConnectionsSection({ compact = false } = {}) {
     setTesting(t => ({ ...t, [resultKey]: false }));
   };
 
+  // type 'folder' / 'folder-write': a folder inside the container, with Browse… (FolderPicker; '-write' needs one Omnibus can write to).
   const field = (key, label, type = 'text', hint = '') => (
     <div className="form-group" key={key}>
       <label className="form-label">{label}</label>
-      <input
+      {type.startsWith('folder') ? <FolderInput value={settings[key] || ''} onChange={v => setSettings(s => ({ ...s, [key]: v }))} ariaLabel={label}
+        needWrite={type === 'folder-write'} title={label} /> : <input
         className="form-input"
         type={type}
         value={settings[key] || ''}
         onChange={e => setSettings(s => ({ ...s, [key]: e.target.value }))}
-      />
+      />}
       {hint && <p className="form-hint">{hint}</p>}
     </div>
   );
@@ -743,7 +646,7 @@ export function ConnectionsSection({ compact = false } = {}) {
           {field('sabnzbd_url', 'URL', 'text', 'e.g. http://192.168.1.248:18081')}
           {field('sabnzbd_api_key', 'API Key', 'password')}
           {field('sabnzbd_category', 'Category', 'text', 'e.g. comics')}
-          {field('sabnzbd_completed_path', 'Completed Path', 'text', 'Container path where SABnzbd drops finished downloads. Default: /downloads')}
+          {field('sabnzbd_completed_path', 'Completed Path', 'folder', 'Container path where SABnzbd drops finished downloads. Default: /downloads')}
           <div className="a-flex a-ai-c a-gap-10 a-mt-4">
             <button className="adm-btn a-fs-13"
               onClick={() => test('sabnzbd')} disabled={testing.sabnzbd}>
@@ -762,7 +665,7 @@ export function ConnectionsSection({ compact = false } = {}) {
           <h4>Manga</h4>
           {field('qbittorrent_category', 'Category', 'text', 'e.g. manga')}
           {field('qbittorrent_savepath', 'Save Path (host)', 'text', 'Host path sent to qBittorrent when adding a torrent. e.g. D:\\Downloads\\omnibus-manga or /data/torrents')}
-          {field('torrent_completed_path', 'Completed Path (container)', 'text', 'Container path manga post-processor scans. Default: /downloads/torrents')}
+          {field('torrent_completed_path', 'Completed Path (container)', 'folder', 'Container path manga post-processor scans. Default: /downloads/torrents')}
           <div className="a-flex a-ai-c a-gap-10 a-mt-4">
             <button className="adm-btn a-fs-13"
               onClick={() => test('qbittorrent', 'which=manga')} disabled={testing['qbittorrent?which=manga']}>
@@ -777,7 +680,7 @@ export function ConnectionsSection({ compact = false } = {}) {
           <div className="settings-card-title">qBittorrent (Comics) <InfoTip text="Used for comic torrent downloads from Prowlarr indexers. Connection settings (URL/username/password) come from the shared qBittorrent connection — only the category and paths differ. Use this category in qBittorrent so comic torrents land in their own folder, separate from manga." position="right" /></div>
           {field('qbittorrent_comic_category', 'Category', 'text', 'e.g. comics — must exist in qBittorrent (right-click Categories → Add)')}
           {field('qbittorrent_comic_savepath', 'Save Path (host)', 'text', 'Host path sent to qBittorrent for comic torrents. Often the same path SAB uses, e.g. D:\\Downloads\\omnibus')}
-          {field('qbittorrent_comic_completed_path', 'Completed Path (container)', 'text', 'Container path Omnibus reads completed comic torrents from. Often the same as SAB completed_path, e.g. /downloads/omnibus')}
+          {field('qbittorrent_comic_completed_path', 'Completed Path (container)', 'folder', 'Container path Omnibus reads completed comic torrents from. Often the same as SAB completed_path, e.g. /downloads/omnibus')}
           <div className="a-flex a-ai-c a-gap-10 a-mt-4">
             <button className="adm-btn a-fs-13"
               onClick={() => test('qbittorrent', 'which=comic')} disabled={testing['qbittorrent?which=comic']}>
@@ -795,7 +698,7 @@ export function ConnectionsSection({ compact = false } = {}) {
         {/* GetComics DDL */}
         <div className="settings-card">
           <div className="settings-card-title">GetComics (DDL) <InfoTip text="GetComics.info is a direct download source. Omnibus scrapes download links and saves files to this path inside the container." position="right" /></div>
-          {field('ddl_download_path', 'Download Path', 'text', 'Container path where direct downloads are saved. Default: /downloads/getcomics')}
+          {field('ddl_download_path', 'Download Path', 'folder-write', 'Container path where direct downloads are saved. Default: /downloads/getcomics')}
           <p className="form-hint a-mt-8">
             DDL downloads go directly to this folder inside the container. Make sure it is covered by your <code className="a-fs-13">/downloads</code> volume mount.
           </p>
@@ -909,16 +812,18 @@ export function PostProcessingSection({ compact = false } = {}) {
     setTimeout(() => setSaved(false), 2500);
   };
 
+  // type 'folder' / 'folder-write': a folder inside the container, with Browse… (FolderPicker; '-write' needs one Omnibus can write to).
   const field = (key, label, type = 'text', hint = '') => (
     <div className="form-group" key={key}>
       <label className="form-label">{label}</label>
-      <input
+      {type.startsWith('folder') ? <FolderInput value={settings[key] || ''} onChange={v => setSettings(s => ({ ...s, [key]: v }))} ariaLabel={label}
+        needWrite={type === 'folder-write'} title={label} /> : <input
         className="form-input"
         type={type}
         value={settings[key] || ''}
         onChange={e => setSettings(s => ({ ...s, [key]: e.target.value }))}
         style={type === 'text' && key.includes('format') ? { fontFamily: 'Courier Prime, monospace', fontSize: '0.85rem' } : {}}
-      />
+      />}
       {hint && <p className="form-hint">{hint}</p>}
     </div>
   );
@@ -948,7 +853,7 @@ export function PostProcessingSection({ compact = false } = {}) {
         </div>
         <div className="settings-card">
           <div className="settings-card-title">Automation <InfoTip text="Controls how often Omnibus checks Comic Vine for new issues on monitored series. Lower values mean more frequent checks but more API usage." /></div>
-          {field('downloads_path', 'Downloads Path', 'text', 'Container path where SABnzbd completes files')}
+          {field('downloads_path', 'Downloads Path', 'folder', 'Container path where SABnzbd completes files')}
           {field('cv_poll_interval_days', 'CV Poll Interval', 'number', 'Days between Comic Vine checks for new issues')}
         </div>
 

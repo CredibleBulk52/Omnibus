@@ -1,3 +1,4 @@
+import { FolderInput } from '../../../components/FolderPicker';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
@@ -205,9 +206,10 @@ export function BooksLibraryAdmin() {
       <div className="admin-groups">
         {group('folder', 'Books folder & scanning', 'Where the books are, scanning, and the scan report', (
           <div className="bka-group-body">
-            <label className="bka-field"><span>Folder inside the container</span>
-              <input value={path} onChange={e => setPath(e.target.value)} placeholder={s.root} />
-            </label>
+            <div className="bka-field"><span>Folder inside the container</span>
+              <FolderInput value={path} onChange={setPath} placeholder={s.root} ariaLabel="Folder inside the container" title="Choose the books folder" needWrite
+                inputClassName="" buttonClassName="bks-btn" />
+            </div>
             <p className="bka-hint">Now reading <code>{s.root}</code>. Leave empty to use the BOOKS_PATH set for the container.</p>
             <div className="bka-actions">
               <button type="button" className="bks-btn" onClick={() => set('books_path', path.trim())} disabled={path.trim() === (s.books_path || '')}>Save folder</button>
