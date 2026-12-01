@@ -76,6 +76,7 @@ cp -n .env.example .env
 |---|---|
 | `COMICS_HOST_PATH` | Your comics folder, for example `D:/Comics` or `/mnt/comics` |
 | `DOWNLOADS_HOST_PATH` | A folder for downloads (it can stay empty if you never download) |
+| `BOOKS_HOST_PATH` | Optional: your ebook folder for the Books side, for example `D:/Books` (writable: Omnibus files the books in it) |
 | `JWT_SECRET` | Generate a random value with `openssl rand -hex 32` or `python -c "import secrets; print(secrets.token_hex(32))"`. |
 | `OMNIBUS_SECRET` | Run the generator again for a separate encryption key. Keep it with your backups so restored credentials remain readable. |
 
@@ -162,6 +163,8 @@ Use **Settings** for service credentials. Omnibus encrypts saved keys with `OMNI
 | `OMNIBUS_SECRET` | Recommended | Encrypts API keys stored in the database. A backup restored elsewhere needs the same value. |
 | `COMICS_HOST_PATH` | Yes | Host folder mounted at `/comics`. |
 | `DOWNLOADS_HOST_PATH` | Yes for the production Compose file | Host folder mounted at `/downloads`. |
+| `BOOKS_HOST_PATH` | Optional | Host folder mounted at `/books` (the Books side); default `./books`. |
+| `BOOKS_SAB_HOST_DIR`, `BOOKS_QBT_HOST_DIR` | Optional | Where SABnzbd and qBittorrent finish ebook downloads, mounted read-only for the ebook downloader. |
 | `OIDC_BASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional | Single sign-on. |
 | `OMNIBUS_URL` | With SSO | Public URL of your install, for the SSO redirect. |
 | `DB_BACKUP_HOST_PATH`, `DB_BACKUP_KEEP` | Optional | Where nightly database backups go and how many to keep (default `./_backups/db`, 14). |

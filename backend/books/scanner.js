@@ -219,7 +219,7 @@ async function readLibrary(root, { logger = null, only = null, libraryDirs = [] 
     const seen = {}; for (const c of b.copies) seen[c.format] = (seen[c.format] || 0) + 1;
     for (const [fmt, n] of Object.entries(seen)) if (n > 1) { stats.duplicates = (stats.duplicates || 0) + 1; note(b.copies.find(c => c.format === fmt).path, 'warning', `${n} ${fmt.toUpperCase()} files of "${b.fields.title}": ${b.copies.filter(c => c.format === fmt).map(c => path.relative(root, c.path)).join('; ')}`); }
   }
-  if (!only) logger?.info?.('books', `Scanned ${root}: ${stats.files} book files, ${stats.books} books`);
+  if (!only) logger?.info?.('books', `Scanned ${root}: ${stats.files} book files read`);
   return { stats, books, notes };
 }
 const RANK = { 'metadata.opf': 0, 'metadata.json': 1, epub: 2, kindle: 3, pdf: 4, 'file name': 5 };
@@ -274,6 +274,9 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
     if (other) other.copies.push(...b.copies);
     else books.set(had, { ...b, id: had });
   }
+  // The count once files are matched to the books they already belong to (the read's own count can be higher:
+  // 2026-12-01 "310 books" when the library held 307).
+  stats.books = books.size;
   const up = {
     book: db.prepare(`INSERT INTO books (id, title, subtitle, sort_title, description, language, year, publisher, isbn, asin, genres, identified_by, notes, cover_copy_id,
         pages, line, line_index, junk_title, field_sources, first_published, kind, audience, tags, updated_at)

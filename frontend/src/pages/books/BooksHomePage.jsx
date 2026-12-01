@@ -9,7 +9,7 @@ import { getJson, seriesJacket } from './booksApi';
 
 // The Books home (2026-11-25; the night reading room chosen from three mockups): a lamp-lit band with the
 // newest covers, the newest books on a wood shelf, series to pick up (each on its own shelf), where to look
-// next, and authors. "Tonight's book" (what you are reading) arrives with the reader.
+// next, and authors. Continue Reading (2026-12-01, the reader): this reader's books started and not finished.
 export default function BooksHomePage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -25,6 +25,8 @@ export default function BooksHomePage() {
   }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { document.title = 'Books · Omnibus'; }, []);
+  const [reading, setReading] = useState([]);
+  useEffect(() => { getJson('/api/bookshelf/reading').then(d => setReading(d.books || []), () => {}); }, []);
   useEffect(() => {
     if (!scanning) return undefined;
     const t = setInterval(async () => { try { const s = await getJson('/api/bookshelf/summary'); if (!s.scanning) { setScanning(false); load(); } } catch {} }, 3000);
@@ -78,6 +80,20 @@ export default function BooksHomePage() {
         </section>
       </div>
       <div className="bks-wrap bks-home">
+        {reading.length > 0 && (
+          <section aria-labelledby="bks-continue">
+            <div className="bks-row-head"><h2 id="bks-continue" className="bks-h2">Continue reading</h2></div>
+            <div className="bks-continue">{reading.map(b => (
+              <Link key={b.id} to={`/books/read/${encodeURIComponent(b.id)}`} className="bks-continue-card">
+                <BookCover book={b} />
+                <span className="bks-continue-copy"><strong>{b.title}</strong>
+                  <span>{b.authors?.join(', ')}</span>
+                  {b.chapter && <span className="bks-continue-where">{b.chapter}</span>}
+                  <span className="bks-continue-bar" aria-label={`${Math.round(b.fraction * 100)}% read`}><i style={{ width: `${Math.round(b.fraction * 100)}%` }} /></span>
+                </span>
+              </Link>))}</div>
+          </section>
+        )}
         <section aria-labelledby="bks-new">
           <div className="bks-row-head"><h2 id="bks-new" className="bks-h2">New on the shelves</h2><Link to="/books/library?sort=recent">All {summary.books} books</Link></div>
           <WoodShelf books={data.recent} label="New on the shelves" />

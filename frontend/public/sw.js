@@ -117,11 +117,14 @@ self.addEventListener('fetch', (event) => {
       return fetch(event.request).then(response => {
         if (response.ok && (
           url.pathname.startsWith('/static/') ||
+          url.pathname.startsWith('/foliate/') ||   // the Books reader's engine (2026-12-01), for books saved offline
           url.pathname.endsWith('.png') ||
           url.pathname.endsWith('.ico')
         )) {
+          // Copied now, before the page reads the body (a later clone() fails and nothing was cached).
+          const copy = response.clone();
           caches.open(CACHE_NAME)
-            .then(c => c.put(event.request, response.clone()))
+            .then(c => c.put(event.request, copy))
             .catch(() => {});
         }
         return response;

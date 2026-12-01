@@ -49,6 +49,8 @@ import AchievementsPage from './pages/AchievementsPage';
 import SidePicker from './components/SidePicker';
 import { chosenSide, chooseSide } from './components/sideChoice';
 const BooksShell = React.lazy(() => import('./pages/books/BooksShell'));
+// The Books reader (2026-12-01): full screen, outside the Books shell, like the comics reader.
+const BookReader = React.lazy(() => import('./pages/books/reader/BookReader'));
 import AchievementToasts from './components/AchievementToasts';
 import { AiActivity } from './components/AiInfo';
 
@@ -334,6 +336,7 @@ export default function App() {
               <Route path="/auth-callback" element={<AuthCallbackPage />} />
               <Route path="/read/:bookId"  element={<RequireAuth><ReaderPage /></RequireAuth>} />
               <Route path="/start"         element={<RequireAuth><SidePicker /></RequireAuth>} />
+              <Route path="/books/read/:id" element={<RequireAuth><React.Suspense fallback={<div className="books-loading" role="status">Opening the book…</div>}><BookReader /></React.Suspense></RequireAuth>} />
               <Route path="/books/*"       element={<RequireAuth><React.Suspense fallback={<div className="books-loading" role="status">Opening Books…</div>}><BooksShell /></React.Suspense></RequireAuth>} />
               <Route path="/*"             element={<RequireAuth><Shell /></RequireAuth>} />
             </Routes>

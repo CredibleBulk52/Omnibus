@@ -17,6 +17,11 @@ services:
       - "${LOG_HOST_PATH:-./logs}:/logs"
       - "${COMICS_HOST_PATH}:/comics"
       - "${DOWNLOADS_HOST_PATH:-/downloads}:/downloads"
+      # Books (optional): the ebook folder, and where SABnzbd and qBittorrent finish ebook downloads (read-only).
+      # Unset in .env, empty folders beside this file are used.
+      - "${BOOKS_HOST_PATH:-./books}:/books"
+      - "${BOOKS_SAB_HOST_DIR:-./book-downloads/sab}:/book-downloads/sab:ro"
+      - "${BOOKS_QBT_HOST_DIR:-./book-downloads/qbt}:/book-downloads/qbt:ro"
     networks:
       - omnibus-net
     restart: unless-stopped

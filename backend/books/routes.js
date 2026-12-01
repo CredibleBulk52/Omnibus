@@ -43,6 +43,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     ai, aiReady, callCost, estimateCost, modelFor, modelName, webLookup });
   // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
   registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata, getRoot, holdingRoot });
+  // The reader (readerRoutes.js, 2026-12-01): the book file, each reader's place, notes and settings, a dictionary.
+  require('./readerRoutes').registerReaderRoutes({ app, db, requireAuth, getRoot, logger });
   require('./downloadRoutes').registerBookDownloads({ app, db, metadata, scanner, getRoot, getSetting, logger,
     access: deps.requireDownloadAccess || requireAdmin, logAccess: requireAdmin, qbtLogin: deps.qbtLogin });
   const coverDir = path.join(dbDir, 'book-covers');

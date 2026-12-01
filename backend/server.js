@@ -6953,13 +6953,30 @@ app.get('/asset-manifest.json', (req, res) => {
   res.sendFile(path.join(__dirname, '../frontend/build/asset-manifest.json'));
 });
 
+// Content Security Policy for the app's pages (2026-12-01, the Books reader): only the app's own scripts run (and the
+// inline service-worker snippet in index.html, by its hash). Books open in frames that inherit this, so a script inside
+// an EPUB never runs. Nothing else is restricted (images, styles, fonts and frames load as before).
+let pagePolicy = null;
+function contentSecurityPolicy() {
+  if (pagePolicy) return pagePolicy;
+  let hashes = [];
+  try {
+    const html = fs.readFileSync(path.join(__dirname, '../frontend/build/index.html'), 'utf8');
+    hashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+      .map(m => `'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
+  } catch { /* no build (tests, development): the policy still allows the app's own files */ }
+  pagePolicy = [`script-src 'self' 'wasm-unsafe-eval'${hashes.length ? ' ' + hashes.join(' ') : ''}`, "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'"].join('; ');
+  return pagePolicy;
+}
+const withPagePolicy = res => res.set('Content-Security-Policy', contentSecurityPolicy());
+
 app.use('/static', express.static(path.join(__dirname, '../frontend/build/static'), {
   maxAge: '1y', immutable: true
 }));
 app.use(express.static(path.join(__dirname, '../frontend/build'), {
-  maxAge: 0, etag: true
+  maxAge: 0, etag: true, setHeaders: (res, file) => { if (file.endsWith('.html')) withPagePolicy(res); }
 }));
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/build/index.html')));
+app.get('*', (req, res) => { withPagePolicy(res); res.sendFile(path.join(__dirname, '../frontend/build/index.html')); });
 
 
 // Long jobs count as background Comic Vine work even when a click starts them

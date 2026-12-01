@@ -737,3 +737,18 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 /* Sidebar badge (Manage library: what waits on Metadata review), 2026-11-26 */
 .bks-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bk-accent); color: var(--bk-on-accent);
   font: 700 11px/20px var(--bk-sans); text-align: center; }
+/* Read / Continue reading on a book's page (2026-12-01, the reader) */
+.bks-read-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 22px; }
+.bks-read-btn { font-size: 15px; padding: 10px 22px; }
+.bks-read-where { color: var(--bk-soft); font-size: 13px; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-read-device { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); }
+/* Continue reading on Books home (2026-12-01) */
+.bks-continue { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.bks-continue-card { display: flex; gap: 14px; align-items: center; padding: 10px; border-radius: 12px; border: 1px solid var(--bk-line); background: rgba(0,0,0,.18); color: var(--bk-text); text-decoration: none; min-width: 0; }
+.bks-continue-card:hover, .bks-continue-card:focus-visible { border-color: var(--bk-accent); }
+.bks-continue-card .bks-cover { width: 56px; height: 84px; flex: none; border-radius: 4px; object-fit: cover; font-size: 8px; }
+.bks-continue-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.bks-continue-copy strong { color: var(--bk-head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-continue-copy > span { font-size: 13px; color: var(--bk-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-continue-bar { display: block; height: 4px; border-radius: 2px; background: var(--bk-line); margin-top: 4px; overflow: hidden; }
+.bks-continue-bar i { display: block; height: 100%; background: var(--bk-accent); }

@@ -8,6 +8,26 @@ import { BookCover, clothFor } from './BookCard';
 import { WoodShelf } from './shelves';
 import BookMetadata from './admin/BookMetadata';
 import { getJson, fileSize, coverUrl, shelfOf, shelfLabels } from './booksApi';
+import { savedMeta, offlineSupported } from './reader/offlineBooks';
+
+// Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
+const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];
+function ReadButton({ book }) {
+  const navigate = useNavigate();
+  const [place, setPlace] = useState(undefined), [onDevice, setOnDevice] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getJson(`/api/bookshelf/books/${encodeURIComponent(book.id)}/reading`).then(d => { if (live) setPlace(d.place || null); }, () => { if (live) setPlace(null); });
+    if (offlineSupported()) savedMeta(book.id).then(m => { if (live) setOnDevice(!!m); }, () => {});
+    return () => { live = false; };
+  }, [book.id]);
+  const label = place?.finished ? 'Read again' : place?.fraction > 0 ? `Continue reading · ${Math.round(place.fraction * 100)}%` : 'Read';
+  return <div className="bks-read-row">
+    <button type="button" className="bks-btn bks-btn-primary bks-read-btn" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>{label}</button>
+    {place?.chapter && !place.finished && <span className="bks-read-where">{place.chapter}</span>}
+    {onDevice && <span className="bks-read-device" title="Opens without a connection">On this device</span>}
+  </div>;
+}
 
 export default function BookDetail({ toolsOpen = false }) {
   const { id } = useParams();
@@ -97,6 +117,7 @@ function BookPage({ id, toolsOpen }) {
                   {(book.tags || []).map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}
                 </div>
               )}
+              {book.copies.some(c => READABLE.includes(String(c.format).toLowerCase())) && <ReadButton book={book} />}
               <div className="bks-formats" aria-label="Formats on hand">
                 {book.copies.map(c => <span key={c.id} className="bks-format"><strong>{c.format.toUpperCase()}</strong>{fileSize(c.size)}</span>)}
               </div>

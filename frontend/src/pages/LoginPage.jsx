@@ -124,6 +124,13 @@ export default function LoginPage() {
           <AuthentikIcon />
           Sign in with Authentik
         </a>}
+
+        {/* Local accounts hidden behind SSO: a quiet way in when the SSO provider cannot be reached (2026-12-01, user). */}
+        {!showLocal && sso.loaded && <div style={{ textAlign: 'center', marginTop: 18 }}>
+          <a href="/login?local=1" onClick={e => { e.preventDefault(); navigate('/login?local=1'); }}
+            style={{ fontSize: '0.75rem', color: 'var(--text-muted, color-mix(in srgb, var(--om-text) 30%, var(--om-base)))', textDecoration: 'underline' }}>
+            Sign in with a local account</a>
+        </div>}
       </div>
     </div>
   );
