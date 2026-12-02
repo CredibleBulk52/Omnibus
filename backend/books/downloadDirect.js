@@ -34,7 +34,7 @@ function parseResults(provider, html, book) {
     starts.map((m,i) => html.slice(m.index,Math.min(starts[i+1]?.index ?? html.length,m.index+16000)));
   for (const chunk of chunks) {
     const hash = chunk.match(/(?:\/md5\/|[?&]md5=)([a-f0-9]{32})/i)?.[1]?.toLowerCase();
-    const label = plain(chunk);
+    const label = plain(chunk).replace(/<\/?span\b[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim();
     const words = ' ' + norm(label) + ' ';
     const format = formats.find(f => words.includes(' '+f+' '));
     if (!hash || !format || !words.includes(' '+norm(book.title)+' ')) continue;
@@ -89,13 +89,18 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     return due > now() ? due : 0;
   }
   const pauseMessage = due => 'LibGen is temporarily unavailable. Next attempt after ' + new Date(due).toISOString() + '.';
-  async function libgenGet(url, options) {
+  async function libgenGet(url, options, stage = 'file transfer') {
     const key = libgenKey();
     const due = pausedUntil();
     if (due) throw Object.assign(Error(pauseMessage(due)), { sourcePaused: true });
     try {
       return await http.get(url, options);
     } catch (error) {
+      if (error.response?.status === 500) {
+        error.response.data?.destroy?.();
+        error.libgenFailure = 'LibGen ' + stage + ' at ' + new URL(url).hostname + ' returned HTTP 500.';
+        throw error;
+      }
       if (![429, 503].includes(error.response?.status)) throw error;
       error.response.data?.destroy?.();
       const prior = sourcePause.get(key);
@@ -142,7 +147,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     const q = [book.title,book.authors[0]].filter(Boolean).join(' ');
     const base = origin(provider);
     const { data, status = 200 } = anna ? await archivePage(base+'/search',{ q })
-      : await libgenGet(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' });
+      : await libgenGet(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' }, 'search');
     if (anna) checkPage(data,status);
     if (typeof data !== 'string' || /<title>[^<]*(?:just a moment|access denied|captcha|ddos.guard)/i.test(data)) throw Error(names[provider]+' search is unavailable.');
     return parseResults(provider,data,book);
@@ -229,7 +234,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
         links = result.files;
         tried.add(result.partner);
       } else {
-        const response = await libgenGet(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' });
+        const response = await libgenGet(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' }, 'release page');
         links = [...String(response.data).matchAll(/href=["']((?:[^"']*\/)?get\.php\?[^"']+)["']/gi)].map(m => m[1].replace(/&amp;/gi,'&'));
       }
       if (!links?.length) throw Error(names[provider]+' did not return a file link.');
@@ -239,7 +244,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
           active.set(token,{phase:'connecting'});
           try { await fetchFile(row,raw,base); return; }
           catch (error) {
-            if (error.sourcePaused) throw error;
+            if (error.sourcePaused || error.libgenFailure) throw error;
             lastError = error;
             if (provider === 'anna' && (error.response?.status === 429 || error.response?.headers?.['retry-after'])) throw error;
             if (!transient(error) || attempt === 1 || (provider === 'anna' && error.code !== 'ERANGE')) break;
@@ -306,14 +311,14 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     return {progress,message:messages[info.phase]};
   }
   function scheduleRetry(row,error) {
-    if (row.provider !== 'anna' || !transient(error)) return false;
+    if (!error.libgenFailure && (row.provider !== 'anna' || !transient(error))) return false;
     const retries = getRetry.get(row.token)?.retries || 0;
     if (retries >= retryDelays.length) return false;
     const due = Math.max(now()+retryDelays[retries],error.retryAt || retryAfter(error.response?.headers?.['retry-after'],now()));
     db.transaction(() => {
       db.prepare('INSERT OR REPLACE INTO book_download_aa_retry VALUES (?,?,?)').run(row.token,retries+1,due);
       const status = error.statusCode ?? error.response?.status;
-      state(row.token,'retrying',status ? 'Server returned HTTP '+status : 'Connection interrupted');
+      state(row.token,'retrying',error.libgenFailure || (status ? 'Server returned HTTP '+status : 'Connection interrupted'));
     })();
     return true;
   }
@@ -334,7 +339,11 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       if (libgenActive) return { progress:0, message:'Waiting for the current LibGen transfer' };
     }
     const pending = snapshot(row.token);
-    if (pending) return report(pending);
+    if (pending) {
+      if (row.provider === 'libgen' && pending.phase === 'retrying') return {progress:0,
+        message:pending.reason + ' Retry ' + pending.retry + ' of ' + pending.maxRetries + ' after ' + new Date(pending.until).toISOString() + '.'};
+      return report(pending);
+    }
     if (active.size < 2) {
       const free = row.provider === 'anna';
       const starting = {phase:free ? 'resolving' : 'connecting'};
@@ -344,6 +353,10 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       download(row).catch(e => {
         if (e.sourcePaused) { state(row.token,'queued'); return; }
         if (scheduleRetry(row,e)) return;
+        if (e.libgenFailure) {
+          state(row.token,'blocked',e.libgenFailure + ' Three automatic retries finished. Retry later or choose another release.');
+          return;
+        }
         let message = e.message;
         if (['ECONNRESET','ECONNABORTED','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','ERR_CANCELED'].includes(e.code) || message === 'aborted') {
           message = names[row.provider]+' transfer was interrupted before the file finished. Retry transfer or choose another release.';

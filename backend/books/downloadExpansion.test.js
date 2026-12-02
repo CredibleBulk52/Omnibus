@@ -509,3 +509,30 @@ test('browser-only AA search can queue a record and attach its verified ebook ov
   assert.deepEqual(await fs.readFile((await direct.poll(row)).file),bytes);
 });
 
+
+
+test('LibGen 500s report the failing stage, persist the pause per book and stop after three retries', async t => {
+  const db = new Database(':memory:'); t.after(() => db.close());
+  let time = 1000, calls = 0;
+  const token = 'omnibus-book-' + randomUUID();
+  const make = () => createDirect({db, now:() => time, env:{BOOKS_LIBGEN_URL:'https://library.test'},
+    http:{get:async () => {
+      calls++;
+      throw Object.assign(Error('server error'), {isAxiosError:true,response:{status:500,headers:{'retry-after':'240'}}});
+    }}});
+  let direct = make();
+  direct.submit({protocol:'libgen',format:'epub',hash:'a'.repeat(32)},token);
+  for (let i = 1; i <= 3; i++) {
+    await direct.poll({token}); await new Promise(resolve => setImmediate(resolve));
+    direct = make();
+    const waiting = await direct.poll({token});
+    assert.match(waiting.message,/release page at library\.test returned HTTP 500/);
+    assert.ok(waiting.message.includes('Retry ' + i + ' of 3'));
+    assert.equal(direct.snapshot(token).until,time + 240000);
+    assert.equal(calls,i);
+    time += 240000;
+  }
+  await direct.poll({token}); await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await direct.poll({token})).blocked,true);
+  assert.equal(calls,4);
+});
