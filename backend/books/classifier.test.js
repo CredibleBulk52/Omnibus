@@ -32,6 +32,17 @@ test('fiction: one genre and an earned second; science fiction and fantasy never
   a = C.cleanAnswer({ kind: 'fiction', genre: 'Drama', audience: 'young adult', confidence: 'sure' });
   assert.deepEqual(C.proposalOf(a, { description: 'x'.repeat(100) }).copies, [{ view: 'Young Adult' }]);
   assert.equal(C.cleanAnswer({ kind: 'fiction', genre: 'History' }).genre, null, 'a non-fiction subject is no fiction genre');
+  // Science Fantasy only on science fiction or fantasy (Outlander, second v3 trial).
+  p = C.proposalOf(C.cleanAnswer({ kind: 'fiction', genre: 'Historical Fiction', secondGenre: 'Romance', tags: ['Science Fantasy', 'Time Travel'], confidence: 'sure' }), { description: 'x'.repeat(100) });
+  assert.deepEqual(p.tags, ['Time Travel']);
+  assert.ok(p.flags.includes('Science Fantasy left off: neither Science Fiction nor Fantasy'));
+});
+
+test('replies are read forgivingly: stray quotation marks, line breaks in strings, trailing commas', () => {
+  const r = C.firstJson('Here you are:\n{"kind": "nonfiction", "reason": "On "non-pious" Muslims in\nIraqi Kurdistan, "between" faiths.", "propose": [],}');
+  assert.equal(r.kind, 'nonfiction');
+  assert.equal(r.reason, 'On "non-pious" Muslims in Iraqi Kurdistan, "between" faiths.');
+  assert.equal(C.firstJson('no json here'), null);
 });
 
 test('non-fiction: a subject and one of its shelves, an earned second subject, Regional Studies from the main place (and a second place), the call number as a check', () => {
@@ -101,4 +112,13 @@ test('the trial: a series is one item, each book\'s form by rule; answers kept a
   db.prepare("UPDATE books SET description = 'A new description of the exodus.' WHERE id = 'ie'").run();
   K.runTrial(); await wait();
   assert.equal(calls.length, 3, 'a changed description is asked again');
+  // An unreadable reply is asked once more in the same run.
+  let bad = 1;
+  const ai2 = { complete: async () => ({ text: bad-- > 0 ? '{"kind": ' : '{"kind":"nonfiction","subject":"History","shelf":"20th century","confidence":"sure","reason":"x","propose":[]}', model: 'stub-model' }) };
+  const K2 = C.createClassifier({ db, ai: ai2, aiReady: () => true, callCost: () => 0.001 });
+  db.prepare("UPDATE books SET description = 'Changed again, so it is asked.' WHERE id = 'ie'").run();
+  K2.runTrial(); for (let i = 0; i < 100 && K2.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  const ie = K2.trialResults().find(r => r.item === 'ie');
+  assert.equal(ie.error, null);
+  assert.equal(ie.proposal.home.shelf, '20th century');
 });

@@ -19,6 +19,8 @@ const TASK = 'book_enricher';          // the Book Enricher's model (Settings �
 const VERSION = 4;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
                      // 4 (2026-12-01, first v3 trial): History › Surveys; topics from the second subject too; places only for
                      // books about the place; a series' audience is its main one; fewer call-number flags; shorter reasons
+                     // (2026-12-01, second trial: forgiving JSON, one retry, Science Fantasy only on SF or Fantasy: no new version,
+                     // since the questions are unchanged)
 const LIMITS = { fictionTags: 3, topics: 2, propose: 3 };
 const S = require('./scheme');
 const TRIAL_SIZE = 30;
@@ -26,12 +28,32 @@ const TRIAL_SIZE = 30;
 const NAMED = ['Impossible Exodus', 'The Israel Lobby and U.S. Foreign Policy', 'Elder Race', 'Dragonflight', 'The Space Between', 'Antony and Cleopatra'];
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// A reply's JSON, read forgivingly: a quotation mark inside a string that does not end it ("a so-called "pious" life")
+// is taken as part of the text, and raw line breaks inside strings are allowed (2026-12-01: Between Muslims).
+function repairJson(t) {
+  let out = '', inStr = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (inStr && ch === '\\') { out += ch + (t[i + 1] || ''); i++; continue; }
+    if (ch === '"') {
+      if (!inStr) { inStr = true; out += ch; continue; }
+      const next = t.slice(i + 1).match(/^\s*(.)/)?.[1];
+      if (!next || ',:}]'.includes(next)) { inStr = false; out += ch; } else out += '\\"';
+      continue;
+    }
+    if (inStr && (ch === '\n' || ch === '\r' || ch === '\t')) { out += ch === '\t' ? '\\t' : ' '; continue; }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
 const firstJson = text => {
   const t = String(text || '').trim();
   try { return JSON.parse(t); } catch { /* look inside */ }
   const s = t.indexOf('{'), e = t.lastIndexOf('}');
-  if (s >= 0 && e > s) { try { return JSON.parse(t.slice(s, e + 1)); } catch { /* unreadable */ } }
-  return null;
+  if (s < 0 || e <= s) return null;
+  const body = t.slice(s, e + 1);
+  try { return JSON.parse(body); } catch { /* repair */ }
+  try { return JSON.parse(repairJson(body)); } catch { return null; }
 };
 const vocabulary = () => S.vocabulary();
 
@@ -109,6 +131,8 @@ function proposalOf(answer, { callNumbers = [], description = '', firstYear = nu
     if (second && S.neverPair(answer.genre, second)) { second = null; if (!tags.includes('Science Fantasy')) tags.push('Science Fantasy'); }
     const genres = [answer.genre, second].filter(Boolean);
     if (genres.includes('Romance')) tags = tags.filter(t => t !== 'Love Story');
+    // Science Fantasy says a science fiction or fantasy book mixes the two; on any other genre it is a mistake (Outlander).
+    if (tags.includes('Science Fantasy') && !genres.some(g => g === 'Science Fiction' || g === 'Fantasy')) { tags = tags.filter(t => t !== 'Science Fantasy'); flags.push('Science Fantasy left off: neither Science Fiction nor Fantasy'); }
     const year = Number(firstYear);
     if (tags.includes('Classics') && Number.isFinite(year) && year > new Date().getFullYear() - 50) { tags = tags.filter(t => t !== 'Classics'); flags.push(`Classics left off: first published ${year}`); }
     const period = answer.period && (genres.some(g => S.PERIOD_GENRES.has(g)) || tags.includes('Alternate History')) ? answer.period : null;
@@ -196,11 +220,14 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     else {
       const jobId = crypto.randomUUID();
       try {
-        const r = await ai.complete({ task: TASK, system: 'You are a careful librarian classifying books with a fixed vocabulary.', prompt: [promptOf(it), `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].join('\n\n'),
-          maxTokens: 1200, thinking: 'off', source: 'books', jobId, timeout: 90000 });
-        model = r.model; cost = callCost(r) || 0;
-        answer = cleanAnswer(firstJson(r.text));
-        if (!answer) { const t = String(r.text || '').trim(); throw new Error(`The AI's reply could not be read (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`); }
+        // An unreadable reply is asked once more, within the same run the admin started.
+        for (let attempt = 1; attempt <= 2 && !answer; attempt++) {
+          const r = await ai.complete({ task: TASK, system: 'You are a careful librarian classifying books with a fixed vocabulary.', prompt: [promptOf(it), `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].join('\n\n'),
+            maxTokens: 1200, thinking: 'off', source: 'books', jobId, timeout: 90000 });
+          model = r.model; cost += callCost(r) || 0;
+          answer = cleanAnswer(firstJson(r.text));
+          if (!answer && attempt === 2) { const t = String(r.text || '').trim(); throw new Error(`The AI's reply could not be read, twice (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`); }
+        }
       } catch (e) { error = e.message; }
     }
     const years = it.bookIds.map(id => parseInt(String(book(id)?.first_published || book(id)?.year || '').slice(0, 4), 10)).filter(Number.isFinite);
@@ -296,4 +323,4 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   return C;
 }
 
-module.exports = { createClassifier, registerClassifierRoutes, cleanAnswer, proposalOf, vocabulary, LIMITS };
+module.exports = { createClassifier, registerClassifierRoutes, cleanAnswer, proposalOf, vocabulary, firstJson, LIMITS };
