@@ -90,6 +90,35 @@ test('after an import the job leaves the client: SABnzbd at once, qBittorrent on
   assert.equal(off.row('nzb').cleaned, null);
 });
 
+test('a completed SAB job for an already-owned book is imported and cleaned exactly once', async t => {
+  const cleanedJobs = [];
+  const s = setup(t, {
+    poll: async () => ({ file: '/completed/moon.epub' }),
+    cleanup: async job => {
+      cleanedJobs.push([job.client_id, job.status, job.cleaned]);
+      return 'removed';
+    },
+  }, { books_client_cleanup: 'on' });
+  s.db.exec(`
+    INSERT INTO books (id,title,isbn) VALUES ('owned','Moon Library','9780000000002');
+    INSERT INTO book_copies (id,book_id,format,path) VALUES ('copy','owned','epub','/library/moon.epub');
+  `);
+  s.put('duplicate', {
+    book: JSON.stringify({ id: 'duplicate', title: 'Moon Library', authors: ['Alex Smith'], isbns: ['9780000000002'] }),
+    status: 'tracking', protocol: 'usenet', token: 'omnibus-book-duplicate', client_id: 'sab-job',
+  });
+
+  await s.worker.tick();
+  const row = s.row('duplicate');
+  assert.equal(row.status, 'imported');
+  assert.equal(row.book_id, 'owned');
+  assert.equal(row.review_files, null);
+  assert.equal(row.confirmed, null);
+  await s.worker.tick();
+  assert.deepEqual(cleanedJobs, [['sab-job', 'imported', null]]);
+  assert.equal(row.cleaned, 1);
+});
+
 test('an ebook catalogued during client preparation prevents submission, including under an edited library title', async t => {
   const {personIdFor} = require('./scanner');
   let submits = 0;

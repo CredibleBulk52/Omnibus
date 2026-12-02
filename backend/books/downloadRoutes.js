@@ -266,7 +266,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       try {
         const present = owned(book);
         if (present) {
-          update(row.id,'imported','Already in your library. Skipped a second import.',0,{ book_id:present, cleaned:1, review_files:null, confirmed:null });
+          update(row.id,'imported','Already in your library. Skipped a second import.',0,{ book_id:present, cleaned:null, review_files:null, confirmed:null });
           await clearReview(row.id);
           return;
         }
@@ -455,10 +455,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }));
   app.get(api, access, handle(req => {
     const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';
-    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,
+    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,token,
       (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
-      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(row => ({
+      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(({token,...row}) => ({
         ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
+      ...(row.protocol === 'anna' && row.status === 'tracking' ? {transfer:direct.snapshot?.(token)} : {}),
       ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
       }));
   }));
