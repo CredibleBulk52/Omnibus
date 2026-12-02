@@ -41,6 +41,7 @@ const providerOf = model => {
 const textOf = data => (data?.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
 const webSearchTool = maxUses => ({ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: maxUses });
 const errorText = e => e?.response?.data?.error?.message || e?.message || String(e);
+const BETWEEN_TOOLS = new Set();   // Claude models that take thinking {"type": "between_tools"} for off
 
 // A job is one piece of work (a description, an event, one Comic Book Guy
 // answer) that may take several calls; usage is compared per job.
@@ -114,11 +115,21 @@ function createAiClient({ axios, getAnthropicKey, getOpenAIKey = () => '', getGe
       } else if (provider === 'anthropic') {
         const key = getAnthropicKey();
         if (!key) throw Object.assign(new Error('No Anthropic API key set (Settings → AI Models)'), { code: 'AI_KEY_MISSING' });
-        const r = await axios.post(ANTHROPIC_URL, anthropicSafe(body), {
+        const post = b => axios.post(ANTHROPIC_URL, anthropicSafe(b), {
           headers: { 'x-api-key': key, 'anthropic-version': ANTHROPIC_VERSION, 'content-type': 'application/json' },
           timeout, signal,
         });
-        data = r.data;
+        // Some models refuse {"type": "disabled"} and turn thinking off with {"type": "between_tools"} instead
+        // (Sonnet 5.5, 2026-12-02, the books classifier). The model is remembered, so the next call sends that at once.
+        if (body.thinking?.type === 'disabled' && BETWEEN_TOOLS.has(body.model)) body = { ...body, thinking: { type: 'between_tools' } };
+        try { data = (await post(body)).data; }
+        catch (e) {
+          if (!(body.thinking?.type === 'disabled' && e?.response?.status === 400 && /between_tools/.test(errorText(e)))) throw e;
+          BETWEEN_TOOLS.add(body.model);
+          logger?.warn?.('ai', 'The model turns thinking off another way; asking again', { model: body.model });
+          body = { ...body, thinking: { type: 'between_tools' } };
+          data = (await post(body)).data;
+        }
       } else throw Object.assign(new Error(`AI provider "${provider}" is not set up yet`), { code: 'AI_PROVIDER_UNAVAILABLE' });
       return data;
     } catch (e) { error = e; throw e; }

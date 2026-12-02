@@ -11,3 +11,18 @@ test('thinkingTokens: exact when reported, estimated for Claude, 0 without think
   assert.equal(thinkingTokens({ usage: { output_tokens: 50 }, content: [{ type: 'redacted_thinking' }, { type: 'text', text: 'y'.repeat(3600) }] }), 0);
   assert.equal(thinkingTokens(null), null);
 });
+
+test('thinking off: a model that refuses "disabled" is asked again with "between_tools", and remembered (Sonnet 5.5, 2026-12-02)', async () => {
+  const { createAiClient } = require('./aiClient');
+  const sent = [];
+  const axios = { post: async (url, body) => {
+    sent.push(body.thinking);
+    if (body.thinking?.type === 'disabled') throw Object.assign(new Error('Request failed with status code 400'), { response: { status: 400, data: { error: { type: 'invalid_request_error', message: 'To turn thinking off on this model, send "thinking": {"type": "between_tools"} instead of {"type": "disabled"}.' } } } });
+    return { data: { model: body.model, content: [{ type: 'thinking', thinking: '…' }, { type: 'text', text: '{"ok":true}' }], usage: { input_tokens: 10, output_tokens: 5 }, stop_reason: 'end_turn' } };
+  } };
+  const ai = createAiClient({ axios, getAnthropicKey: () => 'k', modelFor: () => 'claude-sonnet-5-5' });
+  const r = await ai.complete({ task: 'book_enricher', prompt: 'x', thinking: 'off' });
+  assert.equal(r.text, '{"ok":true}');
+  await ai.complete({ task: 'book_enricher', prompt: 'y', thinking: 'off' });
+  assert.deepEqual(sent.map(t => t.type), ['disabled', 'between_tools', 'between_tools']);
+});
