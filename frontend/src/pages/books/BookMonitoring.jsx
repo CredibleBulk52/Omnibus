@@ -7,7 +7,8 @@ import { useConfirm } from '../../components/Confirm';
 const api = '/api/book-downloads/monitor';
 const post = body => ({ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
 
-export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed }) {
+// languages: { default, options } (the languages a follow's books may be wanted in; 2026-12-02).
+export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed, languages = null }) {
   const confirm = useConfirm();
   const [q,setQ] = useState(initialQuery || ''), [hits,setHits] = useState(null);
   const [open,setOpen] = useState(initialGroup || null), [books,setBooks] = useState(null), [selected,setSelected] = useState([]);
@@ -78,7 +79,11 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
         {open===g.id && <div className="bks-dl-group-body">
           <div className="bks-dl-actions"><label><input type="checkbox" checked={!!g.future} disabled={working}
             onChange={e => action('/'+g.id+'/future',{enabled:e.target.checked})} /> Want future releases</label>
-            {button('Check now',() => action('/'+g.id+'/refresh',{}))}{button('Unfollow',() => unfollow(g))}</div>
+            {button('Check now',() => action('/'+g.id+'/refresh',{}))}{button('Unfollow',() => unfollow(g))}
+            {languages && <label title="Releases in another language are not downloaded on their own">Language <select value={g.language || ''} disabled={working}
+              aria-label={'Language wanted for '+g.name} onChange={e => action('/'+g.id+'/language',{language:e.target.value})}>
+              <option value="">Default ({languages.default === 'any' ? 'any language' : languages.options.find(o => o.code === languages.default)?.name || languages.default})</option>
+              {languages.options.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}<option value="any">Any language</option></select></label>}</div>
           {g.checked && <small>Last checked {new Date(g.checked).toLocaleString()}</small>}{g.error && <BkError>{g.error}</BkError>}
           {!books ? <BkLoading /> : books.length ? <>
             <div className="bks-dl-actions"><label>Show <select value={filter} onChange={e => setFilter(e.target.value)}>

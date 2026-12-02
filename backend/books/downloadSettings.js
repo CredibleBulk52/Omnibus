@@ -1,5 +1,6 @@
 'use strict';
 const path = require('node:path');
+const { wantedLanguage } = require('./releaseLanguage');
 
 const definitions = {
   books_sab_category: ['books', 'category'],
@@ -16,6 +17,9 @@ const definitions = {
   // deletes the job and its files (books_client_cleanup).
   books_sab_local_dir: ['', 'local'],
   books_qbt_local_dir: ['', 'local'],
+  // The language of automatic downloads (2026-12-02, releaseLanguage.js): a code, or 'any'. A followed series or
+  // author, or one wanted book, may have its own.
+  books_download_language: ['en', 'language'],
 };
 // The folders a chosen download folder may be in: the shared downloads folder and the book download mounts.
 const LOCAL_ROOTS = ['/downloads', '/book-downloads'];
@@ -54,6 +58,7 @@ function validateSetting(key, raw) {
   }
   if (type === 'path' && !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(value)) throw Error('Enter an absolute folder path as reported by the download client.');
   if (type === 'switch' && !['on', 'off'].includes(value)) throw Error('Choose on or off.');
+  if (type === 'language') { const code = wantedLanguage(value); if (!code) throw Error('Choose a language from the list.'); return code; }
   if (type === 'local') {
     const p = path.posix.resolve(value);
     if (!value.startsWith('/') || value.split('/').includes('..') || !LOCAL_ROOTS.some(r => p === r || p.startsWith(r + '/')))

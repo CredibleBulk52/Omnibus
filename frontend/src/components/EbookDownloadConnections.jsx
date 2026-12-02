@@ -23,12 +23,14 @@ export default function EbookDownloadConnections() {
   const [looking, setLooking] = useState(null);
   const [picking, setPicking] = useState(null);   // the client whose download folder is being chosen
   const dirty = Object.keys(draft).length > 0;
+  const [languages, setLanguages] = useState(null);   // the languages a download may be wanted in
 
   useEffect(() => {
     const controller = new AbortController();
     request(endpoint, { signal: controller.signal }).then(setConfig).catch(error => {
       if (!controller.signal.aborted) setMessage(error.message);
     });
+    request('/api/book-downloads/languages', { signal: controller.signal }).then(d => { if (Array.isArray(d?.options)) setLanguages(d.options); }, () => {});
     return () => controller.abort();
   }, []);
 
@@ -111,6 +113,15 @@ export default function EbookDownloadConnections() {
           <option value="off">Leave it in the client</option>
         </select>
         <small className="form-hint">Only downloads Omnibus started. SABnzbd's job goes at once; a torrent once qBittorrent stops it at its own seeding limit (Options › BitTorrent › Seeding Limits).</small>
+      </div>}
+      {config.fields.books_download_language && <div className="form-group">
+        <label className="form-label" htmlFor="connection-books_download_language">Language of automatic downloads</label>
+        <select id="connection-books_download_language" className="form-input" disabled={busy}
+          value={draft.books_download_language ?? config.fields.books_download_language.value ?? 'en'} onChange={e => edit('books_download_language', e.target.value)}>
+          {(languages || [{ code: 'en', name: 'English' }]).map(o => <option key={o.code} value={o.code}>{o.name}</option>)}
+          <option value="any">Any language</option>
+        </select>
+        <small className="form-hint">A release that names another language is not downloaded on its own; it waits in Releases for your pick. A followed series or author, or one wanted book, can have its own language (Books › Downloads).</small>
       </div>}
       <details><summary>Ebook direct downloads</summary>
         <div className="settings-two-col">

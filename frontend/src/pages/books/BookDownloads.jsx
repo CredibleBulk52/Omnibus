@@ -27,6 +27,9 @@ function Jacket({ book }) {
   return <div className="bks-dl-jacket" aria-hidden="true">{book.cover && <img src={book.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}</div>;
 }
 
+// A language as the pages say it: a code's name, "Any language", or the default with its name.
+const languageLabel = (code, languages) => (code === 'any' ? 'Any language' : languages?.options.find(o => o.code === code)?.name || code);
+
 function ReleaseChoices({ rows, grab, disabled }) {
   const [method, setMethod] = useState('');
   const [source, setSource] = useState('');
@@ -45,7 +48,7 @@ function ReleaseChoices({ rows, grab, disabled }) {
     </div>}
     <ul className="bks-dl-choices">{visible.map(r => <li key={r.id}>
       <div className="bks-dl-release-main">
-        <small className="bks-dl-source">{[r.indexer || directName[r.protocol], methodName[r.protocol]].filter(Boolean).join(' · ')}</small>
+        <small className="bks-dl-source">{[r.indexer || directName[r.protocol], methodName[r.protocol], r.languageName].filter(Boolean).join(' · ')}</small>
         <strong>{r.title}</strong>
         {r.previouslyTried && <small className="bks-dl-doubt">Previously tried</small>}
         {(r.why?.length > 0 || r.doubts?.length > 0) && <details><summary>{r.confident ? 'Match details' : 'Check match'}</summary>
@@ -114,6 +117,9 @@ export default function BookDownloads() {
   const monitoring = tab === 'Series' || tab === 'Authors';
   const kind = tab === 'Authors' ? 'author' : 'series';
   const [picker, setPicker] = useState(null), [working, setWorking] = useState(false);
+  // The languages a download may be wanted in, and the default (Settings › Ebook downloads).
+  const [languages, setLanguages] = useState(null);
+  useEffect(() => { let live = true; getJson(api + '/languages').then(d => { if (live && Array.isArray(d?.options)) setLanguages(d); }, () => {}); return () => { live = false; }; }, []);
   const [error, setError] = useState(''), [queueError, setQueueError] = useState('');
   const sequence = useRef(0), searchSeq = useRef(0), listSeq = useRef(0);
   const refresh = useCallback(async (queueOnly = false) => {
@@ -150,10 +156,23 @@ export default function BookDownloads() {
     catch (err) { if (n === searchSeq.current) setError(err.message); }
     finally { if (n === searchSeq.current) setSearching(false); }
   }
-  async function openPicker(book) {
-    const n = ++sequence.current; setPicker({ book }); setError('');
-    try { const result = await getJson(api + '/' + book.id + '/releases?details=1'); if (sequence.current === n) setPicker({ book, rows:result.rows, browserSearch:result.browserSearch, warnings:result.warnings }); }
+  // language: look under another language than the book's own (the picker's Language menu).
+  async function openPicker(book, language = '') {
+    const n = ++sequence.current; setPicker({ book, language }); setError('');
+    try {
+      const result = await getJson(api + '/' + book.id + '/releases?details=1' + (language ? '&language=' + encodeURIComponent(language) : ''));
+      if (sequence.current === n) setPicker({ book, rows:result.rows, browserSearch:result.browserSearch, warnings:result.warnings, language:result.language?.wanted || language, info:result.language });
+    }
     catch (err) { if (sequence.current === n) { setPicker(null); setError(err.message); } }
+  }
+  // The picker's Language menu. A book on Wanted keeps the choice (the automatic search follows it); for any other book
+  // it only says which releases to show.
+  async function pickLanguage(book, language) {
+    setError('');
+    try {
+      if (byId.has(book.id)) { await getJson(api + '/' + book.id + '/language', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ language }) }); refresh(true); }
+      await openPicker(book, language);
+    } catch (err) { setError(err.message); }
   }
   async function act(book, action, release, browserChoice) {
     if (action === 'remove' && !await confirm({ title: 'Remove request?', message: 'Stop tracking “' + book.title + '” in Omnibus? ' +
@@ -204,8 +223,20 @@ export default function BookDownloads() {
     return <section className="bks-dl-picker" aria-label={'Releases for ' + book.title}>
       <div className="bks-dl-subhead"><h3>Releases for {book.title}</h3>{button('Close', () => { sequence.current++; setPicker(null); })}</div>
       {picker.warnings?.map(warning => <p key={warning} className="bks-dl-doubt" role="status">{warning}</p>)}
-      {!picker.rows ? <BkLoading label="Searching release sources…" /> : !picker.rows.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : "No matching releases"} /> :
-        <ReleaseChoices rows={picker.rows} grab={id => act(book, 'grab', id)} disabled={working} />}
+      {picker.info && <div className="bks-dl-actions bks-dl-language"><label>Language <select value={picker.language || ''} disabled={working} onChange={e => pickLanguage(book, e.target.value)}>
+        {picker.info.options.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}<option value="any">Any language</option></select></label>
+        <small>{byId.has(book.id) ? 'Kept for this book: the automatic search follows it.' : 'Shows the releases for that language.'}</small></div>}
+      {(() => {
+        if (!picker.rows) return <BkLoading label="Searching release sources…" />;
+        const other = picker.rows.filter(r => r.otherLanguage), shown = picker.showOther ? picker.rows : picker.rows.filter(r => !r.otherLanguage);
+        return <>
+          {!shown.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : other.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : "No matching releases"} /> :
+            <ReleaseChoices rows={shown} grab={id => act(book, 'grab', id)} disabled={working} />}
+          {other.length > 0 && <p className="bks-muted">{other.length + (other.length === 1 ? ' release' : ' releases') + ' not in ' + languageLabel(picker.language, picker.info)
+            + (picker.showOther ? (other.length === 1 ? ' is' : ' are') + ' shown too.' : (other.length === 1 ? ' is' : ' are') + ' hidden.')}{' '}
+            <button type="button" className="bks-linkbtn" onClick={() => setPicker(p => ({ ...p, showOther: !p.showOther }))}>{picker.showOther ? 'Hide them' : 'Show them'}</button></p>}
+        </>;
+      })()}
       {picker.browserSearch && <details open={picker.rows.length === 0 || undefined}><summary>Find a release in your browser</summary>
         <p><a href={picker.browserSearch} target="_blank" rel="noreferrer">Search Anna’s Archive for {book.title} ↗</a></p>
         <form className="bks-dl-actions" onSubmit={e => {
@@ -259,7 +290,7 @@ export default function BookDownloads() {
     </section>}
     <section aria-label="Book requests">
       {queueError && <BkError onRetry={refresh}>{queueError}</BkError>}
-      {!jobs ? !queueError && <BkLoading /> : monitoring ? <BookMonitoring key={kind} kind={kind} groups={groups.filter(g => g.kind===kind)} refresh={refresh}
+      {!jobs ? !queueError && <BkLoading /> : monitoring ? <BookMonitoring key={kind} kind={kind} groups={groups.filter(g => g.kind===kind)} refresh={refresh} languages={languages}
         finding={panel==='follow'} initialQuery={params.get('follow')} initialGroup={params.get('group')} onFollowed={() => setPanel('')} /> : tab === 'Requests' ? <BookRequests /> : tab === 'Logs' ? <>
         <input className="bks-dl-log-search" placeholder="Filter log" aria-label="Filter log" value={logQuery} onChange={e => setLogQuery(e.target.value)} />{
         filteredEvents.length ? <ol className="bks-dl-list">{filteredEvents.map(item => <li key={item.seq} className="bks-dl-row"><div className="bks-dl-copy">
@@ -274,6 +305,7 @@ export default function BookDownloads() {
           <ul className="bks-dl-list">{section.rows.map(job => <li key={job.id} id={'request-'+job.id}><div className="bks-dl-job"><Jacket book={job.book} />
           <div className="bks-dl-copy"><strong>{job.book.title}</strong><small>{job.book.authors.join(', ')}</small>
             {tab==='Wanted' && job.reasons?.length > 0 && <small className="bks-dl-origin">{job.reasons.join(' · ')}</small>}
+            {job.language?.wanted && languages && job.language.wanted !== languages.default && <small className="bks-dl-origin">Wanted in: {languageLabel(job.language.wanted, languages)}</small>}
             {job.release_title && <small className="bks-dl-origin">{tab === 'Wanted' ? 'Last release · ' : ''}{job.evidence?.source || directName[job.protocol] || clientName(job.protocol)} · {job.release_title}</small>}
             {job.evidence && <small>{job.evidence.selection === 'manual' ? 'Selected by you' : 'Selected automatically'}</small>}</div>
           <JobStatus job={job} inQueue={tab === 'Queue'} />

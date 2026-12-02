@@ -4,7 +4,8 @@ const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { formats, norm } = require('./downloadClients');
-const { isbn13, normalizePerson } = require('./standard');
+const { isbn13, normalizePerson, language: languageCode } = require('./standard');
+const { languageName } = require('./releaseLanguage');
 const { bookMapping } = require('./downloadSettings');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
@@ -154,24 +155,34 @@ function fileStem(book) {
   return name.trim().replace(/[. ]+$/, '').replace(/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i, '_$&') || 'Book';
 }
 
-async function importBook({ book, completed, getRoot, db, scanner, evidence, reviewDir, confirmed }) {
+// language (2026-12-02): the language wanted, for a release Omnibus picked on its own. The file's own language (an
+// EPUB's or a Kindle file's metadata) must not be another one; a file that states none passes. The error carries
+// `language` so the caller can try the next release.
+async function importBook({ book, completed, getRoot, db, scanner, evidence, reviewDir, confirmed, language = null }) {
   const files = await candidates(completed);
   if (!files.length) throw Error('No supported ebook found in the completed download. Check the folder for an EPUB, AZW3, MOBI or PDF.');
-  let source, first, catalogIdentity = false;
+  let source, first, catalogIdentity = false, stated = null;
+  const languages = [];   // what each readable file says of its language
   for (const file of files) {
     const ext = path.extname(file).toLowerCase();
     const record = await metadata(file,ext);
+    if (record) languages.push(languageCode(record.language));
     if (confirmed) {
       if (!record || (ext === '.pdf' && !record.pages) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
       source = file; catalogIdentity = true; break;
     }
-    if (sameBook(book,record)) { source = file; break; }
-    if (files.length === 1 && selectedMatch(book,record,evidence,ext)) { source = file; catalogIdentity = true; break; }
+    if (sameBook(book,record)) { source = file; stated = languageCode(record?.language); break; }
+    if (files.length === 1 && selectedMatch(book,record,evidence,ext)) { source = file; catalogIdentity = true; stated = languageCode(record?.language); break; }
     if (!first) {
       const author = (record?.authors || []).map(a => a.name || a).join(', ');
       const identity = [record?.title,author].filter(Boolean).join(' by ');
       first = path.basename(file) + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : ' has insufficient readable metadata');
     }
+  }
+  // Not the book by its own title, and every file says another language than the one wanted: a translation under its
+  // own title. The caller moves on to the next release instead of keeping it for a person.
+  if (!source && !confirmed && language && language !== 'any' && languages.length && languages.every(l => l && l !== language)) {
+    throw Object.assign(Error('The file says it is in '+languageName(languages[0])+'; '+languageName(language)+' was wanted.'), { language: languages[0] });
   }
   if (!source) {
     const options = [];
@@ -191,6 +202,9 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
       (limited ? ' Additional files exceed the review storage limit and remain in the completed folder.' : ''));
     error.options = options;
     throw error;
+  }
+  if (language && language !== 'any' && stated && stated !== language) {
+    throw Object.assign(Error('The file says it is in '+languageName(stated)+'; '+languageName(language)+' was wanted.'), { language: stated });
   }
   const root = await fs.realpath(getRoot());
   const folderName = createHash('sha256').update(book.id).digest('hex').slice(0, 24);

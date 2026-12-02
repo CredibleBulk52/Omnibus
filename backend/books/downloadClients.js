@@ -81,7 +81,9 @@ function rankReleases(book, results) {
       ...(protocol === 'torrent'
         ? { seeders: reportedCount(hit.seeders), leechers: reportedCount(hit.leechers) }
         : { ageDays: reportedCount(hit.age) ?? daysSincePosting(hit.publishDate) }),
-      availability: Number(hit.seeders ?? hit.grabs) || 0 });
+      availability: Number(hit.seeders ?? hit.grabs) || 0,
+      // What the indexer says of the language, when it does (releaseLanguage.js judges it against the language wanted).
+      ...(hit.languages != null || hit.language != null ? { reportedLanguages: hit.languages ?? hit.language } : {}) });
   }
   return [...found.values()].sort((a, b) => b.score - a.score || b.availability - a.availability || a.id.localeCompare(b.id));
 }

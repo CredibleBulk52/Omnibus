@@ -8,6 +8,7 @@ const { bookIdFor, personIdFor } = require('./scanner');
 const { isbn13, normalizePerson } = require('./standard');
 const { norm } = require('./downloadClients');
 const { resolveSetting } = require('./downloadSettings');
+const { judgeLanguage, wantedLanguage, languageName, OPTIONS: LANGUAGE_OPTIONS } = require('./releaseLanguage');
 
 const { createDownloadCatalog } = require('./downloadCatalog');
 const { registerMonitoring } = require('./downloadMonitoring');
@@ -56,6 +57,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   for (const column of ['evidence','review_files','confirmed','cleanup_pending']) {
     if (!wcols.has(column)) db.exec('ALTER TABLE book_download_wanted ADD COLUMN '+column+' TEXT');
   }
+  // The language wanted of this book alone (2026-12-02, releaseLanguage.js): a code or 'any'; empty: its follow's, else the default.
+  if (!wcols.has('language')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN language TEXT');
   if (!wcols.has('followed')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN followed TEXT');
   if (!wcols.has('follow_until')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN follow_until INTEGER');
   // Holding up over time (2026-12-01): searches since the last grab (the wait grows), when the progress last moved
@@ -132,18 +135,33 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (error?.isAxiosError || error?.config || error?.code) return fallback;
     return error?.message || fallback;
   }
-  async function choices(book, browserSearch = null, includeTried = false) {
+  // The language wanted for a book: its own, else that of a followed series or author it was wanted for, else the
+  // default (Settings › Ebook downloads). → a code or 'any'.
+  const defaultLanguage = () => wantedLanguage(resolveSetting('books_download_language', getSetting).value) || 'en';
+  function languageFor(id) {
+    const own = wantedLanguage(read(id)?.language);
+    if (own) return own;
+    let follow = null;
+    try {
+      follow = db.prepare(`SELECT f.language FROM book_download_reasons r JOIN book_download_follows f ON f.id=r.origin
+        WHERE r.work=? AND f.language IS NOT NULL ORDER BY f.kind='series' DESC, f.name LIMIT 1`).get(id)?.language;
+    } catch { /* no follows yet */ }
+    return wantedLanguage(follow) || defaultLanguage();
+  }
+  async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id)) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
     const sources = [...direct.enabled];
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
     const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : direct.search(s,book)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
-    const rows = results.flatMap(r => r.status === 'fulfilled' ? r.value : []).sort((a,b) => b.score-a.score || b.availability-a.availability);
+    // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
+    const rows = results.flatMap(r => r.status === 'fulfilled' ? r.value : []).map(r => judgeLanguage(r, book, language))
+      .sort((a,b) => b.score-a.score || b.availability-a.availability);
     if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
     const choices = rows.filter(r => !bad.has(r.id));
     if (includeTried) choices.push(...rows.filter(r => bad.has(r.id)).map(r => ({...r,previouslyTried:true})));
-    choices.warnings = errors;
+    choices.warnings = errors; choices.language = language;
     return choices;
   }
   // No release yet: search again in 6 hours for the first day, then daily for a week, then weekly (2026-12-01; a long
@@ -226,7 +244,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       const [wait, when, searches] = nextSearch(row);
       // Torrents held back only for their seeders (fewer than 5, or none reported): said plainly (2026-12-02).
       const seedsOnly = list.length > 0 && list.every(r => !r.confident) && list.some(r => r.doubts?.length && r.doubts.every(d => /seeder/.test(d)));
+      // Held back only for their language (2026-12-02): said plainly, with the languages found.
+      const others = [...new Set(list.filter(r => r.otherLanguage && r.doubts.length === 1).map(r => r.languageName).filter(Boolean))];
       return update(row.id, list.length ? 'review' : 'wanted', seedsOnly ? `Only torrents with few seeders so far. Choose one in Releases, or wait. Searching again ${when}.`
+        : others.length ? `Only ${others.join(', ')} releases so far; ${languageName(list.language)} is wanted. Choose one in Releases, or wait. Searching again ${when}.`
         : list.length ? `Choose a release to confirm the match. Searching again ${when}.` : `No matching release yet. Checking again ${when}.`, wait, { searches });
     }
     if (row.status === 'tracking' || row.status === 'unconfirmed') {
@@ -276,14 +297,20 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         const reviewDir = reviewDirectory(reviewRoot,row.id);
         const file = row.confirmed ? path.join(reviewDir,row.confirmed) :
           direct.handles(row.protocol) ? row.completed : await resolvePath(row.protocol, row.completed);
-        const id = await importBook({ book, completed: file, scanner, getRoot, db, evidence:JSON.parse(row.evidence),
-          confirmed:row.confirmed, reviewDir });
+        // A release Omnibus picked on its own must also be in the language wanted, by the file's own word; a release a
+        // person picked, or a file a person confirmed, is that person's choice.
+        const evidence = JSON.parse(row.evidence);
+        const id = await importBook({ book, completed: file, scanner, getRoot, db, evidence,
+          confirmed:row.confirmed, reviewDir, language: evidence?.selection === 'automatic' && !row.confirmed ? languageFor(row.id) : null });
         db.transaction(() => {
           const put = db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id,scheme,value) VALUES (?,?,?)');
           for (const [scheme,value] of Object.entries(book.ids || {})) put.run(id,scheme,value);
           update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id, followed: '{}', follow_until: Date.now() + 7 * 1440 * minute, review_files:null, confirmed:null });
         })();
       } catch (e) {
+        // The wrong language, by the file's own metadata: the release is given up and the next one tried (the client's
+        // job and files go, as for a stuck download). Other sources' transfers wait for a person instead.
+        if (e.language && !direct.handles(row.protocol)) return giveUp(row, e.message);
         // Metadata alone cannot prove that a completed file should be removed from the client.
         return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0,
           e.options?.length ? {review_files:JSON.stringify(e.options), confirmed:null} : {});
@@ -458,26 +485,44 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }));
   app.get(api, access, handle(req => {
     const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';
-    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,token,
+    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,token,language,
       (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
-      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(({token,...row}) => ({
-        ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
+      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(({token,language,...row}) => ({
+        ...row, book:JSON.parse(row.book), language:{ own: wantedLanguage(language), wanted: row.status === 'imported' ? null : languageFor(row.id) }, reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
       ...(row.protocol === 'anna' && row.status === 'tracking' ? {transfer:direct.snapshot?.(token)} : {}),
       ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
       }));
   }));
+  app.get(api + '/languages', access, handle(() => ({ default: defaultLanguage(), options: LANGUAGE_OPTIONS })));
   app.get(api + '/activity', logAccess, handle(() => db.prepare('SELECT * FROM book_download_events ORDER BY seq DESC LIMIT 200').all()));
   app.get(api + '/:id/releases', access, handle(async req => {
     const book = bookOf(req.params.id);
     const browserSearch = req.query.details === '1' && direct.archiveSearch?.(book);
-    const list = await choices(book,browserSearch,req.query.details === '1');
+    // language: look under another language than the book's own (the Releases filter); 'any' shows every release unjudged.
+    const asked = wantedLanguage(req.query.language);
+    const list = await choices(book,browserSearch,req.query.details === '1',asked || languageFor(book.id));
     const rows = list.map(({url,hash,...release}) => release);
-    return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}) } : rows;
+    return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}),
+      language:{ wanted:list.language, own:wantedLanguage(read(book.id)?.language), default:defaultLanguage(), options:LANGUAGE_OPTIONS } } : rows;
+  }));
+  // The language wanted for one book: a code, 'any', or empty for its follow's or the default. Searched again at once.
+  app.post(api + '/:id/language', access, handle(req => {
+    const row = read(req.params.id);
+    if (!row) throw fault('Add this book to Wanted first.', 404);
+    const raw = req.body?.language;
+    const language = raw === '' || raw == null ? null : wantedLanguage(raw);
+    if (raw && !language) throw fault('Choose a language from the list.', 400);
+    db.prepare('UPDATE book_download_wanted SET language=? WHERE id=?').run(language, row.id);
+    if (['wanted','review'].includes(row.status)) db.prepare('UPDATE book_download_wanted SET due=0, searches=0 WHERE id=?').run(row.id);
+    return { ok:true, language:{ own:language, wanted:languageFor(row.id) } };
   }));
   app.post(api + '/:id/want', access, handle(req => {
     const book = bookOf(req.params.id);
     if (owned(book)) throw fault('This ebook is already in your library.');
-    add(book); return { ok:true };
+    add(book);
+    const language = wantedLanguage(req.body?.language);
+    if (language) db.prepare('UPDATE book_download_wanted SET language=? WHERE id=? AND language IS NULL').run(language, book.id);
+    return { ok:true };
   }));
   app.post(api + '/:id/grab', access, handle(async req => {
     const id = req.params.id, book = bookOf(id), row = read(id);

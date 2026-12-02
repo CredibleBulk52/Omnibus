@@ -190,3 +190,48 @@ test('a followed author shows a photo; each book shows its cover and opens its d
     expect(host.querySelector('.bks-dl-about')).toBe(null);
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
+
+test('a followed series has a language menu; Releases hides other-language releases and keeps the language chosen for a wanted book', async () => {
+  const group = { id:'follow1',kind:'series',name:'Moon Cycle',external:'7',future:1,checked:1700000000000,total:1,language:null };
+  const book = { id:'w0',title:'Moon Library',authors:['Alex Smith'] };
+  const languages = { default:'en', options:[{code:'en',name:'English'},{code:'es',name:'Spanish'}] };
+  const release = (id, title, extra = {}) => ({ id, title, indexer:'Test', protocol:'usenet', size:123456, format:'epub', confident:true, why:['title and author match'], doubts:[], ...extra });
+  const posts = [], asked = [];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('fetch',vi.fn(async (url,options={}) => {
+    if (options.method === 'POST') { posts.push([url, JSON.parse(options.body)]); return {ok:true,json:async () => ({ok:true})}; }
+    if (url.includes('/releases')) {
+      asked.push(url);
+      const spanish = url.includes('language=es');
+      return {ok:true,json:async () => ({ rows:[release('r1','Alex Smith - Moon Library EPUB', spanish ? {otherLanguage:true,confident:false,doubts:['language not named (Spanish wanted)']} : {}),
+        release('r2','Alex Smith - Moon Library (Spanish) EPUB', spanish ? {language:'es',languageName:'Spanish'} : {language:'es',languageName:'Spanish',otherLanguage:true,confident:false,doubts:['in Spanish, not English']})],
+        warnings:[], language:{ wanted:spanish ? 'es' : 'en', own:null, default:'en', options:languages.options } })};
+    }
+    const values = {'/api/book-downloads?current=1':[{ id:'w0', book, status:'review', message:'Only Spanish releases so far; English is wanted.', reasons:['Moon Cycle'], due:1700000000000, language:{own:null,wanted:'en'} }],
+      '/api/book-downloads/monitor':[group], '/api/book-downloads/monitor/follow1/books':[{...book,released:'2021-06-01',status:'review'}], '/api/book-downloads/languages':languages};
+    return {ok:true,json:async () => values[url] || {ok:true}};
+  }));
+  const host=document.createElement('div'), root=createRoot(host);
+  const press = text => act(async () => [...host.querySelectorAll('button')].find(b => b.textContent.startsWith(text)).click());
+  const choose = (select, value) => act(async () => { select.value = value; select.dispatchEvent(new Event('change',{bubbles:true})); });
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=series&group=follow1']}><BookDownloads /></MemoryRouter>));
+    const menu = host.querySelector('select[aria-label="Language wanted for Moon Cycle"]');
+    expect([...menu.options].map(o => o.textContent)).toEqual(['Default (English)','English','Spanish','Any language']);
+    await choose(menu,'es');
+    expect(posts).toEqual([['/api/book-downloads/monitor/follow1/language',{language:'es'}]]);
+    // Wanted › Releases: the Spanish release is hidden while English is wanted, and can be shown.
+    await press('Wanted'); await press('Releases');
+    expect([...host.querySelectorAll('.bks-dl-choices strong')].map(e => e.textContent)).toEqual(['Alex Smith - Moon Library EPUB']);
+    expect(host.textContent).toContain('1 release not in English is hidden.');
+    await press('Show them');
+    expect(host.querySelectorAll('.bks-dl-choices li').length).toBe(2);
+    expect([...host.querySelectorAll('.bks-dl-source')].map(e => e.textContent).some(t => t.startsWith('Test') && t.endsWith('· Spanish'))).toBe(true);
+    // Choosing Spanish keeps it for this wanted book and searches under it.
+    await choose(host.querySelector('.bks-dl-language select'),'es');
+    expect(posts.at(-1)).toEqual(['/api/book-downloads/w0/language',{language:'es'}]);
+    expect(asked.at(-1)).toContain('language=es');
+    expect([...host.querySelectorAll('.bks-dl-choices strong')].map(e => e.textContent)).toEqual(['Alex Smith - Moon Library (Spanish) EPUB']);
+    expect(host.textContent).toContain('1 release not in Spanish is hidden.');
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

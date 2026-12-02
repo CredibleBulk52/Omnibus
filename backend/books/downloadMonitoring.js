@@ -1,6 +1,7 @@
 'use strict';
 const { randomUUID } = require('crypto');
 const { looksForeign } = require('./language');
+const { wantedLanguage } = require('./releaseLanguage');
 const day = 86400000;
 const api = '/api/book-downloads/monitor';
 const today = () => new Date().toISOString().slice(0,10);
@@ -24,6 +25,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   if (!db.prepare('PRAGMA table_info(book_download_members)').all().some(c => c.name === 'extra')) db.exec('ALTER TABLE book_download_members ADD COLUMN extra TEXT');
   // A followed author's photo (2026-12-02). Added once; every follow is then checked again soon, which also brings in
   // the books' descriptions.
+  // The language wanted of a followed series or author (2026-12-02, releaseLanguage.js): a code, 'any', or empty for
+  // the default in Settings › Ebook downloads.
+  if (!db.prepare('PRAGMA table_info(book_download_follows)').all().some(c => c.name === 'language')) db.exec('ALTER TABLE book_download_follows ADD COLUMN language TEXT');
   if (!db.prepare('PRAGMA table_info(book_download_follows)').all().some(c => c.name === 'image')) {
     db.exec('ALTER TABLE book_download_follows ADD COLUMN image TEXT');
     db.exec('UPDATE book_download_follows SET due=0');
@@ -227,6 +231,17 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (typeof req.body?.enabled !== 'boolean') throw fault('Choose whether to follow future books.',400);
     db.prepare('UPDATE book_download_follows SET future=?,due=0 WHERE id=?').run(Number(req.body.enabled),req.params.id);
     return { ok:true };
+  }));
+  app.post(api+'/:id/language', access, handle(req => {
+    requireFollow(req.params.id);
+    const raw = req.body?.language;
+    const language = raw === '' || raw == null ? null : wantedLanguage(raw);
+    if (raw && !language) throw fault('Choose a language from the list.',400);
+    db.prepare('UPDATE book_download_follows SET language=? WHERE id=?').run(language, req.params.id);
+    // Its books still waiting for a release are searched again under the new language.
+    db.prepare(`UPDATE book_download_wanted SET due=0, searches=0 WHERE status IN ('wanted','review')
+      AND id IN (SELECT work FROM book_download_reasons WHERE origin=?)`).run(req.params.id);
+    return { ok:true, language };
   }));
   app.post(api+'/:id/fill', access, handle(req => {
     const group = requireFollow(req.params.id);
