@@ -1,4 +1,5 @@
 'use strict';
+const path = require('node:path');
 
 const definitions = {
   books_sab_category: ['books', 'category'],
@@ -9,7 +10,15 @@ const definitions = {
   books_aa_url: ['', 'origin'],
   // After an import (2026-12-01, user: remove the job and its files): 'on' or 'off'.
   books_client_cleanup: ['on', 'switch'],
+  // Where Omnibus reads each client's finished downloads (2026-12-02, user: browse instead of a new Docker mount): a
+  // folder Omnibus already sees, chosen with Browse (usually inside /downloads). Empty: the read-only Docker mount
+  // /book-downloads/sab or /qbt. Omnibus only reads there: it copies the book into the library, and the client itself
+  // deletes the job and its files (books_client_cleanup).
+  books_sab_local_dir: ['', 'local'],
+  books_qbt_local_dir: ['', 'local'],
 };
+// The folders a chosen download folder may be in: the shared downloads folder and the book download mounts.
+const LOCAL_ROOTS = ['/downloads', '/book-downloads'];
 
 function resolveSetting(key, getSetting, env = process.env) {
   const saved = getSetting?.(key);
@@ -22,11 +31,13 @@ function resolveSetting(key, getSetting, env = process.env) {
 function bookMapping(protocol, getSetting, env = process.env) {
   const type = protocol === 'usenet' ? 'sab' : 'qbt';
   const prefix = 'books_' + type;
+  const local = resolveSetting(prefix + '_local_dir', getSetting, env).value;
   return {
     category: resolveSetting(prefix + '_category', getSetting, env).value,
     client: resolveSetting(prefix + '_client_dir', getSetting, env).value,
-    mount: env[prefix.toUpperCase() + '_MOUNT'] || '/book-downloads/' + type,
-    host: env[prefix.toUpperCase() + '_HOST_DIR'] || '',
+    mount: local || env[prefix.toUpperCase() + '_MOUNT'] || '/book-downloads/' + type,
+    host: local ? '' : env[prefix.toUpperCase() + '_HOST_DIR'] || '',
+    chosen: !!local,
   };
 }
 
@@ -43,6 +54,12 @@ function validateSetting(key, raw) {
   }
   if (type === 'path' && !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(value)) throw Error('Enter an absolute folder path as reported by the download client.');
   if (type === 'switch' && !['on', 'off'].includes(value)) throw Error('Choose on or off.');
+  if (type === 'local') {
+    const p = path.posix.resolve(value);
+    if (!value.startsWith('/') || value.split('/').includes('..') || !LOCAL_ROOTS.some(r => p === r || p.startsWith(r + '/')))
+      throw Error('Choose a folder inside /downloads or /book-downloads with Browse.');
+    return p;
+  }
   return value;
 }
 

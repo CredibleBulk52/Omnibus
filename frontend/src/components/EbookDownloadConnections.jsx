@@ -21,6 +21,7 @@ export default function EbookDownloadConnections() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [looking, setLooking] = useState(null);
+  const [picking, setPicking] = useState(null);   // the client whose download folder is being chosen
   const dirty = Object.keys(draft).length > 0;
 
   useEffect(() => {
@@ -71,6 +72,8 @@ export default function EbookDownloadConnections() {
   }
   return <div className="settings-card" style={{gridColumn:'1 / -1'}}>
     {looking && <FolderPicker viewOnly start={looking} title={'What Omnibus sees in ' + looking} onClose={() => setLooking(null)} />}
+    {picking && <FolderPicker within="/downloads" start={draft['books_' + picking.id + '_local_dir'] || (config[picking.id].chosen ? config[picking.id].mount : '/downloads')}
+      title={'Where Omnibus finds ' + picking.name + '\'s finished books'} onSelect={p => { edit('books_' + picking.id + '_local_dir', p); setPicking(null); }} onClose={() => setPicking(null)} />}
     <h3 className="settings-card-title">Ebook downloads</h3>
     {!config?.fields ? <p className="form-hint" role="status">{message || 'Loading ebook settings…'}</p> : <>
       <p className="form-hint">Uses the shared Prowlarr, SABnzbd and qBittorrent logins above. Save changed logins with Save Changes before testing.</p>
@@ -79,9 +82,20 @@ export default function EbookDownloadConnections() {
           <h4>{client.name} · Books</h4>
           {field('books_' + client.id + '_category', 'Ebook category')}
           {field('books_' + client.id + '_client_dir', client.id === 'qbt' ? 'Ebook save path in qBittorrent' : 'Completed ebook folder in SABnzbd', 'Use the path the client reports')}
-          {/* The client path is the client's own (Omnibus cannot browse it); the test fills it from what the client reports. The mount is Omnibus's side. */}
-          <p className="form-hint">Docker mount · <code>{config[client.id].host || 'See Docker Compose'}</code> → <code>{config[client.id].mount}</code>{' '}
-            <button type="button" className="adm-btn adm-btn-ghost" onClick={() => setLooking(config[client.id].mount)}>Look inside</button></p>
+          {/* The client path is the client's own (Omnibus cannot browse it); the test fills it from what the client reports. The folder below is Omnibus's side:
+              the same downloads as Omnibus sees them, chosen with Browse (2026-12-02) or the read-only Docker mount. */}
+          {(() => {
+            const key = 'books_' + client.id + '_local_dir', pending = Object.hasOwn(draft, key), chosen = pending ? draft[key] : config[client.id].chosen ? config[client.id].mount : '';
+            return <div className="form-group">
+              <span className="form-label">Where Omnibus finds them</span>
+              <p className="form-hint"><code>{chosen || config[client.id].mount}</code>{' · '}
+                {pending ? (draft[key] ? 'Unsaved' : 'Will use the Docker mount') : chosen ? 'Chosen in the app' : <>Docker mount{config[client.id].host ? <> from <code>{config[client.id].host}</code></> : ''}</>}{' '}
+                <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => setPicking(client)}>Browse…</button>
+                <button type="button" className="adm-btn adm-btn-ghost" onClick={() => setLooking(chosen || config[client.id].mount)}>Look inside</button>
+                {chosen && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => edit(key, '')}>Use the Docker mount</button>}</p>
+              <small className="form-hint">The same folder as the client's, as Omnibus sees it (inside <code>/downloads</code>). Omnibus only reads it: books are copied into the library, and the client deletes its own finished jobs.</small>
+            </div>;
+          })()}
           <button type="button" className="adm-btn" disabled={busy || dirty} onClick={() => run(() => test(client))}>Test {client.name} for books</button>
           {results[client.id] && <p role="status" className="form-hint">{results[client.id].ok ? '' : 'Check failed · '}{results[client.id].message}
             {results[client.id].reported && <> · Client reported <code>{results[client.id].reported}</code>
