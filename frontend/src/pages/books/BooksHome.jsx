@@ -327,7 +327,8 @@ function homesFor(books, scheme) {
     const c = b.cls;
     if (!c?.home || (subjects.size && !subjects.has(c.home))) return [{ section: OTHER_SUBJECTS, shelf: UNPLACED, also: null }];
     const out = [spot(c.home, c.shelf, null)];
-    if (c.second) out.push(spot(c.second, c.secondShelf, c.home));
+    // The second copy names its home (another subject, or another shelf of the same one: Islam, also on Christianity).
+    if (c.second) out.push(spot(c.second, c.secondShelf, c.shelf ? `${c.home} › ${c.shelf}` : c.home));
     for (const r of c.regions || []) out.push({ section: REGIONAL, shelf: r, also: null });   // a view of every subject: no "Also here" marks
     return out.filter((p, i) => out.findIndex(q => q.section === p.section && q.shelf === p.shelf) === i);
   };

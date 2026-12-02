@@ -15,7 +15,7 @@
 // classifier has placed (field source 'classifier') keep its labels: classifier.js writes them, not the mapping.
 const crypto = require('crypto');
 
-const BASE_VERSION = '2026-12-02';    // 2026-12-02: the Omnibus scheme (scheme.js; claude/BOOKS_METADATA_PLAN.md, cutover step 2)
+const BASE_VERSION = '2026-12-02b';   // 2026-12-02: the Omnibus scheme (scheme.js; claude/BOOKS_METADATA_PLAN.md, cutover step 2); b: Comparative Religion
 // The lists are the Omnibus scheme (user, 2026-12-01/02): 11 fiction genres and 17 non-fiction subjects. A book's
 // genres are its home and at most one earned second; the classifier (classifier.js) decides them, and these words only
 // place a book that has not been classified yet. The lists are fixed in code since 2026-12-02 (shown read-only).
@@ -113,6 +113,7 @@ const DEFAULT_TAGS = [
   ['Christianity', 'Philosophy and Religion', /christian|church history|protestant|catholic|evangelical|\bbible\b|new testament/i, SHELF],
   ['Judaism', 'Philosophy and Religion', /judaism|jewish|\bjews\b|torah|talmud/i, SHELF],
   ['Other traditions', 'Philosophy and Religion', /buddhis|hindu|taois|confucian|shinto|sikh/i, SHELF],
+  ['Comparative Religion', 'Philosophy and Religion', /comparative religion|religious studies|interfaith|inter-religious|religion and science|science and religion/i, SHELF],
   ['Religion & Politics', 'Philosophy and Religion', /religion and politics|political (islam|theology)|islamism|religious (right|nationalism|fundamentalism)|church and state/i, SHELF],
   ['Natural Sciences', 'Science, Technology and Nature', /physics|biology|chemistry|astronomy|mathematic|natural science/i, SHELF],
   ['Technology & Computing', 'Science, Technology and Nature', /technolog|computer|engineering|internet|artificial intelligence/i, SHELF],
@@ -212,7 +213,8 @@ const TAG_NOTES = {
   'Security & Conflict': 'War, terrorism, insurgency and peace-making as political problems', 'Law': 'Legal systems, international and constitutional law',
   'Government & Institutions': 'How one country or bloc is governed: parties, elections, constitutions', 'Society': 'Sociology and anthropology: gender, migration, race, movements',
   'Psychology': 'The mind and behaviour (self-help goes to its own subject)', 'Political Economy & Development': 'Economic policy, trade, oil and markets as political questions; poverty and development',
-  'Other traditions': 'Buddhism, Hinduism and other faiths', 'Natural Sciences': 'Physics, biology, chemistry, astronomy, mathematics',
+  'Other traditions': 'Buddhism, Hinduism and other faiths', 'Comparative Religion': 'Religion as a whole, several faiths side by side, interfaith relations, religion and science',
+  'Natural Sciences': 'Physics, biology, chemistry, astronomy, mathematics',
   'Technology & Computing': 'Engineering, computing, AI and the internet', 'Environment & Climate': 'Ecology, climate and the natural world',
   'Visual Arts': 'Painting, prints, photography, architecture and design', 'Literature & Language': 'Writing about literature and language', 'Terrorism': 'Terrorism and counter-terrorism',
 };

@@ -19,12 +19,13 @@ const G = require('./genres');
 const P = require('./callNumbers');
 
 const TASK = 'book_classifier';       // its own model setting (Settings › AI, user 2026-12-02: Sonnet; the enricher stays on Haiku)
-const VERSION = 5;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
+const VERSION = 6;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
                      // 4 (2026-12-01, first v3 trial): History › Surveys; topics from the second subject too; places only for
                      // books about the place; a series' audience is its main one; fewer call-number flags; shorter reasons
                      // (2026-12-01, second trial: forgiving JSON, one retry, Science Fantasy only on SF or Fantasy: no new version,
                      // since the questions are unchanged)
                      // 5 (2026-12-02): History may carry Society's topics (scheme.js SOCIAL); answers are applied (book_class)
+                     // 6 (2026-12-02): the second may be another shelf of the same subject; Comparative Religion
 const LIMITS = { fictionTags: 3, topics: 2, propose: 3 };
 const S = require('./scheme');
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -63,7 +64,7 @@ const RULES = [
   'Decide first whether the book is fiction or non-fiction, and who it is for (audience).',
   'A second genre or subject must earn its place: give one only when a reader browsing it would expect to find this book there (Outlander: Historical Fiction and Romance; a biography of a political figure: Biography and Autobiography, and Politics and Social Sciences). Most books have none.',
   'Fiction: genre, the section a good bookshop would shelve it in; secondGenre only as above, never Science Fiction with Fantasy (a book that mixes them keeps one and takes the tag Science Fantasy). tags: 1 to 3, only from its genres\' tags and the tags for any genre, following each note strictly (Classics only for a recognised classic more than 50 years old). period: only for a story set in a real past. form: Novella, Short Stories or Anthology for this book, else null; for a series always null.',
-  'Non-fiction: subject, the section a good bookshop would shelve it in, and shelf, one of that subject\'s shelves. History\'s shelf is the period the book is mainly about, by the years in the period notes (1949–51 is 20th century, whenever the book was written); Surveys when it spans several periods. topics: 0 to 2 topics of its subject or its second subject; second: {"subject", "shelf"} only as above.',
+  'Non-fiction: subject, the section a good bookshop would shelve it in, and shelf, one of that subject\'s shelves. History\'s shelf is the period the book is mainly about, by the years in the period notes (1949–51 is 20th century, whenever the book was written); Surveys when it spans several periods. topics: 0 to 2 topics of its subject or its second subject; second: {"subject", "shelf"} only as above: another subject, or another shelf of the same subject when the book is truly about both (a book on Islam and Christianity: Islam, and Christianity as the second; religion as a whole or several faiths side by side: Comparative Religion).',
   'History as a second subject only for a history of events; a history of ideas, of a field or of diplomacy as a practice stays with its own subject.',
   'mainPlace: only when the book is about a place itself (its history, politics, society, culture or art); a thinker\'s ideas or a technology are not about a place because of where they began (an introduction to Nietzsche has no place). Name the country when it is on the list, else its region (Tibet: East Asia); null for the whole world or no single place. secondPlace: only for a book about two places (relations between them). A place mentioned in passing is not the book\'s place.',
   'audience: for a series, the main audience of the series as a whole (adult when only some of its books are for younger readers).',
@@ -105,7 +106,10 @@ function cleanAnswer(raw) {
     let second = null, sb = null;
     if (raw.second && typeof raw.second === 'object' && raw.second.subject) {
       sb = S.subject(raw.second.subject);
-      if (sb && sb[0] !== subj?.[0]) second = { subject: sb[0], shelf: shelfOf(sb, raw.second.shelf) };
+      // Another subject, or another shelf of the same subject (2026-12-02: Between Allah & Jesus, Islam and Christianity).
+      const sh2 = sb ? shelfOf(sb, raw.second.shelf) : null;
+      if (sb && sb[0] !== subj?.[0]) second = { subject: sb[0], shelf: sh2 };
+      else if (sb && sh2 && sh2 !== shelf) second = { subject: sb[0], shelf: sh2 };
       else { if (!sb) dropped.push(String(raw.second.subject)); sb = null; }
     }
     // Topics of the home subject or of the second (Impossible Exodus: History, with Migration & Diaspora from Society).
@@ -278,7 +282,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       p.mainPlace || null, p.secondPlace || null, JSON.stringify(p.regions || []), 'classifier', answerId, runId, answer.confidence];
   }
   // Apply one answer to its books (those not locked by hand); the rows as they were are kept for Undo.
-  function applyAnswer(answerId, runId, { setKind = false } = {}) {
+  function applyAnswer(answerId, runId, { setKind = false, override = null } = {}) {   // override: a Set of book ids whose admin choice gives way
     const a = db.prepare('SELECT * FROM book_classify_answers WHERE id = ?').get(answerId);
     const answer = parse(a?.answer, null), proposal = parse(a?.proposal, null);
     if (!answer || !proposal?.home) return { applied: 0, skipped: 0 };
@@ -286,7 +290,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     db.transaction(() => {
       for (const id of parse(a.book_ids, [])) {
         const was = classOf(id);
-        if (handLocked(id) || was?.source === 'admin' || !book(id)) { skipped++; continue; }
+        // An admin's choice stays, unless the admin asked to classify the book again (override).
+        if (handLocked(id) || (was?.source === 'admin' && !override?.has?.(id)) || !book(id)) { skipped++; continue; }
         db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before, book_before) VALUES (?, ?, ?, ?)').run(runId, id, was ? JSON.stringify(was) : null, JSON.stringify(labelsOf(id)));
         putClass.run(...rowOf(id, answer, proposal, { answerId, runId }));
         // An admin's Apply settles fiction or non-fiction; a book with no kind yet (a new import) takes the classifier's.
@@ -307,7 +312,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const placeTags = p => { if (!p) return []; const r = S.regionOf(p); return r && r !== p ? [p, r] : [p]; };
     const raw = c.kind === 'fiction' ? [...parse(c.tags, []), c.form, c.period]
       : [c.shelf, c.second_shelf, ...parse(c.tags, []), ...placeTags(c.main_place), ...placeTags(c.second_place)];
-    return { genres: [c.home, c.second].filter(Boolean), tags: [...new Set(raw.filter(Boolean).map(onList).filter(Boolean))] };
+    return { genres: [...new Set([c.home, c.second].filter(Boolean))], tags: [...new Set(raw.filter(Boolean).map(onList).filter(Boolean))] };
   }
   function projectBook(id) {
     const c = classOf(id), b = db.prepare('SELECT locked, field_sources FROM books WHERE id = ?').get(id);
@@ -372,8 +377,11 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       if (second && !sb2) throw fail('Choose a subject for the second');
       const shelfIn = (x, v) => (x[2].length ? S.named(x[2], v) : null);
       if (sb[2].length && !shelfIn(sb, shelf)) throw fail(`Choose a shelf in ${sb[0]}`);
-      row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: sb[0], shelf: shelfIn(sb, shelf), second: sb2 && sb2[0] !== sb[0] ? sb2[0] : null,
-        second_shelf: sb2 && sb2[0] !== sb[0] ? shelfIn(sb2, secondShelf) : null };
+      // The second: another subject, or another shelf of the same subject (2026-12-02).
+      const sh = shelfIn(sb, shelf), sh2 = sb2 ? shelfIn(sb2, secondShelf) : null;
+      const other = sb2 && (sb2[0] !== sb[0] || (sh2 && sh2 !== sh));
+      if (sb2 && sb2[0] === sb[0] && !other) throw fail(`Choose another shelf of ${sb[0]} for the second, or another subject`);
+      row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: sb[0], shelf: sh, second: other ? sb2[0] : null, second_shelf: other ? sh2 : null };
     }
     putClass.run(...COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'admin' : row[c] ?? null)));
     projectBook(id);
@@ -422,7 +430,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
 
   // ── Jobs: runs that apply (the backlog on a click, new imports) ──
   let job = null, running = null;   // running: the job's promise (the post-processor waits for it)
-  function startJob(items, { kind, again = false, userId = null, label, runId: given = null }) {
+  function startJob(items, { kind, again = false, userId = null, label, runId: given = null, override = null }) {
     if (job?.running) throw Object.assign(new Error('The classifier is already running'), { status: 409 });
     if (!aiReady(TASK)) throw Object.assign(new Error('No AI key for the Book Classifier\'s model (Settings › AI)'), { status: 400 });
     if (!items.length) throw Object.assign(new Error('Every book is classified already'), { status: 409 });
@@ -439,8 +447,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
         j.cost += r.cost || 0; if (r.reused) j.reused++;
         if (r.error) { j.failed++; if (j.errors.length < 30) j.errors.push(`${it.name}: ${r.error}`); if (j.failed >= 3 && j.done < 3) { j.errors.push('Stopped after 3 failures in a row.'); break; } }
         else {
-          if (routeOf(r.answer, r.proposal) === 'apply') { const x = applyAnswer(r.id, runId); j.applied += x.applied; j.skipped += x.skipped; }
+          if (routeOf(r.answer, r.proposal) === 'apply') { const x = applyAnswer(r.id, runId, { override }); j.applied += x.applied; j.skipped += x.skipped; }
           else { db.prepare("UPDATE book_classify_answers SET status = 'review' WHERE id = ?").run(r.id); j.review += it.bookIds.length; }
+          // An item asked again: its older answers waiting for review give way to this one.
+          db.prepare("UPDATE book_classify_answers SET status = 'superseded' WHERE item = ? AND status = 'review' AND id <> ?").run(it.item, r.id);
         }
         j.done++;
         db.prepare('UPDATE book_class_runs SET applied = ?, review = ?, skipped = ?, failed = ?, cost = ? WHERE id = ?').run(j.applied, j.review, j.skipped, j.failed, j.cost, runId);
@@ -465,6 +475,26 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return itemsFor(ids);
   }
   const runBacklog = ({ userId = null } = {}) => { const items = backlogItems(); return startJob(items, { kind: 'backlog', userId, label: `Book classifier: ${items.length} books and series` }); };
+  // ── Classify again (2026-12-02), on an admin's click: one book from its page (its series with it), or the books that
+  // suggested a term. The AI is asked afresh; the answer is applied or waits for review as in any run, and Undo covers it.
+  // From the book page an admin's earlier choice gives way to the new answer (the admin asked); a term's books keep it.
+  const itemOf = key => (String(key).startsWith('series:')
+    ? itemsFor(db.prepare('SELECT book_id FROM book_series_entries WHERE series_id = ? AND main = 1 LIMIT 1').all(String(key).slice(7)).map(r => r.book_id))[0]
+    : itemsFor([String(key)])[0]) || null;
+  async function classifyBookAgain(bookId, { userId = null } = {}) {
+    const it = itemOf(bookId);
+    if (!it) throw Object.assign(new Error('Book not found'), { status: 404 });
+    if (job?.running) await running;
+    startJob([it], { kind: 'again', again: true, override: new Set([String(bookId)]), userId, label: `Book classifier: ${it.name} again` });
+    await running;
+    const out = { applied: job.applied, review: job.review, failed: job.failed, error: job.errors[0] || null, cost: job.cost, books: it.bookIds.length };
+    return { ...out, shelving: viewOf(bookId) };
+  }
+  function classifyItemsAgain(keys, { userId = null, label = null } = {}) {
+    const items = [...new Set((Array.isArray(keys) ? keys : []).map(String))].slice(0, 50).map(itemOf).filter(Boolean);
+    if (!items.length) throw Object.assign(new Error('No books to classify again'), { status: 400 });
+    return startJob(items, { kind: 'again', again: true, userId, label: label || `Book classifier: ${items.length} again` });
+  }
   const stop = () => { if (job) job.stop = true; return job; };
 
   // ── New imports (cutover step 3, 2026-12-02): the post-processor's classifier, once for each new book ──
@@ -561,7 +591,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const total = db.prepare('SELECT COUNT(*) AS n FROM books').get().n;
     // Each genre or subject with its books at home (n) and those with it as their second (also); one that is only ever a second shows too.
     const homes = db.prepare(`SELECT kind, name AS home, SUM(home) AS n, SUM(also) AS also FROM (
-        SELECT kind, home AS name, 1 AS home, 0 AS also FROM book_class UNION ALL SELECT kind, second, 0, 1 FROM book_class WHERE second IS NOT NULL)
+        SELECT kind, home AS name, 1 AS home, 0 AS also FROM book_class UNION ALL SELECT kind, second, 0, 1 FROM book_class WHERE second IS NOT NULL AND second <> home)
       GROUP BY kind, name ORDER BY kind, n DESC, also DESC, name`).all();
     const views = { regional: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE regions != '[]'").get().n,
       youngAdult: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'young adult'").get().n, children: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'children'").get().n };
@@ -591,15 +621,15 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       for (const p of parse(r.answer, {}).propose || []) {
         const term = clip(p.term, 40), k = term.toLowerCase();
         if (!term || T.tagOf.has(k) || T.genreOf.has(k)) continue;   // already on the lists
-        const t = terms.get(k) || terms.set(k, { term, count: 0, books: [], why: p.why || '' }).get(k);
-        t.count++;
+        const t = terms.get(k) || terms.set(k, { term, count: 0, books: [], items: [], why: p.why || '' }).get(k);
+        t.count++; t.items.push(r.item);
         if (t.books.length < 6) t.books.push({ id: ids[0], title: titleOf(r.item, ids) });
       }
     }
     return [...terms.values()].sort((a, b) => b.count - a.count || a.term.localeCompare(b.term));
   }
   return { classify, itemsFor, runBacklog, backlogItems, stop, suggestedTerms, reviewList, applyReview, dismissReview, undoRun, runs, summary, booksUnder, classOf, perItem,
-    projectBook, labelsFrom, setByAdmin, clearAdmin, viewOf, schemeFor, cutoverOnce, runImports, importIds, busy: () => !!job?.running,
+    projectBook, labelsFrom, setByAdmin, classifyBookAgain, classifyItemsAgain, clearAdmin, viewOf, schemeFor, cutoverOnce, runImports, importIds, busy: () => !!job?.running,
     job: () => job, ready: () => !!aiReady(TASK), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; } };
 }
 
@@ -624,6 +654,9 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));
   app.post('/api/admin/bookshelf/classify/review/:id/dismiss', requireAdmin, send(req => C.dismissReview(Number(req.params.id))));
   app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
+  // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
+  app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
+  app.post('/api/admin/bookshelf/classify/again', requireAdmin, send(req => ({ job: C.classifyItemsAgain(req.body?.items, { userId: user(req), label: req.body?.term ? `Book classifier: the books that suggested "${String(req.body.term).slice(0, 40)}"` : null }) })));
   // The book page (step 2): where a book stands, changed by an admin, or sent back to the classifier.
   app.get('/api/admin/bookshelf/classify/scheme', requireAdmin, send(() => C.schemeFor()));
   app.put('/api/admin/bookshelf/books/:id/class', requireAdmin, send(req => ({ shelving: C.setByAdmin(String(req.params.id), req.body || {}) })));

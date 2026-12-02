@@ -275,3 +275,51 @@ test('new imports (step 3): once each after the mark; a new book in a classified
   assert.equal(K.viewOf('p2'), null);
   assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'p2'").get().genres), ['Fantasy'], 'Undo puts the book\'s own labels back');
 });
+
+test('a second shelf of the same subject (Islam, also Christianity); Comparative Religion; classify again from the book page, over an admin\'s choice for that book only', async () => {
+  G.setTaxonomy(null);
+  let a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Philosophy and Religion', shelf: 'Islam', second: { subject: 'Philosophy and Religion', shelf: 'Christianity' }, confidence: 'sure' });
+  assert.deepEqual(a.second, { subject: 'Philosophy and Religion', shelf: 'Christianity' });
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Philosophy and Religion', shelf: 'Islam', second: { subject: 'Philosophy and Religion', shelf: 'Islam' } });
+  assert.equal(a.second, null, 'the same shelf is no second');
+  assert.ok(S.subject('Philosophy and Religion')[2].includes('Comparative Religion'));
+  assert.equal(G.taxonomy().tagOf.get('comparative religion')?.genre, 'Philosophy and Religion');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages) VALUES
+      ('aj', 'Between Allah & Jesus', 'between allah', 'nonfiction', '[]', '[]', 'What it means for Muslims and Christians to meet: Jesus in the Qur''an and the Gospels.', '2010', 200),
+      ('p1', 'Dragonflight', 'dragonflight', 'fiction', '[]', '[]', 'Lessa of Pern impresses a queen dragon on a colony world threatened by Thread from the Red Star.', '1968', 300),
+      ('p2', 'Dragonquest', 'dragonquest', 'fiction', '[]', '[]', 'Thread falls again on Pern, out of time, and the dragonriders must find a way to stop it for good.', '1971', 300);
+    INSERT INTO book_series (id, name) VALUES ('pern', 'Pern');
+    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('p1', 'pern', '1', 1, 1), ('p2', 'pern', '2', 2, 1);`);
+  let answer = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelf":"Christianity","confidence":"sure","reason":"x","propose":[{"term":"Interfaith Relations","why":"y"}]}';
+  const ai = { complete: async ({ prompt }) => ({ text: /Pern/.test(prompt.slice(0, 300)) ? '{"kind":"fiction","genre":"Science Fiction","confidence":"sure","reason":"x","propose":[]}' : answer, model: 'stub-model' }) };
+  const K = C.createClassifier({ db, ai, aiReady: () => true, callCost: () => 0.01 });
+  K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(K.viewOf('aj').shelf, 'Christianity');
+  assert.deepEqual(K.suggestedTerms()[0].items, ['aj']);
+  // The admin sets Islam, also on Christianity: one genre, both shelves as tags.
+  assert.throws(() => K.setByAdmin('aj', { home: 'Philosophy and Religion', shelf: 'Islam', second: 'Philosophy and Religion', secondShelf: 'Islam' }), /another shelf/);
+  let v = K.setByAdmin('aj', { home: 'Philosophy and Religion', shelf: 'Islam', second: 'Philosophy and Religion', secondShelf: 'Christianity' });
+  assert.deepEqual([v.shelf, v.second, v.secondShelf, v.source], ['Islam', 'Philosophy and Religion', 'Christianity', 'admin']);
+  const labels = JSON.parse(db.prepare("SELECT genres, tags FROM books WHERE id = 'aj'").get().genres);
+  assert.deepEqual(labels, ['Philosophy and Religion']);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'aj'").get().tags), ['Islam', 'Christianity']);
+  assert.deepEqual(K.summary().homes.filter(h => h.home === 'Philosophy and Religion').map(h => [h.n, h.also]), [[1, 0]], 'a second shelf of the same subject is not counted as "also"');
+  // Classify again from the book page: the new answer replaces the admin's choice for this book.
+  answer = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelf":"Islam","second":{"subject":"Philosophy and Religion","shelf":"Christianity"},"confidence":"likely","reason":"x","propose":[]}';
+  const r = await K.classifyBookAgain('aj');
+  assert.deepEqual([r.applied, r.review, r.shelving.source, r.shelving.secondShelf], [1, 0, 'classifier', 'Christianity']);
+  // A series book: asked with its series; another book's admin choice stays.
+  K.setByAdmin('p2', { home: 'Fantasy' });
+  const s = await K.classifyBookAgain('p1');
+  assert.deepEqual([s.books, K.viewOf('p1').home, K.viewOf('p2').home], [2, 'Science Fiction', 'Fantasy']);
+  assert.ok(K.runs().some(x => x.kind === 'again'));
+  // The books that suggested a term, again (in the background); an older answer waiting for review gives way.
+  answer = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelf":"Comparative Religion","confidence":"unsure","reason":"x","propose":[]}';
+  await K.classifyBookAgain('aj');
+  assert.equal(K.reviewList().length, 1);
+  K.classifyItemsAgain(['aj']); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r2 => setTimeout(r2, 10));
+  assert.equal(K.reviewList().length, 1, 'the newer answer replaces the older in the review list');
+  assert.throws(() => K.classifyItemsAgain([]), /No books/);
+});

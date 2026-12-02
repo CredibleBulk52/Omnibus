@@ -18,6 +18,7 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
   const [scheme, setScheme] = useState(null);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
+  const [again, setAgain] = useState(null);   // null | 'asking' | a message after classifying again
   if (!home && !admin) return null;
   const fiction = (home?.kind || kind) === 'fiction';
   const shelvesOf = name => scheme?.subjects.find(s => s.name === name)?.shelves || [];
@@ -39,11 +40,25 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
     try { setHome((await send(`/api/admin/bookshelf/books/${encodeURIComponent(bookId)}/class`, 'DELETE')).shelving); setDraft(null); }
     catch (err) { setError(err.message); }
   }
+  // Classify again (2026-12-02): the AI asked afresh; an answer it is not sure of waits in Manage library › Catalog.
+  async function classifyAgain() {
+    setError(''); setAgain('asking');
+    try {
+      const r = await send(`/api/admin/bookshelf/books/${encodeURIComponent(bookId)}/classify-again`, 'POST');
+      if (r.shelving) setHome(r.shelving);
+      setAgain(r.failed ? `The classifier could not answer${r.error ? `: ${r.error.replace(/^[^:]+: /, '')}` : ''}.`
+        : r.review ? 'The new answer waits for you in Manage library › Catalog (Waiting for you).'
+        : r.books > 1 ? `Classified again, with its series (${r.books} books).` : 'Classified again.');
+    } catch (err) { setAgain(null); setError(err.message); }
+  }
   const homes = scheme ? (fiction ? scheme.fiction : scheme.subjects.map(s => s.name)) : [];
+  // The second may be another shelf of the same subject (Islam and Christianity), when it has more than one shelf.
+  const seconds = homes.filter(n => n !== draft?.home || (!fiction && shelvesOf(n).length > 1));
+  const secondShelves = draft ? shelvesOf(draft.second).filter(n => draft.second !== draft.home || n !== draft.shelf) : [];
   const pick = (k, v) => setDraft(d => {
     const next = { ...d, [k]: v };
     if (k === 'home') next.shelf = shelvesOf(v)[0] || '';
-    if (k === 'second') next.secondShelf = shelvesOf(v)[0] || '';
+    if (k === 'second') next.secondShelf = shelvesOf(v).find(n => v !== next.home || n !== next.shelf) || '';
     return next;
   });
   return <span className="bks-shelving">
@@ -54,8 +69,11 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
       {home.view && <span className="bks-also-line">Also in <Link to={`${dept(home.kind).path}?audience=${encodeURIComponent(home.audience)}`}>{home.view}</Link></span>}
       <small>{WHY[home.source] || ''}{home.source === 'classifier' && home.confidence ? ` (${home.confidence})` : ''}</small>
     </> : <small>Not classified yet</small>}
+    {again && again !== 'asking' && <small role="status">{again}</small>}
     {admin && !draft && <span className="bks-placement-actions">
       <button type="button" className="bks-linkbtn" onClick={edit}>Change</button>
+      <button type="button" className="bks-linkbtn" disabled={again === 'asking'} onClick={classifyAgain}
+        title="Ask the classifier again (a few seconds; about 1¢). A book in a series is asked with its series.">{again === 'asking' ? 'Classifying…' : 'Classify again'}</button>
       {home?.source === 'admin' && <button type="button" className="bks-linkbtn" onClick={reset}>Back to the classifier</button>}
     </span>}
     {draft && <form className="bks-shelving-form" onSubmit={save}>
@@ -64,9 +82,9 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
       {!fiction && shelvesOf(draft.home).length > 0 && <label><span>Shelf</span><select value={draft.shelf} onChange={e => pick('shelf', e.target.value)}>
         {shelvesOf(draft.home).map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
       <label><span>Also here</span><select value={draft.second} onChange={e => pick('second', e.target.value)}>
-        <option value="">None</option>{homes.filter(n => n !== draft.home).map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-      {!fiction && draft.second && shelvesOf(draft.second).length > 0 && <label><span>Its shelf</span><select value={draft.secondShelf} onChange={e => pick('secondShelf', e.target.value)}>
-        {shelvesOf(draft.second).map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
+        <option value="">None</option>{seconds.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+      {!fiction && draft.second && secondShelves.length > 0 && <label><span>Its shelf</span><select value={draft.secondShelf} onChange={e => pick('secondShelf', e.target.value)}>
+        {secondShelves.map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
       <button type="submit" className="bks-btn bks-btn-primary">Save</button>
       <button type="button" className="bks-btn" onClick={() => setDraft(null)}>Cancel</button>
     </form>}

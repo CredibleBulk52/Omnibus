@@ -583,7 +583,7 @@ function AnswerRows({ rows, onApply, onSkip, busy }) {
     })}</tbody>
   </table>;
 }
-const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books' };
+const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books', again: 'Classified again' };
 const VIEW_LINE = v => [v.regional && `${plural(v.regional, 'book')} in Regional Studies`, v.youngAdult && `${v.youngAdult} Young Adult`, v.children && `${v.children} Children's`].filter(Boolean).join(' · ');
 // The books under one home (and those with it as their second), to check before the pages switch over.
 function HomeBooks({ home }) {
@@ -662,9 +662,12 @@ export function CatalogPanel() {
 
       {d.terms?.length > 0 && <>
         <h3 className="bka-sub">Suggested terms ({d.terms.length})</h3>
-        <p className="bka-hint">Terms the classifier missed on the lists, with how many books or series asked for one. The lists are fixed in code: tell Claude which to add, and they come in a new version of the scheme.</p>
+        <p className="bka-hint">Terms the classifier missed on the lists, with how many books or series asked for one. The lists are fixed in code: glance at these now and then and tell Claude; the ones that fill a real gap come in a new version of the scheme.
+          After a new version, <em>Classify again</em> asks about those books afresh.</p>
         <ul className="bka-terms">{d.terms.map(t => <li key={t.term}>
           <strong>{t.term}</strong> <span className="bka-terms-count">{t.count}</span>
+          <button type="button" className="bks-btn bka-small" disabled={busy || running || !d.ready} onClick={() => act(() => post('/api/admin/bookshelf/classify/again', { items: t.items, term: t.term }))}
+            title="Ask the classifier again for these books, after the lists changed (about 1¢ each)">Classify again</button>
           <small>{t.why}{t.books.length ? <> · {t.books.map((b, i) => <React.Fragment key={b.id || i}>{i ? ', ' : ''}<Link to={`/books/book/${encodeURIComponent(b.id)}?tab=details`}>{b.title}</Link></React.Fragment>)}{t.count > t.books.length ? '…' : ''}</> : null}</small>
         </li>)}</ul>
       </>}
