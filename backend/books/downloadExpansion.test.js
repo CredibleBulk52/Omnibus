@@ -541,7 +541,7 @@ test('LibGen 500s report the failing stage, persist the pause per book and stop 
 test('AA member key resolves a selected record without sharing the key with search or the file request',async t => {
   const db=new Database(':memory:'); t.after(()=>db.close());
   const root=await fs.mkdtemp(path.join(tmpdir(),'aa-member-')); t.after(()=>fs.rm(root,{recursive:true,force:true}));
-  const data=Buffer.from('fixture public-domain ebook'), hash=createHash('md5').update(data).digest('hex');
+  const data=Buffer.alloc(5*1024*1024,42), hash=createHash('md5').update(data).digest('hex');
   const base='https://archive.test', key='fixture-member-key', calls=[];
   let apiCalls=0;
   const direct=createDirect({db,env:{BOOKS_AA_URL:base,BOOKS_AA_KEY:key,BOOKS_DDL_DIR:root},
@@ -549,14 +549,19 @@ test('AA member key resolves a selected record without sharing the key with sear
     http:{get:async(url,opts)=>{
     calls.push(url);
     if (url===base+'/dyn/api/fast_download.json') {
-      assert.equal(opts.maxRedirects,0); assert.deepEqual(opts.params,apiCalls++ ? {md5:hash,key,domain_index:1} : {md5:hash,key});
+      assert.equal(opts.maxRedirects,0); assert.deepEqual(opts.params,apiCalls ? {md5:hash,key,domain_index:apiCalls} : {md5:hash,key});
+      apiCalls++;
       if(apiCalls===1) return {status:200,data:{download_url:'https://offline.test/signed-file'}};
       return {status:200,data:{download_url:base+'/signed-file'}};
     }
     assert.ok(!JSON.stringify(opts).includes(key));
     if (url===base+'/search') return {status:200,data:'<a href="/md5/'+hash+'"><b>Test Book</b><i>Ada Author</i><span>epub</span></a>'};
     assert.equal(url,base+'/signed-file');
-    return {status:200,headers:{'content-length':String(data.length)},data:Readable.from([data])};
+    assert.ok(opts.maxContentLength >= data.length);
+    const split=4*1024*1024;
+    if(apiCalls===2) return {status:200,headers:{'content-length':String(data.length)},data:Readable.from([data.subarray(0,split)])};
+    assert.equal(opts.headers.Range,'bytes='+split+'-');
+    return {status:206,headers:{'content-range':'bytes '+split+'-'+(data.length-1)+'/'+data.length},data:Readable.from([data.subarray(split)])};
   }}});
   const [release]=await direct.search('anna',{title:'Test Book',authors:['Ada Author']});
   assert.equal(release.confident,true);
@@ -567,5 +572,5 @@ test('AA member key resolves a selected record without sharing the key with sear
     await new Promise(resolve=>setTimeout(resolve,5));
   }
   assert.equal(db.prepare('SELECT state FROM book_download_direct WHERE token=?').get(token).state,'done');
-  assert.deepEqual(calls,[base+'/search',base+'/dyn/api/fast_download.json',base+'/dyn/api/fast_download.json',base+'/signed-file']);
+  assert.deepEqual(calls,[base+'/search',base+'/dyn/api/fast_download.json',base+'/dyn/api/fast_download.json',base+'/signed-file',base+'/dyn/api/fast_download.json',base+'/signed-file']);
 });

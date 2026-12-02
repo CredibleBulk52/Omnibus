@@ -222,7 +222,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     const base = origin(provider);
     const memberKey = provider === 'anna' && value('books_aa_key');
     if (memberKey) {
-      for (let partner = 0; partner < 2; partner++) {
+      for (let partner = 0; partner < 6; partner++) {
         // The account credential goes only to the explicitly configured origin.
         // Never include the request, response body, or signed URL in a queue message.
         const response = await http.get(base + '/dyn/api/fast_download.json', {
@@ -247,7 +247,10 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
           await fetchFile(row,link,base);
           return;
         } catch (error) {
-          if (!error.dnsCode || partner === 1) throw error;
+          const status = error.response?.status;
+          const partnerFailure = error.dnsCode || [403,404,502,503,504].includes(status)
+            || (!status && transient(error));
+          if (!partnerFailure || partner === 5) throw error;
         }
       }
     }
@@ -302,7 +305,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       if (url.protocol !== 'https:' || url.username || url.password) throw Error('The source returned an invalid HTTPS file address.');
       const network = url.origin === base ? {} : await publicRequestOptions(url,lookup);
       const get = row.provider === 'libgen' ? libgenGet : (address, options) => http.get(address, options);
-      const res = await get(url.href,{ ...opts, ...network, timeout:60000, signal:AbortSignal.timeout(10*60000),
+      const res = await get(url.href,{ ...opts, ...network, maxContentLength:LIMIT, timeout:60000, signal:AbortSignal.timeout(10*60000),
         headers:{ 'Accept-Encoding':'identity', ...(offset ? {Range:'bytes='+offset+'-'} : {}) }, decompress:false,
         responseType:'stream', validateStatus:s => [200,206,301,302,303,307,308,416].includes(s) });
       if (res.status === 416 || res.status === 206) {
