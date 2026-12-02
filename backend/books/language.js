@@ -7,17 +7,21 @@
 // the English words decide); a title the rule cannot read ("Hobit", "Dune") counts as English.
 const ENGLISH = new Set(('the of and a an in to for with at on by from or my your our his her their its it is are was be not no all ' +
   'into over under out up down after before between about this that what how why who when where you we he she they me i as do ' +
-  'one two man men woman night day time death life love dead old house dark black red blood star stars ' +
+  'one two man men woman night day time death life love dead die old house dark black red blood star stars ' +   // "die": "Die Trying" is English; German needs a second word
+ 
   'book books series novels novel trilogy saga tales tale chronicles story stories lord rings king queen war world last first new').split(' '));
 const FOREIGN = new Set((
-  'il lo la le les l gli degli della delle dei del dello nel nella una uno un une des du au aux et est ' +   // Italian, French
-  'el los las y con por para sobre ' +                                                                     // Spanish
-  'o os da das dos em na nos nas um uma ' +                                                                // Portuguese
-  'der die und den dem ein eine einer im vom zum zur mit von auf ' +                                       // German
+  'il lo la le les l gli degli della delle dei del dello nel nella una uno un une des du au aux et est di dans avec ' +   // Italian, French
+  'el los las y con por para sobre nunca ' +                                                               // Spanish
+  'o os da das dos em na nos nas um uma não ' +                                                            // Portuguese
+  'der die und den dem ein eine einer im vom zum zur mit von auf nicht für über ohne ' +                   // German
   'de het een van voor en op ' +                                                                           // Dutch
   'om och ett för på af og av ' +                                                                          // Swedish, Danish, Norwegian
   'pán w z se je ze od').split(' '));                                                                      // Czech, Polish
 const NOT_ENGLISH_LETTERS = /[àâãäåæçèêëìîïñòôõöøùûüýÿčďěňřšťůžąćęłńśźżőűşğıđ]/i;   // é, á, í, ó, ú alone turn up in English names
+// Letters of Polish, Czech, Hungarian, Turkish and their neighbours: not in the names English titles carry (Zoë, Brontë,
+// Señor), so one word is enough ("Nieskończoność", the Polish Infinity, listed as a series' book one: user, 2026-12-02).
+const NEVER_ENGLISH_LETTERS = /[čďěňřšťůžąćęłńśźżőűşğıđ]/i;
 
 const words = text => String(text || '').normalize('NFC').toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
 // → true when the text reads as another language than English.
@@ -28,6 +32,6 @@ function looksForeign(text) {
   const english = w.filter(x => ENGLISH.has(x)).length, foreign = w.filter(x => FOREIGN.has(x)).length;
   if (foreign > english) return true;
   if (english) return false;
-  return NOT_ENGLISH_LETTERS.test(String(text)) && w.length >= 2;
+  return NEVER_ENGLISH_LETTERS.test(String(text)) || (NOT_ENGLISH_LETTERS.test(String(text)) && w.length >= 2);
 }
 module.exports = { looksForeign };

@@ -63,6 +63,7 @@
 .bks-dl-face { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--bk-panel); color: var(--bk-soft); font: 600 1.1rem var(--bk-serif); }
 .bks-dl-face img { width: 100%; height: 100%; object-fit: cover; }
 .bks-dl-best { margin-left: .5rem; padding: .05rem .5rem; border-radius: 999px; background: rgba(224,180,106,.15); color: var(--bk-accent); font-size: .75rem; font-weight: 600; vertical-align: middle; }
+.bks-dl-gap { margin: .35rem 0; padding: .4rem .6rem; border-left: 3px solid var(--bk-accent); background: #ffffff0a; color: var(--bk-soft); font-size: .82rem; line-height: 1.45; }
 .bks-dl-extra { display: inline !important; margin-left: .5rem; padding: .05rem .45rem; border-radius: 999px; border: 1px solid var(--bk-line-strong); font-size: .72rem; color: var(--bk-soft); }
 .bks-dl-also { color: var(--bk-accent) !important; }
 /* Releases: why each ranks where it does (2026-12-01) */

@@ -1,6 +1,7 @@
 'use strict';
 const { randomUUID } = require('crypto');
 const { looksForeign } = require('./language');
+const followEditions = require('./followEditions');
 const { wantedLanguage } = require('./releaseLanguage');
 const day = 86400000;
 const api = '/api/book-downloads/monitor';
@@ -53,7 +54,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   const COLLECTION = /\b(box(ed)?\s?set|boxset|omnibus|bundle|anthology|collection|collected|complete (series|novels|works|saga|trilogy)|trilogy|quartet|books?\s*\d+\s*(-|–|to|&|and)\s*\d+|\d+[- ]book)\b/i;
   const COMPANION = /\b(companion|guide to|world of|atlas|encyclop(a)?edia|cookbook|colou?ring|calendar|journal|notebook|summary|study guide|analysis|cliffs ?notes|sparknotes|quiz|unofficial|trivia|workbook|annotated)\b/i;
   const latin = v => /^[\p{Script=Latin}\p{N}\p{P}\p{S}\p{Zs}]+$/u.test(String(v || ''));
-  // context.read: the bibliography's reader counts, most first; context.english: most of its titles read as English.
+  // context.usual: the usual readers of the list's books (followEditions.usualReaders; null when not known);
+  // context.english: most of its titles read as English.
   function extraOf(hit, group, context = {}) {
     const title = String(hit.title || '');
     if (hit.duplicateOf) return 'Duplicate record';
@@ -64,8 +66,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     // to the bibliography's main books, so a well-read book known by its own title (Les Misérables) stays in. With no
     // reader counts, marked when most of the list is in English.
     if (looksForeign(title)) {
-      const read = context.read || [];
-      if (read.length >= 3 ? !(hit.readers >= Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 10))) : context.english) return 'Other-language title';
+      if (context.usual ? !(hit.readers >= Math.max(1, Math.floor(context.usual / 10))) : context.english) return 'Other-language title';
     }
     return null;
   }
@@ -110,14 +111,18 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         // Little-read records: an author's book nobody on Hardcover reads while the author's main books have readers.
         const read = hits.map(h => h.readers).filter(n => n > 0).sort((a,b) => b - a);
         const quiet = current.kind === 'author' && read.length >= 3 ? Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 50)) : 0;
-        const context = { read, english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2 };
+        const context = { usual: followEditions.usualReaders(hits, current.kind), english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2 };
+        // What each record is by itself (a box set, a companion, a duplicate, another language), then what the list
+        // shows (followEditions.js): several records of one book, another author's book, a record hardly anyone reads.
+        const own = new Map(hits.map(hit => [hit, extraOf(hit, current, context)]));
+        const listed = followEditions.extras(hits, { kind: current.kind, since: current.since, name: current.name, skip: hit => !!own.get(hit) });
         const handled = db.prepare('SELECT handled FROM book_download_members WHERE follow=? AND work=?');
         for (const hit of hits) {
           const book = catalog.record('hardcover',hit);
           if (!book) continue;
           seen.add(book.id);
           const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) ? hit.releaseDate : null;
-          const extra = extraOf(hit, current, context) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
+          const extra = own.get(hit) || listed.get(hit) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
           upsert.run(id,book.id,hit.position ?? null,date,extra);
           if (!extra && current.future && date && date >= current.since && date <= today() && !handled.get(id,book.id).handled) enqueue(current,book,date);
         }

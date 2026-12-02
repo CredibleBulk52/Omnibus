@@ -1,0 +1,117 @@
+'use strict';
+// ─── A followed list: one record a book (2026-12-02) ───────────────────────────
+// User (The Hollows, Kim Harrison): the followed series listed translations beside the books ("#1 Dead Witch Walking",
+// "#1 Bruja mala nunca muere", "#1 Il bacio di mezzanotte"; "#0.5 Blutmagie"), another edition ("#7 White Witch, Black
+// Curse: Library Edition"), the same book under a publisher's long subtitle ("#13 The Witch with No Name: A Witchy Urban
+// Fantasy with a Twist of Mystery, …"), and another author's book ("#2 Gnade Deiner Seele", Lisa Unger).
+// Hardcover keeps each of these as a book of its own, in the series, with the series number, and gives no language.
+// The title alone cannot tell ("Blutmagie" has no little words to read), but the list can:
+//   - a series has one book a number: the others at that number are editions or translations of it, or the book
+//     under a working title ("#2 Will of Iron", 2023-01-01 and no jacket, beside "#2 Savage", 2024-06-25);
+//   - the same title before its subtitle, twice, is one book;
+//   - a book by none of the series' authors is not the series';
+//   - a record hardly anyone reads, beside books many read, is not one of the series' books.
+// extras(hits, { kind, since, name, skip }) → Map(hit → reason); name: the followed series' or author's name. Nothing is removed: an extra is hidden behind "Show extras",
+// named with its reason, never wanted on its own, and can still be picked by hand (downloadMonitoring.js).
+// hit: { title, position, readers, releaseDate, coverUrl, authors: [{ name, role }], sourceId } (hardcover.js groupBooks).
+const { looksForeign } = require('./language');
+
+const flat = t => String(t || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const short = t => flat(String(t || '').split(/\s*[:(]\s*/)[0]);
+const num = p => (p == null || p === '' || !Number.isFinite(Number(p)) ? null : Number(p));
+const readersOf = h => (h.readers == null ? null : Number(h.readers));
+const median = list => (list.length ? list[Math.floor(list.length / 2)] : null);   // list sorted, most first
+// Words that name an edition of a book, not a book.
+const EDITION = /\b(?:(?:library|large[- ]print|audio(?:book)?|unabridged|abridged|special|collector'?s|deluxe|anniversary|illustrated|kindle|e-?book|digital|international|movie tie[- ]in|tie[- ]in|mass[- ]market|paperback|hardcover|\d+(?:st|nd|rd|th)) edition|large print|unabridged|audiobook)\b/i;
+const WELL_READ = 500;
+const LONG_SUBTITLE = 60;   // a publisher's selling line ("A Witchy Urban Fantasy with a Twist of Mystery, Perfect for …")
+const OTHER = 'Other edition or translation', EDITION_OF = 'Another edition', SAME_NUMBER = 'Other record at this number';
+// A day of the year, not a year alone: Hardcover gives a book known only by its year the first of January.
+const exactDate = h => /^\d{4}-\d\d-\d\d$/.test(h.releaseDate || '') && !/-01-01$/.test(h.releaseDate);
+
+// The record to keep of one book's records: the plain title (no edition words, the shortest), then the most read.
+const keeperOf = list => [...list].sort((a, b) => EDITION.test(a.title) - EDITION.test(b.title) || String(a.title || '').length - String(b.title || '').length ||
+  (readersOf(b) ?? -1) - (readersOf(a) ?? -1) || String(a.sourceId).localeCompare(String(b.sourceId)))[0];
+const clusters = list => { const m = new Map(); for (const h of list) { const k = short(h.title); if (k) (m.get(k) || m.set(k, []).get(k)).push(h); } return [...m.values()]; };
+const mostRead = list => Math.max(-1, ...list.map(h => readersOf(h) ?? -1));
+
+// The usual readers of the list's books (for "few readers beside the main books"). A series: of the best-read record
+// at each number, so translations and editions (dozens, each with a handful of readers) do not pull it down.
+function usualReaders(hits, kind) {
+  const all = hits.map(readersOf).filter(n => n > 0).sort((a, b) => b - a);
+  if (kind !== 'series') return all.length >= 3 ? median(all) : null;
+  const best = new Map();
+  for (const h of hits) { const p = num(h.position), n = readersOf(h); if (p != null && n > 0) best.set(p, Math.max(best.get(p) || 0, n)); }
+  const leaders = [...best.values()].sort((a, b) => b - a);
+  return leaders.length >= 3 ? median(leaders) : all.length >= 3 ? median(all) : null;
+}
+
+function extras(hits, { kind, since = null, name = '', skip = () => false } = {}) {
+  const marks = new Map();
+  const live = () => hits.filter(h => !skip(h) && !marks.has(h));
+  const mark = (h, why) => { if (!marks.has(h)) marks.set(h, why); };
+
+  // 1. A series: a book by none of the authors most of the series is by.
+  if (kind === 'series') {
+    const authorsOf = h => (h.authors || []).filter(a => !a.role || a.role === 'author').map(a => flat(a.name)).filter(Boolean);
+    const list = live(), count = new Map();
+    for (const h of list) for (const a of new Set(authorsOf(h))) count.set(a, (count.get(a) || 0) + 1);
+    const main = new Set([...count].filter(([, n]) => n > list.length / 2).map(([a]) => a));
+    if (main.size) for (const h of list) { const own = authorsOf(h); if (own.length && !own.some(a => main.has(a))) mark(h, 'Not by the series’ author'); }
+  }
+
+  // 2. One book listed twice anywhere in the list: the same whole title; or the same title before a subtitle, where
+  //    the other record names an edition, has a selling line or the series' name for a subtitle ("Invision: Chronicles
+//    of Nick"), or came out the same day.
+  for (const group of clusters(live())) {
+    if (group.length < 2) continue;
+    const keep = keeperOf(group);
+    for (const h of group) {
+      if (h === keep) continue;
+      const rest = flat(h.title).slice(short(h.title).length).trim(), series = flat(name);
+      if (flat(h.title) === flat(keep.title) || EDITION.test(h.title) || rest.length > LONG_SUBTITLE || (series && rest.includes(series)) ||
+        (h.releaseDate && h.releaseDate === keep.releaseDate && num(h.position) === num(keep.position))) mark(h, EDITION_OF);
+    }
+  }
+
+  // 3. A series has one book a number. At a number with several records: the same title before its subtitle is one
+  //    book; of the rest, the most read is the book, and a record in another language, or with far fewer readers, is
+  //    an edition or translation of it. At a whole number, of two records read alike (or not counted), the one with
+  //    a jacket, else with a day for its date, is the book: a working title's record has neither. Where neither
+  //    tells them apart both stay, as two well-read stories at "#1.5" do.
+  if (kind === 'series') {
+    const at = new Map();
+    for (const h of live()) { const p = num(h.position); if (p != null) (at.get(p) || at.set(p, []).get(p)).push(h); }
+    for (const group of at.values()) {
+      if (group.length < 2) continue;
+      const books = clusters(group).map(list => { const keep = keeperOf(list); for (const h of list) if (h !== keep) mark(h, EDITION_OF); return { keep, readers: mostRead(list) }; });
+      if (books.length < 2) continue;
+      const lead = [...books].sort((a, b) => b.readers - a.readers || looksForeign(a.keep.title) - looksForeign(b.keep.title) || String(a.keep.sourceId).localeCompare(String(b.keep.sourceId)))[0];
+      for (const b of books) {
+        if (b === lead) continue;
+        if (looksForeign(b.keep.title)) mark(b.keep, 'Other-language title');
+        else if (lead.readers > 0 && b.readers < lead.readers / 5) mark(b.keep, OTHER);
+      }
+      const left = books.filter(b => !marks.has(b.keep));
+      if (left.length < 2 || !Number.isInteger(num(group[0].position))) continue;
+      const rank = b => (b.keep.coverUrl ? 2 : 0) + (exactDate(b.keep) ? 1 : 0), top = Math.max(...left.map(rank));
+      if (left.filter(b => rank(b) === top).length === 1) for (const b of left) if (rank(b) !== top) mark(b.keep, SAME_NUMBER);
+    }
+  }
+
+  // 4. A series: a record hardly anyone reads beside the series' books (a translation the rules above cannot read,
+  //    alone at its number: "#0.5 Blutmagie"). Under a hundredth of the usual readers; under a twentieth when it has no
+  //    release date either. Only in a series whose books are well read (WELL_READ): in a little-read series the counts
+  //    say nothing. A new or coming book (dated since the follow began) is never marked: it has no readers yet.
+  if (kind === 'series') {
+    const usual = usualReaders(hits.filter(h => !skip(h)), 'series');
+    if (usual >= WELL_READ) for (const h of live()) {
+      const n = readersOf(h);
+      if (n == null || (h.releaseDate && since && h.releaseDate >= since)) continue;
+      if (n < Math.max(1, Math.floor(usual / 100)) || (!h.releaseDate && n < Math.floor(usual / 20))) mark(h, 'Little-read record');
+    }
+  }
+  return marks;
+}
+
+module.exports = { extras, usualReaders, EDITION };

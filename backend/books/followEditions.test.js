@@ -1,0 +1,112 @@
+'use strict';
+// A followed list keeps one record a book (followEditions.js, 2026-12-02): the user's own case, The Hollows.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { extras, usualReaders } = require('./followEditions');
+const { looksForeign } = require('./language');
+
+let next = 1;
+const by = (author, title, position, readers, releaseDate = '2005-01-01') => ({ sourceId: String(next++), title, position, readers, releaseDate, authors: [{ name: author, role: 'author' }] });
+const kh = (...a) => by('Kim Harrison', ...a);
+const hollows = () => [
+  kh('The Turn: The Hollows Begins with Death', 0.1, 400, '2017-02-07'), kh('Blood Work: An Original Hollows Graphic Novel', 0.2, 150, '2011-07-12'),
+  kh('Blood Crime', 0.3, 90, '2012-10-30'), kh('Blutmagie', 0.5, 2, null),
+  kh('Dead Witch Walking', 1, 9000, '2004-01-01'), kh('Bruja mala nunca muere', 1, 6, '2004-04-01'), kh('Il bacio di mezzanotte', 1, 4, '2004-04-01'),
+  kh('Bruxa e Detetive', 2, 3, '2005-01-25'), kh('The Good, the Bad, and the Undead', 2, 6000, '2005-01-25'), by('Lisa Unger', 'Gnade Deiner Seele', 2, 40, '2011-01-01'),
+  kh('Every Which Way But Dead', 3, 5000), kh('A Fistful of Charms', 4, 4500), kh('For a Few Demons More', 5, 4200), kh('The Outlaw Demon Wails', 6, 4000),
+  by('John Skipp', 'Demons: Encounters with the Devil and His Minions, Fallen Angels, and the Possessed', 6.1, 60),
+  kh('White Witch, Black Curse', 7, 3800), kh('White Witch, Black Curse: Library Edition', 7, 5),
+  kh('The Witch With No Name', 13, 2500, '2014-01-01'),
+  kh('The Witch with No Name: A Witchy Urban Fantasy with a Twist of Mystery, Perfect for Fall Spooky Season 2024, Follow Rachel Morgan on Her Perilous Journey to Save the World', 13, 30, '2014-01-01'),
+  kh('Demons of Good and Evil', 17, 0, '2099-06-01'),
+];
+const named = (hits, opts) => Object.fromEntries([...extras(hits, { kind: 'series', since: '2026-12-01', ...opts })].map(([h, why]) => [h.title, why]));
+
+test('The Hollows: translations, another edition, a selling-line title and another author\'s book are extras; the series\' books stay', () => {
+  const hits = hollows(), marks = named(hits);
+  assert.deepEqual(hits.filter(h => !marks[h.title]).map(h => `#${h.position} ${h.title}`), [
+    '#0.1 The Turn: The Hollows Begins with Death', '#0.2 Blood Work: An Original Hollows Graphic Novel', '#0.3 Blood Crime',
+    '#1 Dead Witch Walking', '#2 The Good, the Bad, and the Undead', '#3 Every Which Way But Dead', '#4 A Fistful of Charms', '#5 For a Few Demons More',
+    '#6 The Outlaw Demon Wails', '#7 White Witch, Black Curse', '#13 The Witch With No Name', '#17 Demons of Good and Evil']);
+  assert.equal(marks['Bruja mala nunca muere'], 'Other-language title');
+  assert.equal(marks['Il bacio di mezzanotte'], 'Other-language title');
+  assert.equal(marks['Bruxa e Detetive'], 'Other edition or translation');        // the title cannot be read as another language; its number can
+  assert.equal(marks['Gnade Deiner Seele'], 'Not by the series’ author');
+  assert.match(marks['Demons: Encounters with the Devil and His Minions, Fallen Angels, and the Possessed'], /Not by the series/);
+  assert.equal(marks['White Witch, Black Curse: Library Edition'], 'Another edition');
+  assert.equal(Object.entries(marks).find(([t]) => t.startsWith('The Witch with No Name:'))[1], 'Another edition');
+  assert.equal(marks.Blutmagie, 'Little-read record');                              // alone at its number, unreadable, hardly read, undated
+  // The usual readers are those of the series' books, not of everything listed.
+  assert.equal(usualReaders(hits, 'series'), 3800);
+});
+
+test('without reader counts the list still tells: same title, edition words, another language at a taken number, another author', () => {
+  const hits = hollows().map(h => ({ ...h, readers: null })), marks = named(hits);
+  for (const t of ['Bruja mala nunca muere', 'Il bacio di mezzanotte', 'Gnade Deiner Seele', 'White Witch, Black Curse: Library Edition']) assert.ok(marks[t], t);
+  assert.ok(Object.keys(marks).some(t => t.startsWith('The Witch with No Name:')));
+  // Not told without readers: a translation whose title cannot be read, and a record alone at its number.
+  for (const t of ['Bruxa e Detetive', 'Blutmagie', 'Dead Witch Walking', 'The Good, the Bad, and the Undead', 'White Witch, Black Curse', 'The Witch With No Name']) assert.equal(marks[t], undefined, t);
+});
+
+test('what is not an extra: two well-read stories at one number, a subtitled book of its own, a little-read new book, a co-written series', () => {
+  const two = [kh('One', 1, 900), kh('Two', 2, 800), kh('Three', 3, 700), kh('A Story', 1.5, 300), kh('Another Story', 1.5, 250)];
+  assert.deepEqual(named(two), {});
+  // The same words before a subtitle, but its own number, date and no edition words: its own book.
+  const own = [kh('Hollows', 1, 900, '2001-01-01'), kh('Hollows: The Return', 2, 800, '2003-01-01'), kh('Three', 3, 700)];
+  assert.deepEqual(named(own), {});
+  // A book just out (dated since the follow began) has no readers yet.
+  const fresh = [kh('One', 1, 9000), kh('Two', 2, 8000), kh('Three', 3, 7000), kh('Four', 4, 1, '2026-12-15')];
+  assert.deepEqual(named(fresh), {});
+  // No author writes most of the series: the author rule says nothing.
+  const shared = [by('A', 'One', 1, 900), by('B', 'Two', 2, 800), by('C', 'Three', 3, 700)];
+  assert.deepEqual(named(shared), {});
+  // A record already an extra by itself (a box set) is left to that reason, and is not the book at its number.
+  const boxed = [kh('One', 1, 900), kh('One Box Set', 1, 5000), kh('Two', 2, 800), kh('Three', 3, 700)];
+  assert.deepEqual(named(boxed, { skip: h => /Box Set/.test(h.title) }), {});
+});
+
+test('an author\'s list: the same book twice is one, by title; the series rules stay out', () => {
+  const hits = [kh('Dead Witch Walking', null, 9000), kh('Dead Witch Walking', null, 3), kh('The Witch With No Name', null, 2500, '2014-01-01'),
+    kh('The Witch with No Name: A Witchy Urban Fantasy with a Twist of Mystery, Perfect for Fall Spooky Season 2024', null, 30, '2014-01-01'),
+    kh('Bruja mala nunca muere', null, 6), by('Someone Else', 'Shared Anthology', null, 50)];
+  const marks = Object.fromEntries([...extras(hits, { kind: 'author' })].map(([h, why]) => [`${h.title.slice(0, 24)}|${h.readers}`, why]));
+  assert.deepEqual(marks, { 'Dead Witch Walking|3': 'Another edition', 'The Witch with No Name: |30': 'Another edition' });
+});
+
+test('Chronicles of Nick: the series\' name as a subtitle is the same book; a one-word Polish title reads as another language', () => {
+  const sk = (...a) => by('Sherrilyn Kenyon', ...a);
+  const nick = () => [sk('Nieskończoność', 1, 4, '2010-05-25'), sk('Invincible', 2, 3000, '2011-03-22'), sk('Infamous', 3, 2800, '2012-01-01'), sk('Inferno', 4, 2500, '2013-01-01'),
+    sk('Illusion', 5, 2300, '2014-04-01'), sk('Instinct', 6, 2000, '2015-01-01'), sk('Invision', 7, 1800, '2016-01-01'), sk('Invision: Chronicles of Nick', 7, 900, '2016-05-03'), sk('Intensity', 8, 1500, '2017-01-01')];
+  const marks = named(nick(), { name: 'Chronicles of Nick' });
+  assert.equal(marks['Invision: Chronicles of Nick'], 'Another edition');
+  assert.equal(marks.Invision, undefined);
+  assert.equal(looksForeign('Nieskończoność'), true);
+  assert.equal(marks['Nieskończoność'], 'Little-read record');   // (downloadMonitoring names it Other-language title first: it reads the title before the list)
+  // With no number on the second record, the series' name as its subtitle still tells.
+  const loose = nick().map(h => (h.title.startsWith('Invision:') ? { ...h, position: null } : h));
+  assert.equal(named(loose, { name: 'Chronicles of Nick' })['Invision: Chronicles of Nick'], 'Another edition');
+  // The same record well read is the series' book one under a translated title: it stays.
+  const read = nick().map(h => (h.position === 1 ? { ...h, readers: 5000 } : h));
+  assert.equal(named(read, { name: 'Chronicles of Nick' })['Nieskończoność'], undefined);
+});
+
+test('Shadows of Fire: a working title\'s record at the book\'s whole number gives way to the book', () => {
+  const sk = (title, position, readers, releaseDate, coverUrl = null) => ({ ...by('Sherrilyn Kenyon', title, position, readers, releaseDate), coverUrl });
+  const list = readers => [sk('Sabotage', 1, 300, '2023-01-01', 'c1'), sk('Last Christmas: A Shadow of Fire Holiday Novella', 1.5, 80, '2023-01-01', 'c2'),
+    sk('Will of Iron', 2, readers[0], '2023-01-01'), sk('Savage', 2, readers[1], '2024-06-25'), sk('Simi', 3, 120, '2025-02-25', 'c3'), sk('Sanctify', 4, 60, '2025-08-31', 'c4')];
+  // Read alike, or not counted at all: the record with a day for its date is the book.
+  for (const readers of [[70, 60], [60, 70], [null, null], [0, 0]]) assert.deepEqual(named(list(readers), { name: 'Shadows of Fire' }), { 'Will of Iron': 'Other record at this number' }, String(readers));
+  // Far more read than the other: the readers decide, whatever the dates.
+  assert.deepEqual(named(list([5, 400]), { name: 'Shadows of Fire' }), { 'Will of Iron': 'Other edition or translation' });
+  // A jacket counts before the date.
+  const jacket = list([70, 60]).map(h => (h.title === 'Will of Iron' ? { ...h, coverUrl: 'c' } : h));
+  assert.deepEqual(named(jacket, { name: 'Shadows of Fire' }), { Savage: 'Other record at this number' });
+  // Nothing to tell them apart (both dated to a day, neither with a jacket): both stay for a person to choose.
+  const alike = list([70, 60]).map(h => (h.title === 'Will of Iron' ? { ...h, releaseDate: '2024-03-05' } : h));
+  assert.deepEqual(named(alike, { name: 'Shadows of Fire' }), {});
+});
+
+test('"die" is an English word too: Die Trying is English, Die Stadt der Träumenden Bücher is not', () => {
+  assert.deepEqual(['Die Trying', 'Die Hard', 'Dead Witch Walking', 'Big Sur'].map(looksForeign), [false, false, false, false]);
+  assert.deepEqual(['Die Stadt der Träumenden Bücher', 'Bruja mala nunca muere', 'Il bacio di mezzanotte', 'Der Herr der Ringe'].map(looksForeign), [true, true, true, true]);
+});

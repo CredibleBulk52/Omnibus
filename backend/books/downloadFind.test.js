@@ -121,6 +121,43 @@ test('a followed author: box sets, companions, other-language titles, duplicates
   assert.deepEqual(wanted, ['Hannibal', 'Hannibal Rising', 'Red Dragon', 'The Silence of the Lambs'], 'Fill missing: released, not extras');
 });
 
+// The Hollows (user, 2026-12-02; followEditions.js): a followed series listed translations, a library edition, a
+// selling-line title and another author's book beside the series' own, each with the series number.
+test('a followed series: one record a number; translations, other editions and another author\'s book are extras, never wanted on their own', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  let n = 1;
+  const book = (title, position, readers, extra = {}) => ({ source: 'hardcover', sourceId: String(n++), title, position, readers, authors: [{ name: 'Kim Harrison', role: 'author' }], isbns: [], releaseDate: '2005-01-01', ...extra });
+  const long = 'The Witch with No Name: A Witchy Urban Fantasy with a Twist of Mystery, Perfect for Fall Spooky Season 2024';
+  const hardcover = {
+    findGroups: async () => [{ id: '4242', name: 'The Hollows', books: 5, titles: [] }],
+    groupBooks: async () => [book('Dead Witch Walking', 1, 9000), book('Bruja mala nunca muere', 1, 6), book('Il bacio di mezzanotte', 1, 4),
+      book('Bruxa e Detetive', 2, 3), book('The Good, the Bad, and the Undead', 2, 6000), book('Gnade Deiner Seele', 2, 40, { authors: [{ name: 'Lisa Unger', role: 'author' }] }),
+      book('Every Which Way But Dead', 3, 5000), book('Blutmagie', 0.5, 2, { releaseDate: null }),
+      book('White Witch, Black Curse', 7, 3800), book('White Witch, Black Curse: Library Edition', 7, 5),
+      book('The Witch With No Name', 13, 2500), book(long, 13, 30)],
+  };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/book-downloads`;
+  const call = async (u, body) => (await fetch(base + u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  await call('/monitor/search?kind=series&q=the%20hollows');
+  const follow = await call('/monitor', { kind: 'series', external: '4242' });
+  await call('/monitor/' + follow.id + '/refresh', {});
+  const extra = Object.fromEntries((await call('/monitor/' + follow.id + '/books')).map(b => [b.title, b.extra]));
+  assert.deepEqual(Object.keys(extra).filter(k => !extra[k]).sort(), ['Dead Witch Walking', 'Every Which Way But Dead', 'The Good, the Bad, and the Undead', 'The Witch With No Name', 'White Witch, Black Curse']);
+  assert.equal(extra['Bruja mala nunca muere'], 'Other-language title');
+  assert.equal(extra['Il bacio di mezzanotte'], 'Other-language title');
+  assert.equal(extra['Bruxa e Detetive'], 'Other edition or translation');
+  assert.equal(extra['Gnade Deiner Seele'], 'Not by the series’ author');
+  assert.equal(extra.Blutmagie, 'Little-read record');
+  assert.equal(extra['White Witch, Black Curse: Library Edition'], 'Another edition');
+  assert.equal(extra[long], 'Another edition');
+  await call('/monitor/' + follow.id + '/fill', { ids: 'all' });
+  const wanted = (await call('')).map(w => w.book.title).sort();
+  assert.deepEqual(wanted, ['Dead Witch Walking', 'Every Which Way But Dead', 'The Good, the Bad, and the Undead', 'The Witch With No Name', 'White Witch, Black Curse'], 'Fill missing: the series\' own books only');
+});
+
 test('one series under two Hardcover records (Aubrey-Maturin): one result, followed together, each book once', async t => {
   const db = new Database(':memory:'); initBooksSchema(db);
   const b = (id, title, position) => ({ source: 'hardcover', sourceId: String(id), title, authors: [{ name: "Patrick O'Brian", role: 'author' }], isbns: [], position, releaseDate: '1990-01-01', readers: 100 });

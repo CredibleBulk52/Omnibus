@@ -7,6 +7,14 @@ import { useConfirm } from '../../components/Confirm';
 const api = '/api/book-downloads/monitor';
 const post = body => ({ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
 
+// A series number whose every record was set aside as an extra (2026-12-02; user: Chronicles of Nick listed only the
+// Polish "Nieskończoność" at #1). Hidden with the extras, the series would seem to have no book one: say so.
+export function numbersOnlyInExtras(books) {
+  const at = new Map();
+  for (const b of books || []) { const n = Number(b.position); if (b.position != null && b.position !== '' && Number.isInteger(n)) (at.get(n) || at.set(n, []).get(n)).push(b); }
+  return [...at].filter(([, list]) => list.every(b => b.extra)).sort((a, b) => a[0] - b[0]).map(([number, list]) => ({ number, books: list }));
+}
+
 // languages: { default, options } (the languages a follow's books may be wanted in; 2026-12-02).
 export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed, languages = null }) {
   const confirm = useConfirm();
@@ -91,6 +99,9 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
               {button('Want selected'+(selected.length ? ' ('+selected.length+')' : ''),() => fill(selected),!selected.length)}
               {button('Fill missing',fillAll,!books.some(b => state(b)==='Missing' && !b.extra))}
               {books.some(b => b.extra) && <label><input type="checkbox" checked={extras} onChange={e => setExtras(e.target.checked)} /> Show extras ({books.filter(b => b.extra).length})</label>}</div>
+            {kind === 'series' && !extras && numbersOnlyInExtras(books).map(gap => <p className="bks-dl-gap" key={gap.number}>
+              #{gap.number} is listed only as {gap.books.length === 1 ? 'a record' : 'records'} set aside as extras: {gap.books.slice(0, 3).map(b => '“' + b.title + '” (' + b.extra + ')').join(', ')}{gap.books.length > 3 ? ', …' : ''}.
+              {' '}Tick Show extras to see or pick {gap.books.length === 1 ? 'it' : 'one'}.</p>)}
             <ul className="bks-dl-list">{books.filter(b => (extras || !b.extra) && (filter==='All' || (filter==='Upcoming' ? b.upcoming : state(b)===filter))).map(b =>
               <li className="bks-dl-release bks-dl-member" key={b.id}><input type="checkbox" aria-label={'Select '+b.title} disabled={!!b.owned || !!b.status}
                 checked={selected.includes(b.id)} onChange={e => setSelected(old => e.target.checked ? [...old,b.id] : old.filter(id => id!==b.id))} />
