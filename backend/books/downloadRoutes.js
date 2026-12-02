@@ -46,7 +46,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     CREATE INDEX IF NOT EXISTS book_download_due ON book_download_wanted(status, due);
   `);
   // Reconcile legacy AA transfers once so completed files import and incomplete requests find another source.
-  db.exec("UPDATE book_download_wanted SET status='tracking',due=0 WHERE protocol='anna' AND status IN ('unconfirmed','transfer-review')");
+  if (!direct.enabled.includes('anna')) db.exec("UPDATE book_download_wanted SET status='tracking',due=0 WHERE protocol='anna' AND status IN ('unconfirmed','transfer-review')");
   // After an import: what the books pipeline did with it, followed until it is filed and written (2026-11-30, user:
   // "are we logging that so i can tell?"). followed: JSON of the steps already reported; follow_until: ms.
   const wcols = new Set(db.prepare('PRAGMA table_info(book_download_wanted)').all().map(c => c.name));
@@ -101,14 +101,14 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (error?.isAxiosError || error?.config || error?.code) return fallback;
     return error?.message || fallback;
   }
-  async function choices(book) {
+  async function choices(book, browserSearch = null) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
     const sources = [...direct.enabled];
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
     const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : direct.search(s,book)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     const rows = results.flatMap(r => r.status === 'fulfilled' ? r.value : []).sort((a,b) => b.score-a.score || b.availability-a.availability);
-    if (!rows.length && errors.length) throw Error(errors.join(' '));
+    if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
     const choices = rows.filter(r => !bad.has(r.id));
     choices.warnings = errors;
@@ -144,7 +144,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       release_title: release.title, protocol: release.protocol, client_id: null, completed: null, progress: 0 });
     try {
       const clientId = await (direct.handles(release.protocol) ? direct : clients).submit(release, token);
-      update(book.id, 'tracking', 'Sent to the download client.', 15000, { client_id: clientId || null });
+      if (release.browser) update(book.id,'transfer-review','Attach the file downloaded in your browser.',0,{client_id:clientId});
+      else update(book.id, 'tracking', 'Sent to the download client.', 15000, { client_id: clientId || null });
     } catch { update(book.id, 'tracking', 'Checking whether the client received this release.', 15000); }
   }
   async function run(row) {
@@ -379,27 +380,43 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }));
   app.get(api, access, handle(req => {
     const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';
-    return db.prepare(`SELECT id,book,status,message,release_title,protocol,progress,book_id,updated,due,
+    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,
       (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
       FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(row => ({
-        ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons)
+        ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons),
+      ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
       }));
   }));
   app.get(api + '/activity', logAccess, handle(() => db.prepare('SELECT * FROM book_download_events ORDER BY seq DESC LIMIT 200').all()));
   app.get(api + '/:id/releases', access, handle(async req => {
-    const list = await choices(bookOf(req.params.id));
+    const book = bookOf(req.params.id);
+    const browserSearch = req.query.details === '1' && direct.archiveSearch?.(book);
+    const list = await choices(book,browserSearch);
     const rows = list.map(({url,hash,...release}) => release);
-    return req.query.details === '1' ? { rows,warnings:list.warnings } : rows;
+    return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}) } : rows;
   }));
   app.post(api + '/:id/want', access, handle(req => { add(bookOf(req.params.id)); return { ok: true }; }));
   app.post(api + '/:id/grab', access, handle(async req => {
     const id = req.params.id, book = bookOf(id), row = read(id);
     if (busy.has(id) || (row && !editable.has(row.status))) throw fault('This request is already active. Refresh Wanted.');
-    const release = releases.get(id + '/' + String(req.body?.release));
+    const release = req.body?.archiveRecord ? direct.browserRelease(book, req.body.archiveRecord, req.body.format) : releases.get(id + '/' + String(req.body?.release));
     if (!release) throw fault('Refresh Releases before choosing a download.');
     add(book); busy.add(id);
     try { await grab(book, release); } finally { busy.delete(id); }
     return { ok: true, status:read(id).status };
+  }));
+  app.post(api + '/:id/archive-file', access, handle(async req => {
+    const row = read(req.params.id);
+    if (!row || row.protocol !== 'anna' || row.status !== 'transfer-review' || busy.has(row.id)
+      || req.headers['x-omnibus-release'] !== row.release_id || !req.is('application/octet-stream')) {
+      throw fault('Refresh the queue and choose a file for the current Anna’s Archive release.');
+    }
+    busy.add(row.id);
+    try {
+      await direct.attach(row.token,req,Number(req.headers['content-length']));
+      update(row.id,'tracking','Browser download verified. Ready to import.',0);
+    } finally { busy.delete(row.id); }
+    return {ok:true};
   }));
   app.post(api + '/:id/retry', access, handle(async req => {
     const row = read(req.params.id);

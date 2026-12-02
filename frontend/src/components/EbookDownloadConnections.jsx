@@ -98,10 +98,10 @@ export default function EbookDownloadConnections() {
         </select>
         <small className="form-hint">Only downloads Omnibus started. SABnzbd's job goes at once; a torrent once qBittorrent stops it at its own seeding limit (Options › BitTorrent › Seeding Limits).</small>
       </div>}
-      <details><summary>LibGen direct downloads</summary>
+      <details><summary>Ebook direct downloads</summary>
         <div className="settings-two-col">
           {field('books_libgen_url', 'LibGen HTTPS origin')}
-          {field('books_ddl_file_hosts', 'Additional file hosts', 'Comma-separated host names')}
+          {field('books_aa_url', 'Anna’s Archive HTTPS origin', 'Free downloads use the mirror’s queue. Verification opens in your browser.')}
         </div>
       </details>
       <div className="a-flex a-ai-c a-gap-10 a-mt-8">

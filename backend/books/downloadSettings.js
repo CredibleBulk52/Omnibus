@@ -6,7 +6,7 @@ const definitions = {
   books_qbt_category: ['books', 'category'],
   books_qbt_client_dir: ['/downloads/books', 'path'],
   books_libgen_url: ['', 'origin'],
-  books_ddl_file_hosts: ['', 'hosts'],
+  books_aa_url: ['', 'origin'],
   // After an import (2026-12-01, user: remove the job and its files): 'on' or 'off'.
   books_client_cleanup: ['on', 'switch'],
 };
@@ -43,7 +43,6 @@ function validateSetting(key, raw) {
   }
   if (type === 'path' && !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(value)) throw Error('Enter an absolute folder path as reported by the download client.');
   if (type === 'switch' && !['on', 'off'].includes(value)) throw Error('Choose on or off.');
-  if (type === 'hosts' && !value.split(',').every(host => /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(host.trim()))) throw Error('Enter comma-separated file host names.');
   return value;
 }
 

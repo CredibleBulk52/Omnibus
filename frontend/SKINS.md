@@ -13,6 +13,8 @@ The desktop and mobile comics navigation share the same admin Library badge. It 
 
 ## Books pages
 
+In Connections → Ebook downloads, either LibGen or Anna’s Archive can be enabled by entering its HTTPS mirror. Direct transfers follow public HTTPS file hosts and verify the release checksum. Free Anna’s Archive transfers respect the partner countdown. When verification is required, Releases links to the archive search and accepts a record URL and format. A paused archive transfer in Queue links to its record and accepts the browser-downloaded file for verification and normal import.
+
 The Manage library badge refreshes after catalog edits, on scan completion reported by the admin page, and every two minutes for background changes. Ordinary navigation reuses the current count.
 
 The Books view has an always-visible shelf switch for All books, Fiction, Non-fiction and Unclassified. An explicit classification takes precedence over a genre-derived shelf. Filters beside search opens an inline panel for genre, tag, format, language, publication year, publisher and audience. Active choices remain visible below the binding and can be removed individually. Each filter draws its choices from books matching the shelf, search and other filters. The URL retains these selections. Clear filters resets the search and metadata choices while keeping the shelf and sort order.

@@ -45,7 +45,7 @@ test('ebook connections apply overrides, validate a completed path, and fall bac
   const saved = await (await call('PUT',changes)).json();
   assert.equal(saved.qbt.category,'ebooks');
   assert.equal(saved.fields.books_aa_key,undefined);
-  assert.equal(saved.fields.books_aa_url,undefined);
+  assert.equal(saved.fields.books_aa_url.value,'');
   assert.equal((await call('PUT',{books_aa_key:'unused'})).status,400);
   assert.deepEqual(direct.enabled,['libgen']);
   assert.equal((await call('PUT',{books_qbt_category:'invalid batch',books_qbt_client_dir:'relative'})).status,400);

@@ -121,13 +121,13 @@ test('LibGen downloads restrict file hosts, check content hashes and publish com
   const root=await fs.mkdtemp(path.join(tmpdir(),'book-direct-')); t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const db = new Database(':memory:'); t.after(()=>db.close());
   const data=Buffer.from('fixture epub bytes'), hash=createHash('md5').update(data).digest('hex');
-  const env={BOOKS_DDL_DIR:root, BOOKS_LIBGEN_URL:'https://library.test',BOOKS_AA_URL:'https://archive.test',BOOKS_AA_KEY:'test'};
+  const env={BOOKS_DDL_DIR:root, BOOKS_LIBGEN_URL:'https://library.test'};
   const book = {title:'Winter Sea',authors:['Rae Winter']};
   let badHost;
   const http = {get:async (raw,opts) => {
     const url=new URL(raw);
     if (url.pathname==='/index.php') return {data:'<tr><td>Winter Sea</td><td>Rae Winter</td><td>epub</td><td><a href="ads.php?md5='+hash+'">Get</a></td></tr>'};
-    if (url.pathname==='/ads.php') return {data:'<a href="'+(badHost?'https://untrusted.test/':'')+'get.php?md5='+hash+'">GET</a>'};
+    if (url.pathname==='/ads.php') return {data:'<a href="'+(badHost?'https://127.0.0.1/':'')+'get.php?md5='+hash+'">GET</a>'};
     assert.equal(url.host,'library.test');
     return {status:200,headers:{'content-length':data.length},data:Readable.from([data])};
   }};
@@ -164,3 +164,187 @@ test('legacy AA transfers import finished files and return incomplete requests t
   assert.deepEqual(await direct.poll(job),{file});
   assert.throws(()=>direct.submit({protocol:'anna',format:'epub',hash:'0'.repeat(32)},token),/Invalid direct release/);
 });
+
+test('AA with only an address searches and resumes the public partner countdown after restart', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'book-aa-wait-'));
+  t.after(() => fs.rm(root,{ recursive:true,force:true }));
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  const bytes = Buffer.from('public domain fixture');
+  const hash = createHash('md5').update(bytes).digest('hex');
+  const env = { BOOKS_DDL_DIR:root, BOOKS_AA_URL:'https://archive.test' };
+  const base = env.BOOKS_AA_URL, partner = '/slow_download/'+hash+'/0/1';
+  let time = 1000, visits = 0, detailVisits = 0;
+  const http = { get:async url => {
+    if (url === base+'/search') return { status:200,data:'<a href="/md5/'+hash+'">Winter Sea · EPUB</a>' };
+    if (url === base+'/md5/'+hash) {
+      detailVisits++;
+      return { status:200,data:'<a href="https://outside.test'+partner+'">slow partner</a><a href="'+partner+'">Slow partner server</a>' };
+    }
+    if (url === base+partner) {
+      visits++;
+      return { status:200,data:visits === 1 ? '<span class="js-partner-countdown">45</span>' : '<a href="https://files.test/file">Download now</a>' };
+    }
+    assert.equal(url,'https://files.test/file');
+    return { status:200,headers:{},data:Readable.from([bytes]) };
+  }};
+  const options = { db,env,http,now:() => time, lookup:async () => [{address:'8.8.8.8',family:4}] };
+  let adapter = createDirect(options);
+  assert.deepEqual(adapter.enabled,['anna']);
+  const [release] = await adapter.search('anna',{ title:'Winter Sea',authors:[] });
+  const token = 'omnibus-book-'+randomUUID();
+  adapter.submit(release,token);
+  assert.match((await adapter.poll({token})).message,/Waiting for Anna/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(visits,1);
+  adapter = createDirect(options);
+  time += 44999;
+  assert.match((await adapter.poll({token})).message,/Waiting for Anna/);
+  assert.equal(visits,1);
+  time++;
+  let result;
+  for (let i=0; i<100; i++) {
+    result = await adapter.poll({token});
+    if (result.file || result.failed || result.blocked) break;
+    await new Promise(resolve => setTimeout(resolve,5));
+  }
+  assert.deepEqual(await fs.readFile(result.file),bytes);
+  assert.equal(detailVisits,1);
+  assert.equal(visits,2);
+  await adapter.discard(token);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_aa_wait').get().n,0);
+});
+
+test('AA search follows same-origin redirects and explains verification, off-site redirects and loops', async t => {
+  const base = 'https://archive.test', db = new Database(':memory:');
+  t.after(() => db.close());
+  let destination = '/search?locale=en', status = 403;
+  const calls = [];
+  const direct = createDirect({ db, env:{BOOKS_AA_URL:base}, http:{ get:async (url,options) => {
+    calls.push(url);
+    if (url === base+'/search') {
+      assert.equal(options.params.q,'Winter Sea');
+      return { status:302,headers:{ location:destination } };
+    }
+    assert.equal(url,base+'/search?locale=en');
+    assert.equal(options.params,undefined);
+    return { status,data:status === 200 ? '<a href="/md5/'+ 'b'.repeat(32) +'">Winter Sea EPUB</a>' : '<title>Just a moment</title>' };
+  }}});
+  const search = () => direct.search('anna',{ title:'Winter Sea',authors:[] });
+  await assert.rejects(search(),/browser verification/);
+  status = 200;
+  assert.equal((await search()).length,1);
+  destination = 'https://other.test/';
+  await assert.rejects(search(),/redirected away/);
+  assert.equal(calls.length,5);
+  destination = '/search?locale=en';
+  const loop = createDirect({ db, env:{BOOKS_AA_URL:base}, http:{get:async () => ({status:302,headers:{location:destination}})} });
+  await assert.rejects(loop.search('anna',{title:'Winter Sea',authors:[]}),/too many page redirects/);
+});
+
+test('AA free partners report verification and missing releases and prefer an immediately available partner', async () => {
+  const { freeLink } = require('./annaFreeDownload');
+  const hash = 'b'.repeat(32), base = 'https://archive.test', path = '/slow_download/'+hash+'/';
+  const resolve = page => freeLink({ base,hash,getPage:async url => {
+    if (url === base+'/md5/'+hash) return page;
+    assert.equal(url,base+path+'2');
+    return { status:200,data:'<a href="/file" download>Get file</a>' };
+  }});
+  await assert.rejects(resolve({ status:403,data:'' }),/verification/);
+  await assert.rejects(resolve({ status:200,data:'No partners' }),/no available free partner/);
+  const result = await resolve({status:200,data:'<a href="'+path+'1">waitlist</a><a href="'+path+'2">no waitlist</a>'});
+  assert.equal(result.file,base+'/file');
+});
+
+test('a paused browser handoff accepts only the selected archive record and content', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'archive-browser-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  const bytes = Buffer.from('public domain fixture'), hash = createHash('md5').update(bytes).digest('hex');
+  const direct = createDirect({db,env:{BOOKS_DDL_DIR:root,BOOKS_AA_URL:'https://archive.test'},
+    http:{get:async () => ({status:403,data:'browser verification'})}});
+  const book = {title:'A title',authors:['An Author']};
+  assert.equal(new URL(direct.archiveSearch(book)).searchParams.get('q'),'A title An Author');
+  assert.throws(()=>direct.browserRelease(book,'https://elsewhere.test/md5/'+hash,'epub'),/configured/);
+  const record = 'https://archive.test/md5/'+hash;
+  const release = direct.browserRelease(book,record,'epub');
+  assert.equal(direct.archiveRecord(release.id),record);
+  const token = 'omnibus-book-'+randomUUID();
+  direct.submit(release,token);
+  await direct.poll({token});
+  await new Promise(r=>setImmediate(r));
+  assert.match((await direct.poll({token})).error,/Attach/);
+  await assert.rejects(direct.attach(token,Readable.from([Buffer.from('different file')]),14),/checksum/);
+  await direct.attach(token,Readable.from([bytes]),bytes.length);
+  assert.deepEqual(await fs.readFile((await direct.poll({token})).file),bytes);
+});
+
+test('LibGen follows a public CDN and validates the next redirect before fetching it', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'libgen-redirect-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  const bytes = Buffer.from('book bytes'), hash = createHash('md5').update(bytes).digest('hex');
+  let nextHost = 'private.test';
+  const lookup = async host => [{address:host === 'private.test' ? '10.0.0.2' : '8.8.8.8', family:4}];
+  const direct = createDirect({db,lookup,env:{BOOKS_DDL_DIR:root,BOOKS_LIBGEN_URL:'https://mirror.test'},
+    http:{get:async (raw,options) => {
+      const url = new URL(raw);
+      if (url.host === 'mirror.test') return {data:'<a href="https://cdn.test/get.php?book">GET</a>'};
+      assert.notEqual(url.host,'private.test');
+      assert.equal(options.proxy,false);
+      options.lookup(url.hostname,{all:true},(err,records) => {
+        assert.ifError(err); assert.deepEqual(records,[{address:'8.8.8.8',family:4}]);
+      });
+      if (url.host === 'cdn.test') return {status:302,headers:{location:'https://'+nextHost+'/file'},data:Readable.from([])};
+      return {status:200,headers:{},data:Readable.from([bytes])};
+    }}});
+  const token = 'omnibus-book-'+randomUUID();
+  direct.submit({hash,protocol:'libgen',format:'epub'},token);
+  async function settle() {
+    for (let i=0;i<100;i++) {
+      const result = await direct.poll({token});
+      if (result.blocked || result.file || result.failed) return result;
+      await new Promise(r=>setTimeout(r,5));
+    }
+    assert.fail('transfer did not settle');
+  }
+  assert.match((await settle()).error,/public internet/);
+  nextHost = 'cdn2.test';
+  await direct.retry(token);
+  assert.deepEqual(await fs.readFile((await settle()).file),bytes);
+});
+
+test('browser-only AA search can queue a record and attach its verified ebook over HTTP', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'archive-http-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const db = new Database(':memory:'); t.after(()=>db.close()); initBooksSchema(db);
+  const app = express(); app.use(express.json());
+  const base = 'https://archive.test', bytes = Buffer.from('fixture downloaded in a browser');
+  const hash = createHash('md5').update(bytes).digest('hex');
+  const direct = createDirect({db,env:{BOOKS_DDL_DIR:root,BOOKS_AA_URL:base},http:{
+    get:async () => ({status:403,data:'<title>Just a moment</title>'})
+  }});
+  registerBookDownloads({app,db,direct,startWorker:false,access:(req,res,next)=>next(),
+    clients:{configured:()=>false},metadata:{lookup:{sources:{hardcover:{search:async()=>[hit('42','Winter Sea')]}}}}});
+  const server = app.listen(0,'127.0.0.1'); await once(server,'listening'); t.after(()=>server.close());
+  const api = 'http://127.0.0.1:'+server.address().port+'/api/book-downloads';
+  const [{id}] = await (await fetch(api+'/find?q=Winter')).json();
+  const book = api+'/'+id;
+  const list = await (await fetch(book+'/releases?details=1')).json();
+  assert.equal(new URL(list.browserSearch).origin,base); assert.deepEqual(list.rows,[]);
+  assert.match(list.warnings.join(' '),/verification/);
+  const grab = await fetch(book+'/grab',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({archiveRecord:base+'/md5/'+hash,format:'epub'})});
+  assert.equal((await grab.json()).status,'transfer-review');
+  const [job] = await (await fetch(api)).json();
+  assert.equal(job.archiveRecord,base+'/md5/'+hash);
+  const upload = body => fetch(book+'/archive-file',{method:'POST',headers:{
+    'Content-Type':'application/octet-stream','X-Omnibus-Release':job.release_id},body});
+  const wrong = await upload('wrong');
+  assert.match((await wrong.json()).error,/checksum/);
+  assert.equal((await upload(bytes)).status,200);
+  assert.equal((await (await fetch(api)).json())[0].status,'tracking');
+  const row = db.prepare('SELECT token FROM book_download_wanted WHERE id=?').get(id);
+  assert.deepEqual(await fs.readFile((await direct.poll(row)).file),bytes);
+});
+

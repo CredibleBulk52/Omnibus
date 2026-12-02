@@ -8,9 +8,9 @@ const net = require('node:net');
 const blocked = new net.BlockList();
 for (const [address, prefix] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['192.0.2.0', 24], ['192.88.99.0', 24], ['198.51.100.0', 24], ['203.0.113.0', 24], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) blocked.addSubnet(address, prefix, 'ipv4');
-for (const [address, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) blocked.addSubnet(address, prefix, 'ipv6');
+for (const [address, prefix] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20], ['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) blocked.addSubnet(address, prefix, 'ipv6');
 
 function isPublicAddress(address) {
   const family = net.isIP(address);
@@ -18,6 +18,7 @@ function isPublicAddress(address) {
   if (family === 6) {
     const mapped = address.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);   // IPv4-mapped
     if (mapped) return isPublicAddress(mapped[1]);
+    if (!/^[23][0-9a-f]{3}:/i.test(address)) return false;
   }
   return !blocked.check(address, family === 4 ? 'ipv4' : 'ipv6');
 }
@@ -42,4 +43,20 @@ async function assertPublicHttpUrl(value, { lookup = dns.promises.lookup } = {})
   return url;
 }
 
-module.exports = { assertPublicHttpUrl, isPublicAddress };
+// Use the same DNS answers for validation and the HTTPS socket, including on redirect hops.
+async function publicRequestOptions(url, lookup = dns.promises.lookup) {
+  let records;
+  await assertPublicHttpUrl(url, {lookup:async (host, options) => {
+    records = await lookup(host,options);
+    return records;
+  }});
+  if (!records) return {proxy:false}; // Validated IP literal.
+  return {proxy:false, lookup(hostname, options, callback) {
+    const addresses = options.family ? records.filter(r => r.family === options.family) : records;
+    if (hostname !== url.hostname || !addresses.length) return callback(Error('File host lookup changed.'));
+    if (options.all) return callback(null,addresses);
+    callback(null,addresses[0].address,addresses[0].family);
+  }};
+}
+
+module.exports = { assertPublicHttpUrl, isPublicAddress, publicRequestOptions };

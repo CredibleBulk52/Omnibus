@@ -73,19 +73,30 @@ export default function BookDownloads() {
   }
   async function openPicker(book) {
     const n = ++sequence.current; setPicker({ book }); setError('');
-    try { const result = await getJson(api + '/' + book.id + '/releases?details=1'); if (sequence.current === n) { setPicker({ book, rows:result.rows }); setError(result.warnings.join(' ')); } }
+    try { const result = await getJson(api + '/' + book.id + '/releases?details=1'); if (sequence.current === n) { setPicker({ book, rows:result.rows, browserSearch:result.browserSearch, warnings:result.warnings }); setError(result.warnings.join(' ')); } }
     catch (err) { if (sequence.current === n) { setPicker(null); setError(err.message); } }
   }
-  async function act(book, action, release) {
+  async function act(book, action, release, browserChoice) {
     if (action === 'remove' && !await confirm({ title: 'Remove request?', message: 'Stop tracking “' + book.title + '” in Omnibus? Any transfer already in the download client will continue.', confirmLabel: 'Remove request', danger: true })) return;
     setError(''); setNotice(''); setWorking(true);
     try {
       const path = api + '/' + book.id;
       const result = await getJson(action === 'remove' ? path : path + '/' + action, { method: action === 'remove' ? 'DELETE' : 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: release ? JSON.stringify({ release }) : undefined });
+        headers: { 'Content-Type': 'application/json' }, body: browserChoice ? JSON.stringify(browserChoice) : release ? JSON.stringify({ release }) : undefined });
       sequence.current++; setPicker(null); await refresh(); setTab(queueStates.includes(result.status) || (action === 'retry' && queueStates.includes(byId.get(book.id)?.status)) ? 'Queue' : 'Wanted');
       const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed' };
       setNotice(feedback[action] + ' · ' + book.title);
+    } catch (err) { setError(err.message); }
+    finally { setWorking(false); }
+  }
+  async function attach(job, file) {
+    if (!file) return;
+    if (file.size > 512 * 1024 * 1024) { setError('Choose an ebook under the 512 MB transfer limit.'); return; }
+    setWorking(true); setError(''); setNotice('');
+    try {
+      await getJson(api + '/' + job.id + '/archive-file', {method:'POST', body:file,
+        headers:{'Content-Type':'application/octet-stream','X-Omnibus-Release':job.release_id}});
+      setNotice('File verified. Queued for import.'); await refresh();
     } catch (err) { setError(err.message); }
     finally { setWorking(false); }
   }
@@ -102,13 +113,25 @@ export default function BookDownloads() {
     if (picker?.book.id !== book.id) return null;
     return <section className="bks-dl-picker" aria-label={'Releases for ' + book.title}>
       <div className="bks-dl-subhead"><h3>Releases for {book.title}</h3>{button('Close', () => { sequence.current++; setPicker(null); })}</div>
-      {!picker.rows ? <BkLoading label="Searching indexers…" /> : !picker.rows.length ? <BkEmpty title="No matching releases" /> :
+      {!picker.rows ? <BkLoading label="Searching indexers…" /> : !picker.rows.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : "No matching releases"} /> :
         picker.rows.map(r => <div className="bks-dl-release" key={r.id}><div><strong>{r.title}</strong>
           <small>{[r.indexer, clientName(r.protocol), r.format?.toUpperCase(), fileSize(r.size)].filter(Boolean).join(' · ')}</small>
           {/* Why it ranks where it does (2026-12-01): what speaks for it, and what keeps it from being grabbed on its own. */}
           {(r.why?.length > 0 || r.doubts?.length > 0) && <small className={r.confident ? 'bks-dl-why' : 'bks-dl-doubt'}>
             {r.confident ? 'Good to grab: ' + r.why.join(', ') : 'Needs your pick: ' + (r.doubts || []).join('; ') + (r.why?.length ? ' (' + r.why.join(', ') + ')' : '')}</small>}</div>
           {button('Grab release', () => act(book, 'grab', r.id))}</div>)}
+      {picker.browserSearch && <details open={picker.rows.length === 0 || undefined}><summary>Find a release in your browser</summary>
+        <p><a href={picker.browserSearch} target="_blank" rel="noreferrer">Search Anna’s Archive for {book.title} ↗</a></p>
+        <form className="bks-dl-actions" onSubmit={e => {
+          e.preventDefault();
+          const fields = new FormData(e.currentTarget);
+          act(book,'grab',null,{archiveRecord:fields.get('record'),format:fields.get('format')});
+        }}>
+          <label>Archive record URL <input name="record" type="url" required placeholder="https://…/md5/…" /></label>
+          <label>File format <select name="format">{['epub','azw3','mobi','pdf'].map(f => <option key={f} value={f}>{f.toUpperCase()}</option>)}</select></label>
+          <button className="bks-btn" disabled={working}>Queue archive release</button>
+        </form>
+      </details>}
     </section>;
   }
   return <div className="bks-wrap bks-dl">
@@ -166,6 +189,12 @@ export default function BookDownloads() {
             {tab==='Wanted' && <small>{(job.reasons || []).join(' · ')}{job.status==='wanted' && job.due ? ' · Next check '+new Date(job.due).toLocaleString() : ''}</small>}
             {job.release_title && <small>{job.protocol==='anna' ? 'Anna’s Archive' : job.protocol==='libgen' ? 'LibGen' : clientName(job.protocol)} · {job.release_title}</small>}</div>
           <div className="bks-dl-actions">{job.book_id && view(job.book_id)}
+            {job.archiveRecord && <div>
+              <a href={job.archiveRecord} target="_blank" rel="noreferrer">Open release in Anna’s Archive ↗</a>
+              <p>Complete the download in your browser, then attach the file to this request.</p>
+              <label>Attach downloaded ebook <input type="file" accept=".epub,.pdf,.azw3,.mobi" disabled={working}
+                onChange={e => { const file = e.target.files[0]; e.target.value = ''; attach(job,file); }} /></label>
+            </div>}
             {changeable.includes(job.status) && button('Releases', () => openPicker(job.book))}
             {(changeable.includes(job.status) || job.status === 'unconfirmed') && <>{button(job.status === 'import-review' ? 'Retry import' : job.status === 'transfer-review' ? 'Retry transfer' : 'Check again', () => act(job.book, 'retry'))}{button('Remove request', () => act(job.book, 'remove'))}</>}</div></div>
           {releasePicker(job.book)}</li>)}</ul>}
