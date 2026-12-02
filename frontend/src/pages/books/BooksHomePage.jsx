@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { isAdmin, useAppSettings } from '../../App';
 import { BookCover } from './BookCard';
-import { SignShelf, SeriesShelf, DisplayShelf } from './shelves';
+import { SignShelf, SeriesShelf } from './shelves';
 import { BkLoading, BkError, BkEmpty } from './ui';
 import { getJson, seriesJacket } from './booksApi';
 import { loadFinished } from './shelf/readState';
@@ -13,14 +13,16 @@ import './booksHome.css';
 // promoting what Omnibus does, as the comics home does; not the same things every day; non-fiction too):
 //   the reading room band with a door to each Library and today's series;
 //   Continue reading and New in your series (this reader's);
-//   New on the shelves (one book per series or author, so one import does not fill it);
-//   New books: Recently released (the library's newest publications) and Coming soon (followed series and authors);
-//   feature panels (Series in order, My Shelves, Following, Top Shelf);
-//   today's subject from the Non-fiction Library; Series to pick up (the ones begun first); Authors, as a card drawer.
+//   then two columns, as on the comics home (user, later that day): at the left New books, a list (Coming soon from
+//   followed series and authors, then Recently released, the library's newest publications); at the right
+//   New on the shelves (one book per series or author, so one import does not fill it), the feature panels
+//   (Series in order, My Shelves, Following, Top Shelf), the library's own shelves, two Series to pick up (the ones
+//   begun first) and two shelves from the Non-fiction Library, new each day;
+//   Authors, as a card drawer, across the page.
+// A narrow screen has one column, and New books is a rail.
 // The enamel sign marks a shelf; other sections take a quieter heading (a kicker, a serif title and a gilt rule) so the
 // page is not one sign after another.
 export default function BooksHomePage() {
-  const navigate = useNavigate();
   const settings = useAppSettings();
   const canDownload = isAdmin() || settings.download_manager_admin_only !== 'true';
   const [data, setData] = useState(null);
@@ -45,7 +47,6 @@ export default function BooksHomePage() {
   // The books this reader has finished: a series begun and not finished is picked up first.
   const [finished, setFinished] = useState(null);
   useEffect(() => { let live = true; loadFinished().then(f => { if (live) setFinished(f); }, () => {}); return () => { live = false; }; }, []);
-  const [releaseTab, setReleaseTab] = useState('released');
   // New in your series (2026-12-01): books that joined a series on this reader's Nightstand.
   const [fresh, setFresh] = useState([]);
   useEffect(() => { getJson('/api/bookshelf/shelves/nightstand/new').then(d => setFresh(d.books || []), () => {}); }, []);
@@ -83,7 +84,7 @@ export default function BooksHomePage() {
   const seenNew = new Set();
   const recent = books.filter(b => { const k = b.series?.id ? `s:${b.series.id}` : `a:${b.authors?.[0]?.id || b.authors?.[0]?.name || b.id}`; if (seenNew.has(k)) return false; seenNew.add(k); return true; }).slice(0, 16);
   // Recently released: by the year it first came out, the newest additions first within a year.
-  const released = books.filter(b => b.year).map((b, i) => [b, i]).sort((x, y) => y[0].year - x[0].year || x[1] - y[1]).slice(0, 16).map(x => x[0]);
+  const released = books.filter(b => b.year).map((b, i) => [b, i]).sort((x, y) => y[0].year - x[0].year || x[1] - y[1]).slice(0, RELEASED_MOST).map(x => x[0]);
   // Series to pick up: those this reader has begun and not finished, then a different handful each day.
   const done = id => !!finished?.has(id), going = new Set(reading.map(b => b.id));
   const multi = data.series.filter(s => (s.entries?.length || s.books) >= 2);
@@ -91,17 +92,25 @@ export default function BooksHomePage() {
     .sort((a, b) => b.books - a.books || a.name.localeCompare(b.name));
   // (For the daily ones: series of three books or more with jacket art, while there are enough of them.)
   const rest = multi.filter(s => !begun.includes(s)), fuller = rest.filter(s => (s.entries?.length || 0) >= 3 && s.entries.some(b => b.hasCover));
-  const series = [...begun, ...dailyOrder(fuller.length >= 4 ? fuller : rest, 'home-series')].slice(0, 4);
+  const series = [...begun, ...dailyOrder(fuller.length >= 4 ? fuller : rest, 'home-series')].slice(0, 2);
   // Today's series (the band), from the series with jacket art.
   const withArt = data.series.filter(s => (s.entries?.length || 0) >= 2 && s.entries.some(b => b.hasCover));
   const featured = dailyOrder(withArt, 'home-feature')[0] || data.series.find(s => s.entries?.some(b => b.hasCover));
   const jacket = featured ? seriesJacket(featured) : books.find(book => book.hasCover);
-  // Today's subject from the Non-fiction Library: a subject with five books or more, its daily mix.
-  const bySubject = new Map();
-  for (const b of books) if (b.kind === 'nonfiction' && b.cls?.home) (bySubject.get(b.cls.home) || bySubject.set(b.cls.home, []).get(b.cls.home)).push(b);
-  const subject = dailyOrder([...bySubject].filter(([, list]) => list.length >= 5).map(([name]) => name), 'home-subject')[0] || null;
+  // Two shelves from the Non-fiction Library, new each day: shelves of five books or more, from two subjects where
+  // there are two; a whole subject stands in while the library has too few such shelves.
+  const nonfiction = books.filter(b => b.kind === 'nonfiction' && b.cls?.home);
+  const gather = keyOf => { const m = new Map(); for (const b of nonfiction) { const k = keyOf(b); if (k) (m.get(k) || m.set(k, []).get(k)).push(b); } return [...m].filter(([, list]) => list.length >= 5); };
+  const shelfPool = dailyOrder(gather(b => b.cls.shelf && `${b.cls.home}\u203a${b.cls.shelf}`).map(([k, list]) => ({ id: k, subject: list[0].cls.home, shelf: list[0].cls.shelf, books: list })), 'home-nf-shelves');
+  const subjectPool = dailyOrder(gather(b => b.cls.home).map(([k, list]) => ({ id: k, subject: k, shelf: null, books: list })), 'home-nf-subjects');
+  const subjects = [];
+  const take = (pool, ok) => { for (const s of pool) if (subjects.length < 2 && !subjects.includes(s) && ok(s)) subjects.push(s); };
+  const newSubject = s => !subjects.some(x => x.subject === s.subject);
+  take(shelfPool, newSubject);      // a shelf from each of two subjects
+  take(shelfPool, () => true);      // or two shelves of the one subject that has them
+  take(subjectPool, newSubject);    // or a whole subject
   const count = { fiction: books.filter(b => b.kind === 'fiction').length, nonfiction: books.filter(b => b.kind === 'nonfiction').length };
-  const authors = [...data.authors].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, 18);
+  const authors = [...data.authors].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)).slice(0, AUTHOR_CARDS);
   // Covers for the feature panels: a different few each day.
   const covered = books.filter(b => b.hasCover);
   const art = (key, from = covered) => dailyOrder(from, key).slice(0, 3);
@@ -115,7 +124,6 @@ export default function BooksHomePage() {
     { key: 'top', tone: 'umber', to: '/books/top-shelf', kicker: 'Top Shelf', soon: true, title: 'The best of the stacks.', text: 'Award winners, essentials and picks for this library.', cta: 'See what is planned',
       art: art('promo-top') },
   ].filter(Boolean);
-  const shownReleases = releaseTab === 'coming' && coming.length ? coming : released;
   return (
     <>
       <div className="bks-wrap bks-frontispiece">
@@ -164,64 +172,53 @@ export default function BooksHomePage() {
         )}
         {fresh.length > 0 && <SignShelf name="New in your series" as="h2" id="bks-fresh" aside={<Link to="/books/shelves/nightstand">My Nightstand</Link>}
           books={fresh} tags label="New in the series on your Nightstand" />}
-        <SignShelf name="New on the shelves" as="h2" id="bks-new" aside={<Link to="/books/library?sort=recent">All {summary.books} books</Link>} books={recent} />
+        <div className={`bks-home-grid${released.length || coming.length ? ' has-list' : ''}`}>
+          {(released.length > 0 || coming.length > 0) && <NewBooks coming={coming} released={released} canFollow={canDownload} />}
+          <div className="bks-home-main">
+            <SignShelf name="New on the shelves" as="h2" id="bks-new" aside={<Link to="/books/library?sort=recent">All {summary.books} books</Link>} books={recent} />
 
-        {released.length > 0 && <section className="bks-releases" aria-labelledby="bks-releases">
-          <header className="bks-releases-head">
-            <div><span className="bks-kicker">New books</span>
-              <h2 id="bks-releases">{releaseTab === 'coming' && coming.length ? 'Coming soon' : 'Recently released'}</h2></div>
-            {coming.length > 0 && <div className="bks-release-tabs" role="group" aria-label="Which new books">
-              <button type="button" aria-pressed={releaseTab !== 'coming'} onClick={() => setReleaseTab('released')}>Recently released</button>
-              <button type="button" aria-pressed={releaseTab === 'coming'} onClick={() => setReleaseTab('coming')}>Coming soon<small>{coming.length}</small></button>
-            </div>}
-          </header>
-          <div className="bks-release-rail" tabIndex={0} role="region" aria-label={releaseTab === 'coming' && coming.length ? 'Coming soon from the series and authors you follow' : 'Recently released books in the library'}>
-            {shownReleases.map(b => (shownReleases === coming
-              ? <Link key={b.id} className="bks-release" to={`/books/downloads?tab=${b.follow.kind === 'author' ? 'authors' : 'series'}&group=${encodeURIComponent(b.follow.id)}`}>
-                <RemoteCover book={b} />
-                <strong>{b.title}</strong><span>{(b.authors || []).join(', ')}</span>
-                <small className="bks-release-date">{b.upcoming ? releaseDay(b.released) : 'Out now'}{b.status && b.status !== 'imported' ? ' · wanted' : ''}</small>
-              </Link>
-              : <Link key={b.id} className="bks-release" to={`/books/book/${b.id}`}>
-                <BookCover book={b} />
-                <strong>{b.title}</strong><span>{b.authors?.map(a => a.name).join(', ')}</span>
-                <small className="bks-release-date">{b.year}</small>
-              </Link>))}
+            <section className={`bks-promos has-${promos.length}`} aria-label="Around the library">
+              {promos.map(p => <Link key={p.key} to={p.to} className={`bks-promo is-${p.tone}`}>
+                <span className="bks-promo-copy">
+                  <span className="bks-kicker">{p.kicker}{p.soon && <i className="bks-promo-soon">Coming soon</i>}</span>
+                  <strong>{p.title}</strong>
+                  <span>{p.text}</span>
+                  <span className="bks-promo-cta">{p.cta}<span aria-hidden="true"> ›</span></span>
+                </span>
+                {p.art.length > 0 && <span className={`bks-promo-art has-${Math.min(3, p.art.length)}`} aria-hidden="true">{p.art.slice(0, 3).map(b => <BookCover key={b.id} book={b} />)}</span>}
+              </Link>)}
+            </section>
+
+            {libShelves.map((s, i) => (
+              <SignShelf key={s.id} name={s.name} as="h2" id={`bks-lib-${s.id}`} className="bks-home-libshelf" to={`/books/shelves/${encodeURIComponent(s.id)}`}
+                byline={s.description || null} books={s.books}
+                aside={<>
+                  {isAdmin() && libShelves.length > 1 && <span className="bks-home-order">
+                    <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} up on Home`} disabled={i === 0} onClick={() => moveLibShelf(i, -1)}>↑</button>
+                    <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} down on Home`} disabled={i === libShelves.length - 1} onClick={() => moveLibShelf(i, 1)}>↓</button>
+                  </span>}
+                  <Link to={`/books/shelves/${encodeURIComponent(s.id)}`}>{s.total > s.books.length ? `All ${s.total}` : 'Open the shelf'}</Link>
+                </>} />
+            ))}
+            {series.length > 0 && (
+              <section aria-labelledby="bks-series">
+                <HomeHead kicker={begun.length ? 'Where you left off, and more' : 'Reading in order'} title="Series to pick up" to="/books/series" link={`All ${summary.series} series`} id="bks-series" />
+                <div className="bks-series-shelves">{series.map(s => <SeriesShelf key={s.id} series={s} compact />)}</div>
+              </section>
+            )}
+            {subjects.length > 0 && (
+              <section aria-labelledby="bks-subjects">
+                <HomeHead kicker="Non-fiction Library" title="Today’s subject shelves" to="/books/nonfiction" link="All subjects" id="bks-subjects" />
+                <div className="bks-series-shelves">{subjects.map(s => {
+                  const to = `/books/nonfiction?section=${encodeURIComponent(s.subject)}${s.shelf ? `&shelf=${encodeURIComponent(s.shelf)}` : ''}`;
+                  return <SignShelf key={s.id} small name={s.shelf || s.subject} to={to} byline={s.shelf ? s.subject : null} className="bks-series-shelf"
+                    aside={<Link to={to} className="bks-volume-count">{s.books.length} books</Link>}
+                    books={displayMix(s.books, `home|${s.id}`, { limit: 16 })} label={s.shelf ? `${s.shelf}, in ${s.subject}` : s.subject} />;
+                })}</div>
+              </section>
+            )}
           </div>
-        </section>}
-
-        <section className="bks-promos" aria-label="Around the library">
-          {promos.map(p => <Link key={p.key} to={p.to} className={`bks-promo is-${p.tone}`}>
-            <span className="bks-promo-copy">
-              <span className="bks-kicker">{p.kicker}{p.soon && <i className="bks-promo-soon">Coming soon</i>}</span>
-              <strong>{p.title}</strong>
-              <span>{p.text}</span>
-              <span className="bks-promo-cta">{p.cta}<span aria-hidden="true"> ›</span></span>
-            </span>
-            {p.art.length > 0 && <span className={`bks-promo-art has-${Math.min(3, p.art.length)}`} aria-hidden="true">{p.art.slice(0, 3).map(b => <BookCover key={b.id} book={b} />)}</span>}
-          </Link>)}
-        </section>
-
-        {subject && <DisplayShelf name={subject} byline="Today from the Non-fiction Library" count={bySubject.get(subject).length}
-          books={displayMix(bySubject.get(subject), `home|${subject}`, { limit: 16 })} onOpen={() => navigate(`/books/nonfiction?section=${encodeURIComponent(subject)}`)} />}
-
-        {libShelves.map((s, i) => (
-          <SignShelf key={s.id} name={s.name} as="h2" id={`bks-lib-${s.id}`} className="bks-home-libshelf" to={`/books/shelves/${encodeURIComponent(s.id)}`}
-            byline={s.description || null} books={s.books}
-            aside={<>
-              {isAdmin() && libShelves.length > 1 && <span className="bks-home-order">
-                <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} up on Home`} disabled={i === 0} onClick={() => moveLibShelf(i, -1)}>↑</button>
-                <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} down on Home`} disabled={i === libShelves.length - 1} onClick={() => moveLibShelf(i, 1)}>↓</button>
-              </span>}
-              <Link to={`/books/shelves/${encodeURIComponent(s.id)}`}>{s.total > s.books.length ? `All ${s.total}` : 'Open the shelf'}</Link>
-            </>} />
-        ))}
-        {series.length > 0 && (
-          <section aria-labelledby="bks-series">
-            <HomeHead kicker={begun.length ? 'Where you left off, and more' : 'Reading in order'} title="Series to pick up" to="/books/series" link={`All ${summary.series} series`} id="bks-series" />
-            <div className="bks-series-shelves">{series.map(s => <SeriesShelf key={s.id} series={s} compact />)}</div>
-          </section>
-        )}
+        </div>
         {authors.length > 0 && (
           <section aria-labelledby="bks-authors">
             <HomeHead kicker="The card catalogue" title="Authors" to="/books/authors" link={`All ${summary.authors} authors`} id="bks-authors" />
@@ -237,6 +234,61 @@ export default function BooksHomePage() {
       </div>
     </>
   );
+}
+
+// New books: what is coming from the series and authors this reader follows, then the library's newest publications.
+// Beside the shelves it is a list as tall as they are, holding the rows that fit (no list scrolling inside the page);
+// on a narrow screen it is a rail. Coming soon takes five rows at most, so the library's own books always show.
+const RELEASED_MOST = 30, RAIL_RELEASED = 16, SOON_ROWS = 5, AUTHOR_CARDS = 12;   // 12 cards fill 6, 4, 3 or 2 columns
+function NewBooks({ coming, released, canFollow }) {
+  const list = useRef(null);
+  const rows = useRowsThatFit(list, `${coming.length}|${released.length}`);
+  const soon = rows == null ? coming : coming.slice(0, Math.max(0, Math.min(SOON_ROWS, rows - 3)));
+  const out = released.slice(0, rows == null ? RAIL_RELEASED : Math.max(0, rows - soon.length));
+  return (
+    <aside className="bks-releases" aria-labelledby="bks-releases">
+      <header className="bks-releases-head"><span className="bks-kicker">New and coming</span><h2 id="bks-releases">New books</h2></header>
+      <div className="bks-release-list" ref={list}>
+        {soon.length > 0 && <section aria-labelledby="bks-soon">
+          <h3 id="bks-soon">Coming soon</h3>
+          <ul>{soon.map(b => <li key={b.id}><Link className="bks-release is-soon" to={`/books/downloads?tab=${b.follow.kind === 'author' ? 'authors' : 'series'}&group=${encodeURIComponent(b.follow.id)}`}>
+            <RemoteCover book={b} />
+            <span className="bks-release-copy"><strong>{b.title}</strong><span>{(b.authors || []).join(', ')}</span>
+              <small className="bks-release-date">{b.upcoming ? releaseDay(b.released) : 'Out now'}{b.status && b.status !== 'imported' ? ' · wanted' : ''}</small></span>
+          </Link></li>)}</ul>
+        </section>}
+        {out.length > 0 && <section aria-labelledby="bks-out">
+          <h3 id="bks-out">Recently released</h3>
+          <ul>{out.map(b => <li key={b.id}><Link className="bks-release" to={`/books/book/${b.id}`}>
+            <BookCover book={b} />
+            <span className="bks-release-copy"><strong>{b.title}</strong><span>{b.authors?.map(a => a.name).join(', ')}</span>
+              <small className="bks-release-date">{b.year}</small></span>
+          </Link></li>)}</ul>
+        </section>}
+      </div>
+      {canFollow && <Link className="bks-releases-foot" to="/books/downloads?tab=series">{coming.length > soon.length ? `All ${coming.length} on the way` : 'Follow a series or author'}<span aria-hidden="true"> ›</span></Link>}
+    </aside>
+  );
+}
+// How many rows the list holds at its present height, or null where it is a rail (or cannot be measured). Rows are
+// one height and the headings another (booksHome.css), so the count is a division, not a trial.
+function useRowsThatFit(ref, key) {
+  const [rows, setRows] = useState(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const row = el.querySelector('li');
+      if (!row || !el.clientHeight || !row.offsetHeight || getComputedStyle(el).flexDirection !== 'column') return setRows(null);
+      const heads = [...el.querySelectorAll('h3')].reduce((n, h) => n + h.offsetHeight, 0);
+      setRows(Math.max(3, Math.floor((el.clientHeight - heads) / row.offsetHeight)));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref, key]);
+  return rows;
 }
 
 // A section's heading where there is no sign: a small kicker, the title, and a gilt rule running to its link.

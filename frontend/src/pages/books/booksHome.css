@@ -1,8 +1,17 @@
 /* ─── The Books home (2026-12-02; user: attractive, promoting what Omnibus does, without one enamel sign after another) ───
-   The shelves keep the enamel sign (books.css). Here: the doors on the band, the quiet section heading, the New books
-   panel (a sheet of the band's cream paper), the feature panels (cloth bindings), and the authors' card drawer. */
-/* The home is measured like the Library pages, so a sign stacks on a narrow screen as it does there. */
-.bks-home { container-type: inline-size; }
+   The shelves keep the enamel sign (books.css). Here: the doors on the band, the two columns (New books beside the
+   shelves, as on the comics home), the quiet section heading, the feature panels (cloth bindings), and the authors'
+   card drawer.
+   Column counts are fixed and step with the measured width (user: at some zoom levels a panel or a few cards
+   dropped to a line of their own): panels 2 by 2 or a rail; author cards 6, 4, 3 or 2 across, twelve of them. */
+/* The home is measured, and so is the column of shelves, so a sign stacks in a narrow column as on the Library pages. */
+.bks-home { container: home / inline-size; }
+.bks-home-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 44px; min-width: 0; }
+.bks-home-main { container: home-main / inline-size; display: flex; flex-direction: column; gap: 52px; min-width: 0; }
+.bks-home-main > * { min-width: 0; }
+.bks-home .bks-home-main .bks-series-shelves { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+@container home-main (min-width: 1180px) { .bks-home .bks-home-main .bks-series-shelves { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.bks-home-main .bks-series-shelves > :only-child { grid-column: 1 / -1; }   /* a lone shelf has the row */
 .bks-kicker { display: block; color: var(--bk-accent); font: 650 11px/1.4 var(--bk-sans); letter-spacing: .16em; text-transform: uppercase; }
 
 /* The band: a door to each Library. */
@@ -17,33 +26,54 @@
 .bks-shell .bks-home-head > a { margin-bottom: 5px; color: var(--bk-accent); font: 650 12px/1.4 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
 .bks-shell .bks-home-head > a:hover { color: var(--bk-accent-hi); text-decoration: underline; text-underline-offset: .2em; }
 
-/* New books: recently released, and coming soon from what is followed. A sheet of the band's cream paper; each book
-   with its date stamped under it. */
+/* New books: coming soon from what is followed, then the library's newest publications. A sheet of the band's cream
+   paper; each book with its date stamped beside it. Narrow: a rail, the headings standing between the groups like
+   the guide cards of a card box. Wide (below): a list beside the shelves. */
 .bks-releases {
-  padding: clamp(18px, 2vw, 28px) clamp(16px, 2.2vw, 32px) 20px; border-radius: 3px; color: #352d20;
+  padding: 18px 16px 14px; border-radius: 3px; color: #352d20; min-width: 0;
   background: linear-gradient(100deg, #cfc1a5, #e6dcc5 5%, #eee6d3 62%, #ddd0b6);
   box-shadow: inset 0 0 0 1px #b9a98a, inset 0 0 0 5px #efe6d2, inset 0 0 0 6px #cbbb9a, 0 8px 22px #0005;
 }
-.bks-releases-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 20px; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 3px double #b7a583; }
+.bks-releases-head { margin: 0 4px 12px; padding-bottom: 10px; border-bottom: 3px double #b7a583; }
 .bks-releases .bks-kicker { color: #7a5a24; }
-.bks-releases h2 { margin: 3px 0 0; color: #2c2418; font: 600 clamp(22px, 2vw, 30px)/1.1 var(--bk-serif); letter-spacing: -.015em; }
-.bks-release-tabs { display: inline-flex; overflow: hidden; border: 1px solid #a8956f; border-radius: 999px; background: #f4ecda; }
-.bks-release-tabs button { padding: 7px 15px; border: 0; background: none; color: #5a4a2e; font: 600 13px/1.3 var(--bk-sans); cursor: pointer; }
-.bks-release-tabs button[aria-pressed="true"] { background: var(--bk-cloth); color: #f7efdc; }
-.bks-release-tabs button:focus-visible { outline: 2px solid #423521; outline-offset: -3px; }
-.bks-release-tabs small { margin-left: 7px; font-size: 12px; opacity: .8; }
-.bks-release-rail { display: flex; gap: clamp(14px, 1.6vw, 24px); overflow-x: auto; padding: 8px 4px 10px; scrollbar-width: thin; scrollbar-color: #b7a583 transparent; }
-.bks-release-rail:focus-visible { outline: 2px solid #423521; outline-offset: 2px; }
-.bks-shell .bks-release { flex: none; width: 128px; display: grid; align-content: start; gap: 3px; color: #352d20; text-decoration: none; }
-.bks-release .bks-cover { width: 128px; height: 192px; margin-bottom: 9px; object-fit: cover; border-radius: 3px; box-shadow: 4px 7px 12px #44342155; }
+.bks-releases h2 { margin: 3px 0 0; color: #2c2418; font: 600 clamp(22px, 2vw, 28px)/1.1 var(--bk-serif); letter-spacing: -.015em; }
+.bks-release-list { display: flex; gap: 16px; overflow-x: auto; padding: 6px 4px 10px; scrollbar-width: thin; scrollbar-color: #b7a583 transparent; }
+.bks-release-list section, .bks-release-list ul { display: contents; }
+.bks-release-list ul { margin: 0; padding: 0; list-style: none; }
+.bks-release-list li { flex: none; width: 116px; list-style: none; }
+.bks-release-list h3 {
+  flex: none; align-self: stretch; margin: 0; padding: 0 5px; writing-mode: vertical-rl; transform: rotate(180deg); text-align: center;
+  border-left: 1px solid #b7a583; color: #7a5a24; font: 700 10.5px/1.5 var(--bk-sans); letter-spacing: .16em; text-transform: uppercase;
+}
+.bks-shell .bks-release { display: grid; align-content: start; gap: 3px; color: #352d20; text-decoration: none; }
+.bks-release .bks-cover { width: 116px; height: 174px; margin-bottom: 8px; object-fit: cover; border-radius: 3px; box-shadow: 4px 7px 12px #44342155; }
+.bks-release-copy { display: grid; justify-items: start; gap: 3px; min-width: 0; }
 .bks-release strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: 600 14px/1.25 var(--bk-serif); overflow-wrap: anywhere; }
-.bks-release > span { overflow: hidden; color: #6a5c44; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
-.bks-release-date { justify-self: start; margin-top: 5px; padding: 2px 7px; border: 1px solid #9c3b2c8c; border-radius: 3px; color: #8c3426; font: 700 10.5px/1.35 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; transform: rotate(-2deg); }
+.bks-release-copy > span { max-width: 100%; overflow: hidden; color: #6a5c44; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.bks-release-date { margin-top: 4px; padding: 2px 7px; border: 1px solid #9c3b2c8c; border-radius: 3px; color: #8c3426; font: 700 10.5px/1.35 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; transform: rotate(-2deg); }
+.bks-release.is-soon .bks-release-date { border-color: #2f5a448c; color: #2a5540; }
 .bks-release:hover strong, .bks-release:focus-visible strong { text-decoration: underline; text-underline-offset: .14em; }
 .bks-shell .bks-release:focus-visible { outline: 2px solid #423521; outline-offset: 3px; }
+.bks-shell .bks-releases-foot { display: block; margin: 10px 4px 0; padding-top: 10px; border-top: 3px double #b7a583; color: #5a4320; font: 650 11.5px/1.4 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; text-decoration: none; }
+.bks-shell .bks-releases-foot:hover { color: #2c2418; text-decoration: underline; text-underline-offset: .2em; }
+.bks-shell .bks-releases-foot:focus-visible { outline: 2px solid #423521; outline-offset: 3px; }
+/* Wide: the list stands at the left, as tall as the shelves beside it and no taller (it has no size of its own),
+   and holds the rows that fit (BooksHomePage counts them: every row is one height). */
+@container home (min-width: 820px) {
+  .bks-home-grid.has-list { grid-template-columns: clamp(224px, 23cqi, 310px) minmax(0, 1fr); gap: clamp(20px, 2.6cqi, 36px); }
+  .bks-releases { contain: size; display: flex; flex-direction: column; min-height: 460px; overflow: hidden; }
+  .bks-release-list { flex: 1 1 0; min-height: 0; flex-direction: column; gap: 0; overflow: hidden; padding: 0 4px; }
+  .bks-release-list section, .bks-release-list ul { display: block; }
+  .bks-release-list li { width: auto; height: 104px; box-sizing: border-box; padding: 10px 0; border-bottom: 1px dotted #a8956f; }
+  .bks-release-list h3 { display: flex; align-items: end; height: 34px; box-sizing: border-box; padding: 0 0 5px; writing-mode: horizontal-tb; transform: none; text-align: left; border-left: 0; border-bottom: 1px solid #b7a583; }
+  .bks-shell .bks-release { grid-template-columns: 56px minmax(0, 1fr); align-content: center; align-items: center; gap: 0 12px; height: 100%; }
+  .bks-release .bks-cover { width: 56px; height: 84px; margin: 0; box-shadow: 2px 4px 7px #44342166; }
+  .bks-release strong { font-size: 14.5px; }
+}
 
 /* Feature panels: each a cloth binding with a gilt frame, a few jackets fanned at its side. */
-.bks-promos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 18px; }
+.bks-promos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.bks-promos.has-3 > :last-child { grid-column: 1 / -1; }   /* three panels (a reader who may not download): two, and one across */
 .bks-shell .bks-promo {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; min-height: 178px; box-sizing: border-box;
   padding: 24px 26px 24px 32px; overflow: hidden; border-radius: 4px 9px 9px 4px; color: #f3ead6; text-decoration: none;
@@ -84,7 +114,7 @@
   background: var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) center / 520px, #4a2a22;
   box-shadow: inset 0 0 0 1px #1f0f0b, inset 0 2px 0 #f5d5a52a, 0 8px 22px #0006;
 }
-.bks-drawer-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; padding: 16px 14px; border-radius: 3px; background: #130b08; box-shadow: inset 0 7px 14px #000d, inset 0 0 0 1px #000; }
+.bks-drawer-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; padding: 16px 14px; border-radius: 3px; background: #130b08; box-shadow: inset 0 7px 14px #000d, inset 0 0 0 1px #000; }
 .bks-shell .bks-index-card {
   position: relative; display: grid; align-content: start; gap: 9px; min-height: 66px; box-sizing: border-box; padding: 8px 12px 16px; border-radius: 3px 3px 2px 2px;
   color: #322d22; text-decoration: none;
@@ -103,17 +133,38 @@
 .bks-drawer-label { padding: 5px 14px; border: 2px solid transparent; border-radius: 3px; background: linear-gradient(#efe4c9, #dccfb0) padding-box, var(--bk-brass) border-box; color: #322d22; font: 650 11px/1.3 var(--bk-sans); letter-spacing: .14em; text-transform: uppercase; box-shadow: 0 2px 3px #000a; }
 .bks-drawer-pull { width: 66px; height: 21px; border-radius: 0 0 33px 33px; background: var(--bk-brass); box-shadow: inset 0 2px 2px #fff6, inset 0 -4px 5px #0007, 0 3px 4px #000a; }
 
+/* Author cards: twelve, in full rows at every width. */
+@container home (max-width: 1000px) { .bks-drawer-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container home (max-width: 700px) { .bks-drawer-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px 10px; } }
+@container home (max-width: 480px) { .bks-drawer-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Feature panels in a narrower column: two smaller jackets, then none; a phone has the panels side by side on a rail
+   (one in view, the next peeking), not four screens of them. */
+@container home-main (max-width: 980px) {
+  .bks-shell .bks-promo { gap: 12px; padding: 22px 18px 22px 30px; }
+  .bks-promo-art { padding: 0 6px 0 0; }
+  .bks-promo-art .bks-cover { width: 62px; height: 93px; }
+  .bks-promo-art .bks-cover + .bks-cover { margin-left: -30px; }
+  .bks-promo-art .bks-cover:nth-child(3) { display: none; }
+  .bks-promo strong { font-size: 21px; }
+}
+@container home-main (max-width: 720px) {
+  .bks-shell .bks-promo { grid-template-columns: minmax(0, 1fr); min-height: 150px; }
+  .bks-promo-art { display: none; }
+}
+@container home-main (max-width: 520px) {
+  .bks-promos, .bks-promos.has-3 { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: -16px; padding: 2px 16px 10px; scrollbar-width: none; }
+  .bks-promos::-webkit-scrollbar { display: none; }
+  .bks-shell .bks-promo { flex: 0 0 86%; grid-template-columns: minmax(0, 1fr) auto; scroll-snap-align: center; min-height: 0; padding: 20px 18px 20px 26px; }
+  .bks-promo-art { display: flex; }
+  .bks-promo-art .bks-cover { width: 58px; height: 87px; }
+}
 @media (max-width: 640px) {
   .bks-home-head { grid-template-columns: minmax(0, 1fr) auto; }
   .bks-home-rule { display: none; }
   .bks-doors .bks-btn { flex: 1 1 auto; justify-content: center; }
-  .bks-shell .bks-release { width: 104px; }
+  .bks-home-grid { gap: 32px; }
+  .bks-home-main { gap: 32px; }
+  .bks-release-list li { width: 104px; }
   .bks-release .bks-cover { width: 104px; height: 156px; }
-  /* A phone: the panels side by side on a rail (one in view, the next peeking), not four screens of them. */
-  .bks-promos { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: -16px; padding: 2px 16px 10px; scrollbar-width: none; }
-  .bks-promos::-webkit-scrollbar { display: none; }
-  .bks-shell .bks-promo { flex: 0 0 86%; scroll-snap-align: center; min-height: 0; padding: 20px 18px 20px 26px; }
-  .bks-promo-art .bks-cover { width: 58px; height: 87px; }
-  .bks-promo-art .bks-cover + .bks-cover { margin-left: -30px; }
-  .bks-drawer-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px 10px; }
 }
