@@ -32,21 +32,22 @@ export function WoodShelf({ books, tags = false, currentId = null, label, showTi
 // the genre (shelfMotifs.jsx: a planet and a rocket, a sword and a tower…). The Non-fiction Library's signs keep the
 // plate at the left with the subject's shelf names beside it.
 export function DisplayShelf({ name, count, byline = null, books, onOpen, label, motif = null }) {
-  const counted = <span className="bks-banner-count">{count.toLocaleString()} book{count === 1 ? '' : 's'}<span className="bks-banner-arrow" aria-hidden="true">›</span></span>;
-  const [near, far] = motif ? motifsFor(motif) : [];
+  const countLabel = `${count.toLocaleString()} book${count === 1 ? '' : 's'}`;
+  const illustrated = motif === 'Science Fiction';
+  const symbols = motif && !illustrated ? motifsFor(motif) : [];
   return (
-    <section className="bks-display-shelf" aria-label={name}>
+    <section className="bks-display-shelf bks-enamel-case" aria-label={name}>
       <h3 className="bks-banner-wrap">
-        {motif ? <button type="button" className="bks-banner is-centered" onClick={onOpen} aria-label={`${name}: ${count} book${count === 1 ? '' : 's'}. Open the shelf`}>
-          <span className="bks-banner-side is-left" aria-hidden="true"><span className="bks-banner-rule" /><Motif name={far} /><Motif name={near} /></span>
-          <span className="bks-banner-plaque">{name}</span>
-          <span className="bks-banner-side is-right"><span className="bks-banner-deco" aria-hidden="true"><Motif name={near} /><Motif name={far} /><span className="bks-banner-rule" /></span>{counted}</span>
+        <button type="button" className={`bks-banner${motif ? ' is-centered' : ''}`}
+          onClick={onOpen} aria-label={`${name}: ${countLabel}. Open the shelf`}>
+          <span className={`bks-banner-plaque${illustrated ? ' is-illustrated' : ''}`}>
+            {symbols.length > 0 && <span className="bks-sign-symbols" aria-hidden="true">{[...symbols].reverse().map(icon => <Motif key={icon} name={icon} />)}</span>}
+            <span>{name}</span>
+            {symbols.length > 0 && <span className="bks-sign-symbols" aria-hidden="true">{symbols.map(icon => <Motif key={icon} name={icon} />)}</span>}
+          </span>
+          {byline && <span className="bks-banner-sub">{byline}</span>}
+          <span className="bks-banner-count">{countLabel}<span className="bks-banner-arrow" aria-hidden="true">›</span></span>
         </button>
-        : <button type="button" className="bks-banner" onClick={onOpen} aria-label={`${name}: ${count} book${count === 1 ? '' : 's'}. Open the shelf`}>
-          <span className="bks-banner-plaque">{name}</span>
-          <span className="bks-banner-sub">{byline || ''}</span>
-          {counted}
-        </button>}
       </h3>
       <WoodShelf books={books} label={label || name} showTitles />
     </section>

@@ -140,7 +140,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
   };
 
   return (
-    <div className={`bks-wrap bks-catalog${bookBrowse ? ' bks-catalog-books' : ''}${dept && bookBrowse ? ' bks-catalog-dept' : ''}`}>
+    <div className={`bks-wrap bks-catalog${dept ? ' bks-department' : ''}${bookBrowse ? ' bks-catalog-books' : ''}${dept && bookBrowse ? ' bks-catalog-dept' : ''}`}>
       <BkTitle title={D ? D.title : 'Library'} icon={dept === 'fiction' ? 'fiction' : 'library'}>
         <nav aria-label="Library views" className="bks-view-switch">
           {viewList.map(v => {
@@ -161,7 +161,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
         <div className="bks-toolbar" role="group" aria-label="Library filters and sorting">
           <label className="bks-search-field">{bookBrowse && <BkIcon name="search" size={16} />}
             <input className="bks-find" type="search" value={q} onChange={e => update('q', e.target.value)}
-              placeholder={bookBrowse ? 'Search title, author, ISBN…' : `Filter ${tab}…`} aria-label={`Filter ${tab}`} />
+              placeholder={deptBooks ? `Search your ${D.noun} library…` : bookBrowse ? 'Search title, author, ISBN…' : `Filter ${tab}…`} aria-label={`Filter ${tab}`} />
           </label>
           {bookBrowse && <button type="button" className="bks-filter-toggle" aria-expanded={filtersOpen}
             aria-controls="book-filter-fields" onClick={() => setFiltersOpen(open => !open)}>
@@ -270,6 +270,13 @@ function useTabsThatFit(ref, max, key) {
   }, [ref, max]);
   return n;
 }
+function MobileSectionSelect({ label, all, options, value, onChange }) {
+  return <select className="bks-section-select" aria-label={label} value={value} onChange={e => onChange(e.target.value)}>
+    <option value="">{all}</option>
+    {options.map(([name, count]) => <option key={name} value={name}>{name} ({count})</option>)}
+  </select>;
+}
+
 function GenreBar({ dept, books, taxonomy, params, replaceParams }) {
   const D = DEPTS[dept];
   const kindOf = new Map((taxonomy?.genres || []).map(g => [g.name.toLowerCase(), g.kind]));
@@ -293,8 +300,7 @@ function GenreBar({ dept, books, taxonomy, params, replaceParams }) {
         <div role="menu">{more.map(([g, n]) => <button key={g} type="button" role="menuitem" aria-pressed={g.toLowerCase() === current}
           onClick={e => { e.currentTarget.closest('details').open = false; choose(g); }}>{g}<span className="bks-tab-count">{n}</span></button>)}</div>
       </details>}
-      {/* On a phone the sections scroll sideways instead, with every genre in the row. */}
-      {more.map(([g, n]) => <button key={g} type="button" className="bks-genre-overflow" aria-pressed={g.toLowerCase() === current} onClick={() => choose(g)}>{g}<span className="bks-tab-count">{n}</span></button>)}
+      <MobileSectionSelect label="Browse by genre" all="All genres" options={genres} value={genres.find(([g]) => g.toLowerCase() === current)?.[0] || ''} onChange={choose} />
       <AudienceChips books={mine} params={params} replaceParams={replaceParams} />
     </div>
   </>;
@@ -423,7 +429,7 @@ function SectionBar({ places, section, params, replaceParams, books }) {
         <div role="menu">{more.map(([s, n]) => <button key={s} type="button" role="menuitem" aria-pressed={s === section}
           onClick={e => { e.currentTarget.closest('details').open = false; set(s, ''); }}>{s}<span className="bks-tab-count">{n}</span></button>)}</div>
       </details>}
-      {more.map(([s, n]) => <button key={s} type="button" className="bks-genre-overflow" aria-pressed={s === section} onClick={() => set(s, '')}>{s}<span className="bks-tab-count">{n}</span></button>)}
+      <MobileSectionSelect label="Browse by subject" all="All subjects" options={places.sections} value={section} onChange={s => set(s, '')} />
       <AudienceChips books={books.filter(b => shelfOf(b) === 'nonfiction')} params={params} replaceParams={replaceParams} />
     </div>
   </>;
