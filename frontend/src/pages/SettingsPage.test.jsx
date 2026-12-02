@@ -2,8 +2,9 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import { MemoryRouter } from 'react-router-dom';
-import SettingsPage, { ConnectionsSection } from './SettingsPage';
-vi.mock('../App', () => ({InfoTip: () => null, isAdmin: () => true, authHeader: () => ({})}));
+import SettingsPage, { ConnectionsSection, UsersSection } from './SettingsPage';
+let appSettings={};
+vi.mock('../App', () => ({InfoTip: () => null, isAdmin: () => true, authHeader: () => ({}), useAppSettings: () => appSettings}));
 vi.mock('../components/PageStats', () => ({ default: () => <span>Old page statistics</span> }));
 vi.mock('../components/PageHeader', () => ({ default: ({title,children}) => <header>{title}{children}</header> }));
 let host, root;
@@ -67,4 +68,35 @@ test('ebook card shows inherited values, saves just the edit and tests the Books
  await act(async()=>button('Save ebook settings').click());
  await act(async()=>button('Test qBittorrent for books').click());
  expect(host.textContent).toContain('Sample readable');
+});
+
+// The kinds of user (2026-12-02): Admin, Downloader (a user who may download while downloads are limited) and Reader,
+// stored as the role and the "may download" mark.
+test('People names each user Admin, Downloader or Reader and saves the kind as a role and a mark', async () => {
+ const users=[{id:'a',username:'admin',role:'admin',can_download:0},{id:'d',username:'dana',role:'user',can_download:1},{id:'r',username:'riley',role:'user',can_download:0}];
+ const sent=[];
+ global.fetch=vi.fn(async(url,o)=>{ if(o?.method) sent.push([o.method,url,JSON.parse(o.body||'null')]); return {ok:true,json:async()=>url==='/api/users'&&!o?.method?users:{ok:true}}; });
+ appSettings={download_manager_admin_only:'true'};
+ await render(<UsersSection />);
+ expect(host.textContent).toContain('Downloads are limited to Admins and Downloaders.');
+ const line=name=>[...host.querySelectorAll('.a-fs-15')].find(e=>e.textContent.startsWith(name)).nextSibling.textContent;
+ expect(['admin','dana','riley'].map(line).map(t=>t.split(' · ')[1])).toEqual(['Admin','Downloader','Reader']);
+ // riley becomes a Downloader: still a user, now marked.
+ await act(async()=>[...host.querySelectorAll('button')].filter(b=>b.textContent==='Edit')[2].click());
+ const kind=host.querySelector('#user-kind-r');
+ expect([...kind.options].map(o=>o.textContent)).toEqual(['Reader','Downloader','Admin']);
+ expect(kind.value).toBe('reader');
+ await act(async()=>{kind.value='downloader';kind.dispatchEvent(new Event('change',{bubbles:true}));});
+ await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Save').click());
+ expect(sent.at(-1)).toEqual(['PATCH','/api/users/r',{username:'riley',email:'',role:'user',canDownload:true}]);
+ // A new user starts as a Reader; choosing Admin sends the role, unmarked.
+ await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes('Add User')).click());
+ const fresh=host.querySelector('#new-user-kind');
+ expect(fresh.value).toBe('reader');
+ await act(async()=>{fresh.value='admin';fresh.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect(fresh.value).toBe('admin');
+ // While everyone may download, the page says the two kinds act the same.
+ appSettings={};
+ await render(<UsersSection />);
+ expect(host.textContent).toContain('Every user may download at present');
 });

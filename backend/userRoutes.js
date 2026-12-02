@@ -173,21 +173,21 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   // GET /api/users
   app.get('/api/users', requireAdmin, (req, res) => {
     const users = db.prepare(
-      'SELECT id, username, email, role, authentik_id, created_at, last_login FROM users ORDER BY created_at ASC'
+      'SELECT id, username, email, role, can_download, authentik_id, created_at, last_login FROM users ORDER BY created_at ASC'
     ).all();
     res.json(users);
   });
 
   // POST /api/users — create local user
   app.post('/api/users', requireAdmin, async (req, res) => {
-    const { username, email, password, role = 'user' } = req.body || {};
+    const { username, email, password, role = 'user', canDownload = false } = req.body || {};
     if (!authSecurity.validCredentials(username, password)) return res.status(400).json({ error: 'Valid username and password required' });
-    if (!['admin', 'user'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    if (!['admin', 'user'].includes(role) || typeof canDownload !== 'boolean') return res.status(400).json({ error: 'Invalid role' });
     try {
       const id   = crypto.randomUUID();
       const hash = await hashPassword(password);
-      db.prepare('INSERT INTO users (id, username, email, password_hash, role) VALUES (?,?,?,?,?)')
-        .run(id, username.toLowerCase().trim(), email || null, hash, role);
+      db.prepare('INSERT INTO users (id, username, email, password_hash, role, can_download) VALUES (?,?,?,?,?,?)')
+        .run(id, username.toLowerCase().trim(), email || null, hash, role, canDownload ? 1 : 0);
       res.json({ ok: true, id });
     } catch (e) {
       if (e.message.includes('UNIQUE')) return res.status(409).json({ error: 'Username or email already exists' });
@@ -195,10 +195,11 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
     }
   });
 
-  // PATCH /api/users/:id — update role, email, password, username
+  // PATCH /api/users/:id — update role, email, password, username; canDownload: the user may download while downloads
+  // are limited (downloadAccess.js, 2026-12-02; read on every request, so no session is ended by it)
   app.patch('/api/users/:id', requireAdmin, async (req, res) => {
-    const { role, email, password, username } = req.body || {};
-    if ((role !== undefined && !['admin', 'user'].includes(role)) ||
+    const { role, email, password, username, canDownload } = req.body || {};
+    if ((role !== undefined && !['admin', 'user'].includes(role)) || (canDownload !== undefined && typeof canDownload !== 'boolean') ||
         (username !== undefined && !authSecurity.validCredentials(username, 'validation')) ||
         (password !== undefined && password !== '' && !authSecurity.validCredentials('validation', password)) ||
         (email !== undefined && (typeof email !== 'string' || email.length > 320))) {
@@ -210,6 +211,7 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
       const hash = password ? await hashPassword(password) : null;
       db.transaction(() => {
         if (role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, user.id);
+        if (canDownload !== undefined) db.prepare('UPDATE users SET can_download = ? WHERE id = ?').run(canDownload ? 1 : 0, user.id);
         if (email) db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, user.id);
         if (username) db.prepare('UPDATE users SET username = ? WHERE id = ?').run(username.toLowerCase().trim(), user.id);
         if (hash) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);

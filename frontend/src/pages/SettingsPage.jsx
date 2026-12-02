@@ -7,7 +7,7 @@ import { Navigate, Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { FolderInput } from '../components/FolderPicker';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { InfoTip, isAdmin, authHeader } from '../App';
+import { InfoTip, isAdmin, authHeader, useAppSettings } from '../App';
 import AssistantSettings from './AssistantSettings';
 import AiModelsSettings from './AiModelsSettings';
 import CvUsagePanel from './CvUsagePanel';
@@ -45,7 +45,16 @@ export function UsersSection() {
   const [users, setUsers]       = useState([]);
   const [loading, setLoading]   = useState(true);
   const [showAdd, setShowAdd]   = useState(false);
-  const [form, setForm]         = useState({ username:'', email:'', password:'', role:'user' });
+  // The kind of user (2026-12-02): Admin; Downloader, a user who may download while downloads are limited (Access
+  // Control), on the Comics side and the Books side alike; Reader, a user who may not, and sends requests instead.
+  // Stored as the role (admin | user) and the user's "may download" mark, so the roles stay two.
+  const settings = useAppSettings();
+  const limited = settings.download_manager_admin_only === 'true';
+  const kindOf = u => (u.role === 'admin' ? 'admin' : (u.canDownload ?? !!u.can_download) ? 'downloader' : 'reader');
+  const asKind = kind => ({ role: kind === 'admin' ? 'admin' : 'user', canDownload: kind === 'downloader' });
+  const KINDS = [['reader', 'Reader'], ['downloader', 'Downloader'], ['admin', 'Admin']];
+  const kindName = u => KINDS.find(k => k[0] === kindOf(u))[1];
+  const [form, setForm]         = useState({ username:'', email:'', password:'', role:'user', canDownload:false });
   const [editId, setEditId]     = useState(null);
   const [editForm, setEditForm] = useState({});
   const [msg, setMsg]           = useState('');
@@ -61,7 +70,7 @@ export function UsersSection() {
     const res = await fetch('/api/users', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(form) });
     const d   = await res.json();
     if (!res.ok) { setMsg(`Error: ${d.error}`); return; }
-    setMsg('User created'); setShowAdd(false); setForm({ username:'', email:'', password:'', role:'user' }); load();
+    setMsg('User created'); setShowAdd(false); setForm({ username:'', email:'', password:'', role:'user', canDownload:false }); load();
   };
 
   const saveEdit = async e => {
@@ -88,8 +97,12 @@ export function UsersSection() {
           <p className="a-fs-13 a-faint" style={{ margin:'4px 0 0' }}>
             Local accounts and Authentik SSO users. Authentik users are created automatically on first login.
           </p>
+          <p className="a-fs-13 a-faint" style={{ margin:'6px 0 0', lineHeight:1.5 }}>
+            <strong className="a-text2">Admin</strong>: everything. <strong className="a-text2">Downloader</strong>: reads, and may use Downloads for comics and books. <strong className="a-text2">Reader</strong>: reads, and sends requests.{' '}
+            {limited ? 'Downloads are limited to Admins and Downloaders.' : 'Every user may download at present, so Reader and Downloader act the same. To limit downloads, turn on “Limit downloads to admins and Downloaders” under Access Control.'}
+          </p>
         </div>
-        <button onClick={() => setShowAdd(s => !s)} className="a-ptr a-fw6 a-fs-12" style={{ padding:'7px 14px', background: 'var(--td-yellow)', color: 'var(--adm-g1)', border:'none', borderRadius:6 }}>
+        <button onClick={() => setShowAdd(s => !s)} className="a-ptr a-fw6 a-fs-12 a-noshrink" style={{ padding:'7px 14px', marginLeft:16, background: 'var(--td-yellow)', color: 'var(--adm-g1)', border:'none', borderRadius:6, whiteSpace:'nowrap' }}>
           + Add User
         </button>
       </div>
@@ -101,9 +114,9 @@ export function UsersSection() {
           <div><label className="a-fs-11 a-muted a-block a-mb-2">Username *</label><input style={fs} value={form.username} onChange={e => setForm(f=>({...f,username:e.target.value}))} required /></div>
           <div><label className="a-fs-11 a-muted a-block a-mb-2">Email</label><input style={fs} type="email" value={form.email} onChange={e => setForm(f=>({...f,email:e.target.value}))} /></div>
           <div><label className="a-fs-11 a-muted a-block a-mb-2">Password *</label><input style={fs} type="password" value={form.password} onChange={e => setForm(f=>({...f,password:e.target.value}))} required /></div>
-          <div><label className="a-fs-11 a-muted a-block a-mb-2">Role</label>
-            <select style={fs} value={form.role} onChange={e => setForm(f=>({...f,role:e.target.value}))}>
-              <option value="user">User</option><option value="admin">Admin</option>
+          <div><label className="a-fs-11 a-muted a-block a-mb-2" htmlFor="new-user-kind">Kind of user</label>
+            <select id="new-user-kind" style={fs} value={kindOf(form)} onChange={e => setForm(f=>({...f,...asKind(e.target.value)}))}>
+              {KINDS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
             </select>
           </div>
           <div className="a-flex a-gap-8 a-jc-e a-mt-4" style={{ gridColumn:'1/-1' }}>
@@ -122,9 +135,9 @@ export function UsersSection() {
                   <div><label className="a-fs-11 a-muted a-block a-mb-2">Username</label><input style={fs} value={editForm.username||''} onChange={e => setEditForm(f=>({...f,username:e.target.value}))} /></div>
                   <div><label className="a-fs-11 a-muted a-block a-mb-2">Email</label><input style={fs} type="email" value={editForm.email||''} onChange={e => setEditForm(f=>({...f,email:e.target.value}))} /></div>
                   <div><label className="a-fs-11 a-muted a-block a-mb-2">New Password</label><input style={fs} type="password" placeholder="leave blank to keep" value={editForm.password||''} onChange={e => setEditForm(f=>({...f,password:e.target.value}))} /></div>
-                  <div><label className="a-fs-11 a-muted a-block a-mb-2">Role</label>
-                    <select style={fs} value={editForm.role||u.role} onChange={e => setEditForm(f=>({...f,role:e.target.value}))}>
-                      <option value="user">User</option><option value="admin">Admin</option>
+                  <div><label className="a-fs-11 a-muted a-block a-mb-2" htmlFor={`user-kind-${u.id}`}>Kind of user</label>
+                    <select id={`user-kind-${u.id}`} style={fs} value={kindOf(editForm)} onChange={e => setEditForm(f=>({...f,...asKind(e.target.value)}))}>
+                      {KINDS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
                     </select>
                   </div>
                   <div className="a-flex a-gap-8 a-jc-e" style={{ gridColumn:'1/-1' }}>
@@ -134,17 +147,17 @@ export function UsersSection() {
                 </form>
               ) : (
                 <div className="a-flex a-ai-c a-gap-12">
-                  <div className="a-flex a-ai-c a-jc-c a-fs-13 a-fw7 a-noshrink" style={{ width:32, height:32, borderRadius:'50%', background: u.role==='admin' ? 'var(--td-yellow)' : '#3a5a8a', color: u.role==='admin' ? 'var(--om-base)' : 'var(--om-text)' }}>
+                  <div className="a-flex a-ai-c a-jc-c a-fs-13 a-fw7 a-noshrink" style={{ width:32, height:32, borderRadius:'50%', background: u.role==='admin' ? 'var(--td-yellow)' : kindOf(u)==='downloader' ? '#2f6f5e' : '#3a5a8a', color: u.role==='admin' ? 'var(--om-base)' : 'var(--om-text)' }}>
                     {u.username[0].toUpperCase()}
                   </div>
                   <div className="a-grow a-min0">
                     <div className="a-fs-15 a-text a-fw6">{u.username}
                       {u.authentik_id && <span className="a-ml-8 a-fs-10 a-muted" style={{ background:'rgba(255,255,255,0.07)', padding:'1px 6px', borderRadius:3 }}>SSO</span>}
                     </div>
-                    <div className="a-fs-12 a-faint a-mt-0">{u.email || '—'} · {u.role} · last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}</div>
+                    <div className="a-fs-12 a-faint a-mt-0">{u.email || '—'} · {kindName(u)} · last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}</div>
                   </div>
                   <div className="a-flex a-gap-6">
-                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
+                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role, canDownload:!!u.can_download }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
                     <button onClick={() => deleteUser(u.id, u.username)} className="a-err a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border:'1px solid rgba(200,60,60,0.4)', borderRadius:5 }}>Delete</button>
                   </div>
                 </div>
@@ -1375,8 +1388,8 @@ export function AccessControlSection() {
       <div style={{ padding: '0 4px' }}>
         <Toggle
           settingKey="download_manager_admin_only"
-          label="Restrict Download Manager to admins"
-          hint="When enabled, the Downloads page and nav item are hidden from non-admin users. Admins always have access."
+          label="Limit downloads to admins and Downloaders"
+          hint="When on, only admins and the users marked Downloader in People may use Downloads, for comics and for books. Other users see no Downloads page and send requests instead. When off, every user may download."
         />
       </div>
     </section>

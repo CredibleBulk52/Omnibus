@@ -99,8 +99,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const byId = new Map(listCards(rows).map(c => [c.id, c]));
     return ids.map(id => byId.get(id)).filter(Boolean);
   };
-  // Who may download (auth.js requireDownloadAccess): an admin, or anyone unless downloads are the admin's only.
-  const canDownload = req => req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true';
+  // Who may download (downloadAccess.js): an admin; anyone while downloads are open to all; else the users an admin marked.
+  const canDownload = req => (deps.mayDownload ? deps.mayDownload(req.user) : req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true');
   // The classifier (classifier.js; claude/BOOKS_METADATA_PLAN.md): each book's home, second, shelves and places
   // (book_class), the source of the library pages since the cutover (2026-12-02).
   const classifier = require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName });

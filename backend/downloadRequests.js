@@ -3,7 +3,7 @@
 // Used wherever a missing issue is shown: reading lists (since 2026-10), and
 // since 2026-10-28 Timeline events, Top Shelf runs and series pages
 // (claude/REQUESTS_AND_REPORTS.md). Plus requests for whole series.
-//   Admin, or any user when the Download Manager is open to everyone:
+//   Admin, a user marked "May download", or any user when the Download Manager is open to everyone:
 //     the series is monitored → mark the issue wanted (or show its status);
 //     a library folder of the series has it missing → get it into that folder;
 //     otherwise → open the Download Manager's Add Series search, prefilled.
@@ -27,7 +27,7 @@
 const KIND = { list: 'list_issue', event: 'event_issue', run: 'run_issue', series: 'series_issue', crossover: 'crossover_issue' };
 const SOURCES = new Set(['event', 'run', 'series', 'crossover']);   // lists keep their own routes (list visibility rules)
 
-module.exports = function createDownloadRequests({ app, db, requireAuth, requireAdmin, getSetting, logger, IN, rowFor = null, planFor = null }) {
+module.exports = function createDownloadRequests({ app, db, requireAuth, requireAdmin, getSetting, logger, IN, rowFor = null, planFor = null, mayDownload = null }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS download_requests (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,7 +53,8 @@ module.exports = function createDownloadRequests({ app, db, requireAuth, require
 
   const STATUSES = new Set(['open', 'added', 'dismissed']);
   const normNum = n => (n == null || n === '') ? null : IN.normIssueNumber(n);
-  const canDownload = user => user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true';
+  // Who may download: downloadAccess.js (admins; everyone while downloads are open; else the users an admin marked).
+  const canDownload = mayDownload || (user => user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true');
   const isAnnual = name => /annual/i.test(name || '');
   const fail = (status, msg) => Object.assign(new Error(msg), { status });
 

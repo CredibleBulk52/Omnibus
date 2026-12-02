@@ -87,12 +87,12 @@ module.exports.createAuth = function createAuth(deps) {
     }
   }
 
-  // Download Manager functions: any logged-in user, unless Settings has
-  // "download manager admin only" on, in which case admin only.
+  // Download Manager functions: any logged-in user, unless Settings has "Limit downloads" on, in which case
+  // admins and the users marked "May download" in People (downloadAccess.js, 2026-12-02).
+  const { mayDownload } = require('./downloadAccess').createDownloadAccess({ db, getSetting });
   function requireDownloadAccess(req, res, next) {
     requireAuth(req, res, () => {
-      if (req.user?.role === 'admin') return next();
-      if (getSetting('download_manager_admin_only') === 'true') return res.status(403).json({ error: 'Downloads are limited to the admin' });
+      if (!mayDownload(req.user)) return res.status(403).json({ error: 'Downloads are limited to admins and the people an admin allows' });
       next();
     });
   }
@@ -119,5 +119,5 @@ module.exports.createAuth = function createAuth(deps) {
     if (ADMIN_API_PREFIXES.some(p => req.path.toLowerCase().startsWith(p))) return requireAdmin(req, res, next);
     requireAuth(req, res, next);
   });
-  return { authTokens, oidcState, jwtSign, jwtVerify, hashPassword, verifyPassword, requestToken, requireAuth, requireAdmin, requireDownloadAccess };
+  return { authTokens, oidcState, jwtSign, jwtVerify, hashPassword, verifyPassword, requestToken, requireAuth, requireAdmin, requireDownloadAccess, mayDownload };
 };
