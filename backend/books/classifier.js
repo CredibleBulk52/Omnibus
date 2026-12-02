@@ -16,7 +16,7 @@ const G = require('./genres');
 const P = require('./placement');
 
 const TASK = 'book_enricher';          // the Book Enricher's model (Settings › AI): one AI setting for Books
-const VERSION = 1;
+const VERSION = 2;   // 2 (2026-12-01): relations between places, one second spot ("also"), tighter topics, a reason about the book
 const LIMITS = { fictionTags: 6, places: 3, periods: 2, topics: 3, propose: 3 };
 const TRIAL_SIZE = 30;
 // Books the user named when the plan was made (2026-12-01): always in the trial when the library has them.
@@ -58,13 +58,18 @@ function vocabulary() {
 const RULES = [
   'Decide first whether the book is fiction or non-fiction.',
   'Fiction: exactly one home genre, the section a good bookshop would shelve it in. A book that crosses genres keeps one home and says the rest with tags (Science Fantasy, Love Story, Time Travel…). Tags only from its home genre\'s list and the list for any home genre, at most 6; a period only for a historical setting.',
-  'Non-fiction: the one subject; mainPlace, the one country (when it is on the list) or else region the book is mainly about, or null for the whole world or no place; places, at most 3; periods, 1 or 2 for the time it is mainly about; topics, at most 3, from any subject.',
+  'Non-fiction: the one subject; mainPlace, the one country (when it is on the list) or else region the book is mainly about, or null for the whole world or no place; places, at most 3; periods, 1 or 2 for the time it is mainly about.',
+  'Topics: only what the book is mainly about, usually 1 or 2, at most 3; at most one from another subject than the book\'s, and only when it is central (a book on Iraqi Jews in Israel: Migration & Diaspora and Judaism; a book on a lobby\'s influence on foreign policy: International Relations, not Political Economy or Religion & Politics).',
+  'relations: true when the book is mainly about relations between places in different regions (one country\'s policy toward another region, a war between two regions); a region\'s own politics or its states\' relations with each other are not. Then mainPlace is the place the policy is about.',
+  'also: at most one second spot where readers would also look, only when the book truly belongs there too: {"place": "<region or country>"} for a book about relations, or {"topic": "<a central topic from another subject>"}; otherwise null. Most books have none.',
   'Use only names from the lists and follow each note. Leave a term out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong.',
+  'reason: one sentence on what the book is about and why that subject (or home genre); never name shelves.',
   'confidence: "sure" only when the description makes the answer plain; "likely" when it is a judgement; "unsure" when you are guessing.',
   'propose: up to 3 terms missing from the lists that readers would browse by, each with why; an empty list is normal.',
 ].join('\n');
 const SHAPE = 'Reply with JSON only: {"kind": "fiction" | "nonfiction", "home": "<fiction home genre>" | null, "tags": ["…"], "subject": "<non-fiction subject>" | null, ' +
-  '"mainPlace": "…" | null, "places": ["…"], "periods": ["…"], "topics": ["…"], "confidence": "sure" | "likely" | "unsure", "reason": "<one sentence>", "propose": [{"term": "…", "why": "…"}]}';
+  '"mainPlace": "…" | null, "places": ["…"], "periods": ["…"], "topics": ["…"], "relations": true | false, "also": {"place": "…"} | {"topic": "…"} | null, ' +
+  '"confidence": "sure" | "likely" | "unsure", "reason": "<one sentence>", "propose": [{"term": "…", "why": "…"}]}';
 
 // ── An answer, checked against the lists and the limits ──
 function cleanAnswer(raw) {
@@ -98,8 +103,22 @@ function cleanAnswer(raw) {
     let places = list(raw.places, placeOk, LIMITS.places);
     const main = tag(raw.mainPlace) && placeOk(tag(raw.mainPlace)) ? tag(raw.mainPlace).name : null;
     if (main && !places.includes(main)) places = [main, ...places].slice(0, LIMITS.places);
-    return { ...base, subject, mainPlace: main, places, periods: list(raw.periods, t => t.group === 'Period', LIMITS.periods),
-      topics: list(raw.topics, t => !!t.genre && G.taxonomy().genreOf.get(t.genre.toLowerCase())?.kind === 'nonfiction', LIMITS.topics) };
+    // Topics: the subject's own, and at most one from another subject (user, 2026-12-01: a topic brings its subject).
+    let foreign = 0;
+    const topics = list(raw.topics, t => {
+      if (!t.genre || G.taxonomy().genreOf.get(t.genre.toLowerCase())?.kind !== 'nonfiction') return false;
+      if (t.genre === subject) return true;
+      return ++foreign <= 1;
+    }, LIMITS.topics);
+    // One second spot: a place (relations) or a central topic of another subject.
+    let also = null;
+    const a = raw.also && typeof raw.also === 'object' ? raw.also : null;
+    if (a?.place && tag(a.place) && placeOk(tag(a.place))) also = { place: tag(a.place).name };
+    else if (a?.topic && tag(a.topic)?.genre && tag(a.topic).genre !== subject && G.taxonomy().genreOf.get(tag(a.topic).genre.toLowerCase())?.kind === 'nonfiction') also = { topic: tag(a.topic).name };
+    else if (a && (a.place || a.topic)) dropped.push(String(a.place || a.topic));
+    if (also?.topic && !topics.includes(also.topic)) topics.push(also.topic);
+    return { ...base, subject, mainPlace: main, places, periods: list(raw.periods, t => t.group === 'Period', LIMITS.periods), topics: topics.slice(0, LIMITS.topics),
+      relations: raw.relations === true, also };
   }
   return { ...base, home: null, tags: [] };
 }
@@ -116,14 +135,27 @@ function proposalOf(answer, { callNumbers = [], description = '' } = {}) {
     return { kind: 'fiction', genres: s.genres, tags: s.tags, home: { section: answer.home, shelf: null }, flags };
   }
   if (!answer.subject) return { kind: 'nonfiction', flags: [...flags, 'No subject from the list'] };
-  const s = G.settle([answer.subject], [...answer.places, ...answer.periods, ...answer.topics], { kind: 'nonfiction' });
-  const home = P.placeBook({ genres: s.genres, tags: s.tags }, callNumbers, { mainPlace: answer.mainPlace });
-  // The call number and the classifier disagree on the section: a person decides.
-  if (home.source === 'lcc') {
-    const bySubject = P.placeBook({ genres: s.genres, tags: s.tags }, [], { mainPlace: answer.mainPlace });
-    if (bySubject.section !== home.section) flags.push(`Call number says ${home.section}; the classifier says ${bySubject.section}`);
+  const tags = [...answer.places, ...answer.periods, ...answer.topics];
+  const byRules = P.placeBook({ genres: [answer.subject], tags }, callNumbers, { mainPlace: answer.mainPlace });
+  let home = byRules;
+  // Relations between places in different regions stand in International Relations (user, 2026-12-01), whatever the
+  // call number says (E183.8, US foreign relations, files under US history); the place they are about is a second spot.
+  if (answer.relations) {
+    home = { section: P.POLITICS, shelf: 'International Relations', source: 'classifier', reason: 'About relations between places in different regions' };
+    if (byRules.source === 'lcc' && byRules.section !== P.POLITICS) flags.push(`Call number ${byRules.callNumber} would shelve it in ${byRules.section} › ${byRules.shelf}`);
+  } else if (byRules.source === 'lcc') {
+    const bySubject = P.placeBook({ genres: [answer.subject], tags }, [], { mainPlace: answer.mainPlace });
+    if (bySubject.section !== byRules.section) flags.push(`Call number says ${byRules.section}; the classifier says ${bySubject.section}`);
   }
-  return { kind: 'nonfiction', genres: s.genres, tags: s.tags, home: { section: home.section, shelf: home.shelf, source: home.source, reason: home.reason }, flags };
+  // The genres: the home section's subject first, so the shelf and the genre list agree.
+  const homeGenre = home.section === P.HISTORY ? 'History' : home.section === P.OTHER ? null : home.section;
+  const s = G.settle([...new Set([homeGenre, answer.subject].filter(Boolean))], tags, { kind: 'nonfiction' });
+  // The one second spot, shelved by the same rules; dropped when it is the home itself.
+  let also = null;
+  if (answer.also?.place) { const x = P.placeBook({ genres: ['History'], tags: [answer.also.place] }, [], { mainPlace: answer.also.place }); also = { section: x.section, shelf: x.shelf, why: `Also about ${answer.also.place}` }; }
+  else if (answer.also?.topic) { const g = G.taxonomy().tagOf.get(answer.also.topic.toLowerCase())?.genre; const x = P.placeBook({ genres: [g], tags: [answer.also.topic] }, []); also = { section: x.section, shelf: x.shelf, why: `Also about ${answer.also.topic}` }; }
+  if (also && also.section === home.section && also.shelf === home.shelf) also = null;
+  return { kind: 'nonfiction', genres: s.genres, tags: s.tags, home: { section: home.section, shelf: home.shelf, source: home.source, reason: home.reason }, also, flags };
 }
 
 function createClassifier({ db, ai = null, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, logger = null, placement = null }) {

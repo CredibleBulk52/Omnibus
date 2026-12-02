@@ -28,7 +28,7 @@ test('non-fiction: the main place decides the region shelf; topics from any subj
   const a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', mainPlace: 'Iraq', places: ['Israel & Palestine'], periods: ['20th century'],
     topics: ['Migration & Diaspora', 'Judaism', 'Cold War', 'Space Opera'], confidence: 'sure', reason: 'Iraqi Jews resettled in Israel, 1949–51.' });
   assert.deepEqual(a.places, ['Iraq', 'Israel & Palestine'], 'the main place is first');
-  assert.deepEqual(a.topics, ['Migration & Diaspora', 'Judaism', 'Cold War'], 'three topics; a fiction tag is no topic');
+  assert.deepEqual(a.topics, ['Migration & Diaspora', 'Cold War'], 'one topic from another subject (Judaism, a second, is left out: version 2); a fiction tag is no topic');
   const p = C.proposalOf(a, { description: 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.' });
   assert.deepEqual([p.home.section, p.home.shelf], ['History & World Regions', 'Middle East & North Africa']);
   assert.ok(p.tags.includes('Middle East & North Africa'), 'a country brings its region');
@@ -74,4 +74,26 @@ test('the trial: a series is one item; answers are stored and reused while nothi
   K.runTrial();
   for (let i = 0; i < 50 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.length, 3, 'a changed description is asked again');
+});
+
+test('version 2: relations between places stand in International Relations, with the place as a second spot; one topic from another subject; the home subject first', () => {
+  G.setTaxonomy(null);
+  // The Israel Lobby and U.S. Foreign Policy (E183.8): the trial put it on US & Canada while the reason said international relations.
+  const a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics & Government', mainPlace: 'Israel & Palestine', places: ['United States'], periods: ['Contemporary'],
+    topics: ['International Relations', 'Religion & Politics', 'Political Economy', 'Migration & Diaspora'], relations: true, also: { place: 'Middle East & North Africa' }, confidence: 'likely', reason: 'How a lobby shapes US policy.' });
+  assert.deepEqual(a.topics, ['International Relations', 'Religion & Politics', 'Political Economy'], 'only one topic from another subject: Migration & Diaspora, a second, is left out');
+  const p = C.proposalOf(a, { callNumbers: ['E183.8.I7 M428 2007'], description: 'z'.repeat(100) });
+  assert.deepEqual([p.home.section, p.home.shelf, p.home.source], ['Politics & Government', 'International Relations', 'classifier']);
+  assert.deepEqual([p.also.section, p.also.shelf], ['History & World Regions', 'Middle East & North Africa']);
+  assert.equal(p.genres[0], 'Politics & Government');
+  assert.ok(p.flags.some(f => /Call number E183\.8.* would shelve it in History & World Regions › United States & Canada/.test(f)));
+  // Impossible Exodus: home on its region, a second spot on Religion › Judaism; History first among its genres.
+  const b = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Society & Culture', mainPlace: 'Iraq', places: ['Israel & Palestine'], topics: ['Migration & Diaspora'],
+    also: { topic: 'Judaism' }, confidence: 'sure' }), { description: 'w'.repeat(100) });
+  assert.deepEqual([b.home.section, b.home.shelf], ['Society & Culture', 'General'], 'no call number and not history or politics: its subject');
+  assert.deepEqual([b.also.section, b.also.shelf], ['Religion', 'Judaism']);
+  // A second spot that is the home itself is dropped; an also outside the lists is left out.
+  const c = C.cleanAnswer({ kind: 'nonfiction', subject: 'Religion', topics: ['Islam'], also: { topic: 'Islam' } });
+  assert.equal(c.also, null, 'a topic of its own subject is no second spot');
+  assert.deepEqual(C.cleanAnswer({ kind: 'nonfiction', subject: 'History', also: { place: 'Atlantis' } }).dropped, ['Atlantis']);
 });

@@ -682,6 +682,7 @@ export function ShelvingPanel({ onChanged }) {
 
 // ── The classifier trial (2026-12-01; claude/BOOKS_METADATA_PLAN.md, step 2) ──
 // 30 books and series (Pern counts once for its 26 books) classified by the AI from their descriptions and call numbers,
+// (version 2, 2026-12-01: relations between places stand in International Relations; at most one "also here" spot)
 // shown beside today's genres, tags and home. Nothing is applied: the user compares before the backlog run.
 const CONF_LABEL = { sure: 'Sure', likely: 'Likely', unsure: 'Unsure' };
 function Labels({ genres, tags, home }) {
@@ -726,6 +727,8 @@ export function ClassifierPanel() {
             <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} /></td>
             <td>{r.error ? <p className="bka-error">{r.error}</p> : <>
               <Labels genres={p.genres} tags={p.tags} home={p.home} />
+              {p.home?.reason && <p className="bka-cls-facets">Shelved by: {p.home.reason}</p>}
+              {p.also && <p className="bka-cls-also">Also here: {p.also.section}{p.also.shelf && p.also.shelf !== 'General' ? ` › ${p.also.shelf}` : ''}</p>}
               {a.kind === 'nonfiction' && (a.mainPlace || a.periods?.length > 0) && <p className="bka-cls-facets">{a.mainPlace && <>Main place: {a.mainPlace}</>}{a.periods?.length > 0 && <>{a.mainPlace ? ' · ' : ''}Period: {a.periods.join(', ')}</>}</p>}
               {a.reason && <p className="bka-cls-reason">{a.reason}</p>}
               {p.flags?.length > 0 && <p className="bka-cls-flags">{p.flags.join(' · ')}</p>}
