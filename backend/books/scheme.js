@@ -31,8 +31,10 @@ const PERIOD_GENRES = new Set(['Historical Fiction', 'Literary Fiction']);
 
 // ── Non-fiction: 17 subjects, each with its shelves (one per book) and filters (topics of that subject only) ──
 const PERIODS = ['Ancient', 'Medieval', 'Early modern', '19th century', '20th century', 'Contemporary'];
+// Society's topics, also allowed on History without a second subject (2026-12-01: Impossible Exodus lost Migration & Diaspora).
+const SOCIAL = ['Human Rights', 'Gender & Women', 'Migration & Diaspora', 'Race & Ethnicity', 'Social Movements'];
 const SUBJECTS = [
-  ['History', 'Past events, eras, civilisations and historical figures', ['Surveys', ...PERIODS], ['Military History', 'Colonialism & Empire', 'Revolutions', 'Cold War']],
+  ['History', 'Past events, eras, civilisations and historical figures', ['Surveys', ...PERIODS], ['Military History', 'Colonialism & Empire', 'Revolutions', 'Cold War', ...SOCIAL]],
   ['Science, Technology and Nature', 'Natural sciences, technology and the natural world', ['Natural Sciences', 'Technology & Computing', 'Environment & Climate'], []],
   ['Politics and Social Sciences', 'Government, international relations, law, society and psychology',
     ['International Relations', 'Political Theory', 'Security & Conflict', 'Law', 'Government & Institutions', 'Society', 'Psychology'],
@@ -132,4 +134,4 @@ function vocabulary() {
   return lines.join('\n');
 }
 
-module.exports = { FICTION, FICTION_ANY, FORMS, PERIODS, PERIOD_GENRES, SUBJECTS, FROM_GENRE, AUDIENCE_VIEWS, SHELF_NOTES, places, regionOf, lccSubject, fiction, subject, named, neverPair, vocabulary };
+module.exports = { SOCIAL, FICTION, FICTION_ANY, FORMS, PERIODS, PERIOD_GENRES, SUBJECTS, FROM_GENRE, AUDIENCE_VIEWS, SHELF_NOTES, places, regionOf, lccSubject, fiction, subject, named, neverPair, vocabulary };

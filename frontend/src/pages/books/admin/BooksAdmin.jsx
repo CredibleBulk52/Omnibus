@@ -308,7 +308,7 @@ export function BooksLibraryAdmin() {
           g ? plural(g.withoutDetails, 'book') : null)}
         {group('genres', 'Genres & tags', 'The two lists, and retagging books with them (AI)', <div className="bka-group-body"><GenresPanel /></div>,
           g ? `${g.genres.genres} genres · ${g.genres.tags} tags` : null)}
-        {group('classifier', 'Classifier (trial)', 'The AI reads descriptions and call numbers and classifies from the lists: try it on 30 books before it replaces the genre retag', <div className="bka-group-body"><ClassifierPanel /></div>, null)}
+        {group('classifier', 'Classifier', 'The AI gives each book a home genre or subject, an earned second, tags and places: classify the library, check it, and review the rest', <div className="bka-group-body"><ClassifierPanel /></div>, null)}
         {group('shelving', 'Non-fiction shelving', 'Where each non-fiction book stands: a section and a shelf, from call numbers and tags', <div className="bka-group-body"><ShelvingPanel /></div>, null)}
 
         <div className="bka-config">Configuration</div>

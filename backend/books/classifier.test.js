@@ -122,3 +122,52 @@ test('the trial: a series is one item, each book\'s form by rule; answers kept a
   assert.equal(ie.error, null);
   assert.equal(ie.proposal.home.shelf, '20th century');
 });
+
+test('the backlog: sure and likely answers applied per book with Undo; unsure and conflicts to review; hand-changed books skipped', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages, locked) VALUES
+      ('p1', 'Dragonflight', 'dragonflight', 'fiction', '["Fantasy"]', '[]', 'Lessa of Pern impresses a queen dragon on a world threatened by Thread from the Red Star.', '1968', 300, NULL),
+      ('p2', 'The Chronicles of Pern: First Fall', 'chronicles of pern', 'fiction', '["Fantasy"]', '[]', 'Short stories of the first colonists of Pern.', '1993', 100, NULL),
+      ('ie', 'Impossible Exodus', 'impossible exodus', 'nonfiction', '["History"]', '[]', 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.', '2017', 320, NULL),
+      ('in', 'Innovation', 'innovation', 'nonfiction', '["Economics & Business"]', '[]', 'What innovation is, how it is managed, and why so many attempts fail, over the last 150 years.', '2008', 150, NULL),
+      ('hl', 'Hand Labelled', 'hand labelled', 'nonfiction', '["History"]', '[]', 'A book whose genres the admin set by hand, so it is never classified again by the AI.', '2000', 200, '["genres"]');
+    INSERT INTO book_series (id, name) VALUES ('pern', 'Pern');
+    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('p1', 'pern', '1', 1, 1), ('p2', 'pern', '2', 2, 1);`);
+  const answers = {
+    pern: '{"kind":"fiction","audience":"adult","genre":"Science Fiction","tags":["Planetary Romance"],"confidence":"likely","reason":"Bred dragons on a colony world.","propose":[]}',
+    ie: '{"kind":"nonfiction","subject":"History","shelf":"20th century","topics":["Migration & Diaspora"],"mainPlace":"Israel & Palestine","confidence":"sure","reason":"Iraqi Jews in Israel.","propose":[]}',
+    in: '{"kind":"nonfiction","subject":"Business and Economics","shelf":"Business & Marketing","confidence":"unsure","reason":"Innovation management.","propose":[]}',
+  };
+  const ai = { complete: async ({ prompt }) => { const head = prompt.slice(0, 200); return { text: /Pern/.test(head) ? answers.pern : /Impossible Exodus/.test(head) ? answers.ie : answers.in, model: 'stub-model' }; } };
+  const K = C.createClassifier({ db, ai, aiReady: task => task === 'book_classifier', callCost: () => 0.01 });
+  assert.deepEqual(K.backlogItems().map(i => i.item).sort(), ['ie', 'in', 'series:pern'], 'the hand-labelled book is not in the backlog');
+  K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual([K.job().applied, K.job().review, K.job().failed], [3, 1, 0]);
+  assert.equal(K.classOf('p1').home, 'Science Fiction');
+  assert.deepEqual([K.classOf('p1').form, K.classOf('p2').form], [null, 'Novella'], 'each book of a series keeps its own form (100 pages)');
+  const ie = K.classOf('ie');
+  assert.deepEqual([ie.home, ie.shelf, JSON.parse(ie.tags), JSON.parse(ie.regions)], ['History', '20th century', ['Migration & Diaspora'], ['Middle East & North Africa']], 'History carries a social topic');
+  assert.equal(K.classOf('in'), null, 'unsure: waits for review');
+  assert.equal(K.classOf('hl'), null);
+  const s = K.summary();
+  assert.deepEqual([s.total, s.classified, s.locked, s.views.regional], [5, 3, 1, 1]);
+  assert.deepEqual(s.homes.map(h => [h.home, h.n, h.also]), [['Science Fiction', 2, 0], ['History', 1, 0]]);
+  assert.deepEqual(K.booksUnder('History').map(b => b.title), ['Impossible Exodus']);
+  // Review: apply, and that one-book run has its own Undo.
+  const [rv] = K.reviewList();
+  assert.equal(rv.title, 'Innovation');
+  assert.equal(K.backlogItems().length, 0, 'a book waiting for review is not asked again');
+  K.applyReview(rv.id);
+  assert.equal(K.classOf('in').home, 'Business and Economics');
+  assert.deepEqual(K.reviewList(), []);
+  // Undo the backlog run: its books go back to unclassified; the review run's book stays.
+  const backlog = K.runs().find(r => r.kind === 'backlog');
+  assert.deepEqual([backlog.applied, backlog.review], [3, 1]);
+  assert.deepEqual(K.undoRun(backlog.id), { restored: 3, kept: 0 });
+  assert.equal(K.classOf('p1'), null);
+  assert.equal(K.classOf('in').home, 'Business and Economics');
+  assert.throws(() => K.undoRun(backlog.id), /already undone/);
+  // After the undo the books are backlog again; their answers are reused, not asked again.
+  assert.deepEqual(K.backlogItems().map(i => i.item).sort(), ['ie', 'series:pern']);
+});

@@ -1,26 +1,28 @@
 'use strict';
-// ─── Books: the classifier (2026-12-01; claude/BOOKS_METADATA_PLAN.md, step 2) ───
-// One AI call per book, or per series (decided once for all its books), reading what a librarian would: title, authors,
-// description, the Library of Congress call number when there is one, and the book sites' subjects as hints only. It
-// answers from the vocabulary (genres.js, with scope notes):
-//   fiction      one home genre (user: no second genres), tags from that genre and the any-fiction list (crossovers such
-//                as Science Fantasy), a period only for a historical setting
-//   non-fiction  the subject a library would class it under, its main place, places, periods and topics
-// plus a confidence and a one-line reason, and terms it thinks are missing (collected, never added on their own).
-// From an answer the proposal follows by rules: genres and tags settled on the lists, and for non-fiction the home
-// (placement.js: the call number first, else the subject; the region from the call number, else the main place).
-// Step 2 is a trial: answers and proposals are stored and shown beside today's labels; nothing is applied. An answer
-// is kept and reused while the book's facts and the vocabulary are the same (stable answers).
+// ─── Books: the classifier (2026-12-01; claude/BOOKS_METADATA_PLAN.md) ───
+// One AI call per book, or per fiction series (decided once for all its books), reading what a librarian would: title,
+// authors, description, the Library of Congress call number when there is one, and the book sites' subjects as hints
+// only. It answers from the Omnibus scheme (scheme.js, user 2026-12-01):
+//   fiction      a home genre, at most one second genre that earns its place (never Science Fiction with Fantasy),
+//                a few tags, a period only for a story set in a real past, a form decided per book
+//   non-fiction  a subject and one of its shelves, at most one earned second subject, topics, the main place (and a
+//                second place for a book about two), which file second copies in Regional Studies
+// plus the audience (Young Adult and Children's second copies), a confidence, a short reason and suggested terms.
+// The model is its own setting (task book_classifier; Sonnet). An answer is kept and reused while the book's facts
+// and the scheme are the same. The trial shows answers beside today's labels; a run (the backlog, on a click) applies
+// sure and likely answers without conflicts to book_class with Undo, and sends the rest to the review list.
+// Nothing else reads book_class yet (step 1); the pages switch over in step 2.
 const crypto = require('crypto');
 const G = require('./genres');
 const P = require('./placement');
 
-const TASK = 'book_enricher';          // the Book Enricher's model (Settings › AI): one AI setting for Books
-const VERSION = 4;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
+const TASK = 'book_classifier';       // its own model setting (Settings › AI, user 2026-12-02: Sonnet; the enricher stays on Haiku)
+const VERSION = 5;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
                      // 4 (2026-12-01, first v3 trial): History › Surveys; topics from the second subject too; places only for
                      // books about the place; a series' audience is its main one; fewer call-number flags; shorter reasons
                      // (2026-12-01, second trial: forgiving JSON, one retry, Science Fantasy only on SF or Fantasy: no new version,
                      // since the questions are unchanged)
+                     // 5 (2026-12-02): History may carry Society's topics (scheme.js SOCIAL); answers are applied (book_class)
 const LIMITS = { fictionTags: 3, topics: 2, propose: 3 };
 const S = require('./scheme');
 const TRIAL_SIZE = 30;
@@ -233,9 +235,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const years = it.bookIds.map(id => parseInt(String(book(id)?.first_published || book(id)?.year || '').slice(0, 4), 10)).filter(Number.isFinite);
     const forms = it.seriesId ? it.bookIds.map(id => ({ id, title: book(id)?.title, form: formOf(id) })).filter(x => x.form) : null;
     const proposal = answer ? proposalOf(answer, { callNumbers: cn, description: first.description, firstYear: years.length ? Math.min(...years) : null, forms }) : null;
-    db.prepare(`INSERT INTO book_classify_answers (item, book_ids, run_id, trial, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    const ins = db.prepare(`INSERT INTO book_classify_answers (item, book_ids, run_id, trial, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(it.item, JSON.stringify(it.bookIds), runId, trial ? 1 : 0, hash, model, answer ? JSON.stringify(answer) : null, proposal ? JSON.stringify(proposal) : null, answer?.confidence || null, cost || null, error);
-    return { answer, proposal, cost, error, reused: !!kept };
+    return { id: Number(ins.lastInsertRowid), answer, proposal, cost, error, reused: !!kept };
   }
 
   // ── The trial: the named books, then a spread of fiction series and non-fiction sections ──
@@ -260,51 +262,180 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return itemsFor(chosen).slice(0, n);
   }
 
+  // ── Applied classifications (step 1 of the cutover, 2026-12-02): stored per book; nothing else reads them yet ──
+  // A run (the backlog on a click, later each new import) applies "sure" and "likely" answers without conflicts, with
+  // Undo; the rest wait in the review list. A book changed by hand (genres or tags locked) is never classified again.
+  db.exec(`CREATE TABLE IF NOT EXISTS book_class (
+      book_id TEXT PRIMARY KEY, kind TEXT NOT NULL, home TEXT NOT NULL, shelf TEXT, second TEXT, second_shelf TEXT,
+      tags TEXT NOT NULL DEFAULT '[]',          -- fiction: tags; non-fiction: topics
+      period TEXT, form TEXT, audience TEXT, main_place TEXT, second_place TEXT, regions TEXT NOT NULL DEFAULT '[]',
+      source TEXT NOT NULL,                     -- classifier | admin
+      answer_id INTEGER, run_id TEXT, confidence TEXT, updated_at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS book_class_runs (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT, model TEXT, started_at TEXT, finished_at TEXT,
+      items INTEGER NOT NULL DEFAULT 0, applied INTEGER NOT NULL DEFAULT 0, review INTEGER NOT NULL DEFAULT 0,
+      skipped INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, undone_at TEXT);
+    CREATE TABLE IF NOT EXISTS book_class_undo (run_id TEXT NOT NULL, book_id TEXT NOT NULL, before TEXT, PRIMARY KEY (run_id, book_id));`);
+  const COLS = ['book_id', 'kind', 'home', 'shelf', 'second', 'second_shelf', 'tags', 'period', 'form', 'audience', 'main_place', 'second_place', 'regions', 'source', 'answer_id', 'run_id', 'confidence'];
+  const classOf = id => db.prepare('SELECT * FROM book_class WHERE book_id = ?').get(id) || null;
+  const putClass = db.prepare(`INSERT OR REPLACE INTO book_class (${COLS.join(', ')}, updated_at) VALUES (${COLS.map(() => '?').join(', ')}, datetime('now'))`);
+  const handLocked = id => { const l = parse(db.prepare('SELECT locked FROM books WHERE id = ?').get(id)?.locked, []); return Array.isArray(l) && (l.includes('genres') || l.includes('tags')); };
+  // The flags that send an answer to the review list (the others only inform).
+  const CONFLICT = /^(Call number .+ says|No shelf in|No genre from|No subject from|No description to read|The reply did not say)/;
+  const routeOf = (answer, proposal) => (!answer || !proposal?.home ? 'review' : answer.confidence === 'unsure' ? 'review' : (proposal.flags || []).some(f => CONFLICT.test(f)) ? 'review' : 'apply');
+  // One book's row from an item's proposal (a series' books share it; each book keeps its own form).
+  function rowOf(id, answer, proposal, { answerId, runId }) {
+    const p = proposal;
+    if (p.kind === 'fiction') {
+      const form = p.forms ? p.forms.find(f => f.id === id)?.form || null : p.form || null;
+      return [id, 'fiction', p.home.genre, null, p.second?.genre || null, null, JSON.stringify(p.tags || []), p.period || null, form, answer.audience || 'adult',
+        null, null, '[]', 'classifier', answerId, runId, answer.confidence];
+    }
+    return [id, 'nonfiction', p.home.subject, p.home.shelf || null, p.second?.subject || null, p.second?.shelf || null, JSON.stringify(p.topics || []), null, null, answer.audience || 'adult',
+      p.mainPlace || null, p.secondPlace || null, JSON.stringify(p.regions || []), 'classifier', answerId, runId, answer.confidence];
+  }
+  // Apply one answer to its books (those not locked by hand); the rows as they were are kept for Undo.
+  function applyAnswer(answerId, runId) {
+    const a = db.prepare('SELECT * FROM book_classify_answers WHERE id = ?').get(answerId);
+    const answer = parse(a?.answer, null), proposal = parse(a?.proposal, null);
+    if (!answer || !proposal?.home) return { applied: 0, skipped: 0 };
+    let applied = 0, skipped = 0;
+    db.transaction(() => {
+      for (const id of parse(a.book_ids, [])) {
+        const was = classOf(id);
+        if (handLocked(id) || was?.source === 'admin' || !book(id)) { skipped++; continue; }
+        db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before) VALUES (?, ?, ?)').run(runId, id, was ? JSON.stringify(was) : null);
+        putClass.run(...rowOf(id, answer, proposal, { answerId, runId }));
+        applied++;
+      }
+      db.prepare("UPDATE book_classify_answers SET status = 'applied' WHERE id = ?").run(answerId);
+    })();
+    return { applied, skipped };
+  }
+  function undoRun(runId) {
+    const run = db.prepare('SELECT * FROM book_class_runs WHERE id = ?').get(runId);
+    if (!run) throw Object.assign(new Error('No such run'), { status: 404 });
+    if (run.undone_at) throw Object.assign(new Error('That run was already undone'), { status: 409 });
+    if (job?.running) throw Object.assign(new Error('Wait for the classifier to finish'), { status: 409 });
+    let restored = 0, kept = 0;
+    db.transaction(() => {
+      for (const u of db.prepare('SELECT * FROM book_class_undo WHERE run_id = ?').all(runId)) {
+        const now = classOf(u.book_id);
+        if (now && now.run_id !== runId) { kept++; continue; }   // changed again since: left as it is
+        if (u.before) { const b = parse(u.before, {}); putClass.run(...COLS.map(c => b[c] ?? null)); }
+        else db.prepare('DELETE FROM book_class WHERE book_id = ?').run(u.book_id);
+        restored++;
+      }
+      db.prepare("UPDATE book_classify_answers SET status = 'undone' WHERE run_id = ? AND status = 'applied'").run(runId);
+      db.prepare("UPDATE book_class_runs SET undone_at = datetime('now') WHERE id = ?").run(runId);
+    })();
+    return { restored, kept };
+  }
+
+  // ── Jobs: the trial (nothing applied) and runs that apply (the backlog) ──
   let job = null;
-  function runTrial({ again = false, userId = null } = {}) {
+  function startJob(items, { kind, again = false, userId = null, label }) {
     if (job?.running) throw Object.assign(new Error('The classifier is already running'), { status: 409 });
-    if (!aiReady()) throw Object.assign(new Error('No AI key for the Book Enricher\'s model (Settings › AI)'), { status: 400 });
-    const items = pickTrial(), runId = crypto.randomUUID();
-    job = { running: true, runId, total: items.length, done: 0, failed: 0, reused: 0, cost: 0, current: null, errors: [], stop: false, startedAt: new Date().toISOString(), finishedAt: null };
+    if (!aiReady(TASK)) throw Object.assign(new Error('No AI key for the Book Classifier\'s model (Settings › AI)'), { status: 400 });
+    if (!items.length) throw Object.assign(new Error('Every book is classified already'), { status: 409 });
+    const runId = crypto.randomUUID(), trial = kind === 'trial';
+    if (!trial) db.prepare("INSERT INTO book_class_runs (id, kind, user_id, model, started_at, items) VALUES (?, ?, ?, ?, datetime('now'), ?)").run(runId, kind, userId, modelFor(TASK), items.length);
+    job = { kind, running: true, runId, total: items.length, done: 0, failed: 0, reused: 0, applied: 0, review: 0, skipped: 0, cost: 0, current: null, errors: [], stop: false, startedAt: new Date().toISOString(), finishedAt: null };
+    const j = job;
     const work = async () => {
       for (const it of items) {
-        if (job.stop) break;
-        job.current = it.name;
-        const r = await classify(it, { runId, trial: true, again });
-        job.cost += r.cost || 0; if (r.reused) job.reused++;
-        if (r.error) { job.failed++; if (job.errors.length < 30) job.errors.push(`${it.name}: ${r.error}`); if (job.failed >= 3 && job.done < 3) { job.errors.push('Stopped after 3 failures in a row.'); break; } }
-        job.done++;
+        if (j.stop) break;
+        j.current = it.name;
+        const r = await classify(it, { runId, trial, again });
+        j.cost += r.cost || 0; if (r.reused) j.reused++;
+        if (r.error) { j.failed++; if (j.errors.length < 30) j.errors.push(`${it.name}: ${r.error}`); if (j.failed >= 3 && j.done < 3) { j.errors.push('Stopped after 3 failures in a row.'); break; } }
+        else if (!trial) {
+          if (routeOf(r.answer, r.proposal) === 'apply') { const x = applyAnswer(r.id, runId); j.applied += x.applied; j.skipped += x.skipped; }
+          else { db.prepare("UPDATE book_classify_answers SET status = 'review' WHERE id = ?").run(r.id); j.review += it.bookIds.length; }
+        }
+        j.done++;
+        if (!trial) db.prepare('UPDATE book_class_runs SET applied = ?, review = ?, skipped = ?, failed = ?, cost = ? WHERE id = ?').run(j.applied, j.review, j.skipped, j.failed, j.cost, runId);
       }
     };
-    const label = `Book classifier trial: ${items.length} books and series`;
     (async () => {
       try { await (ai.run ? ai.run({ label, userId }, work) : work()); }
-      catch (e) { job.errors.push(e.message); }
-      finally { Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() }); logger?.info?.('books-classifier', `${label} finished`, { failed: job.failed, reused: job.reused, cost: Math.round(job.cost * 10000) / 100 + '¢' }); }
+      catch (e) { j.errors.push(e.message); }
+      finally {
+        Object.assign(j, { running: false, current: null, finishedAt: new Date().toISOString() });
+        if (!trial) db.prepare("UPDATE book_class_runs SET finished_at = datetime('now') WHERE id = ?").run(runId);
+        logger?.info?.('books-classifier', `${label} finished`, { applied: j.applied, review: j.review, skipped: j.skipped, failed: j.failed, reused: j.reused, cost: Math.round(j.cost * 10000) / 100 + '¢' });
+      }
     })();
     return job;
   }
+  const runTrial = ({ again = false, userId = null } = {}) => { const items = pickTrial(); return startJob(items, { kind: 'trial', again, userId, label: `Book classifier trial: ${items.length} books and series` }); };
+  // The backlog: every book not classified yet and not changed by hand; a series is one item.
+  function backlogItems() {
+    const done = new Set(db.prepare('SELECT book_id FROM book_class').all().map(r => r.book_id));
+    const waiting = new Set(db.prepare("SELECT book_ids FROM book_classify_answers WHERE status = 'review'").all().flatMap(r => parse(r.book_ids, [])));
+    const ids = db.prepare('SELECT id FROM books ORDER BY sort_title').all().map(r => r.id).filter(id => !done.has(id) && !waiting.has(id) && !handLocked(id));
+    return itemsFor(ids);
+  }
+  const runBacklog = ({ userId = null } = {}) => { const items = backlogItems(); return startJob(items, { kind: 'backlog', userId, label: `Book classifier: ${items.length} books and series` }); };
   const stop = () => { if (job) job.stop = true; return job; };
 
-  // What the trial found, beside today's labels and home.
+  // ── What the screens show ──
+  const titleOf = (item, ids) => {
+    const s = item.startsWith('series:') ? db.prepare('SELECT name FROM book_series WHERE id = ?').get(item.slice(7))?.name : null;
+    return s ? `${s} (series, ${ids.length} book${ids.length === 1 ? '' : 's'})` : book(ids[0])?.title;
+  };
+  const rowView = r => {
+    const ids = parse(r.book_ids, []), b = book(ids[0]) || {};
+    return { id: r.id, item: r.item, bookId: ids[0], title: titleOf(r.item, ids), books: ids.length, model: r.model ? modelName(r.model) : null, error: r.error,
+      now: { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), home: b.kind === 'nonfiction' ? PL.homeOf(ids[0]) : null },
+      answer: parse(r.answer, null), proposal: parse(r.proposal, null), cost: r.cost };
+  };
   function trialResults() {
     const last = db.prepare("SELECT run_id FROM book_classify_answers WHERE trial = 1 ORDER BY id DESC LIMIT 1").get()?.run_id;
-    if (!last) return [];
-    return db.prepare('SELECT * FROM book_classify_answers WHERE run_id = ? ORDER BY id').all(last).map(r => {
-      const ids = parse(r.book_ids, []), b = book(ids[0]) || {};
-      const s = r.item.startsWith('series:') ? db.prepare('SELECT name FROM book_series WHERE id = ?').get(r.item.slice(7))?.name : null;
-      return { item: r.item, bookId: ids[0], title: s ? `${s} (series, ${ids.length} book${ids.length === 1 ? '' : 's'})` : b.title, books: ids.length, model: r.model ? modelName(r.model) : null, error: r.error,
-        now: { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), home: b.kind === 'nonfiction' ? PL.homeOf(ids[0]) : null },
-        answer: parse(r.answer, null), proposal: parse(r.proposal, null), cost: r.cost };
-    });
+    return last ? db.prepare('SELECT * FROM book_classify_answers WHERE run_id = ? ORDER BY id').all(last).map(rowView) : [];
+  }
+  const reviewList = () => db.prepare("SELECT * FROM book_classify_answers WHERE status = 'review' ORDER BY id").all().map(rowView);
+  function applyReview(answerId, userId = null) {
+    const a = db.prepare("SELECT * FROM book_classify_answers WHERE id = ? AND status = 'review'").get(answerId);
+    if (!a) throw Object.assign(new Error('That answer is not waiting for review'), { status: 404 });
+    if (!parse(a.proposal, null)?.home) throw Object.assign(new Error('That answer has no home to apply'), { status: 400 });
+    const runId = crypto.randomUUID();
+    db.prepare("INSERT INTO book_class_runs (id, kind, user_id, model, started_at, finished_at, items) VALUES (?, 'review', ?, ?, datetime('now'), datetime('now'), 1)").run(runId, userId, a.model);
+    const x = applyAnswer(answerId, runId);
+    db.prepare('UPDATE book_class_runs SET applied = ?, skipped = ? WHERE id = ?').run(x.applied, x.skipped, runId);
+    return x;
+  }
+  function dismissReview(answerId) {
+    const r = db.prepare("UPDATE book_classify_answers SET status = 'dismissed' WHERE id = ? AND status = 'review'").run(answerId);
+    if (!r.changes) throw Object.assign(new Error('That answer is not waiting for review'), { status: 404 });
+    return { ok: true };
+  }
+  const runs = () => db.prepare("SELECT * FROM book_class_runs ORDER BY started_at DESC, rowid DESC LIMIT 12").all().map(r => ({ ...r, model: r.model ? modelName(r.model) : null }));
+  // The library by home, and the books under one home (to check before the cutover).
+  function summary() {
+    const total = db.prepare('SELECT COUNT(*) AS n FROM books').get().n;
+    // Each genre or subject with its books at home (n) and those with it as their second (also); one that is only ever a second shows too.
+    const homes = db.prepare(`SELECT kind, name AS home, SUM(home) AS n, SUM(also) AS also FROM (
+        SELECT kind, home AS name, 1 AS home, 0 AS also FROM book_class UNION ALL SELECT kind, second, 0, 1 FROM book_class WHERE second IS NOT NULL)
+      GROUP BY kind, name ORDER BY kind, n DESC, also DESC, name`).all();
+    const views = { regional: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE regions != '[]'").get().n,
+      youngAdult: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'young adult'").get().n, children: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'children'").get().n };
+    const locked = db.prepare('SELECT id FROM books').all().filter(b => handLocked(b.id)).length;
+    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class').get().n, locked, homes, views };
+  }
+  function booksUnder(home) {
+    return db.prepare(`SELECT c.*, b.title FROM book_class c JOIN books b ON b.id = c.book_id WHERE c.home = ? OR c.second = ? ORDER BY c.shelf, b.sort_title`).all(home, home)
+      .map(r => ({ id: r.book_id, title: r.title, kind: r.kind, home: r.home, shelf: r.shelf, second: r.second, secondShelf: r.second_shelf, tags: parse(r.tags, []), period: r.period, form: r.form,
+        audience: r.audience, places: [r.main_place, r.second_place].filter(Boolean), regions: parse(r.regions, []), confidence: r.confidence, also: r.home !== home }));
   }
   function perItem() {
-    const r = db.prepare('SELECT AVG(cost) AS c, COUNT(*) AS n FROM (SELECT cost FROM book_classify_answers WHERE cost > 0 ORDER BY id DESC LIMIT 50)').get();
-    if (r?.n >= 5) return r.c;
     const m = modelFor(TASK);
-    return m ? estimateCost(m, { input_tokens: 3200, output_tokens: 250 }) || 0 : 0;
+    const r = m ? db.prepare('SELECT AVG(cost) AS c, COUNT(*) AS n FROM (SELECT cost FROM book_classify_answers WHERE cost > 0 AND model = ? ORDER BY id DESC LIMIT 50)').get(m) : null;
+    if (r?.n >= 5) return r.c;
+    return m ? estimateCost(m, { input_tokens: 4500, output_tokens: 300 }) || 0 : 0;
   }
-  return { classify, itemsFor, pickTrial, runTrial, stop, trialResults, perItem, job: () => job, ready: () => !!aiReady(), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; } };
+  return { classify, itemsFor, pickTrial, runTrial, runBacklog, backlogItems, stop, trialResults, reviewList, applyReview, dismissReview, undoRun, runs, summary, booksUnder, classOf, perItem,
+    job: () => job, ready: () => !!aiReady(TASK), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; } };
 }
 
 function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...deps }) {
@@ -313,13 +444,20 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
     try { res.set('Cache-Control', 'no-store').json(await fn(req)); }
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The classifier failed. Please try again.' }); if (!e.status) logger?.warn?.('books-classifier', e.message); }
   };
+  const user = req => req.user?.sub || null;
   app.get('/api/admin/bookshelf/classify', requireAdmin, send(() => {
-    const items = C.pickTrial();
-    return { ready: C.ready(), model: C.model(), trial: { items: items.length, books: items.reduce((n, it) => n + it.bookIds.length, 0), estimate: items.length * C.perItem() },
-      job: C.job(), results: C.trialResults() };
+    const items = C.pickTrial(), backlog = C.backlogItems(), per = C.perItem();
+    return { ready: C.ready(), model: C.model(), trial: { items: items.length, books: items.reduce((n, it) => n + it.bookIds.length, 0), estimate: items.length * per },
+      backlog: { items: backlog.length, books: backlog.reduce((n, it) => n + it.bookIds.length, 0), estimate: backlog.length * per },
+      job: C.job(), results: C.trialResults(), review: C.reviewList(), runs: C.runs(), summary: C.summary() };
   }));
-  app.post('/api/admin/bookshelf/classify/trial', requireAdmin, send(req => ({ job: C.runTrial({ again: !!req.body?.again, userId: req.user?.sub || null }) })));
+  app.get('/api/admin/bookshelf/classify/home', requireAdmin, send(req => ({ books: C.booksUnder(String(req.query.home || '')) })));
+  app.post('/api/admin/bookshelf/classify/trial', requireAdmin, send(req => ({ job: C.runTrial({ again: !!req.body?.again, userId: user(req) }) })));
+  app.post('/api/admin/bookshelf/classify/backlog', requireAdmin, send(req => ({ job: C.runBacklog({ userId: user(req) }) })));
   app.post('/api/admin/bookshelf/classify/stop', requireAdmin, send(() => ({ job: C.stop() })));
+  app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));
+  app.post('/api/admin/bookshelf/classify/review/:id/dismiss', requireAdmin, send(req => C.dismissReview(Number(req.params.id))));
+  app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
   return C;
 }
 

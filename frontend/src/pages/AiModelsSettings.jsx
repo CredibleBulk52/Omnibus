@@ -89,7 +89,7 @@ export default function AiModelsSettings({ compact = false, children }) {
   const RECAP = new Set(['web_lookup', 'recap_web', 'recap_reader']);
   // The Books side's tasks (2026-11-26): their own group, so the Books Settings page shows where they are.
   const groupOf = t => (RECAP.has(t.id) ? 'recap' : USER_FACING.has(t.id) ? 'user' : t.id.startsWith('book_') ? 'books' : 'bg');
-  const BOOKS_GROUP = { title: 'Books', note: 'The Book Enricher: picks records, identifies books from their first pages, sorts genres, checks series and writes missing descriptions (once per new book; the backlog when an admin starts it).' };
+  const BOOKS_GROUP = { title: 'Books', note: 'The Book Enricher picks records, identifies books from their first pages, checks series and writes missing descriptions; the Book Classifier gives each book its home genre or subject, tags and places. Both run once per new book; the backlogs when an admin starts them.' };
   const GROUPS = {
     quick: { user: { title: 'Reader-facing · First stop', note: 'Takes every question: answers it, points to a saved reading order, or passes it on.' },
       bg: { title: 'Background tasks', note: 'Behind-the-scenes checks; readers never see these directly.' } },

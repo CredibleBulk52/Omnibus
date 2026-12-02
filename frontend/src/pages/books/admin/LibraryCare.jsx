@@ -47,9 +47,9 @@ function JobLine({ job, noun = 'book' }) {
   );
 }
 
-function NoKey({ ready }) {
+function NoKey({ ready, task = 'Book Enricher' }) {
   if (ready) return null;
-  return <p className="bka-warn">No AI key for the Book Enricher's model. Add one, or choose another model, in <Link to="/books/settings?group=ai">Settings › AI</Link>.</p>;
+  return <p className="bka-warn">No AI key for the {task}'s model. Add one, or choose another model, in <Link to="/books/settings?group=ai">Settings › AI</Link>.</p>;
 }
 
 // ── The book enricher ──────────────────────────────────────────────
@@ -710,50 +710,120 @@ function Labels({ genres, tags, home }) {
     {tags?.length > 0 && <span><b>Tags</b> {tags.join(', ')}</span>}
   </div>;
 }
+// One answer beside today's labels (the trial and the review list); the review list adds Apply and Skip.
+function AnswerRows({ rows, onApply, onSkip, busy }) {
+  return <table className="bka-cls-table">
+    <thead><tr><th scope="col">Book</th><th scope="col">Today</th><th scope="col">The classifier</th></tr></thead>
+    <tbody>{rows.map(r => {
+      const a = r.answer || {}, p = r.proposal || {};
+      return <tr key={r.id || r.item}>
+        <th scope="row"><Link to={`/books/book/${encodeURIComponent(r.bookId)}?tab=details`}>{r.title}</Link>
+          {a.confidence && <span className={`bka-cls-conf is-${a.confidence}`}>{CONF_LABEL[a.confidence]}</span>}</th>
+        <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} /></td>
+        <td>{r.error ? <p className="bka-error">{r.error}</p> : <>
+          <Proposal p={p} />
+          {a.reason && <p className="bka-cls-reason">{a.reason}</p>}
+          {p.flags?.length > 0 && <p className="bka-cls-flags">{p.flags.join(' · ')}</p>}
+          {a.propose?.length > 0 && <p className="bka-cls-propose">Suggests new terms: {a.propose.map(x => `${x.term} (${x.why})`).join('; ')}</p>}
+          {a.dropped?.length > 0 && <p className="bka-cls-dropped">Left out (not on the lists or not allowed here): {a.dropped.join(', ')}</p>}
+        </>}
+          {onApply && <div className="bka-actions">
+            <button type="button" className="bks-btn bks-btn-primary bka-small" disabled={busy || !p.home} onClick={() => onApply(r.id)}>Apply</button>
+            <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => onSkip(r.id)} title="Leave the book unclassified for now">Skip</button>
+          </div>}</td>
+      </tr>;
+    })}</tbody>
+  </table>;
+}
+const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books' };
+const VIEW_LINE = v => [v.regional && `${plural(v.regional, 'book')} in Regional Studies`, v.youngAdult && `${v.youngAdult} Young Adult`, v.children && `${v.children} Children's`].filter(Boolean).join(' · ');
+// The books under one home (and those with it as their second), to check before the pages switch over.
+function HomeBooks({ home }) {
+  const [rows, setRows] = useState(null), [error, setError] = useState('');
+  useEffect(() => { setRows(null); getJson(`/api/admin/bookshelf/classify/home?home=${encodeURIComponent(home)}`).then(d => setRows(d.books), e => setError(e.message)); }, [home]);
+  if (error) return <p className="bka-error">{error}</p>;
+  if (!rows) return <BkLoading />;
+  return <table className="bka-cls-table bka-cls-home-books">
+    <thead><tr><th scope="col">Book</th><th scope="col">Shelved</th><th scope="col">Tags and places</th></tr></thead>
+    <tbody>{rows.map(b => <tr key={b.id}>
+      <th scope="row"><Link to={`/books/book/${encodeURIComponent(b.id)}?tab=details`}>{b.title}</Link>{b.confidence && <span className={`bka-cls-conf is-${b.confidence}`}>{CONF_LABEL[b.confidence]}</span>}</th>
+      <td>{b.also ? <span className="bka-cls-also">Also here · home: {b.home}{b.shelf ? ` › ${b.shelf}` : ''}</span>
+        : <>{b.shelf || b.home}{b.second && <span className="bka-cls-also"> · also {b.second}{b.secondShelf ? ` › ${b.secondShelf}` : ''}</span>}</>}</td>
+      <td>{[...b.tags, b.period, b.form, ...b.places, b.audience !== 'adult' ? b.audience : null].filter(Boolean).join(', ') || '—'}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
+// ── The classifier (2026-12-02, step 1 of the cutover): classify the library, check it, review the rest; nothing visible changes yet ──
 export function ClassifierPanel() {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
-  const [onlyFlags, setOnlyFlags] = useState(false);
-  const go = async again => { setError(''); try { await post('/api/admin/bookshelf/classify/trial', { again }); } catch (e) { setError(e.message); } load(); };
+  const [onlyFlags, setOnlyFlags] = useState(false), [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null);
+  const act = async fn => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); load(); };
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
-  const running = d.job?.running;
+  const running = d.job?.running, s = d.summary;
   const rows = (d.results || []).filter(r => !onlyFlags || r.error || r.proposal?.flags?.length);
+  const per = d.backlog.estimate / Math.max(1, d.backlog.items);
+  const homes = kind => s.homes.filter(h => h.kind === kind);
+  const job = d.job;
   return (
     <div className="bka-classifier">
-      <p className="bka-hint">The classifier reads each book's description, its Library of Congress call number when it has one, and the book sites' subjects (as hints only), and answers from the lists:
-        a novel gets <strong>a home genre</strong>, a second genre only when it earns its place (never Science Fiction with Fantasy: a mix is tagged Science Fantasy), and a few tags;
-        a non-fiction book gets <strong>a subject and one of its shelves</strong>, a second subject only when it earns its place, and its main place, which files a second copy in Regional Studies.
-        Young-adult and children's books get a second copy in their own view. A series is decided once for all its books; each book's form (novella, short stories) is decided by rule.</p>
-      <p className="bka-hint"><strong>The trial</strong> asks about {plural(d.trial.items, 'book or series', 'books or series')} ({plural(d.trial.books, 'book')}), the books you named first, then a spread.
-        Nothing is changed: you compare the answers with today's labels below. {d.model ? `Model: ${d.model} · ${estimate(d.trial.items, d.trial.estimate / Math.max(1, d.trial.items))}.` : ''}
-        Answers are kept, and asked again only when a book's details or the lists change.</p>
-      <NoKey ready={d.ready} />
+      <p className="bka-hint">The classifier reads each book's description, its Library of Congress call number when it has one, and the book sites' subjects (as hints only), and answers from the Omnibus scheme:
+        a novel gets <strong>a home genre</strong>, a second genre only when it earns its place, and a few tags; a non-fiction book gets <strong>a subject and one of its shelves</strong>, a second subject only when it earns its place, and its main place (Regional Studies).
+        Young-adult and children's books get a second copy in their own view. A series is decided once for all its books.</p>
+      <p className="bka-hint"><strong>Sure and likely answers are applied</strong>; unsure answers and conflicts (such as a call number that disagrees) wait below for you. Books whose genres or tags you changed by hand are never classified.
+        Every run can be undone. <strong>Nothing on the library pages changes yet:</strong> check the results here first; the pages switch over in the next step.</p>
+      <NoKey ready={d.ready} task="Book Classifier" />
+
+      <h3 className="bka-sub">The library</h3>
+      <p>{plural(s.classified, 'book')} of {s.total.toLocaleString()} classified{s.locked ? ` · ${plural(s.locked, 'book')} changed by hand (left as they are)` : ''}{d.review.length ? ` · ${plural(d.review.length, 'answer')} waiting for you` : ''}.</p>
+      {d.backlog.items > 0 && <p className="bka-hint">To classify: {plural(d.backlog.items, 'book or series', 'books or series')} ({plural(d.backlog.books, 'book')}). {d.model ? `Model: ${d.model} · ${estimate(d.backlog.items, per)}.` : ''}</p>}
       <div className="bka-actions">
-        <button type="button" className="bks-btn bks-btn-primary" disabled={running || !d.ready} onClick={() => go(false)}>{d.results?.length ? 'Run the trial again' : 'Run the trial'}</button>
-        {d.results?.length > 0 && <button type="button" className="bks-btn" disabled={running || !d.ready} onClick={() => go(true)} title="Ask the AI again even where nothing changed">Ask again</button>}
-        {running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/classify/stop').then(load)}>Stop</button>}
-        {d.results?.length > 0 && <label className="bka-check"><input type="checkbox" checked={onlyFlags} onChange={e => setOnlyFlags(e.target.checked)} /> Only answers to look at</label>}
+        <button type="button" className="bks-btn bks-btn-primary" disabled={busy || running || !d.ready || !d.backlog.items} onClick={() => act(() => post('/api/admin/bookshelf/classify/backlog'))}>{s.classified ? 'Classify the rest' : 'Classify the library'}</button>
+        {running && <button type="button" className="bks-btn" onClick={() => act(() => post('/api/admin/bookshelf/classify/stop'))}>Stop</button>}
       </div>
-      {d.job && <p className="bka-job" role="status">{running ? `Asking… ${d.job.done} of ${d.job.total}${d.job.current ? ` · ${d.job.current}` : ''}` : `Last trial: ${d.job.done} of ${d.job.total} answered${d.job.reused ? ` (${d.job.reused} kept from before)` : ''}${d.job.failed ? ` · ${d.job.failed} failed` : ''}${d.job.cost ? ` · ${fmtCost(d.job.cost)}` : ''}`}</p>}
-      {d.job?.errors?.length > 0 && <details><summary>Problems</summary><ul>{d.job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
+      {job && job.kind !== 'trial' && <p className="bka-job" role="status">{running ? `Classifying… ${job.done} of ${job.total}${job.current ? ` · ${job.current}` : ''}` : 'Last run'}: applied {plural(job.applied, 'book')}, {job.review} for review{job.skipped ? `, ${job.skipped} left as changed by hand` : ''}{job.failed ? `, ${job.failed} failed` : ''}{job.reused ? ` (${job.reused} answers kept from before)` : ''} · {fmtCost(job.cost)}</p>}
+      {job?.errors?.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
       {error && <p className="bka-error" role="alert">{error}</p>}
-      {rows.length > 0 && <table className="bka-cls-table">
-        <thead><tr><th scope="col">Book</th><th scope="col">Today</th><th scope="col">The classifier</th></tr></thead>
-        <tbody>{rows.map(r => {
-          const a = r.answer || {}, p = r.proposal || {};
-          return <tr key={r.item}>
-            <th scope="row"><Link to={`/books/book/${encodeURIComponent(r.bookId)}?tab=details`}>{r.title}</Link>
-              {a.confidence && <span className={`bka-cls-conf is-${a.confidence}`}>{CONF_LABEL[a.confidence]}</span>}</th>
-            <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} /></td>
-            <td>{r.error ? <p className="bka-error">{r.error}</p> : <>
-              <Proposal p={p} />
-              {a.reason && <p className="bka-cls-reason">{a.reason}</p>}
-              {p.flags?.length > 0 && <p className="bka-cls-flags">{p.flags.join(' · ')}</p>}
-              {a.propose?.length > 0 && <p className="bka-cls-propose">Suggests new terms: {a.propose.map(x => `${x.term} (${x.why})`).join('; ')}</p>}
-              {a.dropped?.length > 0 && <p className="bka-cls-dropped">Left out (not on the lists or not allowed here): {a.dropped.join(', ')}</p>}
-            </>}</td>
-          </tr>;
-        })}</tbody>
-      </table>}
+
+      {s.classified > 0 && <>
+        <h3 className="bka-sub">By home</h3>
+        {['fiction', 'nonfiction'].map(k => homes(k).length > 0 && <div key={k} className="bka-cls-homes">
+          <h4>{k === 'fiction' ? 'Fiction' : 'Non-fiction'}</h4>
+          <div className="bka-chips">{homes(k).map(h => <button key={h.home} type="button" className={`bka-chip${home === h.home ? ' is-on' : ''}`} aria-pressed={home === h.home} onClick={() => setHome(home === h.home ? null : h.home)}>
+            {h.home} <strong>{h.n}{h.also ? ` +${h.also} also` : ''}</strong></button>)}</div>
+        </div>)}
+        {VIEW_LINE(s.views) && <p className="bka-hint">Second copies: {VIEW_LINE(s.views)}.</p>}
+        {home && <HomeBooks home={home} />}
+      </>}
+
+      {d.review.length > 0 && <>
+        <h3 className="bka-sub">Waiting for you ({d.review.length})</h3>
+        <p className="bka-hint">Apply the answer as it stands, or skip it to leave the book unclassified. Changing an answer by hand comes with the book page's controls in the next step.</p>
+        <AnswerRows rows={d.review} busy={busy || running} onApply={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/apply`))} onSkip={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/dismiss`))} />
+      </>}
+
+      {d.runs.length > 0 && <>
+        <h3 className="bka-sub">Recent runs</h3>
+        <ul className="bka-runs">{d.runs.map(r => <li key={r.id}>
+          <span>{sqlTime(r.started_at)} · {RUN_NAME[r.kind] || r.kind} · applied {plural(r.applied, 'book')}{r.review ? `, ${r.review} for review` : ''}{r.failed ? `, ${r.failed} failed` : ''} · {fmtCost(r.cost)}{r.model ? ` · ${r.model}` : ''}{r.undone_at ? ' · undone' : ''}</span>
+          {!r.undone_at && r.applied > 0 && r.finished_at && (confirmUndo === r.id ? <span className="bka-actions">
+            <button type="button" className="bks-btn bks-btn-primary" disabled={busy || running} onClick={() => act(async () => { await post(`/api/admin/bookshelf/classify/runs/${r.id}/undo`); setConfirmUndo(null); })}>Yes, undo {plural(r.applied, 'book')}</button>
+            <button type="button" className="bks-btn" onClick={() => setConfirmUndo(null)}>Cancel</button>
+          </span> : <button type="button" className="bks-btn bka-small" disabled={running} onClick={() => setConfirmUndo(r.id)}>Undo</button>)}
+        </li>)}</ul>
+      </>}
+
+      <details className="bka-cls-trial">
+        <summary>The trial ({plural(d.trial.items, 'book or series', 'books or series')}; nothing applied)</summary>
+        <p className="bka-hint">The books you named first, then a spread. Answers are kept, and asked again only when a book's details or the scheme change. {d.model ? `${estimate(d.trial.items, d.trial.estimate / Math.max(1, d.trial.items))}.` : ''}</p>
+        <div className="bka-actions">
+          <button type="button" className="bks-btn" disabled={busy || running || !d.ready} onClick={() => act(() => post('/api/admin/bookshelf/classify/trial', { again: false }))}>{d.results?.length ? 'Run the trial again' : 'Run the trial'}</button>
+          {d.results?.length > 0 && <button type="button" className="bks-btn" disabled={busy || running || !d.ready} onClick={() => act(() => post('/api/admin/bookshelf/classify/trial', { again: true }))} title="Ask the AI again even where nothing changed">Ask again</button>}
+          {d.results?.length > 0 && <label className="bka-check"><input type="checkbox" checked={onlyFlags} onChange={e => setOnlyFlags(e.target.checked)} /> Only answers to look at</label>}
+        </div>
+        {job?.kind === 'trial' && <p className="bka-job" role="status">{running ? `Asking… ${job.done} of ${job.total}${job.current ? ` · ${job.current}` : ''}` : `Last trial: ${job.done} of ${job.total} answered${job.reused ? ` (${job.reused} kept from before)` : ''}${job.failed ? ` · ${job.failed} failed` : ''}${job.cost ? ` · ${fmtCost(job.cost)}` : ''}`}</p>}
+        {rows.length > 0 && <AnswerRows rows={rows} />}
+      </details>
     </div>
   );
 }
