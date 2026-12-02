@@ -78,6 +78,35 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     if (u.protocol !== 'https:' || u.username || u.password) throw Error('Configure an HTTPS address for '+names[p]+'.');
     return u.origin;
   }
+  // A busy file host pauses all LibGen work for this source, including searches.
+  // Persist the deadline so restarting the worker cannot shorten Retry-After.
+  db.exec('CREATE TABLE IF NOT EXISTS book_download_source_pause (source TEXT PRIMARY KEY, due INTEGER NOT NULL, failures INTEGER NOT NULL)');
+  const sourcePause = db.prepare('SELECT due, failures FROM book_download_source_pause WHERE source=?');
+  const setPause = db.prepare('INSERT OR REPLACE INTO book_download_source_pause VALUES (?,?,?)');
+  const libgenKey = () => origin('libgen');
+  function pausedUntil() {
+    const due = sourcePause.get(libgenKey())?.due || 0;
+    return due > now() ? due : 0;
+  }
+  const pauseMessage = due => 'LibGen is temporarily unavailable. Next attempt after ' + new Date(due).toISOString() + '.';
+  async function libgenGet(url, options) {
+    const key = libgenKey();
+    const due = pausedUntil();
+    if (due) throw Object.assign(Error(pauseMessage(due)), { sourcePaused: true });
+    try {
+      return await http.get(url, options);
+    } catch (error) {
+      if (![429, 503].includes(error.response?.status)) throw error;
+      error.response.data?.destroy?.();
+      const prior = sourcePause.get(key);
+      const time = now();
+      const failures = prior && time - prior.due < 3600000 ? Math.min(prior.failures + 1, 4) : 1;
+      const deadline = Math.max(prior?.due || 0, time + 300000 * 2 ** (failures - 1),
+        retryAfter(error.response.headers?.['retry-after'], time));
+      setPause.run(key, deadline, failures);
+      throw Object.assign(Error(pauseMessage(deadline)), { sourcePaused: true });
+    }
+  }
   async function archivePage(url, params) {
     try {
       const mirror = new URL(url).origin;
@@ -113,7 +142,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     const q = [book.title,book.authors[0]].filter(Boolean).join(' ');
     const base = origin(provider);
     const { data, status = 200 } = anna ? await archivePage(base+'/search',{ q })
-      : await http.get(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' });
+      : await libgenGet(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' });
     if (anna) checkPage(data,status);
     if (typeof data !== 'string' || /<title>[^<]*(?:just a moment|access denied|captcha|ddos.guard)/i.test(data)) throw Error(names[provider]+' search is unavailable.');
     return parseResults(provider,data,book);
@@ -200,7 +229,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
         links = result.files;
         tried.add(result.partner);
       } else {
-        const response = await http.get(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' });
+        const response = await libgenGet(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' });
         links = [...String(response.data).matchAll(/href=["']((?:[^"']*\/)?get\.php\?[^"']+)["']/gi)].map(m => m[1].replace(/&amp;/gi,'&'));
       }
       if (!links?.length) throw Error(names[provider]+' did not return a file link.');
@@ -210,6 +239,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
           active.set(token,{phase:'connecting'});
           try { await fetchFile(row,raw,base); return; }
           catch (error) {
+            if (error.sourcePaused) throw error;
             lastError = error;
             if (provider === 'anna' && (error.response?.status === 429 || error.response?.headers?.['retry-after'])) throw error;
             if (!transient(error) || attempt === 1 || (provider === 'anna' && error.code !== 'ERANGE')) break;
@@ -230,7 +260,8 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     for (let hop = 0; hop <= 4; hop++) {
       if (url.protocol !== 'https:' || url.username || url.password) throw Error('The source returned an invalid HTTPS file address.');
       const network = url.origin === base ? {} : await publicRequestOptions(url,lookup);
-      const res = await http.get(url.href,{ ...opts, ...network, timeout:60000, signal:AbortSignal.timeout(10*60000),
+      const get = row.provider === 'libgen' ? libgenGet : (address, options) => http.get(address, options);
+      const res = await get(url.href,{ ...opts, ...network, timeout:60000, signal:AbortSignal.timeout(10*60000),
         headers:{ 'Accept-Encoding':'identity', ...(offset ? {Range:'bytes='+offset+'-'} : {}) }, decompress:false,
         responseType:'stream', validateStatus:s => [200,206,301,302,303,307,308,416].includes(s) });
       if (res.status === 416 || res.status === 206) {
@@ -286,6 +317,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     })();
     return true;
   }
+  let libgenActive = false;
   async function poll(job) {
     const row = db.prepare('SELECT * FROM book_download_direct WHERE token=?').get(job.token);
     if (!row) return job.protocol === 'anna' ? {failed:true,error:'Anna’s Archive transfer record is missing.'} : null;
@@ -295,6 +327,12 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     if (active.has(row.token)) return report(active.get(row.token));
     if (row.state === 'failed') return { failed:true, error:row.error };
     if (row.state === 'blocked') return { blocked:true, error:row.error || 'Retry the direct transfer.' };
+    if (row.provider === 'libgen') {
+      if (!enabled().includes('libgen')) return { blocked:true, error:'LibGen is disabled.' };
+      const due = pausedUntil();
+      if (due) return { progress:0, message:pauseMessage(due) };
+      if (libgenActive) return { progress:0, message:'Waiting for the current LibGen transfer' };
+    }
     const pending = snapshot(row.token);
     if (pending) return report(pending);
     if (active.size < 2) {
@@ -302,7 +340,9 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       const starting = {phase:free ? 'resolving' : 'connecting'};
       active.set(row.token,starting);
       if (row.state !== 'waiting') state(row.token,'fetching');
+      if (row.provider === 'libgen') libgenActive = true;
       download(row).catch(e => {
+        if (e.sourcePaused) { state(row.token,'queued'); return; }
         if (scheduleRetry(row,e)) return;
         let message = e.message;
         if (['ECONNRESET','ECONNABORTED','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','ERR_CANCELED'].includes(e.code) || message === 'aborted') {
@@ -313,7 +353,10 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
         }
         state(row.token,e.badRelease || e.response?.status===404 ? 'failed' : 'blocked',message);
       })
-        .finally(() => active.delete(row.token));
+        .finally(() => {
+          active.delete(row.token);
+          if (row.provider === 'libgen') libgenActive = false;
+        });
       return report(starting);
     }
     return { progress:0, message:'Waiting for a direct download slot' };
