@@ -38,6 +38,7 @@ test('ebook card shows inherited values, saves just the edit and tests the Books
  const api='/api/settings/ebook-downloads';
  const fields=Object.fromEntries(['sab_category','qbt_category','sab_client_dir','qbt_client_dir','libgen_url','aa_url','client_cleanup'].map(key => ['books_'+key,{value:'',source:'Default'}]));
  fields.books_qbt_category={value:'books',source:'From environment'};
+ fields.books_aa_key={configured:true,source:'Saved in app'};
  const config={fields,sab:{mount:'/book-downloads/sab'},qbt:{mount:'/book-downloads/qbt',host:'D:/Downloads/books'}};
  fetch.mockImplementation(async (url,opt) => ({ok:true,json:async()=>{
    if(url === api && opt?.method === 'PUT') {
@@ -54,7 +55,8 @@ test('ebook card shows inherited values, saves just the edit and tests the Books
  expect(input.value).toBe('books');
  expect(host.textContent).toContain('From environment');
  expect(host.textContent).toContain('/book-downloads/qbt');
- expect(host.querySelector('#connection-books_aa_key')).toBeNull();
+ expect(host.querySelector('#connection-books_aa_key').type).toBe('password');
+ expect(host.querySelector('#connection-books_aa_key').value).toBe('');
  expect(host.querySelector('#connection-books_aa_url')).not.toBeNull();
  expect(host.querySelector('#connection-books_libgen_url')).not.toBeNull();
  await act(async()=>{

@@ -126,7 +126,15 @@ export default function EbookDownloadConnections() {
       <details><summary>Ebook direct downloads</summary>
         <div className="settings-two-col">
           {field('books_libgen_url', 'LibGen HTTPS origin')}
-          {field('books_aa_url', 'Anna’s Archive HTTPS origin', 'Free downloads use the mirror’s queue. Verification opens in your browser.')}
+          {field('books_aa_url', 'Anna’s Archive HTTPS origin')}
+          <div className="form-group">
+            <label className="form-label" htmlFor="connection-books_aa_key">Anna’s Archive member key</label>
+            <input className="form-input" id="connection-books_aa_key" type="password" autoComplete="new-password"
+              disabled={busy} value={draft.books_aa_key || ''} onChange={e => edit('books_aa_key', e.target.value || undefined)} />
+            <small className="form-hint">{config.fields.books_aa_key?.source} · The member key is sent to the configured Anna’s Archive origin for fast downloads.</small>
+            {config.fields.books_aa_key?.configured && <button type="button" className="adm-btn" disabled={busy}
+              onClick={() => edit('books_aa_key', '')}>{draft.books_aa_key === '' ? 'Removal pending' : 'Remove saved key'}</button>}
+          </div>
         </div>
       </details>
       <div className="a-flex a-ai-c a-gap-10 a-mt-8">

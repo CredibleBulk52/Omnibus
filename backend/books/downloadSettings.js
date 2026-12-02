@@ -9,6 +9,7 @@ const definitions = {
   books_qbt_client_dir: ['/downloads/books', 'path'],
   books_libgen_url: ['', 'origin'],
   books_aa_url: ['', 'origin'],
+  books_aa_key: ['', 'secret'],
   // After an import (2026-12-01, user: remove the job and its files): 'on' or 'off'.
   books_client_cleanup: ['on', 'switch'],
   // Where Omnibus reads each client's finished downloads (2026-12-02, user: browse instead of a new Docker mount): a

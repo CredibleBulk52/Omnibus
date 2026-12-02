@@ -536,3 +536,32 @@ test('LibGen 500s report the failing stage, persist the pause per book and stop 
   assert.equal((await direct.poll({token})).blocked,true);
   assert.equal(calls,4);
 });
+
+
+test('AA member key resolves a selected record without sharing the key with search or the file request',async t => {
+  const db=new Database(':memory:'); t.after(()=>db.close());
+  const root=await fs.mkdtemp(path.join(tmpdir(),'aa-member-')); t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const data=Buffer.from('fixture public-domain ebook'), hash=createHash('md5').update(data).digest('hex');
+  const base='https://archive.test', key='fixture-member-key', calls=[];
+  const direct=createDirect({db,env:{BOOKS_AA_URL:base,BOOKS_AA_KEY:key,BOOKS_DDL_DIR:root},http:{get:async(url,opts)=>{
+    calls.push(url);
+    if (url===base+'/dyn/api/fast_download.json') {
+      assert.equal(opts.maxRedirects,0); assert.deepEqual(opts.params,{md5:hash,key});
+      return {status:200,data:{download_url:base+'/signed-file'}};
+    }
+    assert.ok(!JSON.stringify(opts).includes(key));
+    if (url===base+'/search') return {status:200,data:'<a href="/md5/'+hash+'"><b>Test Book</b><i>Ada Author</i><span>epub</span></a>'};
+    assert.equal(url,base+'/signed-file');
+    return {status:200,headers:{'content-length':String(data.length)},data:Readable.from([data])};
+  }}});
+  const [release]=await direct.search('anna',{title:'Test Book',authors:['Ada Author']});
+  assert.equal(release.confident,true);
+  const token='omnibus-book-'+randomUUID(); direct.submit(release,token);
+  for(let i=0;i<80;i++){
+    const result=await direct.poll({token});
+    if(result.file){assert.deepEqual(await fs.readFile(result.file),data);break;}
+    await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  assert.equal(db.prepare('SELECT state FROM book_download_direct WHERE token=?').get(token).state,'done');
+  assert.deepEqual(calls,[base+'/search',base+'/dyn/api/fast_download.json',base+'/signed-file']);
+});

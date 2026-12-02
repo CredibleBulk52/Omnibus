@@ -215,6 +215,29 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
   async function download(row) {
     const { provider,hash,token } = row;
     const base = origin(provider);
+    const memberKey = provider === 'anna' && value('books_aa_key');
+    if (memberKey) {
+      // The account credential goes only to the explicitly configured origin.
+      // Never include the request, response body, or signed URL in a queue message.
+      const response = await http.get(base + '/dyn/api/fast_download.json', {
+        ...opts, params:{md5:hash, key:memberKey}, responseType:'json', validateStatus:() => true,
+      }).catch(error => { throw Object.assign(Error('Could not reach the Anna’s Archive member API.'), {code:error.code}); });
+      const status = response.status;
+      const detail = String(response.data?.error || '');
+      if (/quota|limit|too_many/i.test(detail) || status === 429)
+        throw Error('Anna’s Archive member download allowance or rate limit reached. Retry after the allowance resets.');
+      if (/key|member|auth/i.test(detail) || [401,403].includes(status))
+        throw Error('Anna’s Archive declined member access. Check the key, membership, and mirror in Connections.');
+      if (status >= 500) throw Object.assign(Error('Anna’s Archive member API is temporarily unavailable.'), {
+        statusCode:status, retryAt:retryAfter(response.headers?.['retry-after'], now()),
+      });
+      const link = response.data?.download_url;
+      if (status !== 200 || detail || typeof link !== 'string' || !URL.canParse(link) || new URL(link).protocol !== 'https:')
+        throw Error('Anna’s Archive did not issue a member download link for this record. Check the mirror or choose another release.');
+      state(token,'fetching');
+      await fetchFile(row,link,base);
+      return;
+    }
     const tried = new Set();
     let lastError;
     do {

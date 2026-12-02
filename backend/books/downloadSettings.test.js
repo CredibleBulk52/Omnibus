@@ -44,9 +44,12 @@ test('ebook connections apply overrides, validate a completed path, and fall bac
   const changes = {books_qbt_category:'ebooks', books_qbt_client_dir:'D:\\Books', books_libgen_url:'https://fixture.invalid'};
   const saved = await (await call('PUT',changes)).json();
   assert.equal(saved.qbt.category,'ebooks');
-  assert.equal(saved.fields.books_aa_key,undefined);
+  assert.equal(saved.fields.books_aa_key.configured,false);
   assert.equal(saved.fields.books_aa_url.value,'');
-  assert.equal((await call('PUT',{books_aa_key:'unused'})).status,400);
+  const keyed = await (await call('PUT',{books_aa_key:'fixture-member-key'})).json();
+  assert.deepEqual(keyed.fields.books_aa_key,{configured:true,source:'Saved in app'});
+  assert.ok(secrets.isSealed(stored('books_aa_key')));
+  assert.equal(JSON.stringify(keyed).includes('fixture-member-key'),false);
   assert.deepEqual(direct.enabled,['libgen']);
   assert.equal((await call('PUT',{books_qbt_category:'invalid batch',books_qbt_client_dir:'relative'})).status,400);
   assert.equal(getSetting('books_qbt_category'),'ebooks');
