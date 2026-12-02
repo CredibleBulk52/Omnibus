@@ -42,40 +42,67 @@ async function candidates(start) {
   return files.sort((a, b) => formats.indexOf(path.extname(a).slice(1).toLowerCase()) - formats.indexOf(path.extname(b).slice(1).toLowerCase()) || a.localeCompare(b));
 }
 
-// A catalogue may put a series in the subtitle while an edition puts it in parentheses.
-function titleKey(title, book) {
+// Keep the series label separate from the work title. A missing catalog position
+// carries no evidence either way; two different numbers for the same series do.
+function numberedSeries(label) {
+  const match = String(label || '').trim().match(/^(.+?)[\s,]+(?:series[\s.,]+)?(?:book\s+|volume\s+|vol\.?\s+|#\s*)(\d+(?:\.\d+)?)$/i);
+  return match && { name:norm(match[1]), position:Number(match[2]) };
+}
+
+function titleEvidence(title, book, series) {
   const subtitle = norm(book.subtitle);
-  const serial = subtitle.match(/^(.+?) (?:series )?(?:book|volume|vol) (\d+)$/);
-  const names = (book.series || []).map(norm);
-  if (serial) names.push(serial[1]);
-  const position = book.position ?? serial?.[2];
-  function removable(tail) {
-    const text = norm(tail);
-    if (!text) return false;
-    if (text === subtitle || names.includes(text)) return true;
-    if (/^(?:a novel|(?:\d+(?:st|nd|rd|th) )?anniversary edition)$/.test(text)) return true;
-    const numbered = text.match(/^(.+?) (?:book|volume|vol) (\d+)$/);
-    return !!numbered && names.includes(numbered[1]) && position != null && Number(numbered[2]) === Number(position);
-  }
+  const numbers = [];
   let value = String(title || '').trim();
   while (value) {
     const tail = value.match(/\s*[([]([^()[\]]+)[)\]]$|\s*:\s*([^:]+)$|\s+(\d+(?:st|nd|rd|th) anniversary edition)$/i);
-    if (!tail || !removable(tail[1] || tail[2] || tail[3])) break;
+    if (!tail) break;
+    const label = tail[1] || tail[2] || tail[3];
+    const text = norm(label), numbered = numberedSeries(label);
+    if (numbered && series.has(numbered.name)) {
+      numbers.push(numbered);
+    } else if (text !== subtitle && !series.has(text)
+      && !/^(?:a novel|(?:\d+(?:st|nd|rd|th) )?anniversary edition)$/.test(text)) {
+      break;
+    }
     value = value.slice(0,tail.index).trim();
   }
-  const words = norm(value.replace(/,\s*(the|a|an)$/i,''));
-  return words.replace(/^(?:the|a|an) /,'');
+  return {title:norm(value.replace(/,\s*(the|a|an)$/i,'')).replace(/^(?:the|a|an) /,''), numbers};
 }
 
 function sameBook(book, embedded) {
   if (!embedded) return false;
   const expected = new Set((book.isbns || []).map(isbn13).filter(Boolean));
   if ([embedded.isbn, ...(embedded.isbns || [])].some(v => expected.has(isbn13(v)))) return true;
-  const title = titleKey(book.title,book);
-  if (!title || title !== titleKey(embedded.title,book)) return false;
   const person = a => norm(normalizePerson(a?.name || a)?.name);
   const authors = new Set((embedded.authors || []).map(person).filter(Boolean));
-  return (book.authors || []).some(a => authors.has(person(a)));
+  if (!(book.authors || []).some(a => authors.has(person(a)))) return false;
+
+  const series = new Set((book.series || []).map(norm).filter(Boolean));
+  const subtitle = numberedSeries(book.subtitle);
+  if (subtitle) series.add(subtitle.name);
+  const wanted = titleEvidence(book.title,book,series);
+  const file = titleEvidence(embedded.title,book,series);
+  if (!wanted.title || wanted.title !== file.title) return false;
+
+  const positions = new Map();
+  function agrees(name, position) {
+    if (!series.has(name) || position == null || String(position).trim() === '' || !Number.isFinite(Number(position))) return true;
+    const number = Number(position);
+    if (positions.has(name)) return positions.get(name) === number;
+    positions.set(name,number);
+    return true;
+  }
+  for (const [name,position] of Object.entries(book.seriesPositions || {})) {
+    if (!agrees(norm(name),position)) return false;
+  }
+  if (subtitle && !agrees(subtitle.name,subtitle.position)) return false;
+  if (series.size === 1 && !agrees([...series][0],book.position)) return false;
+  for (const item of wanted.numbers) if (!agrees(item.name,item.position)) return false;
+  // A series name alone cannot distinguish its volumes.
+  const seriesOnly = [...series].find(name => name.replace(/^(?:the|a|an) /,'') === wanted.title);
+  if (seriesOnly && !positions.has(seriesOnly) && (file.numbers.length || embedded.seriesIndex != null)) return false;
+  for (const item of file.numbers) if (!agrees(item.name,item.position)) return false;
+  return agrees(norm(embedded.series),embedded.seriesIndex);
 }
 
 async function metadata(file, ext) {

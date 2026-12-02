@@ -140,3 +140,33 @@ test('work identity accepts catalog and edition variations while distinguishing 
   assert.equal(sameBook(work,{title:work.title,authors:[]}),false);
   assert.equal(sameBook({isbns:['9780306406157']},{isbn:'0-306-40615-2'}),true);
 });
+
+test('a series name without a catalog position still identifies a distinct titled work', () => {
+  const work = {title:'The Silence of the Lambs', authors:['Thomas Harris'], series:['Hannibal Lecter'], subtitle:null};
+  const file = {title:'The Silence of the Lambs (Hannibal Lecter Book 2)', authors:[{name:'Thomas Harris'}]};
+  assert.ok(sameBook(work,file));
+  assert.ok(sameBook(work,{...file,title:'The Silence of the Lambs (Hannibal Lecter #2)'}));
+  assert.equal(sameBook(work,{...file,title:'Red Dragon (Hannibal Lecter Book 2)'}),false);
+  assert.equal(sameBook(work,{...file,title:'The Silence of the Lambs (Different Series Book 2)'}),false);
+  assert.equal(sameBook({...work,title:'Hannibal Lecter'},{...file,title:'Hannibal Lecter (Hannibal Lecter Book 2)'}),false);
+  assert.equal(sameBook({...work,title:'The Silence of the Lambs (Hannibal Lecter Book 1)'},file),false);
+  assert.equal(sameBook(work,{...file,series:'Hannibal Lecter',seriesIndex:'3'}),false);
+  assert.equal(sameBook({...work,seriesPositions:{'Hannibal Lecter':2.5}},file),false);
+});
+
+test('catalog retains positions alongside the series they belong to for ebook verification', () => {
+  const db = new Database(':memory:');
+  try {
+    initBooksSchema(db);
+    db.exec('CREATE TABLE book_download_wanted(id TEXT PRIMARY KEY, book TEXT)');
+    const catalog = require('./downloadCatalog').createDownloadCatalog(db);
+    const hit = {sourceId:'321',title:'Winter Sea',authors:[{name:'Rae Winter'}],
+      series:[{name:'Tides',position:'2'},{name:'Coastal Stories',position:'7'}]};
+    const book = catalog.record('hardcover',hit);
+    const wanted = catalog.get(book.id);
+    assert.deepEqual(wanted.seriesPositions,{'Tides':2,'Coastal Stories':7});
+    const file = {authors:['Rae Winter'],title:'Winter Sea (Coastal Stories Book 7)'};
+    assert.ok(sameBook(wanted,file));
+    assert.equal(sameBook(wanted,{...file,title:'Winter Sea (Coastal Stories Book 2)'}),false);
+  } finally { db.close(); }
+});

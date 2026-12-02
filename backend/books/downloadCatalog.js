@@ -48,6 +48,8 @@ function createDownloadCatalog(db) {
   }
   function record(source, hit) {
     if (!hit?.title || !hit.sourceId || hit.sourceId === 'undefined') return null;
+    const series = (Array.isArray(hit.series) ? hit.series : []).filter(x => typeof (x?.name || x) === 'string').slice(0,3);
+    const numbered = series.filter(x => x?.name && x.position != null && String(x.position).trim() && Number.isFinite(Number(x.position)));
     return save({ title: hit.title, subtitle: hit.subtitle, ids: { [source]: String(hit.sourceId) },
       authors: (hit.authors || []).filter(a => !a.role || ['author','editor'].includes(a.role)).map(a => a.name).filter(Boolean),
       isbns: [...new Set([hit.isbn13, hit.isbn10, ...(hit.isbns || [])].map(isbn13).filter(Boolean))],
@@ -55,7 +57,8 @@ function createDownloadCatalog(db) {
       // Shown in Find a book and used by its filters (2026-11-30); Hardcover's search leaves them empty.
       ...(hit.publisher ? { publisher: hit.publisher } : {}), ...(hit.language ? { language: String(hit.language).slice(0, 2).toLowerCase() } : {}),
       // Its series names: a release may carry them ("Red Dragon (Hannibal Lecter 1)") without being another book (2026-12-01).
-      ...(Array.isArray(hit.series) && hit.series.length ? { series: hit.series.map(x => x?.name || x).filter(v => typeof v === 'string' && v).slice(0, 3) } : {}) });
+      ...(series.length ? {series:series.map(x => x.name || x)} : {}),
+      ...(numbered.length ? {seriesPositions:Object.fromEntries(numbered.map(x => [x.name,Number(x.position)]))} : {}) });
   }
   return { get, record };
 }
