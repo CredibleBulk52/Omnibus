@@ -58,7 +58,7 @@ test('a download with no progress for a day while the client works on it is remo
   assert.equal(s.row('b2').status, 'tracking', 'not yet a day');
   s.later(hour); await s.worker.tick();
   const r = s.row('b2');
-  assert.equal(r.status, 'wanted'); assert.match(r.message, /No progress for 24 hours\. Removed it from qBittorrent with its files\. Looking for another release\./);
+  assert.equal(r.status, 'wanted'); assert.match(r.message, /No progress for 24 hours\. Removed the job from qBittorrent\. Looking for another release\./);
   assert.deepEqual(removed, ['h1']);
   assert.deepEqual(s.db.prepare('SELECT release_id FROM book_download_bad').all(), [{ release_id: 'r1' }]);
 });
@@ -77,7 +77,7 @@ test('after an import the job leaves the client: SABnzbd at once, qBittorrent on
   s.put('own', { status: 'imported', protocol: null, token: null });
   await s.worker.tick();
   assert.deepEqual(calls.sort(), ['nzb', 'tor']);
-  assert.equal(s.row('nzb').cleaned, 1); assert.match(s.row('nzb').message, /Removed from SABnzbd with its download files\./);
+  assert.equal(s.row('nzb').cleaned, 1); assert.match(s.row('nzb').message, /Confirmed job removal from SABnzbd\./);
   assert.equal(s.row('tor').cleaned, null);
   await s.worker.tick();
   assert.deepEqual(calls.sort(), ['nzb', 'tor'], 'the seeding torrent waits an hour');
@@ -88,6 +88,52 @@ test('after an import the job leaves the client: SABnzbd at once, qBittorrent on
   off.put('nzb', { status: 'imported', protocol: 'usenet', token: 'omnibus-book-n' });
   await off.worker.tick();
   assert.equal(off.row('nzb').cleaned, null);
+});
+
+test('an ebook catalogued during client preparation prevents submission, including under an edited library title', async t => {
+  const {personIdFor} = require('./scanner');
+  let submits = 0;
+  const release = {id:'r1',title:'Moon Library',confident:true,protocol:'usenet'};
+  const s = setup(t,{
+    search:async () => [release],
+    prepare:async () => {
+      s.db.exec("INSERT INTO books (id,title) VALUES ('old-library-id','The Moon Library (A Novel)')");
+      s.db.exec("INSERT INTO book_copies (id,book_id,format,path) VALUES ('c','old-library-id','epub','/lib/book.epub')");
+      const person = personIdFor('Alex Smith');
+      s.db.prepare("INSERT INTO book_people (id,name) VALUES (?,'Alex Smith')").run(person);
+      s.db.prepare("INSERT INTO book_credits(book_id,person_id) VALUES ('old-library-id',?)").run(person);
+    },
+    submit:async () => { submits++; },
+  });
+  s.put('wanted1',{});
+  await s.worker.tick();
+  assert.equal(submits,0);
+  assert.equal(s.row('wanted1').book_id,'old-library-id');
+  assert.equal(s.row('wanted1').status,'imported');
+});
+
+test('a second catalog record waits when the same release is already in flight', async t => {
+  let submits = 0;
+  const s = setup(t,{
+    search:async () => [{id:'same-release',protocol:'usenet',title:'Moon Library',confident:true}],
+    submit:async () => { submits++; return '123'; },
+  });
+  s.put('first',{});
+  s.put('second',{});
+  await s.worker.tick();
+  assert.equal(submits,1);
+  assert.match(s.row('second').message,/already acquiring/);
+});
+
+test('a failed manual selection waits for the reader to pick a replacement', async t => {
+  let searches = 0;
+  const s = setup(t,{poll:async () => ({failed:true}), search:async () => { searches++; return []; }});
+  s.put('one',{status:'tracking',protocol:'usenet',release_id:'failed-release',evidence:JSON.stringify({selection:'manual'})});
+  await s.worker.tick();
+  assert.equal(s.row('one').status,'pick-release');
+  s.later(hour);
+  await s.worker.tick();
+  assert.equal(searches,0);
 });
 
 test('release names: edition words, series tags and release groups are fine; another title or a tiny file needs a person', () => {

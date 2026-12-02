@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs/promises');
+const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { formats, norm } = require('./downloadClients');
@@ -109,8 +110,38 @@ async function metadata(file, ext) {
   const reader = ext === '.epub' ? readEpub : ext === '.pdf' ? readPdf : readMobi;
   return reader(file).catch(() => null);
 }
-async function verified(book, file, ext) {
-  return sameBook(book, await metadata(file,ext));
+async function digest(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+function selectedMatch(book, record, evidence, ext) {
+  if (!record?.title || record.authors?.length || evidence?.selection !== 'manual' ||
+      !evidence.confident || evidence.format !== ext.slice(1)) return false;
+  const identifiers = [record.isbn, ...(record.isbns || [])].map(isbn13).filter(Boolean);
+  if (identifiers.length && book.isbns?.length && !identifiers.some(id => book.isbns.includes(id))) return false;
+  // The selected release supplies the missing author only. Its embedded title and series must still agree.
+  return sameBook(book, { ...record, authors:book.authors, isbn:null, isbns:[] });
+}
+
+function reviewDirectory(root, id) {
+  return path.join(root, createHash('sha256').update(id).digest('hex'));
+}
+
+async function retain(file, directory) {
+  const ext = path.extname(file).toLowerCase();
+  await fs.mkdir(directory,{recursive:true});
+  const temp = path.join(directory, randomUUID()+'.part');
+  try {
+    await fs.copyFile(file,temp);
+    const record = await metadata(temp,ext);
+    if (!record || (ext === '.pdf' && !record.pages)) return null;
+    const key = await digest(temp) + ext;
+    await fs.rename(temp,path.join(directory,key));
+    return {key, filename:path.basename(file), title:record.title || null,
+      authors:(record.authors || []).map(a => a.name || a), format:ext.slice(1)};
+  } finally { await fs.rm(temp,{force:true}); }
 }
 
 function fileStem(book) {
@@ -123,21 +154,44 @@ function fileStem(book) {
   return name.trim().replace(/[. ]+$/, '').replace(/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i, '_$&') || 'Book';
 }
 
-async function importBook({ book, completed, getRoot, db, scanner }) {
+async function importBook({ book, completed, getRoot, db, scanner, evidence, reviewDir, confirmed }) {
   const files = await candidates(completed);
   if (!files.length) throw Error('No supported ebook found in the completed download. Check the folder for an EPUB, AZW3, MOBI or PDF.');
-  let source, first;
+  let source, first, catalogIdentity = false;
   for (const file of files) {
-    const record = await metadata(file,path.extname(file).toLowerCase());
+    const ext = path.extname(file).toLowerCase();
+    const record = await metadata(file,ext);
+    if (confirmed) {
+      if (!record || (ext === '.pdf' && !record.pages) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
+      source = file; catalogIdentity = true; break;
+    }
     if (sameBook(book,record)) { source = file; break; }
+    if (files.length === 1 && selectedMatch(book,record,evidence,ext)) { source = file; catalogIdentity = true; break; }
     if (!first) {
       const author = (record?.authors || []).map(a => a.name || a).join(', ');
       const identity = [record?.title,author].filter(Boolean).join(' by ');
       first = path.basename(file) + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : ' has insufficient readable metadata');
     }
   }
-  if (!source) throw Error('Could not verify “'+book.title+'” by '+book.authors.join(', ')+'. '+first+
-    (files.length > 1 ? ' ('+files.length+' ebook files checked).' : '.')+' Inspect the completed download or choose another release.');
+  if (!source) {
+    const options = [];
+    let limited = false;
+    if (reviewDir) {
+      let remaining = 512 * 1024 * 1024;
+      for (const file of files) {
+        const {size} = await fs.stat(file);
+        if (size > remaining) { limited = true; continue; }
+        const option = await retain(file,reviewDir);
+        if (option && !options.some(item => item.key === option.key)) { remaining -= size; options.push(option); }
+      }
+    }
+    const error = Error('Could not verify “'+book.title+'” by '+book.authors.join(', ')+'. '+first+
+      (files.length > 1 ? ' ('+files.length+' ebook files checked).' : '.')+
+      (options.length ? ' Review the retained file before importing.' : ' Inspect the completed download.')+
+      (limited ? ' Additional files exceed the review storage limit and remain in the completed folder.' : ''));
+    error.options = options;
+    throw error;
+  }
   const root = await fs.realpath(getRoot());
   const folderName = createHash('sha256').update(book.id).digest('hex').slice(0, 24);
   let dir = root;
@@ -148,18 +202,33 @@ async function importBook({ book, completed, getRoot, db, scanner }) {
   }
   const ext = path.extname(source).toLowerCase();
   const dest = path.join(dir, fileStem(book) + ext);
+  const expectedHash = confirmed?.slice(0,64) || (catalogIdentity ? await digest(source) : null);
+  const verified = async file => {
+    if (expectedHash && await digest(file) !== expectedHash) return false;
+    if (confirmed) return true;
+    const record = await metadata(file,ext);
+    return sameBook(book,record) || (catalogIdentity && selectedMatch(book,record,evidence,ext));
+  };
   // Publish a complete copy in one step. An interrupted scan can reuse this job's private copy.
   let existing;
   try { existing = await fs.lstat(dest); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  if (existing && (!existing.isFile() || !await verified(book, dest, ext))) throw Error('The existing import copy could not be verified. Inspect the library import folder.');
+  if (existing && (!existing.isFile() || !await verified(dest))) throw Error('The existing import copy could not be verified. Inspect the library import folder.');
   if (!existing) {
     const partial = path.join(dir, '.' + randomUUID() + '.part');
     try {
       await fs.copyFile(source, partial);
-      if (!await verified(book, partial, ext)) throw Error('The copied ebook failed verification. Retry when the download has finished writing.');
+      if (!await verified(partial)) throw Error('The copied ebook failed verification. Retry when the download has finished writing.');
       await fs.rename(partial, dest);
     }
     finally { await fs.rm(partial, { force: true }); }
+  }
+  if (catalogIdentity) {
+    const sidecar = path.join(dir,'metadata.json');
+    const identity = JSON.stringify({title:book.title, authors:book.authors});
+    try { await fs.writeFile(sidecar,identity,{flag:'wx'}); }
+    catch (error) {
+      if (error.code !== 'EEXIST' || await fs.readFile(sidecar,'utf8') !== identity) throw Error('The existing catalog sidecar differs from the confirmed book.');
+    }
   }
   const scan = await scanner.scanFolders([dir]);
   if (scan?.error) throw Error('The Books scanner could not import the file.');
@@ -167,5 +236,5 @@ async function importBook({ book, completed, getRoot, db, scanner }) {
   if (!copy) throw Error('The scanner did not catalogue the verified ebook.');
   return copy.book_id;
 }
-module.exports = { importBook, completedPath, candidates, sameBook };
+module.exports = { importBook, completedPath, candidates, sameBook, reviewDirectory };
 

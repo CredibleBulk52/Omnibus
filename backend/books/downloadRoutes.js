@@ -1,10 +1,11 @@
 'use strict';
 const { randomUUID } = require('crypto');
 const path = require('path');
+const fs = require('node:fs/promises');
 const { createClients } = require('./downloadClients');
-const { completedPath, importBook } = require('./downloadImport');
-const { bookIdFor } = require('./scanner');
-const { isbn13 } = require('./standard');
+const { completedPath, importBook, sameBook, reviewDirectory } = require('./downloadImport');
+const { bookIdFor, personIdFor } = require('./scanner');
+const { isbn13, normalizePerson } = require('./standard');
 const { norm } = require('./downloadClients');
 const { resolveSetting } = require('./downloadSettings');
 
@@ -14,7 +15,7 @@ const { createDirect } = require('./downloadDirect');
 
 const minute = 60000;
 const api = '/api/book-downloads';
-const editable = new Set(['wanted', 'review', 'setup', 'import-review','transfer-review']);
+const editable = new Set(['wanted', 'review', 'setup', 'import-review','transfer-review','pick-release']);
 function cache() {
   const rows = new Map();
   return {
@@ -29,7 +30,8 @@ function cache() {
 
 function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot, logger = null,
   clients = createClients(getSetting, qbtLogin), resolvePath = (protocol, file) => completedPath(protocol, file, process.env, getSetting),
-  direct = createDirect({ db, getSetting }), startWorker = true }) {
+  direct = createDirect({ db, getSetting }), startWorker = true,
+  reviewRoot = path.join(path.dirname(process.env.DB_PATH || '/appdata/omnibus.db'),'ebook-import-review') }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_wanted (
       id TEXT PRIMARY KEY, book TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '',
@@ -44,12 +46,16 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       at INTEGER, release_title TEXT, book_id TEXT
     );
     CREATE INDEX IF NOT EXISTS book_download_due ON book_download_wanted(status, due);
+    CREATE INDEX IF NOT EXISTS book_catalog_isbn ON books(isbn);
   `);
   // Reconcile legacy AA transfers once so completed files import and incomplete requests find another source.
   if (!direct.enabled.includes('anna')) db.exec("UPDATE book_download_wanted SET status='tracking',due=0 WHERE protocol='anna' AND status IN ('unconfirmed','transfer-review')");
   // After an import: what the books pipeline did with it, followed until it is filed and written (2026-11-30, user:
   // "are we logging that so i can tell?"). followed: JSON of the steps already reported; follow_until: ms.
   const wcols = new Set(db.prepare('PRAGMA table_info(book_download_wanted)').all().map(c => c.name));
+  for (const column of ['evidence','review_files','confirmed','cleanup_pending']) {
+    if (!wcols.has(column)) db.exec('ALTER TABLE book_download_wanted ADD COLUMN '+column+' TEXT');
+  }
   if (!wcols.has('followed')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN followed TEXT');
   if (!wcols.has('follow_until')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN follow_until INTEGER');
   // Holding up over time (2026-12-01): searches since the last grab (the wait grows), when the progress last moved
@@ -63,12 +69,37 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }
   const catalog = createDownloadCatalog(db), releases = cache(), busy = new Set();
   const read = id => db.prepare('SELECT * FROM book_download_wanted WHERE id=?').get(id);
-  const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE (i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?))) LIMIT 1");
-  const ownedByTitle = db.prepare('SELECT book_id FROM book_copies WHERE book_id=? LIMIT 1');
+  const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE c.kind='ebook' AND ((i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?)))) LIMIT 1");
+  const ownedByAlias = db.prepare(`SELECT i.book_id FROM book_download_ids a
+    JOIN book_identifiers i ON i.scheme=a.scheme AND i.value=a.value
+    WHERE a.work=? AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=i.book_id AND c.kind='ebook') LIMIT 1`);
+  const ownedByIsbn = db.prepare(`SELECT b.id AS book_id FROM books b WHERE isbn IN (SELECT value FROM json_each(?))
+    AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='ebook') LIMIT 1`);
+  const ownedByTitle = db.prepare(`SELECT b.id,b.title,b.subtitle,p.name,s.name AS series,e.position AS seriesIndex
+    FROM book_credits a JOIN book_people p ON p.id=a.person_id JOIN books b ON b.id=a.book_id
+    LEFT JOIN book_series_entries e ON e.book_id=b.id LEFT JOIN book_series s ON s.id=e.series_id
+    WHERE a.role IN ('author','editor') AND b.id IN
+      (SELECT book_id FROM book_credits WHERE person_id IN (SELECT value FROM json_each(?)) UNION SELECT ?)
+      AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='ebook') ORDER BY b.id`);
   function owned(book) {
-    const byId = ownedById.get(book.ids?.hardcover || '',book.ids?.google || '', JSON.stringify(book.isbns));
+    const isbns = JSON.stringify(book.isbns || []);
+    const byId = ownedById.get(book.ids?.hardcover || '',book.ids?.google || '',isbns) || ownedByAlias.get(book.id)
+      || (book.isbns?.length && ownedByIsbn.get(isbns));
     if (byId) return byId.book_id;
-    return book.authors.length && ownedByTitle.get(bookIdFor(book.title, book.authors[0]))?.book_id || null;
+    if (!book.authors.length) return null;
+    const people = book.authors.map(author => normalizePerson(author)?.name || author);
+    const matches = new Map();
+    for (const row of ownedByTitle.all(JSON.stringify(people.map(personIdFor)),bookIdFor(book.title,people[0]))) {
+      if (row.subtitle && book.subtitle && norm(row.subtitle) !== norm(book.subtitle)) continue;
+      if (!matches.has(row.id)) matches.set(row.id,{authors:new Set(),entries:[]});
+      const match = matches.get(row.id);
+      match.authors.add(row.name);
+      match.entries.push(row);
+    }
+    for (const [id,match] of matches) {
+      if (match.entries.every(row => sameBook(book,{...row,authors:[...match.authors]}))) return id;
+    }
+    return null;
   }
   const insertEvent = db.prepare('INSERT INTO book_download_events (wanted,title,status,message,at,release_title,book_id) VALUES (?,?,?,?,?,?,?)');
   // Every step also goes to the main log, so one search there shows a download's whole story.
@@ -127,22 +158,42 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   // client, and the next release looked for at once.
   async function giveUp(row, why) {
     let removed = false;
-    try { removed = await clients.remove(row); } catch (e) { logger?.warn?.('books-download', `${JSON.parse(row.book).title}: could not remove the job from ${CLIENT[row.protocol]}`, { error: e.message }); }
+    try { removed = await clients.remove(row); } catch {
+      return update(row.id,'unconfirmed',why+' Could not confirm client cleanup. Checking this job again before trying another release.',15*minute,{cleanup_pending:why});
+    }
     db.transaction(() => {
       db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id, row.release_id);
-      update(row.id, 'wanted', `${why}${removed ? ` Removed it from ${CLIENT[row.protocol]} with its files.` : ''} Looking for another release.`, 0, { progress: 0, progress_at: null, searches: 0 });
+      const manual = JSON.parse(row.evidence)?.selection === 'manual';
+      const next = manual ? 'Choose another release.' : 'Looking for another release.';
+      update(row.id, manual ? 'pick-release' : 'wanted', `${why}${removed ? ` Removed the job from ${CLIENT[row.protocol]}.` : ''} ${next}`, 0, { progress: 0, progress_at: null, searches: 0, cleanup_pending:null });
     })();
   }
   const prepare = protocol => direct.handles(protocol) ? Promise.resolve() : clients.prepare(protocol);
   async function grab(book, release, ready = false) {
-    const inLibrary = owned(book);
-    if (inLibrary) return update(book.id, 'imported', 'Already in your library.', 0, { book_id: inLibrary });
     try { if (!ready) await prepare(release.protocol); }
     catch (e) { return update(book.id, 'setup', note(e, 'Check the download client connection and books category.'), 15 * minute); }
     const token = 'omnibus-book-' + randomUUID();
+    const inLibrary = owned(book);
+    if (inLibrary) return update(book.id, 'imported', 'Already in your library.', 0, { book_id: inLibrary, cleaned:1 });
+    // Check again after the asynchronous search/connection check. Reserving this job below is synchronous.
+    const others = db.prepare("SELECT book,release_id,evidence FROM book_download_wanted WHERE id<>? AND status IN ('tracking','unconfirmed','importing','import-review','transfer-review')").all(book.id);
+    for (const other of others) {
+      const activeBook = JSON.parse(other.book);
+      if (other.release_id === release.id || (release.hash && release.hash === JSON.parse(other.evidence)?.checksum)) {
+        return update(book.id,'wanted','Another request is already acquiring this release.',15*minute);
+      }
+      if (activeBook.ids?.hardcover && book.ids?.hardcover && activeBook.ids.hardcover !== book.ids.hardcover) continue;
+      if (activeBook.subtitle && book.subtitle && norm(activeBook.subtitle) !== norm(book.subtitle)) continue;
+      const positions = Object.entries(activeBook.seriesPositions || {});
+      if (!positions.some(([name,pos]) => book.seriesPositions?.[name] != null && Number(book.seriesPositions[name]) !== Number(pos))
+        && sameBook(book,activeBook)) return update(book.id,'wanted','Another request is already acquiring this book.',15*minute);
+    }
+    const evidence = JSON.stringify({selection:ready ? 'automatic' : 'manual', source:release.indexer || release.protocol,
+      format:release.format || null, confident:!!release.confident, checksum:release.hash || null});
     // Save the unique client marker before the external request. A timeout or restart reconciles this attempt.
     update(book.id, 'tracking', 'Waiting for the download client.', 15000, { token, submitted: Date.now(), release_id: release.id,
-      release_title: release.title, protocol: release.protocol, client_id: null, completed: null, progress: 0 });
+      release_title: release.title, protocol: release.protocol, client_id: null, completed: null, progress: 0,
+      evidence, confirmed:null, review_files:null, cleaned:null, progress_at:null });
     try {
       const clientId = await (direct.handles(release.protocol) ? direct : clients).submit(release, token);
       if (release.browser) update(book.id,'transfer-review','Attach the file downloaded in your browser.',0,{client_id:clientId});
@@ -152,10 +203,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   async function run(row) {
     const book = JSON.parse(row.book);
     if (row.status === 'wanted' || row.status === 'review') {
+      const present = owned(book);
+      if (present) return update(row.id, 'imported', 'Already in your library.', 0, { book_id: present, cleaned:1 });
       const published = Date.parse(book.date);
       if (published > Date.now()) return update(row.id,'wanted','Scheduled for publication on '+book.date+'.',published-Date.now());
-      const present = owned(book);
-      if (present) return update(row.id, 'imported', 'Already in your library.', 0, { book_id: present });
       let list;
       try { list = await choices(book); }
       catch (e) { return update(row.id, 'wanted', note(e, 'Prowlarr search failed. Will retry in 15 minutes.'), 15 * minute); }
@@ -179,12 +230,21 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       let transfer;
       try { transfer = await (direct.handles(row.protocol) ? direct : clients).poll(row); }
       catch { return update(row.id, 'tracking', 'Cannot reach the download client. Will retry.', minute); }
+      if (row.cleanup_pending) {
+        if (!transfer || (!transfer.file && transfer.active && transfer.progress === row.progress)) return giveUp(row,row.cleanup_pending);
+        db.prepare('UPDATE book_download_wanted SET cleanup_pending=NULL WHERE id=?').run(row.id);
+      }
       if (!transfer) {
         const late = Date.now() - row.submitted > 10 * minute;
         return update(row.id, late ? 'unconfirmed' : 'tracking', late ? 'No matching client job. Check the client before choosing a new release.' : 'Waiting for the client to report this job.', minute);
       }
       if (transfer.blocked) return update(row.id,'transfer-review',transfer.error,0);
       if (transfer.failed) {
+        if (JSON.parse(row.evidence)?.selection === 'manual') {
+          if (direct.handles(row.protocol)) return update(row.id,'transfer-review',transfer.error || 'Retry the selected release or choose another.',0);
+          db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id,row.release_id);
+          return update(row.id,'pick-release','The selected release failed in the client. Choose another release.',0);
+        }
         db.transaction(() => {
           db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id, row.release_id);
           update(row.id, 'wanted', (transfer.error || 'Download failed.') + ' Looking for another release.', 0);
@@ -204,17 +264,28 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     }
     if (row.status === 'importing') {
       try {
-        const file = direct.handles(row.protocol) ? row.completed : await resolvePath(row.protocol, row.completed);
-        const id = await importBook({ book, completed: file, scanner, getRoot, db });
+        const present = owned(book);
+        if (present) {
+          update(row.id,'imported','Already in your library. Skipped a second import.',0,{ book_id:present, cleaned:1, review_files:null, confirmed:null });
+          await clearReview(row.id);
+          return;
+        }
+        const reviewDir = reviewDirectory(reviewRoot,row.id);
+        const file = row.confirmed ? path.join(reviewDir,row.confirmed) :
+          direct.handles(row.protocol) ? row.completed : await resolvePath(row.protocol, row.completed);
+        const id = await importBook({ book, completed: file, scanner, getRoot, db, evidence:JSON.parse(row.evidence),
+          confirmed:row.confirmed, reviewDir });
         db.transaction(() => {
           const put = db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id,scheme,value) VALUES (?,?,?)');
           for (const [scheme,value] of Object.entries(book.ids || {})) put.run(id,scheme,value);
-          update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id, followed: '{}', follow_until: Date.now() + 7 * 1440 * minute });
+          update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id, followed: '{}', follow_until: Date.now() + 7 * 1440 * minute, review_files:null, confirmed:null });
         })();
       } catch (e) {
         // Metadata alone cannot prove that a completed file should be removed from the client.
-        return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0);
+        return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0,
+          e.options?.length ? {review_files:JSON.stringify(e.options), confirmed:null} : {});
       }
+      await clearReview(row.id);
       if (direct.handles(row.protocol)) await direct.discard(row.token);
       // Handed to the books pipeline: lookup, one AI review, writing, renaming and filing.
       let handoff = 'nothing';
@@ -223,6 +294,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       update(row.id, 'imported', handoff === 'queued' ? 'Imported. The lookup waits for the current metadata run to finish.'
         : handoff === 'nothing' ? 'Imported. Automatic lookup is off: look it up from Manage library or its metadata page.' : 'Imported. Looking it up now.', 0);
     }
+  }
+  async function clearReview(id) {
+    try { await fs.rm(reviewDirectory(reviewRoot,id),{recursive:true,force:true}); }
+    catch (error) { logger?.warn?.('books-download','Could not remove retained review copies.',{id,error:error.message}); }
   }
   // What happened to imported books since the last check (see followed above). Each step is reported once.
   const bookState = db.prepare('SELECT title, metadata_status, looked_up_at, ai_enriched_at, written_at FROM books WHERE id = ?');
@@ -269,7 +344,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       try { result = await clients.cleanup(row); }
       catch (e) { db.prepare('UPDATE book_download_wanted SET due=? WHERE id=?').run(Date.now() + 60 * minute, row.id); logger?.warn?.('books-download', `${JSON.parse(row.book).title}: could not clean up ${CLIENT[row.protocol]}`, { error: e.message }); continue; }
       if (result === 'seeding') { db.prepare('UPDATE book_download_wanted SET due=? WHERE id=?').run(Date.now() + 60 * minute, row.id); continue; }
-      if (result === 'removed') update(row.id, 'imported', `Removed from ${CLIENT[row.protocol]} with its download files.`, 0, { cleaned: 1 });
+      if (result === 'removed') update(row.id, 'imported', `Confirmed job removal from ${CLIENT[row.protocol]}.`, 0, { cleaned: 1 });
       else db.prepare('UPDATE book_download_wanted SET cleaned=1 WHERE id=?').run(row.id);
     }
   }
@@ -380,10 +455,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }));
   app.get(api, access, handle(req => {
     const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';
-    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,
+    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,
       (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
       FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(row => ({
-        ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons),
+        ...row, book:JSON.parse(row.book), reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
       ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
       }));
   }));
@@ -395,9 +470,14 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const rows = list.map(({url,hash,...release}) => release);
     return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}) } : rows;
   }));
-  app.post(api + '/:id/want', access, handle(req => { add(bookOf(req.params.id)); return { ok: true }; }));
+  app.post(api + '/:id/want', access, handle(req => {
+    const book = bookOf(req.params.id);
+    if (owned(book)) throw fault('This ebook is already in your library.');
+    add(book); return { ok:true };
+  }));
   app.post(api + '/:id/grab', access, handle(async req => {
     const id = req.params.id, book = bookOf(id), row = read(id);
+    if (owned(book)) throw fault('This ebook is already in your library.');
     if (busy.has(id) || (row && !editable.has(row.status))) throw fault('This request is already active. Refresh Wanted.');
     const release = req.body?.archiveRecord ? direct.browserRelease(book, req.body.archiveRecord, req.body.format) : releases.get(id + '/' + String(req.body?.release));
     if (!release) throw fault('Refresh Releases before choosing a download.');
@@ -417,6 +497,14 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       update(row.id,'tracking','Browser download verified. Ready to import.',0);
     } finally { busy.delete(row.id); }
     return {ok:true};
+  }));
+  app.post(api + '/:id/confirm-file', access, handle(req => {
+    const row = read(req.params.id), key = req.body?.file;
+    if (row?.status !== 'import-review' || busy.has(row.id) || req.body?.release !== row.release_id ||
+        typeof key !== 'string' || !/^[a-f0-9]{64}\.(epub|mobi|azw3|pdf)$/.test(key) ||
+        !JSON.parse(row.review_files || '[]').some(f => f.key === key)) throw fault('Refresh the queue and select a retained file from this release.');
+    update(row.id,'importing','Importing the file you confirmed.',0,{confirmed:key});
+    return {ok:true,status:'importing'};
   }));
   app.post(api + '/:id/retry', access, handle(async req => {
     const row = read(req.params.id);
@@ -441,6 +529,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       db.prepare('DELETE FROM book_download_wanted WHERE id=?').run(req.params.id);
     })();
     if (row && direct.handles(row.protocol)) await direct.discard(row.token);
+    if (row) await clearReview(row.id);
     return { ok: true };
   }));
   return { tick, monitor };

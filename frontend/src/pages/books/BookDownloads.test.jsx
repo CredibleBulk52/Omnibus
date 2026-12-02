@@ -7,19 +7,22 @@ vi.mock('../../App',() => ({isAdmin:() => true}));
 
 test('Wanted opens release choices inline and Logs links an imported book to its catalogue page', async () => {
   const book = { id: '10', title: 'The Long Tide', authors: ['T. Reader'] };
-  const jobs = [{ id: book.id, book, status: 'review', message: 'Choose a release.' }];
+  const jobs = [{ id: book.id, book, status: 'review', message: 'Choose a release.', reasons: ['Following T. Reader'], due: 1700000000000 }];
   const events = [{ seq: 1, title: 'A Salt History', message: 'Imported into your library.', at: 1700000000000, book_id: 'bk_salt' }];
   const host = document.createElement('div'), root = createRoot(host);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
     const routes = {
       '/api/book-downloads?current=1': jobs, '/api/book-downloads/monitor':[], '/api/book-downloads/activity': events,
-      '/api/book-downloads/10/releases?details=1': {warnings:[],rows:[{ id: 'release1', title: 'The Long Tide EPUB', protocol: 'torrent', size: 20000 }]}
+      '/api/book-downloads/10/releases?details=1': {warnings:[],rows:[
+        { id: 'release1', title: 'The Long Tide EPUB', indexer:'Tide Tracker', protocol: 'torrent', size: 20000, seeders:12, leechers:0 },
+        { id: 'release2', title: 'The Long Tide AZW3', protocol:'usenet', ageDays:4 },
+      ]}
     };
     if (url.endsWith('/grab')) {
       expect(opts.method).toBe('POST');
       expect(JSON.parse(opts.body)).toEqual({ release: 'release1' });
-      jobs[0] = { ...jobs[0], status: 'tracking', message: 'Sent to the download client.' };
+      jobs[0] = { ...jobs[0], status: 'tracking', protocol:'torrent', progress:37, message: 'Downloading' };
       return { ok: true, json: async () => ({ ok: true,status:'tracking' }) };
     }
     return { ok: true, json: async () => routes[url] };
@@ -29,13 +32,49 @@ test('Wanted opens release choices inline and Logs links an imported book to its
     await act(async () => root.render(<MemoryRouter><BookDownloads /></MemoryRouter>));
     expect(host.textContent).toContain('No series followed yet');
     await act(async () => [...host.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Wanted')).click());
+    expect(host.textContent).toContain('Needs attention');
+    expect(host.textContent).toContain('Following T. Reader');
+    expect(host.textContent).toContain('Next search');
     await click('Releases');
     expect(host.querySelector('section[aria-label="Releases for The Long Tide"]').textContent).toContain('qBittorrent');
+    expect(host.textContent).toContain('Posted 4 days ago');
+    await act(async () => [...host.querySelectorAll('.bks-dl-methods button')].find(b => b.textContent.startsWith('Torrent')).click());
+    expect(host.textContent).toContain('Tide Tracker');
+    expect(host.textContent).toContain('12 seeders');
+    expect(host.textContent).toContain('0 leechers');
+    expect(host.textContent).not.toContain('Posted 4 days ago');
     await click('Grab release');
-    expect(host.textContent).toContain('Sent to the download client.');
+    expect(host.textContent).toContain('Downloading');
+    expect(host.querySelector('progress').value).toBe(37);
     expect(host.textContent).not.toContain('Grab release');
     await click('Logs');
     expect(host.querySelector('a').getAttribute('href')).toBe('/books/book/bk_salt');
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test('Queue confirms the retained file for the displayed release without another grab', async () => {
+  const book = {id:'b1',title:'Moon Library',authors:['Alex Smith']};
+  const file = {key:'a'.repeat(64)+'.epub',filename:'retail.epub',title:'Moon Library',authors:[],format:'epub'};
+  let job = {id:'b1',book,status:'import-review',release_id:'release',review_files:[file]};
+  const posts = [];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('confirm',vi.fn().mockReturnValue(true));
+  vi.stubGlobal('fetch',vi.fn(async (url, options) => {
+    if (options?.method === 'POST') {
+      posts.push([url,JSON.parse(options.body)]);
+      job = {...job,status:'importing'};
+    }
+    const data = url.endsWith('?current=1') ? [job] : url.endsWith('/monitor') ? [] : {status:'importing'};
+    return {ok:true,json:async () => data};
+  }));
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']}><BookDownloads /></MemoryRouter>));
+    expect(host.textContent).toContain('retail.epub');
+    expect(host.textContent).toContain('No embedded author');
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Import as this book').click());
+    expect(posts).toEqual([['/api/book-downloads/b1/confirm-file',{file:file.key,release:'release'}]]);
+    expect(host.textContent).toContain('Confirmed file queued for import');
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 

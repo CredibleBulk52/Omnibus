@@ -62,9 +62,21 @@ function rankReleases(book, results) {
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100
       + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(english) * 6 + Number(retail) * 2;
     found.set(id, { id, title, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
+      ...(protocol === 'torrent'
+        ? { seeders: reportedCount(hit.seeders), leechers: reportedCount(hit.leechers) }
+        : { ageDays: reportedCount(hit.age) ?? daysSincePosting(hit.publishDate) }),
       availability: Number(hit.seeders ?? hit.grabs) || 0 });
   }
   return [...found.values()].sort((a, b) => b.score - a.score || b.availability - a.availability || a.id.localeCompare(b.id));
+}
+
+function reportedCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function daysSincePosting(date) {
+  const posted = Date.parse(date);
+  return Number.isFinite(posted) && posted > 0 ? Math.max(0, Math.floor((Date.now() - posted) / 86400000)) : null;
 }
 
 function createClients(getSetting, qbtLogin, http = axios) {
@@ -139,7 +151,8 @@ function createClients(getSetting, qbtLogin, http = axios) {
       }
       const queued = (await sab({ mode: 'queue', ...params })).queue?.slots.find(matches);
       // active: the client is working on it, so no progress for hours means it is stuck (not waiting its turn or paused).
-      return queued ? { progress: Number(queued.percentage) || 0, id: queued.nzo_id, active: queued.status === 'Downloading' } : null;
+      return queued ? { progress: Number(queued.percentage) || 0, id: queued.nzo_id, active: queued.status === 'Downloading',
+        message: queued.status || 'With SABnzbd' } : null;
     }
     const client = await qbt();
     const rows = (await client.get('torrents/info', { params: { tag: job.token } })).data;
@@ -147,7 +160,12 @@ function createClients(getSetting, qbtLogin, http = axios) {
     if (!torrent) return null;
     if (['error', 'missingFiles'].includes(torrent.state)) return { failed: true };
     if (torrent.progress === 1 && torrent.amount_left === 0 && !/checking|moving/i.test(torrent.state)) return { file: torrent.content_path };
-    return { progress: Math.floor(torrent.progress * 100), id: torrent.hash, active: ACTIVE.has(torrent.state) };
+    const states = { queuedDL: 'Queued', pausedDL: 'Paused', stoppedDL: 'Stopped', stalledDL: 'Waiting for peers',
+      metaDL: 'Fetching torrent metadata', forcedMetaDL: 'Fetching torrent metadata', checkingDL: 'Checking files',
+      checkingResumeData: 'Checking files', checkingUP: 'Checking files', moving: 'Moving files', allocating: 'Allocating space',
+      downloading: 'Downloading', forcedDL: 'Downloading' };
+    return { progress: Math.floor(torrent.progress * 100), id: torrent.hash, active: ACTIVE.has(torrent.state),
+      message: states[torrent.state] || 'With qBittorrent' };
   }
   // The client's own job for a request: SABnzbd's nzo id, or qBittorrent's torrent (found by the request's tag).
   async function torrentOf(job) {
@@ -155,25 +173,30 @@ function createClients(getSetting, qbtLogin, http = axios) {
     const rows = (await client.get('torrents/info', { params: { tag: job.token } })).data;
     return { client, torrent: rows.find(t => String(t.tags).split(',').map(x => x.trim()).includes(job.token)) || null };
   }
-  async function nzoOf(job) {
-    if (job.client_id) return job.client_id;
-    const named = x => [x.name, x.filename, x.nzb_name].includes(job.token);
-    return (await sab({ mode: 'queue', search: job.token })).queue?.slots.find(named)?.nzo_id
-      || (await sab({ mode: 'history', search: job.token })).history?.slots.find(named)?.nzo_id || null;
+  async function sabLocation(job) {
+    const query = job.client_id ? { nzo_ids: job.client_id } : { search: job.token };
+    for (const mode of ['queue','history']) {
+      const slots = (await sab({ mode, ...query }))[mode]?.slots;
+      if (!Array.isArray(slots)) throw Error('SABnzbd did not confirm its job list.');
+      const found = slots.find(x => job.client_id ? x.nzo_id === job.client_id : [x.name,x.filename,x.nzb_name].includes(job.token));
+      if (found?.nzo_id) return { mode, id: found.nzo_id };
+    }
+    return null;
   }
   // Take a request's job out of the client with its files (a stalled download, a release the import rejected,
   // or one imported). Only jobs Omnibus added (its marker) are ever touched. → true when something was removed
   async function remove(job) {
     if (job.protocol === 'usenet') {
-      const nzo = await nzoOf(job);
-      if (!nzo) return false;
-      await sab({ mode: 'queue', name: 'delete', value: nzo, del_files: 1 }).catch(() => null);
-      await sab({ mode: 'history', name: 'delete', value: nzo, del_files: 1 }).catch(() => null);
+      const found = await sabLocation(job);
+      if (!found) return false;
+      await sab({ mode: found.mode, name: 'delete', value: found.id, del_files: 1 });
+      if (await sabLocation({ ...job, client_id: found.id })) throw Error('SABnzbd still lists the job.');
       return true;
     }
     const { client, torrent } = await torrentOf(job);
     if (!torrent) return false;
     await client.post('torrents/delete', new URLSearchParams({ hashes: torrent.hash, deleteFiles: 'true' }));
+    if ((await torrentOf(job)).torrent) throw Error('qBittorrent still lists the torrent.');
     return true;
   }
   // After an import: SABnzbd's job goes at once; a torrent once qBittorrent has stopped it at its own seeding limit

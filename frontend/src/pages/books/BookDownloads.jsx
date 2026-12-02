@@ -10,9 +10,13 @@ import './bookDownloads.css';
 
 const api = '/api/book-downloads';
 const labels = { wanted: 'Wanted', review: 'Choose release', setup: 'Check connection', tracking: 'With client', unconfirmed: 'Check client', importing: 'Importing', 'transfer-review': 'Check transfer', 'import-review': 'Check import', imported: 'In library' };
-const changeable = ['wanted', 'setup', 'review', 'import-review','transfer-review'];
+labels['pick-release'] = 'Choose another release';
+const changeable = ['wanted', 'setup', 'review', 'import-review','transfer-review','pick-release'];
 const clientName = p => ({ torrent:'qBittorrent', usenet:'SABnzbd', anna:'Direct download', libgen:'Direct download' })[p] || p;
 const queueStates = ['tracking','unconfirmed','importing','import-review','transfer-review'];
+const needsAttention = new Set(['review','setup','unconfirmed','import-review','transfer-review','pick-release']);
+const methodName = { torrent: 'Torrent', usenet: 'NZB', anna: 'Direct download', libgen: 'Direct download' };
+const directName = { anna: 'Anna’s Archive', libgen: 'LibGen' };
 // Find a book's "More options" (2026-11-30): the fields the server's /find takes besides q.
 const OPTION_FIELDS = [['title', 'Title'], ['author', 'Author'], ['isbn', 'ISBN'], ['series', 'Series'], ['publisher', 'Publisher'], ['yearFrom', 'Published from'], ['yearTo', 'Published to']];
 const LANGUAGES = [['', 'Any language'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ru', 'Russian'], ['ja', 'Japanese'], ['zh', 'Chinese']];
@@ -21,6 +25,58 @@ const noOptions = { title: '', author: '', isbn: '', series: '', publisher: '', 
 
 function Jacket({ book }) {
   return <div className="bks-dl-jacket" aria-hidden="true">{book.cover && <img src={book.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}</div>;
+}
+
+function ReleaseChoices({ rows, grab, disabled }) {
+  const [method, setMethod] = useState('');
+  const [source, setSource] = useState('');
+  const methods = [...new Set(rows.map(row => methodName[row.protocol]))].filter(Boolean);
+  const matchingMethod = method ? rows.filter(row => methodName[row.protocol] === method) : rows;
+  const sources = [...new Set(matchingMethod.map(row => row.indexer || directName[row.protocol]).filter(Boolean))].sort();
+  const visible = source ? matchingMethod.filter(row => (row.indexer || directName[row.protocol]) === source) : matchingMethod;
+  return <>
+    {(methods.length > 1 || sources.length > 1) && <div className="bks-dl-methods" role="group" aria-label="Filter releases">
+      {methods.length > 1 && ['', ...methods].map(name => <button key={name} type="button" aria-pressed={method === name} onClick={() => { setMethod(name); setSource(''); }}>
+        {name || 'All releases'} <small>{name ? rows.filter(row => methodName[row.protocol] === name).length : rows.length}</small>
+      </button>)}
+      {sources.length > 1 && <select aria-label="Release source" value={source} onChange={e => setSource(e.target.value)}>
+        <option value="">All sources</option>{sources.map(name => <option key={name}>{name}</option>)}
+      </select>}
+    </div>}
+    <ul className="bks-dl-choices">{visible.map(r => <li key={r.id}>
+      <div className="bks-dl-release-main">
+        <small className="bks-dl-source">{[r.indexer || directName[r.protocol], methodName[r.protocol]].filter(Boolean).join(' · ')}</small>
+        <strong>{r.title}</strong>
+        {r.previouslyTried && <small className="bks-dl-doubt">Previously tried</small>}
+        {(r.why?.length > 0 || r.doubts?.length > 0) && <details><summary>{r.confident ? 'Match details' : 'Check match'}</summary>
+          <small>{[...(r.why || []), ...(r.doubts || [])].join(' · ')}</small></details>}
+      </div>
+      <div className="bks-dl-stat"><span>{r.format?.toUpperCase() || 'Format unknown'}</span><small>{r.size > 0 ? fileSize(r.size) : 'Size unknown'}</small></div>
+      <div className="bks-dl-stat">
+        {r.protocol === 'torrent' ? <><span>{r.seeders ?? '—'} seeders</span><small>{r.leechers ?? '—'} leechers</small></> :
+          r.protocol === 'usenet' ? <span>{r.ageDays == null ? 'Post age unknown' : r.ageDays === 0 ? 'Posted today' : 'Posted ' + r.ageDays.toLocaleString() + (r.ageDays === 1 ? ' day ago' : ' days ago')}</span> : <span>Direct file</span>}
+        {['torrent','usenet'].includes(r.protocol) && <small>{clientName(r.protocol)}</small>}
+      </div>
+      <button type="button" className="bks-btn" disabled={disabled} onClick={() => grab(r.id)}>Grab release</button>
+    </li>)}</ul>
+  </>;
+}
+
+function JobStatus({ job, inQueue }) {
+  const attention = needsAttention.has(job.status);
+  const tracking = job.status === 'tracking';
+  const progress = Math.min(100, Math.max(0, Number(job.progress) || 0));
+  const measured = progress > 0 || (['torrent','usenet'].includes(job.protocol) && job.message === 'Downloading' && job.progress != null);
+  const stage = job.status === 'import-review' ? 'Downloaded · Check import' :
+    job.status === 'importing' ? 'Downloaded · Importing' : tracking ? job.message || labels.tracking : labels[job.status];
+  return <div className="bks-dl-status">
+    <span className={'bks-dl-state' + (attention ? ' needs-attention' : '')}>{stage}</span>
+    {tracking && measured && <span className="bks-dl-percent">{progress}%</span>}
+    {tracking && (measured || job.message === 'Downloading') &&
+      <progress max="100" value={measured ? progress : undefined} aria-label={'Transfer progress for ' + job.book.title} />}
+    {!tracking && job.message && <small>{job.message}</small>}
+    {!inQueue && ['wanted','review'].includes(job.status) && job.due > 0 && <small>Next search · <time dateTime={new Date(job.due).toISOString()}>{new Date(job.due).toLocaleString()}</time></small>}
+  </div>;
 }
 
 export default function BookDownloads() {
@@ -35,7 +91,7 @@ export default function BookDownloads() {
   // Requests (2026-12-01): books readers asked for from their shelves (BookRequests.jsx), for admins.
   const tabs = ['Series','Authors','Wanted','Queue',...(isAdmin() ? ['Requests','Logs'] : [])];
   const tab = tabs.find(t => t.toLowerCase()===params.get('tab')) || 'Series';
-  const setTab = name => { setParams({tab:name.toLowerCase()}); setPanel(''); setPicker(null); };
+  const setTab = name => { sequence.current++; setParams({tab:name.toLowerCase()}); setPanel(''); setPicker(null); };
   const [panel,setPanel] = useState(params.get('follow') ? 'follow' : '');
   const [logQuery,setLogQuery] = useState('');
   const monitoring = tab === 'Series' || tab === 'Authors';
@@ -73,21 +129,28 @@ export default function BookDownloads() {
   }
   async function openPicker(book) {
     const n = ++sequence.current; setPicker({ book }); setError('');
-    try { const result = await getJson(api + '/' + book.id + '/releases?details=1'); if (sequence.current === n) { setPicker({ book, rows:result.rows, browserSearch:result.browserSearch, warnings:result.warnings }); setError(result.warnings.join(' ')); } }
+    try { const result = await getJson(api + '/' + book.id + '/releases?details=1'); if (sequence.current === n) setPicker({ book, rows:result.rows, browserSearch:result.browserSearch, warnings:result.warnings }); }
     catch (err) { if (sequence.current === n) { setPicker(null); setError(err.message); } }
   }
   async function act(book, action, release, browserChoice) {
-    if (action === 'remove' && !await confirm({ title: 'Remove request?', message: 'Stop tracking “' + book.title + '” in Omnibus? Any transfer already in the download client will continue.', confirmLabel: 'Remove request', danger: true })) return;
+    if (action === 'remove' && !await confirm({ title: 'Remove request?', message: 'Stop tracking “' + book.title + '” in Omnibus? ' +
+      (byId.get(book.id)?.review_files?.length ? 'Omnibus will discard its retained review copies. ' : '') +
+      'Any transfer already in the download client will continue.', confirmLabel: 'Remove request', danger: true })) return;
     setError(''); setNotice(''); setWorking(true);
     try {
       const path = api + '/' + book.id;
       const result = await getJson(action === 'remove' ? path : path + '/' + action, { method: action === 'remove' ? 'DELETE' : 'POST',
         headers: { 'Content-Type': 'application/json' }, body: browserChoice ? JSON.stringify(browserChoice) : release ? JSON.stringify({ release }) : undefined });
       sequence.current++; setPicker(null); await refresh(); setTab(queueStates.includes(result.status) || (action === 'retry' && queueStates.includes(byId.get(book.id)?.status)) ? 'Queue' : 'Wanted');
-      const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed' };
+      const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed', 'confirm-file':'Confirmed file queued for import' };
       setNotice(feedback[action] + ' · ' + book.title);
     } catch (err) { setError(err.message); }
     finally { setWorking(false); }
+  }
+  async function confirmFile(job,file) {
+    if (await confirm({title:'Import this file?',message:'File: '+file.filename+'\nImport as “'+job.book.title+'” by '+job.book.authors.join(', ')+'?',confirmLabel:'Confirm import'})) {
+      await act(job.book,'confirm-file',null,{file:file.key,release:job.release_id});
+    }
   }
   async function attach(job, file) {
     if (!file) return;
@@ -104,6 +167,10 @@ export default function BookDownloads() {
   const active = jobs?.filter(job => job.status !== 'imported') || [];
   const queue = active.filter(job => queueStates.includes(job.status)), wanted = active.filter(job => !queueStates.includes(job.status));
   const list = tab === 'Queue' ? queue : wanted;
+  const sections = [
+    { title: 'Needs attention', rows: list.filter(job => needsAttention.has(job.status)) },
+    { title: tab === 'Queue' ? 'In progress' : 'Waiting for release', rows: list.filter(job => !needsAttention.has(job.status)) },
+  ];
   const counts = { Series:groups.filter(g => g.kind==='series').length, Authors:groups.filter(g => g.kind==='author').length,Wanted:wanted.length,Queue:queue.length };
   const followById = new Map(groups.map(group => [group.id,group]));
   const filteredEvents = events.filter(e => [e.title,e.message,e.release_title].join(' ').toLowerCase().includes(logQuery.trim().toLowerCase()));
@@ -113,13 +180,9 @@ export default function BookDownloads() {
     if (picker?.book.id !== book.id) return null;
     return <section className="bks-dl-picker" aria-label={'Releases for ' + book.title}>
       <div className="bks-dl-subhead"><h3>Releases for {book.title}</h3>{button('Close', () => { sequence.current++; setPicker(null); })}</div>
-      {!picker.rows ? <BkLoading label="Searching indexers…" /> : !picker.rows.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : "No matching releases"} /> :
-        picker.rows.map(r => <div className="bks-dl-release" key={r.id}><div><strong>{r.title}</strong>
-          <small>{[r.indexer, clientName(r.protocol), r.format?.toUpperCase(), fileSize(r.size), r.previouslyTried && 'Previously tried'].filter(Boolean).join(' · ')}</small>
-          {/* Why it ranks where it does (2026-12-01): what speaks for it, and what keeps it from being grabbed on its own. */}
-          {(r.why?.length > 0 || r.doubts?.length > 0) && <small className={r.confident ? 'bks-dl-why' : 'bks-dl-doubt'}>
-            {r.confident ? 'Good to grab: ' + r.why.join(', ') : 'Needs your pick: ' + (r.doubts || []).join('; ') + (r.why?.length ? ' (' + r.why.join(', ') + ')' : '')}</small>}</div>
-          {button('Grab release', () => act(book, 'grab', r.id))}</div>)}
+      {picker.warnings?.map(warning => <p key={warning} className="bks-dl-doubt" role="status">{warning}</p>)}
+      {!picker.rows ? <BkLoading label="Searching release sources…" /> : !picker.rows.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : "No matching releases"} /> :
+        <ReleaseChoices rows={picker.rows} grab={id => act(book, 'grab', id)} disabled={working} />}
       {picker.browserSearch && <details open={picker.rows.length === 0 || undefined}><summary>Find a release in your browser</summary>
         <p><a href={picker.browserSearch} target="_blank" rel="noreferrer">Search Anna’s Archive for {book.title} ↗</a></p>
         <form className="bks-dl-actions" onSubmit={e => {
@@ -183,11 +246,14 @@ export default function BookDownloads() {
             <Link className="bks-btn" to={'?tab='+(followById.get(item.wanted).kind==='series' ? 'series' : 'authors')+'&group='+item.wanted}>View follow</Link> :
             byId.has(item.wanted) && <Link className="bks-btn" to={'?tab='+(queueStates.includes(byId.get(item.wanted).status) ? 'queue' : 'wanted')+'#request-'+item.wanted}>View request</Link>}</li>)}</ol> : <BkEmpty title={logQuery ? 'No matching events' : 'No download activity yet'} />}</>
       : !list.length ? <BkEmpty title={tab==='Queue' ? 'No transfers in the queue' : 'No books waiting'} /> :
-        <ul className="bks-dl-list">{list.map(job => <li key={job.id} id={'request-'+job.id}><div className="bks-dl-row"><Jacket book={job.book} />
+        sections.filter(section => section.rows.length).map(section => <section className="bks-dl-section" key={section.title}>
+          <h3>{section.title} <small>{section.rows.length}</small></h3>
+          <ul className="bks-dl-list">{section.rows.map(job => <li key={job.id} id={'request-'+job.id}><div className="bks-dl-job"><Jacket book={job.book} />
           <div className="bks-dl-copy"><strong>{job.book.title}</strong><small>{job.book.authors.join(', ')}</small>
-            <p>{labels[job.status]} · {job.message}{job.status === 'tracking' && job.progress > 0 ? ' (' + job.progress + '%)' : ''}</p>
-            {tab==='Wanted' && <small>{(job.reasons || []).join(' · ')}{job.status==='wanted' && job.due ? ' · Next check '+new Date(job.due).toLocaleString() : ''}</small>}
-            {job.release_title && <small>{job.protocol==='anna' ? 'Anna’s Archive' : job.protocol==='libgen' ? 'LibGen' : clientName(job.protocol)} · {job.release_title}</small>}</div>
+            {tab==='Wanted' && job.reasons?.length > 0 && <small className="bks-dl-origin">{job.reasons.join(' · ')}</small>}
+            {job.release_title && <small className="bks-dl-origin">{tab === 'Wanted' ? 'Last release · ' : ''}{job.evidence?.source || directName[job.protocol] || clientName(job.protocol)} · {job.release_title}</small>}
+            {job.evidence && <small>{job.evidence.selection === 'manual' ? 'Selected by you' : 'Selected automatically'}</small>}</div>
+          <JobStatus job={job} inQueue={tab === 'Queue'} />
           <div className="bks-dl-actions">{job.book_id && view(job.book_id)}
             {job.archiveRecord && <div>
               <a href={job.archiveRecord} target="_blank" rel="noreferrer">Open release in Anna’s Archive ↗</a>
@@ -195,9 +261,14 @@ export default function BookDownloads() {
               <label>Attach downloaded ebook <input type="file" accept=".epub,.pdf,.azw3,.mobi" disabled={working}
                 onChange={e => { const file = e.target.files[0]; e.target.value = ''; attach(job,file); }} /></label>
             </div>}
-            {changeable.includes(job.status) && button('Releases', () => openPicker(job.book))}
-            {(changeable.includes(job.status) || job.status === 'unconfirmed') && <>{button(job.status === 'import-review' ? 'Retry import' : job.status === 'transfer-review' ? 'Retry transfer' : 'Check again', () => act(job.book, 'retry'))}{button('Remove request', () => act(job.book, 'remove'))}</>}</div></div>
-          {releasePicker(job.book)}</li>)}</ul>}
+            {changeable.includes(job.status) && button('Releases', () => openPicker(job.book), ['review','pick-release'].includes(job.status))}
+            {(changeable.includes(job.status) || job.status === 'unconfirmed') && <>{button(job.status === 'import-review' ? 'Retry import' : job.status === 'transfer-review' ? 'Retry transfer' : job.status === 'pick-release' ? 'Resume automatic search' : 'Check again', () => act(job.book, 'retry'), tab === 'Queue')}
+              <button type="button" className="bks-dl-remove" disabled={working} onClick={() => act(job.book, 'remove')}>Remove request</button></>}</div></div>
+          {job.status === 'import-review' && job.review_files?.length > 0 && <section className="bks-dl-picker" aria-label="Retained files">
+            <h3>Confirm a retained file</h3>{job.review_files.map(file => <div key={file.key} className="bks-dl-release">
+              <div><strong>{file.filename}</strong><small>{[file.title || 'No embedded title', file.authors.join(', ') || 'No embedded author', file.format.toUpperCase()].join(' · ')}</small></div>
+              {button('Import as this book',() => confirmFile(job,file))}</div>)}</section>}
+          {releasePicker(job.book)}</li>)}</ul></section>)}
       {tab==='Queue' && jobs?.some(j => j.status==='imported' && j.book_id) && <section><h3>Recent imports</h3>
         <ul className="bks-dl-list">{jobs.filter(j => j.status==='imported' && j.book_id).slice(0,5).map(j =>
           <li className="bks-dl-release" key={j.id}><strong>{j.book.title}</strong>{view(j.book_id)}</li>)}</ul></section>}

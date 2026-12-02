@@ -148,6 +148,51 @@ test('LibGen downloads restrict file hosts, check content hashes and publish com
   }
 });
 
+for (const rangeSupported of [true,false]) test('interrupted direct transfer uses a same-release mirror; range supported = '+rangeSupported, async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'ebook-resume-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  const body = Buffer.from('an ebook in two pieces'), split = 8, hash = createHash('md5').update(body).digest('hex');
+  const token = 'omnibus-book-'+randomUUID(), requests = [];
+  const env = {BOOKS_DDL_DIR:root, BOOKS_LIBGEN_URL:'https://library.test'};
+  let phase = 1;
+  const http = {get:async (raw,opts) => {
+    const url = new URL(raw);
+    if (url.pathname === '/ads.php') return {data:'<a href="/one/get.php?id=a">1</a><a href="/two/get.php?id=a">2</a>'};
+    requests.push([url.pathname, opts.headers.Range]);
+    if (phase === 1 && requests.length === 1) {
+      async function* interrupted() {
+        yield body.subarray(0,split);
+        await new Promise(resolve=>setTimeout(resolve,20));
+        throw Object.assign(Error('connection lost'),{code:'ECONNRESET'});
+      }
+      return {status:200,headers:{'content-length':body.length},data:Readable.from(interrupted())};
+    }
+    if (phase === 1 || url.pathname.startsWith('/one/')) throw Object.assign(Error('unavailable'),{response:{status:403}});
+    assert.equal(opts.headers.Range,'bytes='+split+'-');
+    if (rangeSupported) return {status:206,headers:{'content-range':'bytes '+split+'-'+(body.length-1)+'/'+body.length},data:Readable.from([body.subarray(split)])};
+    return {status:200,headers:{'content-length':body.length},data:Readable.from([body])};
+  }};
+  let adapter = createDirect({db,env,http});
+  async function settle() {
+    for (let n=0; n<400; n++) {
+      const result = await adapter.poll({token});
+      if (result.blocked || result.failed || result.file) return result;
+      await new Promise(resolve=>setTimeout(resolve,5));
+    }
+    assert.fail('transfer did not settle');
+  }
+  adapter.submit({protocol:'libgen',hash,format:'epub'},token);
+  assert.ok((await settle()).blocked);
+  assert.deepEqual(await fs.readFile(path.join(root,token,'transfer.part')),body.subarray(0,split));
+  phase = 2;
+  adapter = createDirect({db,env,http});
+  await adapter.retry(token);
+  const result = await settle();
+  assert.deepEqual(await fs.readFile(result.file),body);
+  assert.deepEqual(requests.map(r => r[0]),['/one/get.php','/one/get.php','/two/get.php','/one/get.php','/two/get.php']);
+});
+
 test('legacy AA transfers import finished files and return incomplete requests to Wanted', async t => {
   const root=await fs.mkdtemp(path.join(tmpdir(),'retired-source-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -256,6 +301,22 @@ test('AA free partners report verification and missing releases and prefer an im
   assert.equal(result.file,base+'/file');
 });
 
+test('a free partner that disappeared during the wait falls back within the same archive record',async () => {
+  const { freeLink } = require('./annaFreeDownload');
+  const base = 'https://archive.test', hash = 'b'.repeat(32), prefix = '/slow_download/'+hash+'/';
+  const pages = new Map([
+    [base+prefix+'1',{status:410,data:''}],
+    [base+'/md5/'+hash,{status:200,data:'<a href="'+prefix+'1">One</a><a href="'+prefix+'2">Two</a>'}],
+    [base+prefix+'2',{status:200,data:'<a href="/file" download>Get file</a>'}],
+  ]);
+  const visits = [];
+  const result = await freeLink({base,hash,previous:{url:base+prefix+'1',attempts:3},getPage:async url => {
+    visits.push(url); return pages.get(url);
+  }});
+  assert.equal(result.file,base+'/file');
+  assert.deepEqual(visits,[base+prefix+'1',base+'/md5/'+hash,base+prefix+'2']);
+});
+
 test('a paused browser handoff accepts only the selected archive record and content', async t => {
   const root = await fs.mkdtemp(path.join(tmpdir(),'archive-browser-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -333,7 +394,7 @@ test('an interrupted direct download stays available for retry', async t => {
     const result = await direct.poll({token});
     if (result.blocked) {
       assert.match(result.error,/LibGen transfer was interrupted.*Retry transfer/);
-      assert.deepEqual(await fs.readdir(path.join(root,token)),[]);
+      assert.deepEqual(await fs.readdir(path.join(root,token)),['transfer.part']);
       return;
     }
     await new Promise(resolve=>setTimeout(resolve,5));

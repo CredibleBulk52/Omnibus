@@ -103,29 +103,32 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     if (!hash || url.origin !== origin('anna') || url.username || url.password) throw Error('Use the /md5/ record from your configured Anna’s Archive mirror.');
     return { id:'anna-'+hash, protocol:'anna', title:book.title, hash, format, browser:true };
   }
-  async function saveFile(row, input, size) {
+  async function saveFile(row, input, size, offset = 0) {
     const folder = dir(row.token);
     const partial = path.join(folder,'transfer.part');
-    let bytes = 0;
-    const checksum = createHash('md5');
+    let bytes = offset;
     const meter = new Transform({ transform(chunk, encoding, done) {
       bytes += chunk.length;
       if (bytes > LIMIT) return done(Error('The release exceeds the ebook size limit.'));
-      checksum.update(chunk);
       active.set(row.token, size > 0 ? Math.min(99,Math.floor(bytes*100/size)) : 0);
       done(null,chunk);
     }});
     try {
       if (size > LIMIT) throw Error('The release exceeds the ebook size limit.');
       await fs.promises.mkdir(folder,{recursive:true});
-      await pipeline(input,meter,fs.createWriteStream(partial,{flags:'wx'}));
-      if (checksum.digest('hex') !== row.hash) throw Object.assign(Error('File checksum differs from the selected release.'),{badRelease:true});
+      await pipeline(input,meter,fs.createWriteStream(partial,{flags:offset ? 'a' : 'w'}));
+      if (size > 0 && bytes !== size) throw Object.assign(Error('Incomplete file body.'), {code:'ERR_STREAM_PREMATURE_CLOSE'});
+      const checksum = createHash('md5');
+      for await (const chunk of fs.createReadStream(partial)) checksum.update(chunk);
+      if (checksum.digest('hex') !== row.hash) {
+        await fs.promises.rm(partial,{force:true});
+        throw Object.assign(Error('File checksum differs from the selected release.'),offset ? {code:'ERANGE'} : {badRelease:true});
+      }
       await fs.promises.rename(partial,path.join(folder,'book.'+row.format));
       state(row.token,'done');
       clearWait.run(row.token);
     } finally {
       if (!input.destroyed) input.destroy();
-      await fs.promises.rm(partial,{force:true});
     }
   }
   async function attach(token, input, size) {
@@ -140,32 +143,68 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
   async function download(row) {
     const { provider,hash,token } = row;
     const base = origin(provider);
-    let raw;
-    if (provider === 'anna') {
-      const result = await freeLink({ base, hash, previous:getWait.get(token), getPage:archivePage });
-      if (result.wait) {
-        db.transaction(() => {
-          db.prepare('INSERT OR REPLACE INTO book_download_aa_wait (token,url,due,attempts) VALUES (?,?,?,?)')
-            .run(token,result.url,now()+result.wait*1000,result.attempts);
-          state(token,'waiting');
-        })();
-        return;
+    const tried = new Set();
+    let lastError;
+    do {
+      let links;
+      if (provider === 'anna') {
+        let result;
+        try { result = await freeLink({ base, hash, previous:getWait.get(token), getPage:archivePage, tried }); }
+        catch (error) { throw lastError || error; }
+        if (result.wait) {
+          db.transaction(() => {
+            db.prepare('INSERT OR REPLACE INTO book_download_aa_wait (token,url,due,attempts) VALUES (?,?,?,?)')
+              .run(token,result.url,now()+result.wait*1000,result.attempts);
+            state(token,'waiting');
+          })();
+          return;
+        }
+        links = result.files;
+        tried.add(result.partner);
+      } else {
+        const response = await http.get(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' });
+        links = [...String(response.data).matchAll(/href=["']((?:[^"']*\/)?get\.php\?[^"']+)["']/gi)].map(m => m[1].replace(/&amp;/gi,'&'));
       }
-      raw = result.file;
-    } else {
-      const response = await http.get(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' });
-      raw = String(response.data).match(/href=["']((?:[^"']*\/)?get\.php\?[^"']+)["']/i)?.[1]?.replace(/&amp;/gi,'&');
-    }
-    if (!raw) throw Error(names[provider]+' did not return a file link.');
-    active.set(token,0);
-    state(token,'fetching');
+      if (!links?.length) throw Error(names[provider]+' did not return a file link.');
+      active.set(token,0);
+      state(token,'fetching');
+      for (const raw of [...new Set(links)].slice(0,8)) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { await fetchFile(row,raw,base); return; }
+          catch (error) {
+            lastError = error;
+            const retryable = ['ECONNRESET','ECONNABORTED','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','ERR_CANCELED','EAI_AGAIN','ERANGE'].includes(error.code)
+              || error.message === 'aborted' || [408,502,503,504].includes(error.response?.status);
+            if (!retryable || attempt === 1) break;
+            await new Promise(resolve => setTimeout(resolve,350));
+          }
+        }
+      }
+    } while (provider === 'anna' && tried.size < 5);
+    throw lastError;
+  }
+  async function fetchFile(row, raw, base) {
+    const partial = path.join(dir(row.token),'transfer.part');
+    const offset = await fs.promises.stat(partial).then(stat => stat.size, error => {
+      if (error.code !== 'ENOENT') throw error;
+      return 0;
+    });
     let url = new URL(raw,base);
     for (let hop = 0; hop <= 4; hop++) {
       if (url.protocol !== 'https:' || url.username || url.password) throw Error('The source returned an invalid HTTPS file address.');
       const network = url.origin === base ? {} : await publicRequestOptions(url,lookup);
       const res = await http.get(url.href,{ ...opts, ...network, timeout:60000, signal:AbortSignal.timeout(10*60000),
-        responseType:'stream', validateStatus:s => s === 200 || [301,302,303,307,308].includes(s) });
-      if (res.status !== 200) {
+        headers:{ 'Accept-Encoding':'identity', ...(offset ? {Range:'bytes='+offset+'-'} : {}) }, decompress:false,
+        responseType:'stream', validateStatus:s => [200,206,301,302,303,307,308,416].includes(s) });
+      if (res.status === 416 || res.status === 206) {
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers['content-range'] || '');
+        if (!range || +range[1] !== offset || +range[2] < offset || +range[2] !== +range[3]-1) {
+          res.data.destroy();
+          await fs.promises.rm(partial,{force:true});
+          throw Object.assign(Error('Server could not resume this file.'),{code:'ERANGE'});
+        }
+      }
+      if (res.status !== 200 && res.status !== 206) {
         res.data.destroy();
         if (!res.headers.location) throw Error('The source returned a redirect without a destination.');
         url = new URL(res.headers.location,url);
@@ -173,9 +212,11 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       }
       if (/text\/html/i.test(res.headers['content-type'] || '')) {
         res.data.destroy();
-        throw Error(names[provider]+' returned a web page instead of an ebook.');
+        throw Error(names[row.provider]+' returned a web page instead of an ebook.');
       }
-      await saveFile(row,res.data,Number(res.headers['content-length']));
+      const start = res.status === 206 ? offset : 0;
+      const total = res.status === 206 ? Number(res.headers['content-range'].split('/')[1]) : Number(res.headers['content-length']);
+      await saveFile(row,res.data,total,start);
       return;
     }
     throw Error('Too many file redirects.');
@@ -191,8 +232,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     if (active.has(row.token)) return active.get(row.token) === 'resolving' ? waiting : { progress:active.get(row.token) };
     if (row.state === 'waiting' && getWait.get(row.token)?.due > now()) return waiting;
     if (row.state === 'failed') return { failed:true, error:row.error };
-    if (row.state === 'fetching') state(row.token,'blocked');
-    if (row.state === 'fetching' || row.state === 'blocked') return { blocked:true, error:row.error || 'Direct download was interrupted. Retry the transfer.' };
+    if (row.state === 'blocked') return { blocked:true, error:row.error || 'Retry the direct transfer.' };
     if (active.size < 2) {
       const free = row.provider === 'anna';
       active.set(row.token,free ? 'resolving' : 0);
@@ -226,7 +266,6 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
   }
   async function retry(token) {
     if (active.has(token)) throw Error('The direct transfer is already running.');
-    await fs.promises.rm(path.join(dir(token),'transfer.part'),{force:true});
     clearWait.run(token);
     state(token,'queued');
   }

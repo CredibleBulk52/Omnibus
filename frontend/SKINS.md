@@ -13,6 +13,10 @@ The desktop and mobile comics navigation share the same admin Library badge. It 
 
 ## Books pages
 
+When a completed ebook needs identification, Queue lists its retained files and their embedded titles and authors. Confirming one imports that exact copy as the requested book. Retry import rechecks the original completed location. Release details distinguish manual and automatic selection. Direct downloads can resume a partial file and try other links for the selected release. The final file must match the release checksum.
+
+The ebook release picker groups choices by delivery method when several are available. Torrent rows show the indexer's seeder and leecher counts, and NZBs show posting age. Wanted puts requests that need a decision first and gives the next search time for scheduled requests. Queue shows the client's transfer progress and keeps import review separate from an active download.
+
 In Connections → Ebook downloads, either LibGen or Anna’s Archive can be enabled by entering its HTTPS mirror. Direct transfers follow public HTTPS file hosts and verify the release checksum. Free Anna’s Archive transfers respect the partner countdown. When verification is required, Releases links to the archive search and accepts a record URL and format. A paused archive transfer in Queue links to its record and accepts the browser-downloaded file for verification and normal import.
 
 The Manage library badge refreshes after catalog edits, on scan completion reported by the admin page, and every two minutes for background changes. Ordinary navigation reuses the current count.

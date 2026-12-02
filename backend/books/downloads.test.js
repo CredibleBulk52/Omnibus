@@ -24,6 +24,45 @@ test('rank ebook formats, distinguish sequels and reject audio releases', () => 
   assert.equal(sameBook(book, { title: book.title, authors: ['Another Author'] }), false);
 });
 
+test('release availability preserves reported zeros and leaves missing indexer data unknown', () => {
+  const title = 'Moon Library Alex Smith EPUB';
+  const ranked = (protocol, fields) => rankReleases(book, [{ ...hit(title, protocol), ...fields }])[0];
+  const torrent = ranked('torrent', { seeders: 0, leechers: 5 });
+  assert.equal(torrent.seeders, 0);
+  assert.equal(torrent.leechers, 5);
+  assert.equal(ranked('torrent', {}).leechers, null);
+  assert.equal(ranked('usenet', { age: 0 }).ageDays, 0);
+  assert.equal(ranked('usenet', { age: 48 }).ageDays, 48);
+  assert.equal(ranked('usenet', { publishDate: new Date(Date.now() - 86400000).toISOString() }).ageDays, 1);
+  assert.equal(ranked('usenet', {}).ageDays, null);
+});
+
+test('SAB cleanup requires a valid inventory and confirms the particular job disappeared', async () => {
+  const job = {protocol:'usenet',client_id:'ours',token:'omnibus-book-token'};
+  let outcome = 'rejected', exists = true, deletes = 0;
+  const http = { get:async (_, {params}) => {
+    if (params.name === 'delete') {
+      deletes++;
+      assert.equal(params.mode,'history');
+      assert.equal(params.value,job.client_id);
+      if (outcome === 'rejected') return {data:{status:false}};
+      if (outcome === 'removed') exists = false;
+      return {data:{status:true}};
+    }
+    if (outcome === 'unavailable') return {data:{}};
+    const slots = [{nzo_id:'someone-else'}];
+    if (exists && params.mode === 'history') slots.push({nzo_id:job.client_id});
+    return {data:{[params.mode]:{slots}}};
+  }};
+  const clients = createClients(()=>'configured',null,http);
+  await assert.rejects(clients.cleanup(job),/rejected/);
+  outcome = 'still listed'; await assert.rejects(clients.cleanup(job),/still lists/);
+  outcome = 'unavailable'; await assert.rejects(clients.cleanup(job),/confirm/);
+  outcome = 'removed'; assert.equal(await clients.cleanup(job),'removed');
+  assert.equal(await clients.cleanup(job),'gone');
+  assert.equal(deletes,3);
+});
+
 test('translate client paths and reject escapes and unrelated siblings', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-mount-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -66,23 +105,23 @@ test('client adapters submit with book categories and resolve exactly the matchi
   }
 });
 
-test('wanted persists, restart reconciles an uncertain submission, and only a verified EPUB enters the catalogue', async t => {
+for (const mode of ['retry','confirm','manual']) test('restart reconciles one submission and imports a completed EPUB via '+mode, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-books-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const library = path.join(root, 'library'), received = path.join(root, 'received');
   fs.mkdirSync(library); fs.mkdirSync(received);
-  async function epub(title) {
+  async function epub(title, author = 'Alex Smith') {
     const out = fs.createWriteStream(path.join(received, 'received.epub'));
     const done = once(out, 'close'), zip = archiver('zip');
     zip.pipe(out);
     zip.append('<container><rootfiles><rootfile full-path="meta.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
-    zip.append('<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + title + '</dc:title><dc:creator>Alex Smith</dc:creator></metadata></package>', { name: 'meta.opf' });
+    zip.append('<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + title + '</dc:title>' + (author ? '<dc:creator>'+author+'</dc:creator>' : '') + '</metadata></package>', { name: 'meta.opf' });
     await zip.finalize(); await done;
   }
   const db = new Database(path.join(root, 'test.db')); t.after(() => db.close()); initBooksSchema(db);
   const found = { ...book, sourceId: book.id, authors: [{ name: 'Alex Smith', role: 'author' }] };
   let submits = 0, token, enriched = 0;
-  const deps = { db, startWorker: false, access: (req, res, next) => next(),
+  const deps = { db, reviewRoot:path.join(root,'review'), startWorker: false, access: (req, res, next) => next(),
     metadata: { lookup: { sources: { hardcover: { search: async () => [found] } } }, afterScan: () => enriched++ },
     scanner: createBookScanner({ db, getRoot: () => library }), getRoot: () => library, resolvePath: async () => received,
     clients: { search: async () => rankReleases(book, [hit('Moon Library Alex Smith EPUB')]), prepare: async () => {},
@@ -91,9 +130,10 @@ test('wanted persists, restart reconciles an uncertain submission, and only a ve
   const app = express(); app.use(express.json());
   let worker = registerBookDownloads({ ...deps, app });
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
-  const call = async (suffix, method = 'GET') => {
-    const res = await fetch('http://127.0.0.1:' + server.address().port + '/api/book-downloads' + suffix, { method });
-    assert.equal(res.status, 200); return res.json();
+  const call = async (suffix, method = 'GET', data, expectedStatus = 200) => {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/api/book-downloads' + suffix, { method,
+      headers:data ? {'Content-Type':'application/json'} : {}, body: data && JSON.stringify(data) });
+    assert.equal(res.status, expectedStatus); return res.json();
   };
   const [{id}] = await call('/find?q=Moon');
   const [release] = await call('/'+id+'/releases'); assert.equal(release.url, undefined);
@@ -102,28 +142,42 @@ test('wanted persists, restart reconciles an uncertain submission, and only a ve
   const manual = await call('/'+id+'/releases?details=1');
   assert.equal(manual.rows[0].previouslyTried,true);
   db.prepare('DELETE FROM book_download_bad WHERE wanted=?').run(id);
-  await call('/'+id+'/want', 'POST'); await call('/'+id+'/want', 'POST'); await worker.tick(); assert.equal(submits, 1);
+  if (mode === 'manual') await call('/'+id+'/grab','POST',{release:release.id});
+  else { await call('/'+id+'/want', 'POST'); await call('/'+id+'/want', 'POST'); await worker.tick(); }
+  assert.equal(submits,1);
   worker = registerBookDownloads({ ...deps, app: express() });
-  await epub('Another Book');
+  await epub(mode === 'retry' ? 'Another Book' : book.title, mode === 'retry' ? 'Alex Smith' : '');
   db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
   const [review] = await call('');
-  assert.equal(review.status,'import-review');
-  assert.match(review.message,/Another Book by Alex Smith/);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_bad').get().n,0);
-  assert.deepEqual(fs.readdirSync(library),[]);
-  assert.ok(fs.existsSync(path.join(received,'received.epub')));
-  await epub(book.title);
-  await call('/'+id+'/retry','POST');
-  await worker.tick();
+  assert.equal(review.evidence.selection,mode === 'manual' ? 'manual' : 'automatic');
+  if (mode !== 'manual') {
+    assert.equal(review.status,'import-review');
+    if (mode === 'retry') assert.match(review.message,/Another Book by Alex Smith/);
+    assert.equal(review.review_files.length,1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_bad').get().n,0);
+    assert.deepEqual(fs.readdirSync(library),[]);
+    assert.ok(fs.existsSync(path.join(received,'received.epub')));
+    if (mode === 'confirm') {
+      fs.unlinkSync(path.join(received,'received.epub'));
+      await call('/'+id+'/confirm-file','POST',{release:'stale',file:review.review_files[0].key},409);
+      await call('/'+id+'/confirm-file','POST',{release:release.id,file:review.review_files[0].key});
+    } else {
+      await epub(book.title);
+      await call('/'+id+'/retry','POST');
+    }
+    await worker.tick();
+  }
   const [result] = await call('');
   assert.equal(result.status, 'imported', result.message);
   assert.equal(db.prepare('SELECT title FROM books WHERE id=?').get(result.book_id).title, book.title);
   assert.equal((await call('/find?q=Moon'))[0].owned, result.book_id);
   const events = await call('/activity');
   assert.equal(events[0].book_id, result.book_id);
-  assert.ok(events.some(event => event.status === 'import-review'));
+  assert.equal(events.some(event => event.status === 'import-review'),mode !== 'manual');
+  await call('/'+id+'/want','POST',undefined,409);
+  await call('/'+id+'/grab','POST',{release:release.id},409);
   assert.equal(submits, 1); assert.equal(enriched, 1);
-  assert.ok(fs.existsSync(path.join(received, 'received.epub')));
+  assert.equal(fs.existsSync(path.join(received, 'received.epub')),mode !== 'confirm');
 });
 
 

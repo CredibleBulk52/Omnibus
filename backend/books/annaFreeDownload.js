@@ -39,14 +39,15 @@ function countdown(html) {
   return match ? Number(match[1]) : null;
 }
 
-async function freeLink({ base, hash, getPage, previous }) {
+async function freeLink({ base, hash, getPage, previous, tried = new Set() }) {
   async function read(url) {
     const { data, status } = await getPage(url);
     checkPage(data,status);
     return data;
   }
-  const links = previous ? [previous.url] : partnerLinks(await read(base+'/md5/'+hash),base,hash);
+  const links = previous && !tried.has(previous.url) ? [previous.url] : partnerLinks(await read(base+'/md5/'+hash),base,hash);
   for (const link of links) {
+    if (tried.has(link)) continue;
     const url = new URL(link);
     if (url.origin !== base || url.username || url.password || !url.pathname.startsWith('/slow_download/'+hash+'/')) throw Error('Anna’s Archive mirror changed. Retry the transfer.');
     const response = await getPage(link);
@@ -55,11 +56,17 @@ async function freeLink({ base, hash, getPage, previous }) {
     checkPage(response.data,response.status);
     const seconds = countdown(response.data);
     if (seconds !== null && seconds > 0) {
-      if (seconds > 86400 || previous?.attempts >= 5) throw Error('Anna’s Archive is still asking this transfer to wait. Retry later.');
-      return { wait:seconds, url:link, attempts:(previous?.attempts || 0)+1 };
+      const attempts = previous?.url === link ? previous.attempts : 0;
+      if (seconds > 86400 || attempts >= 5) throw Error('Anna’s Archive is still asking this transfer to wait. Retry later.');
+      return { wait:seconds, url:link, attempts:(attempts || 0)+1 };
     }
-    const file = anchors(response.data).find(a => /\bdownload now\b/i.test(a.text) || /(?:^|\s)download(?=\s|=|$)/i.test(a.attributes));
-    if (file) return { file:new URL(file.href,response.pageUrl || link).href };
+    const files = anchors(response.data).filter(a => /\bdownload now\b/i.test(a.text) || /(?:^|\s)download(?=\s|=|$)/i.test(a.attributes))
+      .map(a => new URL(a.href,response.pageUrl || link).href);
+    if (files.length) return { file:files[0], files, partner:link };
+  }
+  if (previous && !tried.has(previous.url)) {
+    tried.add(previous.url);
+    return freeLink({base,hash,getPage,previous:null,tried});
   }
   throw Error('Anna’s Archive has no available free partner link for this release. Retry later or choose another release.');
 }
