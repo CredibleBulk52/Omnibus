@@ -543,10 +543,14 @@ test('AA member key resolves a selected record without sharing the key with sear
   const root=await fs.mkdtemp(path.join(tmpdir(),'aa-member-')); t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const data=Buffer.from('fixture public-domain ebook'), hash=createHash('md5').update(data).digest('hex');
   const base='https://archive.test', key='fixture-member-key', calls=[];
-  const direct=createDirect({db,env:{BOOKS_AA_URL:base,BOOKS_AA_KEY:key,BOOKS_DDL_DIR:root},http:{get:async(url,opts)=>{
+  let apiCalls=0;
+  const direct=createDirect({db,env:{BOOKS_AA_URL:base,BOOKS_AA_KEY:key,BOOKS_DDL_DIR:root},
+    lookup:async host=>{assert.equal(host,'offline.test'); throw Object.assign(Error('DNS failure'),{code:'ENOTFOUND'});},
+    http:{get:async(url,opts)=>{
     calls.push(url);
     if (url===base+'/dyn/api/fast_download.json') {
-      assert.equal(opts.maxRedirects,0); assert.deepEqual(opts.params,{md5:hash,key});
+      assert.equal(opts.maxRedirects,0); assert.deepEqual(opts.params,apiCalls++ ? {md5:hash,key,domain_index:1} : {md5:hash,key});
+      if(apiCalls===1) return {status:200,data:{download_url:'https://offline.test/signed-file'}};
       return {status:200,data:{download_url:base+'/signed-file'}};
     }
     assert.ok(!JSON.stringify(opts).includes(key));
@@ -563,5 +567,5 @@ test('AA member key resolves a selected record without sharing the key with sear
     await new Promise(resolve=>setTimeout(resolve,5));
   }
   assert.equal(db.prepare('SELECT state FROM book_download_direct WHERE token=?').get(token).state,'done');
-  assert.deepEqual(calls,[base+'/search',base+'/dyn/api/fast_download.json',base+'/signed-file']);
+  assert.deepEqual(calls,[base+'/search',base+'/dyn/api/fast_download.json',base+'/dyn/api/fast_download.json',base+'/signed-file']);
 });

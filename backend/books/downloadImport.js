@@ -83,7 +83,10 @@ function sameBook(book, embedded) {
   const subtitle = numberedSeries(book.subtitle);
   if (subtitle) series.add(subtitle.name);
   const wanted = titleEvidence(book.title,book,series);
-  const file = titleEvidence(embedded.title,book,series);
+  const fileTitle = String(embedded.title || '');
+  const byline = fileTitle.match(/:\s*([^:]+)$/);
+  const repeatsAuthor = byline && authors.has(person(byline[1])) && book.authors.some(a => person(a) === person(byline[1]));
+  const file = titleEvidence(repeatsAuthor && norm(fileTitle) !== norm(book.title) ? fileTitle.slice(0,byline.index) : fileTitle,book,series);
   if (!wanted.title || wanted.title !== file.title) return false;
 
   const positions = new Map();

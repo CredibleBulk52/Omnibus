@@ -37,7 +37,10 @@ async function assertPublicHttpUrl(value, { lookup = dns.promises.lookup } = {})
   if (net.isIP(host)) addresses = [host];
   else {
     try { addresses = (await lookup(host, { all: true, verbatim: true })).map(a => a.address); }
-    catch { throw refuse('Download address could not be resolved'); }
+    catch (cause) {
+      const dnsCode = ['ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT'].includes(cause?.code) ? cause.code : 'DNS_ERROR';
+      throw Object.assign(refuse('Download address could not be resolved: ' + host + ' (' + dnsCode + ').'), {dnsCode});
+    }
   }
   if (!addresses.length || !addresses.every(isPublicAddress)) throw refuse('Download address must be on the public internet');
   return url;

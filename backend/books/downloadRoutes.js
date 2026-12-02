@@ -155,7 +155,16 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : direct.search(s,book)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
-    const rows = results.flatMap(r => r.status === 'fulfilled' ? r.value : []).map(r => judgeLanguage(r, book, language))
+    const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+    if (direct.memberDownloads) {
+      const indexed = new Set(found.filter(r => r.protocol === 'anna').map(r => r.hash));
+      for (const release of found.filter(r => r.protocol === 'libgen')) {
+        if (!/^[a-f0-9]{32}$/.test(release.hash) || indexed.has(release.hash)) continue;
+        indexed.add(release.hash);
+        found.push({...release, id:'anna-'+release.hash, protocol:'anna', indexer:'Anna’s Archive (LibGen record)'});
+      }
+    }
+    const rows = found.map(r => judgeLanguage(r, book, language))
       .sort((a,b) => b.score-a.score || b.availability-a.availability);
     if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
@@ -228,6 +237,12 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       let list;
       try { list = await choices(book); }
       catch (e) { return update(row.id, 'wanted', note(e, 'Prowlarr search failed. Will retry in 15 minutes.'), 15 * minute); }
+      if (direct.memberDownloads) {
+        // Stable sort keeps the existing match scores within each preference.
+        list.sort((a,b) => Number(a.format === 'pdf') - Number(b.format === 'pdf')
+          || Number(b.protocol === 'anna') - Number(a.protocol === 'anna')
+          || Number(b.format === 'epub') - Number(a.format === 'epub'));
+      }
       const unavailable = new Set();
       let setupMessage;
       for (const release of list) {
