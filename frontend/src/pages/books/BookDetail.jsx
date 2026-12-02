@@ -63,9 +63,13 @@ function BookPage({ id, toolsOpen }) {
   const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const base = `/books/book/${encodeURIComponent(id)}`;
-  const libraryPath = /^\/books\/(?:library|fiction|nonfiction)$/.test(location.state?.libraryPath || '') ? location.state.libraryPath : '/books/library';
-  const library = `${libraryPath}${location.state?.librarySearch || ''}`;
-  const libraryLabel = libraryPath === '/books/fiction' ? 'Fiction' : libraryPath === '/books/nonfiction' ? 'Non-fiction' : 'Library';
+  // Back from a book: to the library page it was opened from, with that page's search and filters. Opened from anywhere
+  // else (Home, Downloads, a search, a series, a shelf): to the Library the book stands in (user, 2026-12-02: it went to
+  // the old Library). A book not yet sorted into fiction or non-fiction is only on the Library page.
+  const cameFrom = /^\/books\/(?:library|fiction|nonfiction)$/.test(location.state?.libraryPath || '') ? location.state.libraryPath : null;
+  const libraryPath = cameFrom || (book?.kind === 'fiction' ? '/books/fiction' : book?.kind === 'nonfiction' ? '/books/nonfiction' : book ? '/books/library' : '/books');
+  const library = `${libraryPath}${cameFrom ? location.state?.librarySearch || '' : ''}`;
+  const libraryLabel = { '/books/fiction': 'Fiction', '/books/nonfiction': 'Non-fiction', '/books/library': 'Library' }[libraryPath] || 'Books';
   const admin = isAdmin();
   const sections = [['overview', 'Overview', base], ['details', 'Details', base + '?tab=details'], ['files', 'Files', base + '?tab=files']];
   if (toolsOpen && admin) sections.push(['tools', 'Metadata tools', base + '/metadata']);

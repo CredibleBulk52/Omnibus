@@ -43,6 +43,32 @@ test('the legacy metadata link, synopsis disclosure and reader Files link work t
   }
 });
 
+test('Back goes to the library page the book was opened from, else to the Library the book stands in', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const show = async (kind, state) => {
+    const book = { id: 'gate', title: 'Gate', kind, description: '', authors: [], genres: [], sources: [], series: [], copies: [{ id: 'ep', file: 'Gate.epub', format: 'epub', size: 1000 }] };
+    vi.stubGlobal('fetch', async url => ({ ok: true, json: async () => url.includes('/gate/') ? {} : book }));
+    const host = document.createElement('div'), root = createRoot(host);
+    await act(async () => root.render(<MemoryRouter initialEntries={[{ pathname: '/books/book/gate', state }]}><Routes>
+      <Route path="/books/book/:id" element={<BookDetail />} /></Routes></MemoryRouter>));
+    const back = host.querySelector('.bks-back'), seen = [back.getAttribute('href'), back.textContent.replace('←', '').trim()];
+    act(() => root.unmount());
+    return seen;
+  };
+  try {
+    // Opened from Home, Downloads, a search or a shelf (no library page behind it): the book's own Library.
+    expect(await show('fiction')).toEqual(['/books/fiction', 'Fiction']);
+    expect(await show('nonfiction', {})).toEqual(['/books/nonfiction', 'Non-fiction']);
+    expect(await show('unclassified')).toEqual(['/books/library', 'Library']);
+    // Opened from a library page: that page, as it was.
+    expect(await show('fiction', { libraryPath: '/books/nonfiction', librarySearch: '?section=History' })).toEqual(['/books/nonfiction?section=History', 'Non-fiction']);
+    expect(await show('fiction', { libraryPath: '/books/library', librarySearch: '?q=gate' })).toEqual(['/books/library?q=gate', 'Library']);
+    // A path that is not a library page is not followed.
+    expect(await show('nonfiction', { libraryPath: '/elsewhere', librarySearch: '?x=1' })).toEqual(['/books/nonfiction', 'Non-fiction']);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 test('multiple copies retain their own admin-only relative paths', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const writeText = vi.fn().mockResolvedValue(undefined);
