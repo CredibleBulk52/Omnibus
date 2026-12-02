@@ -183,13 +183,16 @@ function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
 }
 
 // Libraries (2026-11-27, like comics): shown once there is more than one. "All libraries" browses every book.
+// Hidden while every library is a kind's own folder (Fiction, Non-fiction): the two Library links below already are
+// those (user, 2026-12-02). A library with no kind brings it back.
 function LibrarySwitch({ library, onLibrary }) {
   const location = useLocation();
   const [libs, setLibs] = useState(null);
   useEffect(() => { getJson('/api/bookshelf/libraries').then(d => setLibs(d), () => setLibs(null)); }, [location.pathname]);
-  // A library that has gone (removed in Manage library): back to all.
-  useEffect(() => { if (libs && library && !libs.libraries.some(l => l.id === library)) onLibrary(''); }, [libs, library]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!libs || libs.libraries.length < 2) return null;
+  const shown = Boolean(libs) && libs.libraries.length >= 2 && libs.libraries.some(l => !l.kind);
+  // A library that has gone (removed in Manage library), or a choice saved before the switch was hidden: back to all.
+  useEffect(() => { if (libs && library && (!shown || !libs.libraries.some(l => l.id === library))) onLibrary(''); }, [libs, library, shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!shown) return null;
   return (
     <label className="bks-libswitch">
       <span>Library</span>
