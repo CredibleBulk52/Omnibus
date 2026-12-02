@@ -17,14 +17,14 @@ const crypto = require('crypto');
 const BASE_VERSION = '2026-12-01b';  // 2026-12-01: nonfiction tags, regions and countries; b: the agreed vocabulary (claude/BOOKS_METADATA_PLAN.md)
 // [name, kind, words the sources use, what it covers]
 const DEFAULT_GENRES = [
-  ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b|speculative fiction/i, 'Futures, space, science and technology'],
-  ['Fantasy', 'fiction', /\bfantasy\b/i, 'Magic and invented worlds'],
+  ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b|speculative fiction/i, 'Futures, space, science and technology; strange worlds explained by science (bred dragons on a colony world are science fiction)'],
+  ['Fantasy', 'fiction', /\bfantasy\b/i, 'Magic and invented worlds, where the impossible is not explained by science'],
   ['Horror', 'fiction', /\bhorror\b|ghost stor/i, 'Fear, the supernatural, dread'],
   ['Mystery & Crime', 'fiction', /\bmyster(y|ies)\b|detective|whodunit|crime fiction|\bcrime\b.*fiction|fiction.*\bcrime\b|\bnoir\b/i, 'A crime or puzzle, and those who solve or commit it'],
   ['Thriller', 'fiction', /thriller|suspense|espionage|spy (fiction|stories)/i, 'Suspense, danger, espionage'],
-  ['Romance', 'fiction', /romance|love stories/i, 'A love story at the centre'],
-  ['Historical Fiction', 'fiction', /historical fiction|fiction.*historical|historical novel/i, 'Fiction set in a real past'],
-  ['Literary Fiction', 'fiction', /\bliterary fiction\b|\bliterature\b(?!.*(history|criticism))/i, 'Character- and style-driven novels'],
+  ['Romance', 'fiction', /romance|love stories/i, 'The love story is the main plot; a love story inside another genre is the tag Love Story'],
+  ['Historical Fiction', 'fiction', /historical fiction|fiction.*historical|historical novel/i, 'Set in a real past that is the main draw (no magic or science fiction as the point)'],
+  ['Literary Fiction', 'fiction', /\bliterary fiction\b|\bliterature\b(?!.*(history|criticism))/i, 'Character- and style-driven novels that fit no genre above'],
   ['Humor', 'fiction', /\bhumou?r\b|comic (fiction|novel)|satire/i, 'Comic novels and satire'],
   ['History', 'nonfiction', /(?<!alternat(?:e|ive) )\bhistory\b|historical(?! fiction| novel)/i, 'The past, from any period'],
   ['Politics & Government', 'nonfiction', /politic|government|public administration|democracy|nationalism|ideolog/i, 'Political systems, ideas, parties and diplomacy'],
@@ -161,6 +161,36 @@ const TAG_RENAMED = { 'Ancient History': 'Ancient', 'Medieval History': 'Medieva
 // History, which would move 67 books' main genre: 2026-12-01b).
 const RETIRED = new Set(['Modern History']);
 
+// Scope notes (2026-12-01b; user: strict definitions, so the classifier applies a term only where it fits). Shown in
+// the lists and given to the classifier. Countries and regions say themselves.
+const TAG_NOTES = {
+  'Space Opera': 'Adventure across space: fleets, empires, many worlds', 'Military SF': 'Soldiers, wars and military life in a science-fiction setting',
+  'Hard SF': 'Real science taken seriously and central to the story', 'Cyberpunk': 'Hackers, megacorporations, near-future cities and body tech',
+  'Dystopian': 'A society that has gone wrong is the subject', 'Post-Apocalyptic': 'Life after the collapse of civilisation',
+  'First Contact': 'Meeting alien intelligence is central', 'Alternate History': 'History changed at a turning point is the premise',
+  'Planetary Romance': 'Adventure on one strange planet whose world is the draw (Pern, Barsoom)',
+  'Epic Fantasy': 'A large invented world, a long quest or war, many characters', 'Urban Fantasy': 'Magic in a modern city', 'Grimdark': 'Brutal, morally grey fantasy',
+  'Sword & Sorcery': 'Personal adventures of warriors and wizards, small in scale', 'Detective': 'An investigator solves the case', 'Police Procedural': 'Police work, step by step',
+  'Cozy': 'A gentle mystery, violence off the page', 'Noir': 'Hard-boiled, cynical crime', 'Espionage': 'Spies and intelligence work', 'Techno-Thriller': 'Technology or military hardware drives the suspense',
+  'Psychological': 'The suspense is in the mind: unreliable narrators, obsession',
+  'Military History': 'Wars, battles, armies and how they fought', 'Cold War': 'Mainly about the Cold War (1947–1991)', 'Colonialism & Empire': 'Empires, colonial rule and its end',
+  'Revolutions': 'A revolution or uprising is the subject', 'International Relations': 'Relations between states: diplomacy, foreign policy, world order',
+  'Political Theory': 'Political ideas and ideologies, not one country\'s politics', 'Political Economy': 'How politics and economies shape each other', 'Security & Terrorism': 'Terrorism, insurgency, national security, intelligence',
+  'Conflict & Peace': 'Wars and civil conflicts as political problems; peace-making', 'Development': 'Poverty, aid and economic development of poorer countries', 'Human Rights': 'Human and civil rights',
+  'International Law': 'The law between states', 'Constitutional Law': 'Constitutions and the law of government',
+  'Islam': 'Islam and Muslim societies as faith or history', 'Christianity': 'Christian faith, churches and their history', 'Judaism': 'Jewish faith, people and history',
+  'Buddhism': 'Buddhist faith and history', 'Hinduism': 'Hindu faith and history', 'Religion & Politics': 'Religion in politics: religious movements, states and law',
+  'Philosophers': 'An introduction to one thinker', 'Ethics': 'Moral philosophy and practical ethics', 'Movements & Ideas': 'A school of thought: existentialism, humanism, utopianism',
+  'Economic Theory': 'How economies work in theory', 'Economic History': 'How economies changed over time', 'Business & Marketing': 'Running businesses, management, marketing',
+  'Gender & Women': 'Women\'s lives, feminism and gender', 'Migration & Diaspora': 'People moving between countries: migrants, refugees, diasporas',
+  'Race & Ethnicity': 'Race, racism and ethnic groups', 'Social Movements': 'Protest and organised movements for change',
+  'Time Travel': 'Travel in time is part of the plot', 'Short Stories': 'A collection of short stories', 'Anthology': 'Works by several authors',
+  'Classics': 'Only a widely recognised classic, usually published more than 50 years ago', 'Adventure': 'Only when adventure is the main pull: a journey, a quest, a chase',
+  'Science Fantasy': 'Science fiction and fantasy mixed so that neither alone fits', 'Love Story': 'A love story matters to the plot without being the genre',
+  'War': 'War is the setting of the story', 'Coming of Age': 'Growing up is the story', 'Novella': 'A short novel or novella, often between the books of a series',
+  'Ancient': 'Before about 500 CE', 'Medieval': 'About 500 to 1500', 'Early modern': 'About 1500 to 1800', '19th century': '1800 to 1914', '20th century': '1914 to 1991', 'Contemporary': 'Since 1991',
+  'Gulf States': 'Kuwait, Qatar, Bahrain, the UAE and Oman',
+};
 const MAX_GENRES = 3, MAX_TAGS = 8;   // 8 tags since 2026-12-01 (a region and a country beside the subject tags)
 // Labels that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
 // subdivision, "Classics" on a reissue): they need two mentions (a source's own name counts as three) when
@@ -180,19 +210,19 @@ let saved = null, cache = null;
 function defaults() {
   return {
     genres: DEFAULT_GENRES.map(([name, kind, , note]) => ({ id: name, name, kind, note, words: [] })),
-    tags: DEFAULT_TAGS.map(([name, genre, , extra]) => ({ id: name, name, genre, words: [], ...(extra || {}) })),
+    tags: DEFAULT_TAGS.map(([name, genre, , extra]) => ({ id: name, name, genre, words: [], ...(TAG_NOTES[name] ? { note: TAG_NOTES[name] } : {}), ...(extra || {}) })),
   };
 }
 // A tag's extras (2026-12-01): kind 'nonfiction' / 'fiction' (only books of that kind take it), group (Region,
 // Country: how the lists show it) and within (a country's region, brought with it).
-const tagExtra = t => ({ ...(['fiction', 'nonfiction'].includes(t.kind) ? { kind: t.kind } : {}), ...(t.group ? { group: tidyName(t.group).slice(0, 20) } : {}),
+const tagExtra = t => ({ ...(t.note ? { note: String(t.note).trim().slice(0, 160) } : {}), ...(['fiction', 'nonfiction'].includes(t.kind) ? { kind: t.kind } : {}), ...(t.group ? { group: tidyName(t.group).slice(0, 20) } : {}),
   ...(t.within ? { within: tidyName(t.within) } : {}) });
 // The admin's lists, checked: names unique, every tag's genre on the list, kinds known.
 function check(s) {
   if (!s || typeof s !== 'object' || !Array.isArray(s.genres) || !Array.isArray(s.tags)) throw new Error('The lists are not readable');
   const seen = new Set();
   const uniq = name => { const k = name.toLowerCase(); if (!name) throw new Error('Every genre and tag needs a name'); if (seen.has(k)) throw new Error(`"${name}" is on the lists twice`); seen.add(k); return name; };
-  const genres = s.genres.map(g => ({ id: tidyName(g.id) || tidyName(g.name), name: uniq(tidyName(g.name)), kind: g.kind === 'nonfiction' ? 'nonfiction' : 'fiction', note: String(g.note || '').trim().slice(0, 120), words: (Array.isArray(g.words) ? g.words : []).map(tidyName).filter(Boolean).slice(0, 12) }));
+  const genres = s.genres.map(g => ({ id: tidyName(g.id) || tidyName(g.name), name: uniq(tidyName(g.name)), kind: g.kind === 'nonfiction' ? 'nonfiction' : 'fiction', note: String(g.note || '').trim().slice(0, 200), words: (Array.isArray(g.words) ? g.words : []).map(tidyName).filter(Boolean).slice(0, 12) }));
   if (!genres.length) throw new Error('Keep at least one genre');
   const gnames = new Set(genres.map(g => g.name));
   const tags = s.tags.map(t => ({ id: tidyName(t.id) || tidyName(t.name), name: uniq(tidyName(t.name)), genre: t.genre && gnames.has(t.genre) ? t.genre : null, words: (Array.isArray(t.words) ? t.words : []).map(tidyName).filter(Boolean).slice(0, 12) , ...tagExtra(t) }));

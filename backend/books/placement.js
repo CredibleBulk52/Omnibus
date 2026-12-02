@@ -85,8 +85,9 @@ function tagRegions(tags) {
 }
 const has = (tags, ...names) => names.some(n => (tags || []).includes(n));
 
-// One book's home. book: { genres, tags }, callNumbers: [text]. → { section, shelf, source, reason, callNumber }
-function placeBook(book, callNumbers = []) {
+// One book's home. book: { genres, tags }, callNumbers: [text], mainPlace: the classifier's main place (a region or
+// country tag) when it named one (2026-12-01, metadata plan). → { section, shelf, source, reason, callNumber }
+function placeBook(book, callNumbers = [], { mainPlace = null } = {}) {
   const T = G.taxonomy();
   const c = callNumbers.map(parseLcc).find(Boolean) || null;
   const tags = book.tags || [];
@@ -98,8 +99,9 @@ function placeBook(book, callNumbers = []) {
   const world = !!c && c.cls === 'D' && !lccRegion(c);
   if (world && first === 'Politics & Government') section = POLITICS;
   const fromTags = world ? [] : tagRegions(tags);
-  const region = lccRegion(c) || (fromTags.length === 1 ? fromTags[0] : fromTags.length > 1 ? GLOBAL : null);
-  const why = [c ? `LC ${c.text}` : first ? `Genre: ${first}` : 'No subject', ...(region && !lccRegion(c) && fromTags.length ? [`Tags: ${fromTags.join(', ')}`] : [])];
+  const main = !world && mainPlace ? tagRegions([mainPlace])[0] || null : null;
+  const region = lccRegion(c) || main || (fromTags.length === 1 ? fromTags[0] : fromTags.length > 1 ? GLOBAL : null);
+  const why = [c ? `LC ${c.text}` : first ? `Genre: ${first}` : 'No subject', ...(region && !lccRegion(c) && main ? [`Main place: ${mainPlace}`] : region && !lccRegion(c) && fromTags.length ? [`Tags: ${fromTags.join(', ')}`] : [])];
   // A place's politics stands with its history (library style), unless the call number makes it theory or international relations.
   if (section === POLITICS && region && region !== GLOBAL && !(c && (THEORY.has(c.cls) || INTERNATIONAL.has(c.cls)))) section = HISTORY;
   let shelf = 'General';
@@ -194,7 +196,7 @@ function createPlacement(db) {
     if (b?.kind !== 'nonfiction') return null;
     return { ...placeBook({ genres: json(b.genres), tags: json(b.tags) }, callNumbersOf(b, null)), locked: false, saved: false };
   }
-  return { preview, apply, choose, clear, homeOf };
+  return { preview, apply, choose, clear, homeOf, callNumbersOf };
 }
 
 // The sections and shelves an admin can choose from: the three divided sections, then every non-fiction genre as a

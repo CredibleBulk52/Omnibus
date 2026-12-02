@@ -103,6 +103,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const canDownload = req => req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true';
   // Where each non-fiction book is shelved (placement.js, 2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md phase 2).
   const placement = require('./placement').registerPlacementRoutes({ app, db, requireAdmin, logger });
+  // The classifier (classifier.js, 2026-12-01; claude/BOOKS_METADATA_PLAN.md step 2): a trial on a click, nothing applied.
+  require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName, placement });
   const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, logger });
   require('./shelfRoutes').registerShelfRoutes({ app, db, requireAuth, cardsFor, logger, monitor: downloads?.monitor || null, canDownload, requests });
 

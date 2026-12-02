@@ -367,3 +367,27 @@
 .bka-shelving-books { list-style: none; margin: 4px 0 8px 12px; padding: 0 0 0 10px; border-left: 1px solid var(--bk-line-strong); display: flex; flex-direction: column; gap: 5px; }
 .bka-shelving-books li { display: flex; flex-direction: column; font-size: 13.5px; }
 .bka-shelving-books small { color: var(--bk-muted); font-size: 12px; }
+
+/* The classifier trial (2026-12-01) */
+.bka-cls-table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 13.5px; }
+.bka-cls-table th, .bka-cls-table td { padding: 10px 10px 10px 0; vertical-align: top; text-align: left; border-top: 1px solid var(--bk-line); }
+.bka-cls-table thead th { font: 600 12px/1.3 var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); border-top: 0; }
+.bka-cls-table tbody th { width: 22%; font-weight: 600; }
+.bka-cls-table tbody th a { color: var(--bk-text); }
+.bka-cls-labels { display: flex; flex-direction: column; gap: 3px; }
+.bka-cls-labels b { font-weight: 600; color: var(--bk-muted); margin-right: 4px; }
+.bka-cls-home { color: var(--bk-accent-hi); font-weight: 600; }
+.bka-cls-conf { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); }
+.bka-cls-conf.is-sure { border-color: #5b8c5a; color: #9fd29c; }
+.bka-cls-conf.is-unsure { border-color: var(--bk-danger); color: var(--bk-danger); }
+.bka-cls-reason, .bka-cls-facets, .bka-cls-flags, .bka-cls-propose, .bka-cls-dropped { margin: 4px 0 0; font-size: 12.5px; color: var(--bk-soft); }
+.bka-cls-flags { color: var(--bk-accent); }
+.bka-cls-dropped { color: var(--bk-muted); }
+@media (max-width: 760px) {
+  .bka-cls-table thead { display: none; }
+  .bka-cls-table tr { display: block; border-top: 1px solid var(--bk-line); padding: 8px 0; }
+  .bka-cls-table th, .bka-cls-table td { display: block; width: auto !important; border: 0; padding: 4px 0; }
+  .bka-cls-table td::before { display: block; font: 600 11px var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
+  .bka-cls-table td:nth-of-type(1)::before { content: 'Today'; }
+  .bka-cls-table td:nth-of-type(2)::before { content: 'The classifier'; }
+}

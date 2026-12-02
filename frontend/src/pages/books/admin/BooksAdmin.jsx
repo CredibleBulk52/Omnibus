@@ -9,7 +9,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, ShelvingPanel } from './LibraryCare';
+import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, ShelvingPanel, ClassifierPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -308,6 +308,7 @@ export function BooksLibraryAdmin() {
           g ? plural(g.withoutDetails, 'book') : null)}
         {group('genres', 'Genres & tags', 'The two lists, and retagging books with them (AI)', <div className="bka-group-body"><GenresPanel /></div>,
           g ? `${g.genres.genres} genres · ${g.genres.tags} tags` : null)}
+        {group('classifier', 'Classifier (trial)', 'The AI reads descriptions and call numbers and classifies from the lists: try it on 30 books before it replaces the genre retag', <div className="bka-group-body"><ClassifierPanel /></div>, null)}
         {group('shelving', 'Non-fiction shelving', 'Where each non-fiction book stands: a section and a shelf, from call numbers and tags', <div className="bka-group-body"><ShelvingPanel /></div>, null)}
 
         <div className="bka-config">Configuration</div>

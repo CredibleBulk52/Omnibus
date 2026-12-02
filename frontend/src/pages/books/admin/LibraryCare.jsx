@@ -14,7 +14,7 @@ import { FolderPicker } from '../../../components/FolderPicker';
 //   DuplicatesPanel      the same book in more than one record
 
 const post = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const plural = (n, w, many = null) => `${n.toLocaleString()} ${n === 1 ? w : many || `${w}s`}`;
 const estimate = (n, per) => { const c = n * (per || 0); return !c ? 'cost unknown until the first books are done' : c < 0.01 ? 'under 1¢' : `about ${fmtCost(c)}`; };
 const RUN_KIND = { enrich: 'Enricher', genres: 'Genres retag' };
 // Tag groups as the lists show them (2026-12-01b: periods, for any book).
@@ -676,6 +676,65 @@ export function ShelvingPanel({ onChanged }) {
           </section>;
         })}
       </div>
+    </div>
+  );
+}
+
+// ── The classifier trial (2026-12-01; claude/BOOKS_METADATA_PLAN.md, step 2) ──
+// 30 books and series (Pern counts once for its 26 books) classified by the AI from their descriptions and call numbers,
+// shown beside today's genres, tags and home. Nothing is applied: the user compares before the backlog run.
+const CONF_LABEL = { sure: 'Sure', likely: 'Likely', unsure: 'Unsure' };
+function Labels({ genres, tags, home }) {
+  return <div className="bka-cls-labels">
+    {home && <span className="bka-cls-home">{home.section}{home.shelf && home.shelf !== 'General' ? ` › ${home.shelf}` : ''}</span>}
+    {genres?.length > 0 && <span><b>Genres</b> {genres.join(', ')}</span>}
+    {tags?.length > 0 && <span><b>Tags</b> {tags.join(', ')}</span>}
+  </div>;
+}
+export function ClassifierPanel() {
+  const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
+  const [onlyFlags, setOnlyFlags] = useState(false);
+  const go = async again => { setError(''); try { await post('/api/admin/bookshelf/classify/trial', { again }); } catch (e) { setError(e.message); } load(); };
+  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
+  const running = d.job?.running;
+  const rows = (d.results || []).filter(r => !onlyFlags || r.error || r.proposal?.flags?.length);
+  return (
+    <div className="bka-classifier">
+      <p className="bka-hint">The classifier reads each book's description, its Library of Congress call number when it has one, and the book sites' subjects (as hints only), and answers from the lists:
+        a novel gets <strong>one home genre</strong> and tags (crossovers such as Science Fantasy are tags); a non-fiction book gets its subject, main place, places, periods and topics, and its home follows by the shelving rules.
+        A series is decided once for all its books.</p>
+      <p className="bka-hint"><strong>The trial</strong> asks about {plural(d.trial.items, 'book or series', 'books or series')} ({plural(d.trial.books, 'book')}), the books you named first, then a spread.
+        Nothing is changed: you compare the answers with today's labels below. {d.model ? `Model: ${d.model} · ${estimate(d.trial.items, d.trial.estimate / Math.max(1, d.trial.items))}.` : ''}
+        Answers are kept, and asked again only when a book's details or the lists change.</p>
+      <NoKey ready={d.ready} />
+      <div className="bka-actions">
+        <button type="button" className="bks-btn bks-btn-primary" disabled={running || !d.ready} onClick={() => go(false)}>{d.results?.length ? 'Run the trial again' : 'Run the trial'}</button>
+        {d.results?.length > 0 && <button type="button" className="bks-btn" disabled={running || !d.ready} onClick={() => go(true)} title="Ask the AI again even where nothing changed">Ask again</button>}
+        {running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/classify/stop').then(load)}>Stop</button>}
+        {d.results?.length > 0 && <label className="bka-check"><input type="checkbox" checked={onlyFlags} onChange={e => setOnlyFlags(e.target.checked)} /> Only answers to look at</label>}
+      </div>
+      {d.job && <p className="bka-job" role="status">{running ? `Asking… ${d.job.done} of ${d.job.total}${d.job.current ? ` · ${d.job.current}` : ''}` : `Last trial: ${d.job.done} of ${d.job.total} answered${d.job.reused ? ` (${d.job.reused} kept from before)` : ''}${d.job.failed ? ` · ${d.job.failed} failed` : ''}${d.job.cost ? ` · ${fmtCost(d.job.cost)}` : ''}`}</p>}
+      {d.job?.errors?.length > 0 && <details><summary>Problems</summary><ul>{d.job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
+      {error && <p className="bka-error" role="alert">{error}</p>}
+      {rows.length > 0 && <table className="bka-cls-table">
+        <thead><tr><th scope="col">Book</th><th scope="col">Today</th><th scope="col">The classifier</th></tr></thead>
+        <tbody>{rows.map(r => {
+          const a = r.answer || {}, p = r.proposal || {};
+          return <tr key={r.item}>
+            <th scope="row"><Link to={`/books/book/${encodeURIComponent(r.bookId)}?tab=details`}>{r.title}</Link>
+              {a.confidence && <span className={`bka-cls-conf is-${a.confidence}`}>{CONF_LABEL[a.confidence]}</span>}</th>
+            <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} /></td>
+            <td>{r.error ? <p className="bka-error">{r.error}</p> : <>
+              <Labels genres={p.genres} tags={p.tags} home={p.home} />
+              {a.kind === 'nonfiction' && (a.mainPlace || a.periods?.length > 0) && <p className="bka-cls-facets">{a.mainPlace && <>Main place: {a.mainPlace}</>}{a.periods?.length > 0 && <>{a.mainPlace ? ' · ' : ''}Period: {a.periods.join(', ')}</>}</p>}
+              {a.reason && <p className="bka-cls-reason">{a.reason}</p>}
+              {p.flags?.length > 0 && <p className="bka-cls-flags">{p.flags.join(' · ')}</p>}
+              {a.propose?.length > 0 && <p className="bka-cls-propose">Suggests new terms: {a.propose.map(x => `${x.term} (${x.why})`).join('; ')}</p>}
+              {a.dropped?.length > 0 && <p className="bka-cls-dropped">Left out (not on the lists or not allowed here): {a.dropped.join(', ')}</p>}
+            </>}</td>
+          </tr>;
+        })}</tbody>
+      </table>}
     </div>
   );
 }
