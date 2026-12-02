@@ -17,6 +17,8 @@ const post = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-T
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const estimate = (n, per) => { const c = n * (per || 0); return !c ? 'cost unknown until the first books are done' : c < 0.01 ? 'under 1¢' : `about ${fmtCost(c)}`; };
 const RUN_KIND = { enrich: 'Enricher', genres: 'Genres retag' };
+// Tag groups as the lists show them (2026-12-01b: periods, for any book).
+const GROUP_NAME = { Region: 'Regions', Country: 'Countries', Period: 'Periods' };
 const REASON = { import: 'new books', backlog: 'backlog', manual: 'one book', accepted: 'accepted' };
 
 function usePolled(url, running) {
@@ -164,7 +166,7 @@ export function GenresPanel() {
           ))}
           <div><h4>Tags for any genre</h4><ul className="bka-tag-list">{tagsOf(null).filter(t => !t.group).map(chip)}</ul></div>
           {[...new Set(d.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => (
-            <div key={g}><h4>{g === 'Region' ? 'Regions' : g === 'Country' ? 'Countries' : g} <span className="bka-hint">(nonfiction only{g === 'Country' ? '; a country brings its region' : ''})</span></h4>
+            <div key={g}><h4>{GROUP_NAME[g] || g} <span className="bka-hint">({d.tags.find(t => t.group === g)?.kind === 'nonfiction' ? 'nonfiction only' : 'any book'}{g === 'Country' ? '; a country brings its region' : ''})</span></h4>
               <ul className="bka-tag-list">{d.tags.filter(t => !t.genre && t.group === g).map(chip)}</ul></div>))}
         </div>
       )}
@@ -234,7 +236,7 @@ function ListsEditor({ draft, setDraft, saving, onSave, onReset }) {
         </section>
       ))}
       <section><h4>Tags for any genre</h4>{tagRows(null)}<button type="button" className="bka-linkbtn" onClick={() => addT(null)}>Add a tag</button></section>
-      {[...new Set(draft.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => <section key={g}><h4>{g === 'Region' ? 'Regions' : g === 'Country' ? 'Countries' : g} (nonfiction only)</h4>{tagRows(null, g)}
+      {[...new Set(draft.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => <section key={g}><h4>{GROUP_NAME[g] || g} ({draft.tags.find(t => t.group === g)?.kind === 'nonfiction' ? 'nonfiction only' : 'any book'})</h4>{tagRows(null, g)}
         <button type="button" className="bka-linkbtn" onClick={() => setDraft(x => ({ ...x, tags: [...x.tags, { id: '', name: '', genre: null, words: '', kind: 'nonfiction', group: g }] }))}>Add a {g === 'Country' ? 'country' : 'region'}</button></section>)}
       <p className="bka-hint">Saving puts every book on the lists: a renamed genre or tag follows on its books, a removed one comes off them. A removed genre's tags become tags for any genre.</p>
       <div className="bka-actions">

@@ -33,7 +33,7 @@ const SER = require('./series');
 
 const TASK = 'book_enricher';
 // How tags are chosen (2026-12-01; user: nonfiction regions; earlier reviews put Cold War on books not about it).
-const TAG_RULES = 'A period tag (Ancient History, Medieval History, Modern History, Cold War) only when the book is mainly about that period. ' +
+const TAG_RULES = 'A period tag (Ancient, Medieval, Early modern, 19th century, 20th century, Contemporary) for the time a book is mainly about, or a historical novel is set in; Cold War only when the book is mainly about it. ' +
   'For nonfiction, add the region the book is mainly about, and its country when that country is on the list (a country brings its region); none for a book about the whole world or about no place. ' +
   'Fiction takes no region or country tags. Leave a tag out rather than pick a near miss.';
 // 3 (2026-11-27): Kindle files and copyright pages at the back are read; genres and tags are two lists.
@@ -244,7 +244,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     if (any.length) lines.push(`tags for any genre: ${any.join(', ')}`);
     for (const group of [...new Set(T.tags.filter(t => !t.genre && t.group).map(t => t.group))]) {
       const list = T.tags.filter(t => !t.genre && t.group === group);
-      lines.push(`${group.toLowerCase()} tags (${list[0].kind || 'any'} only): ${list.map(t => t.name + (t.within ? ` [in ${t.within}]` : '')).join(', ')}`);
+      lines.push(`${group.toLowerCase()} tags (${list[0].kind ? `${list[0].kind} only` : 'fiction or nonfiction'}): ${list.map(t => t.name + (t.within ? ` [in ${t.within}]` : '')).join(', ')}`);
     }
     return lines.join('\n');
   };

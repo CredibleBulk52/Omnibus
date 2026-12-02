@@ -79,7 +79,7 @@ test('two lists: broad genres, tags that bring their genre; old one-level names 
   m = G.mapSubjects(['Space opera']);
   assert.deepEqual(m.genres, ['Science Fiction'], 'a tag alone still puts the book on its shelf');
   m = G.mapSubjects(['History', 'World War, 1939-1945', 'Iraq']);
-  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Iraq', 'Middle East & North Africa', 'Military History']);
+  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Iraq', 'Middle East & North Africa', 'Military History', '20th century'], 'a world war says its period (2026-12-01b)');
   assert.deepEqual(G.relabel(['Space Opera', 'Military SF', 'Adventure'], []), { genres: ['Science Fiction'], tags: ['Space Opera', 'Military SF', 'Adventure'] });
   assert.deepEqual(G.relabel(['Mystery', 'Crime', 'Economics'], ['kindle-import']).genres, ['Mystery & Crime', 'Economics & Business']);
   // At most 3 genres; a tag's genre is never the one dropped.
@@ -267,4 +267,19 @@ test('nonfiction tags (2026-12-01): regions and countries for nonfiction only, a
   assert.deepEqual(tags('c'), [], 'fiction is not touched');
   assert.deepEqual(tags('d'), ['Europe'], 'two subjects name it');
   assert.equal(G.nonfictionTagsOnce(db, k => set[k] || null, (k, v) => { set[k] = v; }), null, 'once');
+});
+
+test('the agreed vocabulary (2026-12-01b): periods for any book, old history tags renamed, Modern History gone, more countries, fiction crossovers', () => {
+  G.setTaxonomy(null);
+  let r = G.relabel(['History'], ['Ancient History', 'Medieval History', 'Modern History', 'Cold War']);
+  assert.deepEqual(r.tags, ['Ancient', 'Medieval', 'Cold War'], 'the history periods became periods; Modern History is dropped');
+  r = G.mapSubjects(['History', 'Lebanon -- History -- Civil War, 1975-1990', 'Twentieth century']);
+  assert.ok(r.tags.includes('Lebanon') && r.tags.includes('Middle East & North Africa') && r.tags.includes('20th century'));
+  r = G.settle(['Historical Fiction'], ['Ancient', 'Iraq', 'Love Story']);
+  assert.deepEqual(r.tags, ['Ancient', 'Love Story'], 'a novel takes a period and fiction crossovers, never a country');
+  r = G.settle(['Politics & Government'], ['Love Story', 'Contemporary', 'Afghanistan']);
+  assert.deepEqual(r.tags, ['Contemporary', 'Afghanistan', 'South Asia'], 'non-fiction takes no fiction crossovers; a country brings its region');
+  r = G.mapSubjects(['Science fantasy', 'Fiction', 'Science Fiction']);
+  assert.ok(r.tags.includes('Science Fantasy'));
+  assert.equal(G.taxonomy().tagOf.get('philosophers')?.genre, 'Philosophy');
 });

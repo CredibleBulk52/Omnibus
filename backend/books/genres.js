@@ -14,7 +14,7 @@
 // with setTaxonomy at start and on every save). genreVersion() changes with the lists, so books can be mapped again.
 const crypto = require('crypto');
 
-const BASE_VERSION = '2026-12-01';   // 2026-12-01: nonfiction tags, regions and countries (user)
+const BASE_VERSION = '2026-12-01b';  // 2026-12-01: nonfiction tags, regions and countries; b: the agreed vocabulary (claude/BOOKS_METADATA_PLAN.md)
 // [name, kind, words the sources use, what it covers]
 const DEFAULT_GENRES = [
   ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b|speculative fiction/i, 'Futures, space, science and technology'],
@@ -53,6 +53,7 @@ const DEFAULT_TAGS = [
   ['Post-Apocalyptic', 'Science Fiction', /post-?apocalyp|apocalyptic/i],
   ['First Contact', 'Science Fiction', /first contact|alien contact|human-alien encounters/i],
   ['Alternate History', 'Science Fiction', /alternat(e|ive) histor/i],
+  ['Planetary Romance', 'Science Fiction', /planetary romance|sword (&|and) planet/i],   // 2026-12-01b (Pern)
   ['Epic Fantasy', 'Fantasy', /epic fantasy|high fantasy|fantasy\s*\/\s*epic/i],
   ['Urban Fantasy', 'Fantasy', /urban fantasy|paranormal|fantasy\s*\/\s*urban/i],
   ['Grimdark', 'Fantasy', /grimdark|dark fantasy|fantasy\s*\/\s*dark/i],
@@ -65,8 +66,7 @@ const DEFAULT_TAGS = [
   ['Techno-Thriller', 'Thriller', /techno-?thriller|thrillers?\s*\/\s*technological/i],
   ['Psychological', 'Thriller', /psychological (thriller|suspense|fiction)/i],
   ['Military History', 'History', /military history|\bwarfare\b|world war|\bwars?\b.*history|military art/i],
-  ['Ancient History', 'History', /ancient (history|world|greece|rome|egypt)|antiquity|classical civili[sz]ation/i],
-  ['Medieval History', 'History', /medieval|middle ages/i],
+  // Ancient History and Medieval History became the periods Ancient and Medieval (2026-12-01b; TAG_RENAMED).
   ['Cold War', 'History', /cold war/i],
   ['International Relations', 'Politics & Government', /international relations|foreign (policy|relations)|geopolitic|globali[sz]ation|world politics|diplomacy/i],
   ['Political Theory', 'Politics & Government', /political (theory|philosophy|thought)/i],
@@ -78,7 +78,7 @@ const DEFAULT_TAGS = [
   ['Development', 'Politics & Government', /economic development|developing countries|development studies|resource curse|foreign aid|poverty/i],
   ['Human Rights', 'Politics & Government', /human rights|civil rights/i],
   ['International Law', 'Law', /international law|law of nations|public international law/i],
-  ['Modern History', 'History', /modern history|history,? modern|20th century|twentieth century|19th century|nineteenth century|contemporary history/i],
+  // Modern History went (2026-12-01b): on 97 books it told nothing; the periods say when.
   ['Colonialism & Empire', 'History', /coloni[sz]|imperialis|\bempires?\b|decoloni/i],
   ['Revolutions', 'History', /\brevolutions?\b(?! in (science|technology))|arab spring/i],
   ['Islam', 'Religion', /\bislam|muslim|qur.?an|koran|wahhab|sharia/i],
@@ -86,9 +86,18 @@ const DEFAULT_TAGS = [
   ['Judaism', 'Religion', /judaism|jewish|\bjews\b|torah|talmud/i],
   ['Buddhism', 'Religion', /buddhis/i],
   ['Hinduism', 'Religion', /hindu/i],
+  ['Religion & Politics', 'Religion', /religion and politics|political (islam|theology)|islamism|religious (right|nationalism|fundamentalism)|church and state/i],
+  // The agreed vocabulary (2026-12-01b): Philosophy, Economics and Law get topics of their own.
+  ['Philosophers', 'Philosophy', /\bphilosophers\b/i],
+  ['Ethics', 'Philosophy', /\bethics\b|moral philosophy/i],
+  ['Movements & Ideas', 'Philosophy', /existentialism|humanism|utopia|stoicism|pragmatism/i],
+  ['Economic Theory', 'Economics & Business', /economic theory|microeconomics|macroeconomics|neoliberalism/i],
+  ['Economic History', 'Economics & Business', /economic history/i],
+  ['Constitutional Law', 'Law', /constitutional law|constitutional history/i],
   ['Gender & Women', 'Society & Culture', /\bwomen\b|feminis|\bgender\b/i],
   ['Migration & Diaspora', 'Society & Culture', /emigration|immigration|migration|diaspora|refugee|exile/i],
   ['Race & Ethnicity', 'Society & Culture', /race relations|racism|\bethnicity\b|ethnic (groups|relations)|african americans/i],
+  ['Social Movements', 'Society & Culture', /social movements|protest movements|\bactivism\b/i],
   ['Business & Marketing', 'Economics & Business', /marketing|advertising|branding|entrepreneur|business management|^management\b/i],
   // Forms and themes found in any genre (Time Travel: Outlander is romance, not science fiction).
   ['Time Travel', null, /time travel/i],
@@ -96,6 +105,19 @@ const DEFAULT_TAGS = [
   ['Anthology', null, /antholog/i],
   ['Classics', null, /\bclassics?\b/i],
   ['Adventure', null, /adventure (stories|fiction)|action (&|and) adventure/i],
+  // Fiction across genres (2026-12-01b): a crossover is a tag, not a second genre (user: one home genre per novel).
+  ['Science Fantasy', null, /science fantasy/i, { kind: 'fiction' }],
+  ['Love Story', null, /love stor(y|ies)|romantic (comedy|fiction)/i, { kind: 'fiction' }],
+  ['War', null, /war (stories|fiction)|military fiction/i, { kind: 'fiction' }],
+  ['Coming of Age', null, /coming of age|bildungsroman/i, { kind: 'fiction' }],
+  ['Novella', null, /\bnovellas?\b/i, { kind: 'fiction' }],
+  // Periods (2026-12-01b): when a book is about, for any book (a historical novel's setting too).
+  ['Ancient', null, /ancient (history|world|greece|rome|egypt)|antiquity|classical civili[sz]ation/i, { group: 'Period' }],
+  ['Medieval', null, /medieval|middle ages/i, { group: 'Period' }],
+  ['Early modern', null, /early modern|renaissance|reformation|(16th|17th|18th|sixteenth|seventeenth|eighteenth) century|enlightenment/i, { group: 'Period' }],
+  ['19th century', null, /19th century|nineteenth century|victorian/i, { group: 'Period' }],
+  ['20th century', null, /20th century|twentieth century|world war|cold war|interwar/i, { group: 'Period' }],
+  ['Contemporary', null, /21st century|twenty-first century|post-cold war|contemporary (history|politics|world)/i, { group: 'Period' }],
   // Regions and countries (nonfiction only: a novel set in Egypt is not tagged Egypt). A country brings its region,
   // as a tag brings its genre. Countries are the ones the library has several books on (2026-12-01).
   ['Middle East & North Africa', null, /middle east|\barab (countries|states|world|spring)|\barabs?\b|north africa|maghreb|levant|persian gulf|gulf states|\bmena\b|algeri|morocc|tunisi|libya|syria|leban|jordan|yemen|saudi|kuwait|qatar|emirates|bahrain|\boman\b|kurd/i, { kind: 'nonfiction', group: 'Region' }],
@@ -115,9 +137,29 @@ const DEFAULT_TAGS = [
   ['Iran', null, /\biran\b|iranian|persia\b/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
   ['Egypt', null, /egypt/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
   ['United Kingdom', null, /united kingdom|great britain|\bbritain|\bbritish\b|\bengland\b|\bscotland\b|\bnorthern ireland\b/i, { kind: 'nonfiction', group: 'Country', within: 'Europe' }],
+  // More countries (2026-12-01b): those two or more of the library's books are about, each in one region.
+  ['Gulf States', null, /gulf states|persian gulf|qatar|united arab emirates|\buae\b|kuwait|bahrain|\boman\b/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Lebanon', null, /leban/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Saudi Arabia', null, /saudi/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Turkey', null, /\bturkey\b|turkish|ottoman/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Syria', null, /\bsyria/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
+  ['Japan', null, /japan/i, { kind: 'nonfiction', group: 'Country', within: 'East Asia' }],
+  ['Korea', null, /korea/i, { kind: 'nonfiction', group: 'Country', within: 'East Asia' }],
+  ['France', null, /\bfrance\b|french (revolution|history|politics)/i, { kind: 'nonfiction', group: 'Country', within: 'Europe' }],
+  ['Germany', null, /\bgermany\b|german (history|politics)|\bnazi|third reich|weimar/i, { kind: 'nonfiction', group: 'Country', within: 'Europe' }],
+  ['India', null, /\bindia\b/i, { kind: 'nonfiction', group: 'Country', within: 'South Asia' }],
+  ['Afghanistan', null, /afghan/i, { kind: 'nonfiction', group: 'Country', within: 'South Asia' }],
+  ['Vietnam', null, /vietnam/i, { kind: 'nonfiction', group: 'Country', within: 'Southeast Asia' }],
+  ['Mexico', null, /mexic/i, { kind: 'nonfiction', group: 'Country', within: 'Latin America' }],
+  ['South Africa', null, /south africa/i, { kind: 'nonfiction', group: 'Country', within: 'Africa' }],
 ];
 // Old one-level names (before 2026-11-27) → what they are now, for books tagged before the split.
 const RENAMED = { Mystery: 'Mystery & Crime', Crime: 'Mystery & Crime', Economics: 'Economics & Business', 'Dystopian & Post-Apocalyptic': 'Science Fiction' };
+// Tags that became others (2026-12-01b): the history tags that were periods.
+const TAG_RENAMED = { 'Ancient History': 'Ancient', 'Medieval History': 'Medieval' };
+// Tags taken off the lists that must simply go, not be read again as words ("Modern History" read as a subject says
+// History, which would move 67 books' main genre: 2026-12-01b).
+const RETIRED = new Set(['Modern History']);
 
 const MAX_GENRES = 3, MAX_TAGS = 8;   // 8 tags since 2026-12-01 (a region and a country beside the subject tags)
 // Labels that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
@@ -210,7 +252,8 @@ function mapSubjects(subjects, { maxGenres = MAX_GENRES, maxTags = MAX_TAGS } = 
     // A name on the lists, as it is ("Epic fantasy", or a book's own genres read back): counts as three.
     const ng = T.genreOf.get(s.toLowerCase()), nt = T.tagOf.get(s.toLowerCase());
     const old = RENAMED[s] && T.genreOf.get(RENAMED[s].toLowerCase());
-    if (ng || nt || old) { if (ng) add(gh, ng.name, 3); if (nt) add(th, nt.name, 3); if (old) add(gh, old.name, 3); continue; }
+    const oldT = TAG_RENAMED[s] && T.tagOf.get(TAG_RENAMED[s].toLowerCase());
+    if (ng || nt || old || oldT) { if (ng) add(gh, ng.name, 3); if (nt) add(th, nt.name, 3); if (old) add(gh, old.name, 3); if (oldT) add(th, oldT.name, 3); continue; }
     if (NONFICTION.test(s)) nonfiction++; else if (FICTION.test(s)) fiction++;
     for (const [a, re] of AUDIENCE) if (!audience && re.test(s)) audience = a;
     // A bookshop's combined shelf ("Science Fiction & Fantasy") says science fiction, not fantasy too.
@@ -249,6 +292,7 @@ function relabel(genres, tags, renames = {}) {
     if (T.tagOf.has(k)) t.push(T.tagOf.get(k).name);
     else if (T.genreOf.has(k)) g.push(T.genreOf.get(k).name);
     else if (RENAMED[n] && T.genreOf.has(RENAMED[n].toLowerCase())) g.push(RENAMED[n]);
+    else if (TAG_RENAMED[n] && T.tagOf.has(TAG_RENAMED[n].toLowerCase())) t.push(TAG_RENAMED[n]);
   }
   // "Dystopian & Post-Apocalyptic" said both; the tags it named come back from the subjects on the next lookup.
   return settle(g, t);
@@ -278,7 +322,7 @@ function relabelBooks(db, renames = {}) {
     for (const r of rows) {
       const g = parse(r.genres, []), t = parse(r.tags, []), src = parse(r.field_sources, {});
       const ren = x => (x in renames ? renames[x] : x);
-      const labels = [...g, ...t].map(ren).filter(Boolean);
+      const labels = [...g, ...t].map(ren).filter(x => x && !RETIRED.has(x));
       const out = src.genres === 'edit' || src.tags === 'edit' ? relabel(labels, []) : mapSubjects(labels);
       if (JSON.stringify(out.genres) !== JSON.stringify(g) || JSON.stringify(out.tags) !== JSON.stringify(t)) { up.run(JSON.stringify(out.genres), JSON.stringify(out.tags), r.id); n++; }
     }
