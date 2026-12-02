@@ -682,9 +682,27 @@ export function ShelvingPanel({ onChanged }) {
 
 // ── The classifier trial (2026-12-01; claude/BOOKS_METADATA_PLAN.md, step 2) ──
 // 30 books and series (Pern counts once for its 26 books) classified by the AI from their descriptions and call numbers,
-// (version 2, 2026-12-01: relations between places stand in International Relations; at most one "also here" spot)
 // shown beside today's genres, tags and home. Nothing is applied: the user compares before the backlog run.
+// (Version 3, 2026-12-01: the revised scheme, backend/books/scheme.js: a home genre or subject › shelf, at most one earned
+// second, and second copies in Regional Studies and the Young Adult and Children's views.)
 const CONF_LABEL = { sure: 'Sure', likely: 'Likely', unsure: 'Unsure' };
+const spot = x => (x ? (x.genre || `${x.subject}${x.shelf ? ` › ${x.shelf}` : ''}`) : '');
+function Proposal({ p }) {
+  const copies = (p.copies || []).map(c => (c.shelf ? `${c.view} › ${c.shelf}` : c.view));
+  const places = [p.mainPlace, p.secondPlace].filter(Boolean);
+  return <div className="bka-cls-labels">
+    {p.home && <span className="bka-cls-home">{spot(p.home)}</span>}
+    {p.second && <span className="bka-cls-also">Also here: {spot(p.second)}</span>}
+    {copies.length > 0 && <span className="bka-cls-also">Second copy: {copies.join(' · ')}</span>}
+    {p.topics?.length > 0 && <span><b>Topics</b> {p.topics.join(', ')}</span>}
+    {p.tags?.length > 0 && <span><b>Tags</b> {p.tags.join(', ')}</span>}
+    {p.period && <span><b>Period</b> {p.period}</span>}
+    {places.length > 0 && <span><b>{places.length > 1 ? 'Places' : 'Place'}</b> {places.join(', ')}</span>}
+    {p.form && <span><b>Form</b> {p.form}</span>}
+    {p.forms?.length > 0 && <span><b>Forms</b> {p.forms.map(f => `${f.title}: ${f.form}`).join('; ')}</span>}
+    {p.callNumber && <span><b>Call number</b> {p.callNumber}</span>}
+  </div>;
+}
 function Labels({ genres, tags, home }) {
   return <div className="bka-cls-labels">
     {home && <span className="bka-cls-home">{home.section}{home.shelf && home.shelf !== 'General' ? ` › ${home.shelf}` : ''}</span>}
@@ -702,8 +720,9 @@ export function ClassifierPanel() {
   return (
     <div className="bka-classifier">
       <p className="bka-hint">The classifier reads each book's description, its Library of Congress call number when it has one, and the book sites' subjects (as hints only), and answers from the lists:
-        a novel gets <strong>one home genre</strong> and tags (crossovers such as Science Fantasy are tags); a non-fiction book gets its subject, main place, places, periods and topics, and its home follows by the shelving rules.
-        A series is decided once for all its books.</p>
+        a novel gets <strong>a home genre</strong>, a second genre only when it earns its place (never Science Fiction with Fantasy: a mix is tagged Science Fantasy), and a few tags;
+        a non-fiction book gets <strong>a subject and one of its shelves</strong>, a second subject only when it earns its place, and its main place, which files a second copy in Regional Studies.
+        Young-adult and children's books get a second copy in their own view. A series is decided once for all its books; each book's form (novella, short stories) is decided by rule.</p>
       <p className="bka-hint"><strong>The trial</strong> asks about {plural(d.trial.items, 'book or series', 'books or series')} ({plural(d.trial.books, 'book')}), the books you named first, then a spread.
         Nothing is changed: you compare the answers with today's labels below. {d.model ? `Model: ${d.model} · ${estimate(d.trial.items, d.trial.estimate / Math.max(1, d.trial.items))}.` : ''}
         Answers are kept, and asked again only when a book's details or the lists change.</p>
@@ -726,10 +745,7 @@ export function ClassifierPanel() {
               {a.confidence && <span className={`bka-cls-conf is-${a.confidence}`}>{CONF_LABEL[a.confidence]}</span>}</th>
             <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} /></td>
             <td>{r.error ? <p className="bka-error">{r.error}</p> : <>
-              <Labels genres={p.genres} tags={p.tags} home={p.home} />
-              {p.home?.reason && <p className="bka-cls-facets">Shelved by: {p.home.reason}</p>}
-              {p.also && <p className="bka-cls-also">Also here: {p.also.section}{p.also.shelf && p.also.shelf !== 'General' ? ` › ${p.also.shelf}` : ''}</p>}
-              {a.kind === 'nonfiction' && (a.mainPlace || a.periods?.length > 0) && <p className="bka-cls-facets">{a.mainPlace && <>Main place: {a.mainPlace}</>}{a.periods?.length > 0 && <>{a.mainPlace ? ' · ' : ''}Period: {a.periods.join(', ')}</>}</p>}
+              <Proposal p={p} />
               {a.reason && <p className="bka-cls-reason">{a.reason}</p>}
               {p.flags?.length > 0 && <p className="bka-cls-flags">{p.flags.join(' · ')}</p>}
               {a.propose?.length > 0 && <p className="bka-cls-propose">Suggests new terms: {a.propose.map(x => `${x.term} (${x.why})`).join('; ')}</p>}

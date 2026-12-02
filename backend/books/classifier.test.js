@@ -1,99 +1,97 @@
 'use strict';
-// The classifier (classifier.js, 2026-12-01; claude/BOOKS_METADATA_PLAN.md step 2).
+// The classifier (classifier.js, version 3, 2026-12-01: the revised scheme in scheme.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const G = require('./genres');
 const C = require('./classifier');
+const S = require('./scheme');
 
-test('answers are held to the lists: one fiction home, tags only from it or for any genre, limits kept', () => {
+test('fiction: one genre and an earned second; science fiction and fantasy never pair; strict tags; a period only for a real past', () => {
   G.setTaxonomy(null);
-  const a = C.cleanAnswer({ kind: 'fiction', home: 'science fiction', tags: ['Planetary Romance', 'Epic Fantasy', 'Science Fantasy', 'Dragons', 'Ancient'], confidence: 'sure', reason: 'Bred dragons on a colony world.',
-    propose: [{ term: 'Dragons', why: 'Readers look for dragon books' }] });
-  assert.equal(a.home, 'Science Fiction');
-  assert.deepEqual(a.tags, ['Planetary Romance', 'Science Fantasy'], 'Epic Fantasy belongs to another genre: no second genre by the back door');
-  assert.deepEqual(a.periods, ['Ancient']);
-  assert.deepEqual(a.dropped, ['Epic Fantasy', 'Dragons']);
-  assert.deepEqual(a.propose, [{ term: 'Dragons', why: 'Readers look for dragon books' }]);
-  const p = C.proposalOf(a, { description: 'x'.repeat(200) });
-  assert.deepEqual([p.genres, p.home.section, p.flags], [['Science Fiction'], 'Science Fiction', []]);
-  assert.equal(C.cleanAnswer({ kind: 'fiction', home: 'History' }).home, null, 'a non-fiction subject is no fiction home');
-  assert.equal(C.cleanAnswer({ kind: 'fiction', home: 'Fantasy', confidence: 'certain' }).confidence, 'unsure');
+  // Outlander: Historical Fiction and Romance (the user's example of an earned second genre).
+  let a = C.cleanAnswer({ kind: 'fiction', genre: 'Historical Fiction', secondGenre: 'Romance', tags: ['Time Travel', 'Love Story', 'War', 'Adventure'], period: 'Early modern', confidence: 'likely' });
+  assert.deepEqual([a.genre, a.second, a.tags], ['Historical Fiction', 'Romance', ['Time Travel', 'Love Story', 'War']], 'at most 3 tags');
+  let p = C.proposalOf(a, { description: 'x'.repeat(100), firstYear: 1991 });
+  assert.deepEqual([p.home, p.second, p.tags, p.period], [{ genre: 'Historical Fiction' }, { genre: 'Romance' }, ['Time Travel', 'War'], 'Early modern'], 'Love Story is redundant with Romance');
+  // Elder Race: Fantasy with a Science Fiction second is not allowed.
+  a = C.cleanAnswer({ kind: 'fiction', genre: 'Fantasy', secondGenre: 'Science Fiction', tags: ['Epic Fantasy', 'Space Opera'], confidence: 'likely' });
+  assert.deepEqual(a.tags, ['Epic Fantasy', 'Space Opera'], 'tags of either genre may be named…');
+  p = C.proposalOf(a, { description: 'x'.repeat(100) });
+  assert.equal(p.second, null, '…but science fiction and fantasy never pair (user)');
+  assert.ok(p.tags.includes('Science Fantasy'));
+  // Masters of Rome: Classics on books from 1990 comes off; the period stays (historical fiction).
+  p = C.proposalOf(C.cleanAnswer({ kind: 'fiction', genre: 'Historical Fiction', tags: ['Classics', 'War'], period: 'Ancient', confidence: 'sure' }), { description: 'x'.repeat(100), firstYear: 1990 });
+  assert.deepEqual([p.tags, p.period], [['War'], 'Ancient']);
+  assert.ok(p.flags.includes('Classics left off: first published 1990'));
+  // The Sparrow: science fiction set in the future takes no period.
+  p = C.proposalOf(C.cleanAnswer({ kind: 'fiction', genre: 'Science Fiction', tags: ['First Contact'], period: 'Contemporary', confidence: 'sure' }), { description: 'x'.repeat(100) });
+  assert.equal(p.period, null);
+  // Poetry and Drama are genres; a young-adult book gets a second copy in the Young Adult view.
+  a = C.cleanAnswer({ kind: 'fiction', genre: 'Drama', audience: 'young adult', confidence: 'sure' });
+  assert.deepEqual(C.proposalOf(a, { description: 'x'.repeat(100) }).copies, [{ view: 'Young Adult' }]);
+  assert.equal(C.cleanAnswer({ kind: 'fiction', genre: 'History' }).genre, null, 'a non-fiction subject is no fiction genre');
 });
 
-test('non-fiction: the main place decides the region shelf; topics from any subject; a call number that disagrees is flagged', () => {
+test('non-fiction: a subject and one of its shelves, an earned second subject, Regional Studies from the main place (and a second place), the call number as a check', () => {
   G.setTaxonomy(null);
-  // Impossible Exodus: tagged History › World History today; its description names Iraq and Israel.
-  const a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', mainPlace: 'Iraq', places: ['Israel & Palestine'], periods: ['20th century'],
-    topics: ['Migration & Diaspora', 'Judaism', 'Cold War', 'Space Opera'], confidence: 'sure', reason: 'Iraqi Jews resettled in Israel, 1949–51.' });
-  assert.deepEqual(a.places, ['Iraq', 'Israel & Palestine'], 'the main place is first');
-  assert.deepEqual(a.topics, ['Migration & Diaspora', 'Cold War'], 'one topic from another subject (Judaism, a second, is left out: version 2); a fiction tag is no topic');
-  const p = C.proposalOf(a, { description: 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.' });
-  assert.deepEqual([p.home.section, p.home.shelf], ['History & World Regions', 'Middle East & North Africa']);
-  assert.ok(p.tags.includes('Middle East & North Africa'), 'a country brings its region');
-  // A politics answer for a book whose call number says history of a place.
-  const q = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Economics & Business', confidence: 'likely' }), { callNumbers: ['DS119.7 .B173 2018'], description: 'y'.repeat(100) });
-  assert.equal(q.home.section, 'History & World Regions', 'the call number decides the section');
-  assert.ok(q.flags.includes('Call number says History & World Regions; the classifier says Economics & Business'));
-  assert.ok(q.flags.includes('Likely, not sure'));
-  assert.ok(C.vocabulary().includes('bred dragons'), 'the scope notes go to the classifier');
+  // Impossible Exodus: Politics and Social Sciences › Society, mainly about Israel; Regional Studies › Middle East & North Africa.
+  let a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'Society', topics: ['Migration & Diaspora', 'Race & Ethnicity', 'Human Rights'],
+    second: { subject: 'History', shelf: '20th century' }, mainPlace: 'Israel & Palestine', secondPlace: null, confidence: 'sure' });
+  assert.deepEqual(a.topics, ['Migration & Diaspora', 'Race & Ethnicity'], 'at most 2 topics');
+  let p = C.proposalOf(a, { description: 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.' });
+  assert.deepEqual([p.home, p.second], [{ subject: 'Politics and Social Sciences', shelf: 'Society' }, { subject: 'History', shelf: '20th century' }]);
+  assert.deepEqual(p.regions, ['Middle East & North Africa']);
+  assert.deepEqual(p.copies, [{ view: 'Regional Studies', shelf: 'Middle East & North Africa' }]);
+  // The Israel Lobby: about two places; both regions; the call number (E183.8, US history) disagrees and is flagged.
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'International Relations', mainPlace: 'United States', secondPlace: 'Israel & Palestine', confidence: 'likely' });
+  p = C.proposalOf(a, { callNumbers: ['E183.8.I7 M428 2007'], description: 'x'.repeat(100) });
+  assert.deepEqual(p.regions, ['North America', 'Middle East & North Africa']);
+  assert.ok(p.flags.includes('Call number E183.8.I7 M428 2007 says History'));
+  // A call number that agrees with the second subject is no conflict.
+  p = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'International Relations', second: { subject: 'History', shelf: 'Contemporary' }, confidence: 'sure' }),
+    { callNumbers: ['DS63.18 .I57 2009'], description: 'x'.repeat(100) });
+  assert.ok(!p.flags.some(f => /Call number/.test(f)));
+  // Names off the lists, a shelf of another subject, and a second subject equal to the home are left out.
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelf: 'International Relations', topics: ['Cold War', 'Islam'], second: { subject: 'History' }, mainPlace: 'Atlantis' });
+  assert.deepEqual([a.shelf, a.topics, a.second, a.mainPlace], [null, ['Cold War'], null, null]);
+  assert.deepEqual(a.dropped, ['International Relations', 'Islam', 'Atlantis']);
+  assert.ok(C.proposalOf(a, { description: '' }).flags.includes('No shelf in History'));
+  assert.equal(S.lccSubject({ cls: 'TX', num: 715 }), 'Food and Drink');
+  assert.ok(C.vocabulary().includes('Politics and Social Sciences') && C.vocabulary().includes('bred dragons'), 'the scheme and its notes go to the classifier');
 });
 
-test('the trial: a series is one item; answers are stored and reused while nothing changed; nothing is applied', async () => {
+test('the trial: a series is one item, each book\'s form by rule; answers kept and reused while nothing changed; nothing applied', async () => {
   const db = new Database(':memory:'); initBooksSchema(db);
-  db.exec(`INSERT INTO books (id, title, sort_title, kind, genres, tags, description) VALUES
-      ('p1', 'Dragonflight', 'dragonflight', 'fiction', '["Science Fiction","Fantasy"]', '["Epic Fantasy"]', 'Lessa and the dragonriders of Pern face Thread.'),
-      ('p2', 'Dragonquest', 'dragonquest', 'fiction', '["Science Fiction","Fantasy"]', '[]', 'The weyrs of Pern.'),
-      ('ie', 'Impossible Exodus', 'impossible exodus', 'nonfiction', '["History","Society & Culture"]', '["Judaism"]', 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.');
-    INSERT INTO book_series (id, name) VALUES ('pern', 'Dragonriders of Pern');
-    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('p1', 'pern', '1', 1, 1), ('p2', 'pern', '2', 2, 1);`);
+  db.exec(`INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages) VALUES
+      ('e1', 'Leviathan Wakes', 'leviathan wakes', 'fiction', '["Science Fiction"]', '[]', 'A detective and a captain uncover a conspiracy in the solar system.', '2011', 592),
+      ('e2', 'The Churn', 'churn', 'fiction', '["Science Fiction"]', '[]', 'A novella of Baltimore.', '2014', 80),
+      ('ie', 'Impossible Exodus', 'impossible exodus', 'nonfiction', '["History","Society & Culture"]', '["Judaism"]', 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.', '2017', 320);
+    INSERT INTO book_series (id, name) VALUES ('exp', 'The Expanse');
+    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('e1', 'exp', '1', 1, 1), ('e2', 'exp', '3.5', 3.5, 1);`);
   const calls = [];
   const ai = { complete: async ({ prompt }) => {
     calls.push(prompt);
     const text = /series to classify/.test(prompt)
-      ? '{"kind":"fiction","home":"Science Fiction","tags":["Planetary Romance","Science Fantasy"],"confidence":"sure","reason":"Pern is science fiction.","propose":[]}'
-      : 'Here: {"kind":"nonfiction","subject":"History","mainPlace":"Iraq","places":["Israel & Palestine"],"periods":["20th century"],"topics":["Migration & Diaspora","Judaism"],"confidence":"sure","reason":"Iraqi Jews in Israel.","propose":[]}';
+      ? '{"kind":"fiction","audience":"adult","genre":"Science Fiction","secondGenre":null,"tags":["Space Opera"],"form":"Novella","confidence":"sure","reason":"Space opera.","propose":[]}'
+      : '{"kind":"nonfiction","subject":"Politics and Social Sciences","shelf":"Society","topics":["Migration & Diaspora"],"mainPlace":"Israel & Palestine","confidence":"sure","reason":"Iraqi Jews in Israel.","propose":[]}';
     return { text, model: 'stub-model' };
   } };
   const K = C.createClassifier({ db, ai, aiReady: () => true, callCost: () => 0.001 });
-  assert.deepEqual(K.pickTrial().map(i => [i.item, i.bookIds]), [['ie', ['ie']], ['series:pern', ['p1', 'p2']]], 'the named books first; Pern once, for both books');
-  K.runTrial();
-  for (let i = 0; i < 50 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(K.pickTrial().map(i => [i.item, i.bookIds]), [['ie', ['ie']], ['series:exp', ['e1', 'e2']]]);
+  const wait = async () => { for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10)); };
+  K.runTrial(); await wait();
   assert.equal(calls.length, 2);
   const rows = K.trialResults();
-  assert.equal(rows.find(r => r.item === 'series:pern').title, 'Dragonriders of Pern (series, 2 books)');
-  assert.deepEqual(rows.find(r => r.item === 'series:pern').proposal.genres, ['Science Fiction']);
-  assert.deepEqual(rows.find(r => r.item === 'ie').proposal.home.shelf, 'Middle East & North Africa');
-  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'p1'").get().genres), ['Science Fiction', 'Fantasy'], 'nothing applied');
-  K.runTrial();
-  for (let i = 0; i < 50 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
-  assert.equal(calls.length, 2, 'the same facts: the stored answers are used again, nothing asked');
-  assert.equal(K.job().reused, 2);
-  db.prepare("UPDATE books SET description = 'A new description of the exodus of Iraqi Jews.' WHERE id = 'ie'").run();
-  K.runTrial();
-  for (let i = 0; i < 50 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  const exp = rows.find(r => r.item === 'series:exp').proposal;
+  assert.equal(exp.form, null, 'a series answer never decides a form');
+  assert.deepEqual(exp.forms, [{ id: 'e2', title: 'The Churn', form: 'Novella' }], 'each book\'s form by rule: The Churn is 80 pages');
+  assert.deepEqual(rows.find(r => r.item === 'ie').proposal.regions, ['Middle East & North Africa']);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'ie'").get().genres), ['History', 'Society & Culture'], 'nothing applied');
+  K.runTrial(); await wait();
+  assert.equal(calls.length, 2, 'the same facts: the stored answers are used again');
+  db.prepare("UPDATE books SET description = 'A new description of the exodus.' WHERE id = 'ie'").run();
+  K.runTrial(); await wait();
   assert.equal(calls.length, 3, 'a changed description is asked again');
-});
-
-test('version 2: relations between places stand in International Relations, with the place as a second spot; one topic from another subject; the home subject first', () => {
-  G.setTaxonomy(null);
-  // The Israel Lobby and U.S. Foreign Policy (E183.8): the trial put it on US & Canada while the reason said international relations.
-  const a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics & Government', mainPlace: 'Israel & Palestine', places: ['United States'], periods: ['Contemporary'],
-    topics: ['International Relations', 'Religion & Politics', 'Political Economy', 'Migration & Diaspora'], relations: true, also: { place: 'Middle East & North Africa' }, confidence: 'likely', reason: 'How a lobby shapes US policy.' });
-  assert.deepEqual(a.topics, ['International Relations', 'Religion & Politics', 'Political Economy'], 'only one topic from another subject: Migration & Diaspora, a second, is left out');
-  const p = C.proposalOf(a, { callNumbers: ['E183.8.I7 M428 2007'], description: 'z'.repeat(100) });
-  assert.deepEqual([p.home.section, p.home.shelf, p.home.source], ['Politics & Government', 'International Relations', 'classifier']);
-  assert.deepEqual([p.also.section, p.also.shelf], ['History & World Regions', 'Middle East & North Africa']);
-  assert.equal(p.genres[0], 'Politics & Government');
-  assert.ok(p.flags.some(f => /Call number E183\.8.* would shelve it in History & World Regions › United States & Canada/.test(f)));
-  // Impossible Exodus: home on its region, a second spot on Religion › Judaism; History first among its genres.
-  const b = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Society & Culture', mainPlace: 'Iraq', places: ['Israel & Palestine'], topics: ['Migration & Diaspora'],
-    also: { topic: 'Judaism' }, confidence: 'sure' }), { description: 'w'.repeat(100) });
-  assert.deepEqual([b.home.section, b.home.shelf], ['Society & Culture', 'General'], 'no call number and not history or politics: its subject');
-  assert.deepEqual([b.also.section, b.also.shelf], ['Religion', 'Judaism']);
-  // A second spot that is the home itself is dropped; an also outside the lists is left out.
-  const c = C.cleanAnswer({ kind: 'nonfiction', subject: 'Religion', topics: ['Islam'], also: { topic: 'Islam' } });
-  assert.equal(c.also, null, 'a topic of its own subject is no second spot');
-  assert.deepEqual(C.cleanAnswer({ kind: 'nonfiction', subject: 'History', also: { place: 'Atlantis' } }).dropped, ['Atlantis']);
 });
