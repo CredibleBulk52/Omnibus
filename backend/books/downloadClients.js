@@ -39,14 +39,22 @@ function rankReleases(book, results) {
     const format = formats.find(f => phrase(words, f));
     const isbn = book.isbns.length > 0 && isbnsInText(title).some(n => book.isbns.includes(n));
     if (!isbn && !phrase(words, wanted)) continue;
-    // The author in any order ("Harris, Thomas", "Thomas Harris"): every part of the name longer than an initial.
-    const have = new Set(words.split(' '));
-    const author = book.authors.map(a => tokens(a).filter(w => w.length > 1)).find(parts => parts.length && parts.every(w => have.has(w)));
+    // Keep initials as evidence when the catalog credits an author by initials.
+    // A title containing the author's surname cannot supply that surname a second time.
+    const credit = (' ' + words + ' ').replace(' ' + wanted + ' ', ' ').trim();
+    const have = new Set(credit.split(' '));
+    const author = book.authors.map(tokens).find(parts => {
+      const names = parts.filter(w => w.length > 1);
+      if (!names.length || !names.every(w => have.has(w))) return false;
+      return names.length > 1 || parts.length === 1 || phrase(credit, parts.join(' '))
+        || phrase(credit, [parts.at(-1), ...parts.slice(0, -1)].join(' '));
+    });
     // What is left once the title, the author, a release group ("-eBook", "[GROUP]") and the allowed words are taken out.
     const unbracketed = title.replace(/\[[^\]]*\]|\{[^}]*\}/g, ' ');
     const grouped = norm(unbracketed.replace(/(?<=\S)-[A-Za-z0-9]+$/, ' '));   // not when the title itself ends that way ("Spider-Man")
     const bare = phrase(grouped, wanted) ? grouped : norm(unbracketed);
-    let rest = (' ' + bare + ' ').replace(' ' + wanted + ' ', ' ').split(' ').filter(Boolean);
+    let rest = (' ' + bare + ' ').replace(' ' + wanted + ' ', ' ')
+      .replace(/\b\d{1,3}(?:st|nd|rd|th)(?= anniversary edition\b)/g, ' ').split(' ').filter(Boolean);
     if (author) rest = rest.filter(w => !author.includes(w));
     const unknown = rest.filter(w => !EXTRA.has(w) && !allowed.has(w) && !/^\d{1,4}$/.test(w));
     const size = Number(hit.size) || 0;

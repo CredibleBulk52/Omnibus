@@ -7,6 +7,7 @@ const archiver = require('archiver');
 const Database = require('better-sqlite3');
 const express = require('express');
 const { rankReleases, createClients } = require('./downloadClients');
+const { parseResults } = require('./downloadDirect');
 const { completedPath, sameBook } = require('./downloadImport');
 const { registerBookDownloads } = require('./downloadRoutes');
 const { createBookScanner } = require('./scanner');
@@ -22,6 +23,26 @@ test('rank ebook formats, distinguish sequels and reject audio releases', () => 
   assert.equal(rows[0].format, 'epub');
   assert.equal(sameBook(book, { title: 'Moon Library Returns', authors: ['Alex Smith'] }), false);
   assert.equal(sameBook(book, { title: book.title, authors: ['Another Author'] }), false);
+});
+
+test('wanted matches catalog initials and numbered anniversary editions without treating sequels or surnames as proof', () => {
+  const ranked = (title, author, release) => rankReleases({title, authors:[author], isbns:[]}, [hit(release)])[0].confident;
+  assert.equal(ranked('The Silmarillion', 'J.R.R. Tolkien', 'J R R Tolkien - The Silmarillion (illus) (retail) (epub)'), true);
+  assert.equal(ranked('The Silmarillion', 'J.R.R. Tolkien', 'Tolkien - The Silmarillion epub'), false);
+  assert.equal(ranked('The Silmarillion', 'J.R.R. Tolkien', 'J R T Tolkien - The Silmarillion epub'), false);
+  assert.equal(ranked('Silence of the Lambs', 'Thomas Harris', 'Thomas Harris - [Hannibal 02] - The Silence of the Lambs 25th Anniversary Edition (retail) (epub)'), true);
+  assert.equal(ranked('Silence of the Lambs', 'Thomas Harris', 'Thomas Harris - Silence of the Lambs Companion 25th Anniversary Edition epub'), false);
+});
+
+test('direct search reads visible edition titles and exact catalog subtitles, including inverted author credits', () => {
+  const requested = {title:'Diary of an AssCan', subtitle:'A Mark Watney Short Story', authors:['Andy Weir']};
+  const direct = (name, author) => parseResults('libgen', '<tr><td><a title="original > filename" href="edition.php?id=42">' + name
+    + '</a> b f 42</td><td>' + author + '</td><td>epub</td><td><a href="ads.php?md5=' + 'a'.repeat(32) + '">1</a></td></tr>', requested)[0];
+  assert.equal(direct('Diary of an AssCan: A Mark Watney Short Story', 'Weir, Andy').confident, true);
+  assert.equal(direct('Diary of an AssCan', 'Andy Weir').confident, true);
+  assert.equal(direct('Diary of an AssCan: Study Guide', 'Weir, Andy').confident, false);
+  assert.equal(direct('Diary of an AssCan', 'Weir, Andrew').confident, false);
+  assert.equal(direct('Diary of an AssCan', 'Andy Weir (Editor)').confident, false);
 });
 
 test('release availability preserves reported zeros and leaves missing indexer data unknown', () => {

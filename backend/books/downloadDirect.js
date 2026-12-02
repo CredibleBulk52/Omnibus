@@ -11,7 +11,8 @@ const { pipeline } = require('node:stream/promises');
 const { norm, formats } = require('./downloadClients');
 
 const LIMIT = 512 * 1024 * 1024;
-const plain = html => html.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();
+const plain = html => html.replace(/<(?:[^>'"]|"[^"]*"|'[^']*')*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();
+const { normalizePerson } = require('./standard');
 const names = { libgen:'LibGen', anna:"Anna’s Archive" };
 const retryDelays = [15000, 60000, 180000];
 const retryableNetwork = new Set(['ECONNRESET','ECONNABORTED','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','ERR_CANCELED','EAI_AGAIN','ENOTFOUND','ECONNREFUSED','ENETUNREACH','ERANGE']);
@@ -37,10 +38,21 @@ function parseResults(provider, html, book) {
     const words = ' ' + norm(label) + ' ';
     const format = formats.find(f => words.includes(' '+f+' '));
     if (!hash || !format || !words.includes(' '+norm(book.title)+' ')) continue;
-    const cells = [...chunk.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(x => norm(plain(x[1])));
-    // Require a title field and a separate matching creator before choosing a release automatically.
-    const fields = provider === 'libgen' ? cells : [...chunk.matchAll(/>([^<>]+)</g)].map(match => norm(plain(match[1])));
-    const confident = fields.includes(norm(book.title)) && book.authors.some(a => fields.includes(norm(a)));
+    const fields = provider === 'libgen'
+      ? [...chunk.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(m => plain(m[1]))
+      : [...chunk.matchAll(/>([^<>]+)</g)].map(m => plain(m[1]));
+    // LibGen often appends badges and an ID in the same cell as the linked title.
+    // Read the visible edition link, keeping unrelated links out of the title evidence.
+    const editionTitles = provider === 'libgen' ? [...chunk.matchAll(/<a\b((?:[^>'"]|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a>/gi)]
+      .filter(m => /\bhref\s*=\s*["'](?:[^"'?#]*\/)?edition\.php\?id=\d+/i.test(m[1])).map(m => plain(m[2])) : [];
+    const expected = new Set([norm(book.title), norm([book.title, book.subtitle].filter(Boolean).join(' '))]);
+    const titles = editionTitles.length ? editionTitles : fields;
+    const authors = new Set(book.authors.map(a => norm(normalizePerson(a)?.name)).filter(Boolean));
+    const confident = titles.some(t => expected.has(norm(t))) && fields.some(field => !expected.has(norm(field))
+      && field.split(/\s*[;|]\s*/).some(person => {
+        const credit = normalizePerson(person);
+        return credit?.role === 'author' && authors.has(norm(credit.name));
+      }));
     items.push({ id:provider+'-'+hash, hash, protocol:provider, format, title:label.slice(0,400), indexer:names[provider],
       confident, score:(confident ? 1100 : 90) + (4-formats.indexOf(format))*12, availability:0 });
   }
