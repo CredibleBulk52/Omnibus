@@ -239,7 +239,7 @@ test('AA with only an address searches and resumes the public partner countdown 
   const [release] = await adapter.search('anna',{ title:'Winter Sea',authors:[] });
   const token = 'omnibus-book-'+randomUUID();
   adapter.submit(release,token);
-  assert.match((await adapter.poll({token})).message,/Waiting for Anna/);
+  assert.match((await adapter.poll({token})).message,/Finding an archive partner/);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(visits,1);
   adapter = createDirect(options);
@@ -317,6 +317,75 @@ test('a free partner that disappeared during the wait falls back within the same
   assert.deepEqual(visits,[base+prefix+'1',base+'/md5/'+hash,base+prefix+'2']);
 });
 
+test('a pasted AA record retries a busy server across restart, respects Retry-After and reports streamed bytes',async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'aa-auto-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  const data = Buffer.from('public domain fixture'), hash = createHash('md5').update(data).digest('hex');
+  const base = 'https://archive.test', token = 'omnibus-book-'+randomUUID(), record = base+'/md5/'+hash;
+  let time = 1000, calls = 0, finish;
+  const streamWait = new Promise(resolve => {finish = resolve;});
+  const options = {db,env:{BOOKS_DDL_DIR:root,BOOKS_AA_URL:base},now:()=>time,http:{get:async url => {
+    if (url === record) {
+      if (++calls === 1) return {status:429,headers:{'retry-after':'40'},data:'Please wait'};
+      return {status:200,data:'<a href="/slow_download/'+hash+'/0">Partner</a>'};
+    }
+    if (url.includes('/slow_download/')) return {status:200,data:'<a href="/book" download>Download now</a>'};
+    assert.equal(url,base+'/book');
+    async function* chunks() { yield data.subarray(0,5); await streamWait; yield data.subarray(5); }
+    return {status:200,headers:{'content-length':data.length},data:Readable.from(chunks())};
+  }}};
+  let adapter = createDirect(options);
+  adapter.submit(adapter.browserRelease({title:'Test'},record,'epub'),token);
+  await adapter.poll({token});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(adapter.snapshot(token).phase,'retrying');
+  assert.equal(adapter.snapshot(token).reason,'Server returned HTTP 429');
+  adapter = createDirect(options);
+  time += 39999;
+  assert.match((await adapter.poll({token})).message,/retry/);
+  assert.equal(calls,1);
+  time++;
+  await adapter.poll({token});
+  for (let i=0;i<100 && adapter.snapshot(token)?.bytes !== 5;i++) await new Promise(resolve=>setTimeout(resolve,5));
+  const live = adapter.snapshot(token);
+  finish();
+  assert.equal(live.retry,1); assert.equal(live.bytes,5); assert.equal(live.total,data.length);
+  for (let i=0;i<100;i++) {
+    const result = await adapter.poll({token});
+    if (result.file) {assert.deepEqual(await fs.readFile(result.file),data); return;}
+    await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  assert.fail('record did not finish automatically');
+});
+
+test('AA honors a JSON countdown and reads the public partner copy field',async () => {
+  const {freeLink} = require('./annaFreeDownload');
+  const base='https://archive.test',hash='a'.repeat(32),url=base+'/slow_download/'+hash+'/1';
+  const previous={url,attempts:1};
+  const resolve=data => freeLink({base,hash,previous,getPage:async()=>({status:200,data})});
+  const wait=await resolve('<script type="application/json">{"countdown_seconds":34}</script><span class="whitespace-normal">https://files.test/file</span>');
+  assert.equal(wait.wait,34);
+  const file=await resolve('<span class="block whitespace-normal">https://files.test/file?a=1&amp;b=2</span>');
+  assert.equal(file.file,'https://files.test/file?a=1&b=2');
+});
+
+test('AA stops after three automatic retries',async t => {
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  let time = 1000, calls = 0;
+  const base = 'https://archive.test',token='omnibus-book-'+randomUUID();
+  const direct=createDirect({db,env:{BOOKS_AA_URL:base},now:()=>time,http:{get:async () => {calls++;return {status:503,data:'Busy'};}}});
+  direct.submit(direct.browserRelease({title:'Test'},base+'/md5/'+'a'.repeat(32),'epub'),token);
+  for(let i=1;i<=3;i++){
+    await direct.poll({token}); await new Promise(resolve=>setImmediate(resolve));
+    const info = direct.snapshot(token);
+    assert.equal(info.retry,i); assert.ok(info.until>time); time=info.until;
+  }
+  await direct.poll({token}); await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await direct.poll({token})).blocked,true);
+  assert.equal(calls,4);
+});
+
 test('a paused browser handoff accepts only the selected archive record and content', async t => {
   const root = await fs.mkdtemp(path.join(tmpdir(),'archive-browser-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -334,7 +403,7 @@ test('a paused browser handoff accepts only the selected archive record and cont
   direct.submit(release,token);
   await direct.poll({token});
   await new Promise(r=>setImmediate(r));
-  assert.match((await direct.poll({token})).error,/Attach/);
+  assert.match((await direct.poll({token})).error,/verification/);
   await assert.rejects(direct.attach(token,Readable.from([Buffer.from('different file')]),14),/checksum/);
   await direct.attach(token,Readable.from([bytes]),bytes.length);
   assert.deepEqual(await fs.readFile((await direct.poll({token})).file),bytes);
@@ -412,7 +481,7 @@ test('browser-only AA search can queue a record and attach its verified ebook ov
   const direct = createDirect({db,env:{BOOKS_DDL_DIR:root,BOOKS_AA_URL:base},http:{
     get:async () => ({status:403,data:'<title>Just a moment</title>'})
   }});
-  registerBookDownloads({app,db,direct,startWorker:false,access:(req,res,next)=>next(),
+  const worker = registerBookDownloads({app,db,direct,startWorker:false,access:(req,res,next)=>next(),
     clients:{configured:()=>false},metadata:{lookup:{sources:{hardcover:{search:async()=>[hit('42','Winter Sea')]}}}}});
   const server = app.listen(0,'127.0.0.1'); await once(server,'listening'); t.after(()=>server.close());
   const api = 'http://127.0.0.1:'+server.address().port+'/api/book-downloads';
@@ -423,7 +492,11 @@ test('browser-only AA search can queue a record and attach its verified ebook ov
   assert.match(list.warnings.join(' '),/verification/);
   const grab = await fetch(book+'/grab',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({archiveRecord:base+'/md5/'+hash,format:'epub'})});
-  assert.equal((await grab.json()).status,'transfer-review');
+  assert.equal((await grab.json()).status,'tracking');
+  await worker.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  db.prepare('UPDATE book_download_wanted SET due=0 WHERE id=?').run(id);
+  await worker.tick();
   const [job] = await (await fetch(api)).json();
   assert.equal(job.archiveRecord,base+'/md5/'+hash);
   const upload = body => fetch(book+'/archive-file',{method:'POST',headers:{

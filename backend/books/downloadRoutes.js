@@ -196,8 +196,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       evidence, confirmed:null, review_files:null, cleaned:null, progress_at:null });
     try {
       const clientId = await (direct.handles(release.protocol) ? direct : clients).submit(release, token);
-      if (release.browser) update(book.id,'transfer-review','Attach the file downloaded in your browser.',0,{client_id:clientId});
-      else update(book.id, 'tracking', 'Sent to the download client.', 15000, { client_id: clientId || null });
+      update(book.id, 'tracking', release.protocol === 'anna' ? 'Queued at Anna’s Archive.' : 'Sent to the download client.',
+        release.protocol === 'anna' ? 0 : 15000, { client_id: clientId || null });
     } catch { update(book.id, 'tracking', 'Checking whether the client received this release.', 15000); }
   }
   async function run(row) {

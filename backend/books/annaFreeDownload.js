@@ -17,7 +17,7 @@ function checkPage(html, status) {
     throw Error('Anna’s Archive requires browser verification. Open the archive in your browser to continue.');
   }
   if (status === 403) throw Error('Anna’s Archive denied this request (HTTP 403). The mirror may require browser verification.');
-  if (status !== 200 || typeof html !== 'string') throw Error('Anna’s Archive returned an unreadable page (HTTP '+status+').');
+  if (status !== 200 || typeof html !== 'string') throw Object.assign(Error('Anna’s Archive returned an unreadable page (HTTP '+status+').'),{statusCode:status});
 }
 
 function partnerLinks(html, base, hash) {
@@ -35,6 +35,8 @@ function countdown(html) {
   const match = html.match(/\bdata-countdown\s*=\s*["'](\d+)["']/i)
     || html.match(/class\s*=\s*["'][^"']*\bjs-partner-countdown\b[^"']*["'][^>]*>\s*(\d+)/i)
     || html.match(/\b(?:countdownSeconds|countdown)\s*[:=]\s*(\d+)/i)
+    || html.match(/["']countdown[_-]?seconds["']\s*:\s*(\d+)/i)
+    || html.match(/<(?:span|div)\b[^>]*class=["'][^"']*\b(?:timer|countdown)\b[^"']*["'][^>]*>\s*(\d+)\s*</i)
     || html.match(/\bwait\s+(\d+)\s+seconds/i);
   return match ? Number(match[1]) : null;
 }
@@ -46,13 +48,15 @@ async function freeLink({ base, hash, getPage, previous, tried = new Set() }) {
     return data;
   }
   const links = previous && !tried.has(previous.url) ? [previous.url] : partnerLinks(await read(base+'/md5/'+hash),base,hash);
+  let unavailable;
   for (const link of links) {
     if (tried.has(link)) continue;
     const url = new URL(link);
     if (url.origin !== base || url.username || url.password || !url.pathname.startsWith('/slow_download/'+hash+'/')) throw Error('Anna’s Archive mirror changed. Retry the transfer.');
     const response = await getPage(link);
     if (verification.test(response.data)) checkPage(response.data,response.status);
-    if ([404,410,502,503,504].includes(response.status)) continue;
+    if ([502,503,504].includes(response.status)) { unavailable = response.status; continue; }
+    if ([404,410].includes(response.status)) continue;
     checkPage(response.data,response.status);
     const seconds = countdown(response.data);
     if (seconds !== null && seconds > 0) {
@@ -62,12 +66,18 @@ async function freeLink({ base, hash, getPage, previous, tried = new Set() }) {
     }
     const files = anchors(response.data).filter(a => /\bdownload now\b/i.test(a.text) || /(?:^|\s)download(?=\s|=|$)/i.test(a.attributes))
       .map(a => new URL(a.href,response.pageUrl || link).href);
+    // Some public partner pages print the file URL in a copy field instead of a link.
+    for (const field of response.data.matchAll(/<span\b[^>]*class=["'][^"']*\b(?:whitespace-normal|bg-gray-200)\b[^"']*["'][^>]*>\s*(https:\/\/[^<\s]+)\s*<\/span>/gi)) {
+      const href = field[1].replace(/&amp;/gi,'&');
+      if (URL.canParse(href) && !new URL(href).pathname.startsWith('/slow_download/')) files.push(href);
+    }
     if (files.length) return { file:files[0], files, partner:link };
   }
   if (previous && !tried.has(previous.url)) {
     tried.add(previous.url);
     return freeLink({base,hash,getPage,previous:null,tried});
   }
+  if (unavailable) throw Object.assign(Error('The archive partner is temporarily unavailable.'),{statusCode:unavailable});
   throw Error('Anna’s Archive has no available free partner link for this release. Retry later or choose another release.');
 }
 

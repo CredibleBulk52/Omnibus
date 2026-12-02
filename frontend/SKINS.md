@@ -13,6 +13,8 @@ The desktop and mobile comics navigation share the same admin Library badge. It 
 
 ## Books pages
 
+Pasting an Anna’s Archive record starts an automatic transfer. Queue shows the partner wait, scheduled retries, transferred bytes, and checksum verification. Transient failures get three scheduled retries; a server's longer retry delay takes precedence. Browser verification or an exhausted retry budget brings the job back for review.
+
 When a completed ebook needs identification, Queue lists its retained files and their embedded titles and authors. Confirming one imports that exact copy as the requested book. Retry import rechecks the original completed location. Release details distinguish manual and automatic selection. Direct downloads can resume a partial file and try other links for the selected release. The final file must match the release checksum.
 
 The ebook release picker groups choices by delivery method when several are available. Torrent rows show the indexer's seeder and leecher counts, and NZBs show posting age. Wanted puts requests that need a decision first and gives the next search time for scheduled requests. Queue shows the client's transfer progress and keeps import review separate from an active download.

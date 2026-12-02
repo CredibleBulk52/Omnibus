@@ -65,6 +65,23 @@ function ReleaseChoices({ rows, grab, disabled }) {
 function JobStatus({ job, inQueue }) {
   const attention = needsAttention.has(job.status);
   const tracking = job.status === 'tracking';
+  const transfer = tracking && job.transfer;
+  if (transfer) {
+    const labels = {waiting:'Archive wait', retrying:'Automatic retry scheduled', resolving:'Finding an archive partner',
+      connecting:'Connecting to file server', downloading:'Downloading', verifying:'Verifying file checksum'};
+    const downloading = transfer.phase === 'downloading';
+    const percent = downloading && transfer.total > 0 ? Math.min(100, Math.floor(transfer.bytes*100/transfer.total)) : null;
+    const remaining = Math.max(0,Math.ceil((transfer.until - Date.now())/1000));
+    return <div className="bks-dl-status">
+      <span className="bks-dl-state">{labels[transfer.phase]}</span>
+      {percent !== null && <span className="bks-dl-percent">{percent}%</span>}
+      {downloading && <progress max="100" value={percent ?? undefined} aria-label={'Transfer progress for '+job.book.title} />}
+      {downloading && <small>{transfer.bytes ? fileSize(transfer.bytes) : '0 B'}{transfer.total ? ' of '+fileSize(transfer.total) : ' received'}</small>}
+      {transfer.retry > 0 && <small>Retry {transfer.retry} of {transfer.maxRetries}</small>}
+      {transfer.reason && <small>{transfer.reason}</small>}
+      {transfer.until > 0 && <small>{remaining ? 'Next check in '+Math.floor(remaining/60)+'m '+remaining%60+'s' : 'Checking shortly'}</small>}
+    </div>;
+  }
   const progress = Math.min(100, Math.max(0, Number(job.progress) || 0));
   const measured = progress > 0 || (['torrent','usenet'].includes(job.protocol) && job.message === 'Downloading' && job.progress != null);
   const stage = job.status === 'import-review' ? 'Downloaded · Check import' :
@@ -99,17 +116,23 @@ export default function BookDownloads() {
   const [picker, setPicker] = useState(null), [working, setWorking] = useState(false);
   const [error, setError] = useState(''), [queueError, setQueueError] = useState('');
   const sequence = useRef(0), searchSeq = useRef(0), listSeq = useRef(0);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (queueOnly = false) => {
     const n = ++listSeq.current;
     try {
-      const [list, follows, activity] = await Promise.all([getJson(api+'?current=1'),getJson(api+'/monitor'),tab === 'Logs' ? getJson(api+'/activity') : []]);
-      if (n === listSeq.current) { setJobs(list); setGroups(follows); setEvents(activity); setQueueError(''); }
+      const [list, follows, activity] = await Promise.all([getJson(api+'?current=1'),queueOnly === true ? null : getJson(api+'/monitor'),tab === 'Logs' ? getJson(api+'/activity') : []]);
+      if (n === listSeq.current) { setJobs(list); if (follows) setGroups(follows); setEvents(activity); setQueueError(''); }
+      return tab === 'Queue' && list.some(job => job.protocol === 'anna' && job.status === 'tracking');
     }
     catch (e) { if (n === listSeq.current) setQueueError(e.message); }
   }, [tab]);
   useEffect(() => {
-    refresh(); const timer = setInterval(refresh, 10000);
-    return () => { clearInterval(timer); listSeq.current++; };
+    let stopped = false, timer;
+    async function poll(queueOnly = false) {
+      const activeArchive = await refresh(queueOnly);
+      if (!stopped) timer = setTimeout(() => poll(activeArchive), activeArchive ? 2500 : 10000);
+    }
+    poll();
+    return () => { stopped = true; clearTimeout(timer); listSeq.current++; };
   }, [refresh]);
   useEffect(() => () => { searchSeq.current++; sequence.current++; }, []);
   async function search(e) {

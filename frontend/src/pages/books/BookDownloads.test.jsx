@@ -101,6 +101,30 @@ test('author monitoring leaves the backlist unselected and sends only the chosen
 });
 
 
+test('Queue shows AA retry timing and measured or unknown transfer size', async () => {
+  const book = {id:'work1',title:'Winter Sea',authors:['Rae Winter']};
+  const job = {id:book.id,book,status:'tracking',protocol:'anna',message:'Downloading'};
+  const host = document.createElement('div'), root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('fetch',vi.fn(async url=>({ok:true,json:async()=>url.endsWith('?current=1') ? [job] : []})));
+  async function render(transfer) {
+    job.transfer = transfer;
+    await act(async()=>root.render(<MemoryRouter key={JSON.stringify(transfer)} initialEntries={['/books/downloads?tab=queue']}><BookDownloads /></MemoryRouter>));
+  }
+  try {
+    await render({phase:'retrying',retry:1,maxRetries:3,until:Date.now()+30000,reason:'Server returned HTTP 503'});
+    expect(host.textContent).toContain('Retry 1 of 3');
+    expect(host.textContent).toContain('Next check in');
+    expect(host.textContent).toContain('HTTP 503');
+    await render({phase:'downloading',bytes:2048,total:8192});
+    expect(host.querySelector('progress').value).toBe(25);
+    expect(host.textContent).toContain('2 KB of 8 KB');
+    await render({phase:'downloading',bytes:2048,total:null});
+    expect(host.querySelector('progress').hasAttribute('value')).toBe(false);
+    expect(host.textContent).toContain('2 KB received');
+  } finally {act(()=>root.unmount()); vi.unstubAllGlobals();}
+});
+
 test('when archive search needs a browser, a reader can queue the chosen record and attach its file', async () => {
   const book = {id:'work1',title:'Winter Sea',authors:['Rae Winter']};
   const record = 'https://archive.test/md5/'+'a'.repeat(32);
