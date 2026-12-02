@@ -84,7 +84,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     WHERE a.role IN ('author','editor') AND b.id IN
       (SELECT book_id FROM book_credits WHERE person_id IN (SELECT value FROM json_each(?)) UNION SELECT ?)
       AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='ebook') ORDER BY b.id`);
+  const importedCopy = db.prepare(`SELECT w.book_id FROM book_download_wanted w
+    JOIN book_copies c ON c.book_id=w.book_id AND c.kind='ebook' WHERE w.id=? AND w.status='imported' LIMIT 1`);
   function owned(book) {
+    const imported = importedCopy.get(book.id);
+    if (imported) return imported.book_id;
     const isbns = JSON.stringify(book.isbns || []);
     const byId = ownedById.get(book.ids?.hardcover || '',book.ids?.google || '',isbns) || ownedByAlias.get(book.id)
       || (book.isbns?.length && ownedByIsbn.get(isbns));
@@ -112,6 +116,14 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   } };
   const add = db.transaction((book, origin = 'manual', name = 'Requested directly', releaseDate = book.date) => {
     const due = Math.max(Date.now(), Date.parse(releaseDate) || 0);
+    const prior = read(book.id);
+    if (prior?.status === 'imported' && !owned(book)) {
+      db.prepare(`UPDATE book_download_wanted SET status='wanted',book=?,due=?,updated=?,message='',book_id=NULL,
+        release_id=NULL,release_title=NULL,protocol=NULL,client_id=NULL,token=NULL,submitted=NULL,completed=NULL,
+        progress=0,progress_at=NULL,searches=0,confirmed=NULL,evidence=NULL,review_files=NULL,cleanup_pending=NULL,
+        cleaned=NULL,followed=NULL,follow_until=NULL WHERE id=?`).run(JSON.stringify(book),due,Date.now(),book.id);
+      event.run(book.id,book.title,'wanted','Requested again after the library copy was removed.',Date.now(),null,null);
+    }
     const inserted = db.prepare("INSERT OR IGNORE INTO book_download_wanted (id,book,status,due,updated) VALUES (?,?,'wanted',?,?)").run(book.id, JSON.stringify(book), due, Date.now());
     db.prepare('INSERT OR IGNORE INTO book_download_reasons VALUES (?,?,?)').run(book.id,origin,name);
     if (inserted.changes) event.run(book.id, book.title, 'wanted', 'Added to Wanted.', Date.now(), null, null);
@@ -480,7 +492,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         if (!book) continue;
         const at = position.get(provider + '/' + hit.sourceId);
         const prev = matches.get(book.id);
-        matches.set(book.id, { ...book, owned:owned(book), wanted:!!read(book.id), ...(at != null || prev?.position != null ? { position: at ?? prev.position, series: seriesName } : {}) });
+        matches.set(book.id, { ...book, owned:owned(book), wanted:!!db.prepare("SELECT 1 FROM book_download_wanted WHERE id=? AND status<>'imported'").get(book.id), ...(at != null || prev?.position != null ? { position: at ?? prev.position, series: seriesName } : {}) });
       }
     }
     if (requests.length && errors.length === requests.length) throw fault(errors.join(' '),502);
@@ -542,7 +554,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   app.post(api + '/:id/grab', access, handle(async req => {
     const id = req.params.id, book = bookOf(id), row = read(id);
     if (owned(book)) throw fault('This ebook is already in your library.');
-    if (busy.has(id) || (row && !editable.has(row.status))) throw fault('This request is already active. Refresh Wanted.');
+    if (busy.has(id) || (row && row.status !== 'imported' && !editable.has(row.status))) throw fault('This request is already active. Refresh Wanted.');
     const release = req.body?.archiveRecord ? direct.browserRelease(book, req.body.archiveRecord, req.body.format) : releases.get(id + '/' + String(req.body?.release));
     if (!release) throw fault('Refresh Releases before choosing a download.');
     add(book); busy.add(id);

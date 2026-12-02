@@ -52,6 +52,12 @@ test('follow from outside library, overlap, release dates, selective backfill an
   assert.equal((await call('')).data.length,2);
   await call('/monitor/'+ids[0]+'/fill',{ids:[next.id]});
   assert.ok((await call('')).data.find(b=>b.id===next.id).due>Date.now());
+  db.prepare("UPDATE book_download_wanted SET status='imported',book_id='deleted',token='old-job' WHERE id=?").run(next.id);
+  assert.equal((await call('/monitor/'+ids[1]+'/books')).data.find(b=>b.id===next.id).status,null);
+  assert.equal((await call('/find?q=Winter&details=1')).data.books.find(b=>b.id===next.id).wanted,false);
+  await call('/monitor/'+ids[1]+'/fill',{ids:[next.id]});
+  assert.deepEqual(db.prepare('SELECT status,token,book_id FROM book_download_wanted WHERE id=?').get(next.id),
+    {status:'wanted',token:null,book_id:null});
   const found = (await call('/find?q=Winter&details=1')).data;
   assert.equal(found.books.length,4); assert.equal(found.books.find(b=>b.id===next.id).ids.google,'google-next');
   offline=true;
