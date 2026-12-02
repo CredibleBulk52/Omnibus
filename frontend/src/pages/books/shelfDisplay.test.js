@@ -1,4 +1,4 @@
-import { displayMix, dayKey } from './shelfDisplay';
+import { displayMix, dayKey, dailyOrder } from './shelfDisplay';
 
 const book = (id, extra = {}) => ({ id, title: id, ...extra });
 const outlander = n => book(`out${n}`, { series: { id: 's-out', name: 'Outlander', position: String(n) } });
@@ -25,4 +25,14 @@ test('a display shelf shows a series once, its own books before second copies, a
   const mixed = [{ ...outlander(1), also: 'Romance' }, outlander(4), book('x', { series: { id: 's-out', name: 'Outlander', position: null } })];
   expect(displayMix(mixed, 'Shelf', { day: '2026-12-02' }).map(b => b.id)).toEqual(['out4']);
   expect(dayKey(new Date(2026, 11, 2, 23, 59))).toBe('2026-12-02');
+});
+
+test('the daily order holds for the day, whatever order the items arrive in, and changes with the day and the key', () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({ id: 'i' + i }));
+  const ids = (list, key, day) => dailyOrder(list, key, { day }).map(x => x.id).join(' ');
+  const monday = ids(items, 'home', '2026-12-07');
+  expect(ids([...items].reverse(), 'home', '2026-12-07')).toBe(monday);
+  expect(monday.split(' ').sort()).toEqual(items.map(x => x.id).sort());
+  expect(ids(items, 'home', '2026-12-08')).not.toBe(monday);
+  expect(ids(items, 'series', '2026-12-07')).not.toBe(monday);
 });

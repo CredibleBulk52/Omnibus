@@ -33,3 +33,12 @@ export function displayMix(books, shelf, { day = dayKey(), limit = 40 } = {}) {
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return [...pool.filter(b => !b.also), ...pool.filter(b => b.also)].slice(0, limit);
 }
+
+// The same things in a different order each day (the home page: today's series, today's subject, the feature panels'
+// covers). idOf names an item; the order does not depend on how the list came in.
+export function dailyOrder(items, key, { day = dayKey(), idOf = x => x.id ?? x.name ?? x } = {}) {
+  const pool = [...items].sort((a, b) => String(idOf(a)).localeCompare(String(idOf(b))));
+  const next = random(seedOf(`${day}|${key}`));
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  return pool;
+}

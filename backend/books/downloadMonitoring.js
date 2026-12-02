@@ -37,7 +37,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   db.exec('CREATE TABLE IF NOT EXISTS book_download_follow_aliases (follow TEXT NOT NULL, external TEXT NOT NULL, name TEXT, PRIMARY KEY(follow, external))');
   const log = db.prepare('INSERT INTO book_download_events(wanted,title,status,message,at) VALUES (?,?,?,?,?)');
   const follows = db.prepare('SELECT * FROM book_download_follows WHERE id=?');
-  const memberList = db.prepare(`SELECT m.*,w.book,j.status FROM book_download_members m
+  const memberList = db.prepare(`SELECT m.*,w.book,NULLIF(j.status,'imported') AS status FROM book_download_members m
     JOIN book_download_works w ON w.id=m.work LEFT JOIN book_download_wanted j ON j.id=m.work
     WHERE follow=? ORDER BY position IS NULL,position,released IS NULL,released,json_extract(w.book,'$.title')`);
   const pending = new Set(), searchHits = new Map();
@@ -142,6 +142,27 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     (SELECT json_group_array(COALESCE(a.name, a.external)) FROM book_download_follow_aliases a WHERE a.follow=f.id) AS aliases
     FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all().map(f => ({ ...f, aliases: JSON.parse(f.aliases || '[]') }))));
   app.get(api + '/search', access, handle(req => searchGroups(req.query.kind, req.query.q)));
+  // Coming soon (the Books home, 2026-12-02; user: recently released books are useful too): the books of followed
+  // series and authors that are not out yet, soonest first, and those out in the last 45 days that the library does
+  // not have. Extras (box sets, other-language records) are left out; a book followed twice shows once.
+  app.get(api + '/coming', access, handle(() => {
+    const now = today(), since = new Date(Date.now() - 45 * day).toISOString().slice(0, 10);
+    const rows = db.prepare(`SELECT m.work, m.released, f.id AS follow, f.name, f.kind, w.book, j.status
+      FROM book_download_members m JOIN book_download_follows f ON f.id=m.follow JOIN book_download_works w ON w.id=m.work
+      LEFT JOIN book_download_wanted j ON j.id=m.work
+      WHERE m.extra IS NULL AND m.released IS NOT NULL AND m.released >= ? ORDER BY m.released, f.kind='author', f.name`).all(since);
+    const seen = new Set(), out = [];
+    for (const r of rows) {
+      if (seen.has(r.work)) continue;
+      seen.add(r.work);
+      const book = JSON.parse(r.book), have = owned(book);
+      if (r.released <= now && have) continue;   // out and in the library: it is on the shelves already
+      out.push({ id: r.work, title: book.title, authors: book.authors || [], cover: book.cover || null, released: r.released, upcoming: r.released > now,
+        follow: { id: r.follow, name: r.name, kind: r.kind }, status: r.status || null, owned: have || null });
+      if (out.length >= 24) break;
+    }
+    return out;
+  }));
   // Search Hardcover for a series or an author to follow (also used by My Nightstand, 2026-12-01).
   async function searchGroups(kindIn, qIn) {
     const kind = kindOf(kindIn), q = String(qIn || '').trim();

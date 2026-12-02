@@ -115,3 +115,30 @@ test('the wanted scan leaves a thin torrent for a person and sends a well-seeded
   row = db.prepare("SELECT * FROM book_download_wanted WHERE id='b1'").get();
   assert.equal(row.status, 'tracking'); assert.deepEqual(sent, [6]);
 });
+
+test('Coming soon lists followed books not out yet, and just-released ones the library lacks, once each and soonest first', async t => {
+  const db = new Database(':memory:'); t.after(() => db.close()); initBooksSchema(db);
+  const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const hc = (id, title, releaseDate) => ({ sourceId: String(id), title, authors: [{ role: 'author', name: 'Ann Writer' }], releaseDate, coverUrl: 'https://assets.example/' + id + '.jpg' });
+  const hardcover = {
+    findGroups: async kind => [{ id: '9', name: kind === 'author' ? 'Ann Writer' : 'Tides' }],
+    groupBooks: async () => [hc(1, 'Long Ago', day(-400)), hc(2, 'Last Month', day(-20)), hc(3, 'Next Spring', day(90)), hc(4, 'Next Week', day(7)),
+      hc(5, 'Tides Box Set', day(30)), { ...hc(6, 'No Date Yet', null) }],
+    search: async () => [],
+  };
+  const app = express(); app.use(express.json());
+  const worker = registerBookDownloads({ app, db, startWorker: false, metadata: { lookup: { sources: { hardcover } } },
+    access: (req, res, next) => next(), logAccess: (req, res) => res.sendStatus(403), clients: {} });
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
+  const call = async (url, body) => (await fetch('http://127.0.0.1:' + server.address().port + '/api/book-downloads' + url,
+    { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).json();
+  for (const kind of ['series', 'author']) {       // the same books under a series and under their author
+    await call('/monitor/search?kind=' + kind + '&q=Tides');
+    const g = await call('/monitor', { kind, external: '9' });
+    await worker.monitor.refresh(g.id);
+  }
+  const coming = await call('/monitor/coming');
+  assert.deepEqual(coming.map(b => [b.title, b.upcoming, b.follow.kind]), [['Last Month', false, 'series'], ['Next Week', true, 'series'], ['Next Spring', true, 'series']]);
+  assert.equal(coming[1].cover, 'https://assets.example/4.jpg'); assert.deepEqual(coming[1].authors, ['Ann Writer']);
+  assert.deepEqual([coming[0].status, coming[0].owned], [null, null], 'out before the follow began: not wanted on its own, and not in the library');
+});
