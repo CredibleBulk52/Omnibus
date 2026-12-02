@@ -16,7 +16,9 @@ const G = require('./genres');
 const P = require('./placement');
 
 const TASK = 'book_enricher';          // the Book Enricher's model (Settings › AI): one AI setting for Books
-const VERSION = 3;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
+const VERSION = 4;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
+                     // 4 (2026-12-01, first v3 trial): History › Surveys; topics from the second subject too; places only for
+                     // books about the place; a series' audience is its main one; fewer call-number flags; shorter reasons
 const LIMITS = { fictionTags: 3, topics: 2, propose: 3 };
 const S = require('./scheme');
 const TRIAL_SIZE = 30;
@@ -37,10 +39,12 @@ const RULES = [
   'Decide first whether the book is fiction or non-fiction, and who it is for (audience).',
   'A second genre or subject must earn its place: give one only when a reader browsing it would expect to find this book there (Outlander: Historical Fiction and Romance; a biography of a political figure: Biography and Autobiography, and Politics and Social Sciences). Most books have none.',
   'Fiction: genre, the section a good bookshop would shelve it in; secondGenre only as above, never Science Fiction with Fantasy (a book that mixes them keeps one and takes the tag Science Fantasy). tags: 1 to 3, only from its genres\' tags and the tags for any genre, following each note strictly (Classics only for a recognised classic more than 50 years old). period: only for a story set in a real past. form: Novella, Short Stories or Anthology for this book, else null; for a series always null.',
-  'Non-fiction: subject, the section a good bookshop would shelve it in, and shelf, one of that subject\'s shelves (History: the period it is mainly about); topics: 0 to 2 of that subject\'s topics; second: {"subject", "shelf"} only as above.',
-  'mainPlace: the one country (when it is on the list) or else region the book is mainly about; null for the whole world, no place, or no single place. secondPlace: only for a book about two places (relations between them). A place mentioned in passing is not the book\'s place.',
+  'Non-fiction: subject, the section a good bookshop would shelve it in, and shelf, one of that subject\'s shelves. History\'s shelf is the period the book is mainly about, by the years in the period notes (1949–51 is 20th century, whenever the book was written); Surveys when it spans several periods. topics: 0 to 2 topics of its subject or its second subject; second: {"subject", "shelf"} only as above.',
+  'History as a second subject only for a history of events; a history of ideas, of a field or of diplomacy as a practice stays with its own subject.',
+  'mainPlace: only when the book is about a place itself (its history, politics, society, culture or art); a thinker\'s ideas or a technology are not about a place because of where they began (an introduction to Nietzsche has no place). Name the country when it is on the list, else its region (Tibet: East Asia); null for the whole world or no single place. secondPlace: only for a book about two places (relations between them). A place mentioned in passing is not the book\'s place.',
+  'audience: for a series, the main audience of the series as a whole (adult when only some of its books are for younger readers).',
   'Use only names from the lists. Leave a term out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong.',
-  'reason: one sentence on what the book is about and why that genre or subject; never name shelves.',
+  'reason: one short sentence (at most 35 words) on what the book is about and why that genre or subject; never name shelves.',
   'confidence: "sure" only when the description makes the answer plain; "likely" when it is a judgement; "unsure" when you are guessing.',
   'propose: up to 3 terms missing from the lists that readers would browse by, each with why; an empty list is normal.',
 ].join('\n');
@@ -74,14 +78,15 @@ function cleanAnswer(raw) {
     const subj = S.subject(raw.subject);
     const shelfOf = (sb, sh) => (sb && sb[2].length ? S.named(sb[2], sh) : null);
     const shelf = subj && subj[2].length ? keep(raw.shelf, shelfOf(subj, raw.shelf)) : null;
-    const topics = [];
-    for (const t of Array.isArray(raw.topics) ? raw.topics : []) { const n = S.named(subj?.[3] || [], t); if (n && !topics.includes(n)) { if (topics.length < LIMITS.topics) topics.push(n); } else if (!n) dropped.push(String(t)); }
-    let second = null;
+    let second = null, sb = null;
     if (raw.second && typeof raw.second === 'object' && raw.second.subject) {
-      const sb = S.subject(raw.second.subject);
+      sb = S.subject(raw.second.subject);
       if (sb && sb[0] !== subj?.[0]) second = { subject: sb[0], shelf: shelfOf(sb, raw.second.shelf) };
-      else if (!sb) dropped.push(String(raw.second.subject));
+      else { if (!sb) dropped.push(String(raw.second.subject)); sb = null; }
     }
+    // Topics of the home subject or of the second (Impossible Exodus: History, with Migration & Diaspora from Society).
+    const topics = [], allowed = [...(subj?.[3] || []), ...(sb?.[3] || [])];
+    for (const t of Array.isArray(raw.topics) ? raw.topics : []) { const n = S.named(allowed, t); if (n && !topics.includes(n)) { if (topics.length < LIMITS.topics) topics.push(n); } else if (!n) dropped.push(String(t)); }
     return { ...base, subject: keep(raw.subject, subj?.[0]), shelf, topics, second, mainPlace: place(raw.mainPlace), secondPlace: place(raw.secondPlace) };
   }
   return { ...base };
@@ -89,6 +94,7 @@ function cleanAnswer(raw) {
 
 // What an answer gives, by the scheme's rules. firstYear: the earliest first-published year (Classics needs 50 years);
 // callNumbers: the book's (a check); forms: each book's form for a series ([{ id, title, form }]).
+const LCC_REGIONAL = new Set(['Politics and Social Sciences', 'Biography and Autobiography', 'Memoir', 'Journalism and True Crime', 'Travel Writing']);
 function proposalOf(answer, { callNumbers = [], description = '', firstYear = null, forms = null } = {}) {
   if (!answer?.kind) return { flags: ['The reply did not say fiction or non-fiction'] };
   const flags = [];
@@ -116,7 +122,9 @@ function proposalOf(answer, { callNumbers = [], description = '', firstYear = nu
   const regions = [...new Set([S.regionOf(answer.mainPlace), S.regionOf(answer.secondPlace)].filter(Boolean))];
   for (const r of regions) copies.push({ view: 'Regional Studies', shelf: r });
   const c = callNumbers.map(P.parseLcc).find(Boolean) || null, lcc = S.lccSubject(c);
-  if (lcc && lcc !== answer.subject && lcc !== answer.second?.subject) flags.push(`Call number ${c.text} says ${lcc}`);
+  // LC files a country's politics and its statesmen's lives under its history (D, E, F): no disagreement there.
+  const regional = lcc === 'History' && /^[DEF]/.test(c.cls) && LCC_REGIONAL.has(answer.subject);
+  if (lcc && !regional && lcc !== answer.subject && lcc !== answer.second?.subject) flags.push(`Call number ${c.text} says ${lcc}`);
   return { kind: 'nonfiction', home: { subject: answer.subject, shelf: shelf || null }, second: answer.second, topics: answer.topics, mainPlace: answer.mainPlace, secondPlace: answer.secondPlace,
     regions, copies, callNumber: c?.text || null, flags };
 }
@@ -189,10 +197,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       const jobId = crypto.randomUUID();
       try {
         const r = await ai.complete({ task: TASK, system: 'You are a careful librarian classifying books with a fixed vocabulary.', prompt: [promptOf(it), `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].join('\n\n'),
-          maxTokens: 700, thinking: 'off', source: 'books', jobId, timeout: 90000 });
+          maxTokens: 1200, thinking: 'off', source: 'books', jobId, timeout: 90000 });
         model = r.model; cost = callCost(r) || 0;
         answer = cleanAnswer(firstJson(r.text));
-        if (!answer) throw new Error('The AI\'s reply could not be read');
+        if (!answer) { const t = String(r.text || '').trim(); throw new Error(`The AI's reply could not be read (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`); }
       } catch (e) { error = e.message; }
     }
     const years = it.bookIds.map(id => parseInt(String(book(id)?.first_published || book(id)?.year || '').slice(0, 4), 10)).filter(Number.isFinite);

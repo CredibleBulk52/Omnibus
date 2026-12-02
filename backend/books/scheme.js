@@ -32,7 +32,7 @@ const PERIOD_GENRES = new Set(['Historical Fiction', 'Literary Fiction']);
 // ── Non-fiction: 17 subjects, each with its shelves (one per book) and filters (topics of that subject only) ──
 const PERIODS = ['Ancient', 'Medieval', 'Early modern', '19th century', '20th century', 'Contemporary'];
 const SUBJECTS = [
-  ['History', 'Past events, eras, civilisations and historical figures', PERIODS, ['Military History', 'Colonialism & Empire', 'Revolutions', 'Cold War']],
+  ['History', 'Past events, eras, civilisations and historical figures', ['Surveys', ...PERIODS], ['Military History', 'Colonialism & Empire', 'Revolutions', 'Cold War']],
   ['Science, Technology and Nature', 'Natural sciences, technology and the natural world', ['Natural Sciences', 'Technology & Computing', 'Environment & Climate'], []],
   ['Politics and Social Sciences', 'Government, international relations, law, society and psychology',
     ['International Relations', 'Political Theory', 'Security & Conflict', 'Law', 'Government & Institutions', 'Society', 'Psychology'],
@@ -41,8 +41,8 @@ const SUBJECTS = [
   ['Philosophy and Religion', 'Ethics, logic, metaphysics, theology and spiritual traditions',
     ['Philosophers', 'Ethics', 'Movements & Ideas', 'Islam', 'Christianity', 'Judaism', 'Other traditions', 'Religion & Politics'], []],
   ['Arts, Culture and Humanities', 'Visual arts, music, literature, language and cultural criticism', ['Visual Arts', 'Literature & Language'], []],
-  ['Biography and Autobiography', 'The life story of one person, by another author or by the subject', [], []],
-  ['Memoir', 'The author\'s own experiences, a period or theme of their life', [], []],
+  ['Biography and Autobiography', 'A whole life: told by another author (biography) or by the subject from childhood on (autobiography)', [], []],
+  ['Memoir', 'The author\'s own account of one part of their life: years in office, a war, a journey, an illness (a statesman\'s memoir of their years in office is Memoir)', [], []],
   ['Journalism and True Crime', 'Real-world reporting, investigation and true crime', [], []],
   ['Travel Writing', 'Journeys, places and cultures; travel guides', [], []],
   ['Essays', 'Collections of essays and reflections', [], []],
@@ -54,6 +54,7 @@ const SUBJECTS = [
   ['Reference', 'Dictionaries, handbooks and guides to look things up in', [], []],
 ];
 const SHELF_NOTES = {
+  'Surveys': 'A history across several periods: a whole country, people or theme over the centuries (A Concise History of Russia)',
   'International Relations': 'Relations between states: diplomacy, foreign policy, world order', 'Political Theory': 'Political ideas and ideologies',
   'Security & Conflict': 'War, terrorism, insurgency and peace-making as political problems', 'Law': 'Legal systems, international and constitutional law',
   'Government & Institutions': 'How one country or bloc is governed: parties, elections, constitutions', 'Society': 'Sociology and anthropology: gender, migration, race, movements',

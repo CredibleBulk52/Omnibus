@@ -1,5 +1,5 @@
 'use strict';
-// The classifier (classifier.js, version 3, 2026-12-01: the revised scheme in scheme.js).
+// The classifier (classifier.js, versions 3–4, 2026-12-01: the revised scheme in scheme.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
@@ -44,11 +44,18 @@ test('non-fiction: a subject and one of its shelves, an earned second subject, R
   assert.deepEqual([p.home, p.second], [{ subject: 'Politics and Social Sciences', shelf: 'Society' }, { subject: 'History', shelf: '20th century' }]);
   assert.deepEqual(p.regions, ['Middle East & North Africa']);
   assert.deepEqual(p.copies, [{ view: 'Regional Studies', shelf: 'Middle East & North Africa' }]);
-  // The Israel Lobby: about two places; both regions; the call number (E183.8, US history) disagrees and is flagged.
+  // The Israel Lobby: about two places; both regions. LC files US foreign relations under US history (E183.8): no flag.
   a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'International Relations', mainPlace: 'United States', secondPlace: 'Israel & Palestine', confidence: 'likely' });
   p = C.proposalOf(a, { callNumbers: ['E183.8.I7 M428 2007'], description: 'x'.repeat(100) });
   assert.deepEqual(p.regions, ['North America', 'Middle East & North Africa']);
-  assert.ok(p.flags.includes('Call number E183.8.I7 M428 2007 says History'));
+  assert.ok(!p.flags.some(f => /Call number/.test(f)));
+  // A real disagreement is flagged: a history call number on a philosophy answer.
+  p = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Philosophy and Religion', shelf: 'Ethics', confidence: 'sure' }), { callNumbers: ['DS63.18 .I57 2009'], description: 'x'.repeat(100) });
+  assert.ok(p.flags.includes('Call number DS63.18 .I57 2009 says History'));
+  // Topics of the second subject count (Impossible Exodus as History, with Society second); History › Surveys spans periods.
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelf: '20th century', topics: ['Migration & Diaspora'], second: { subject: 'Politics and Social Sciences', shelf: 'Society' } });
+  assert.deepEqual(a.topics, ['Migration & Diaspora']);
+  assert.equal(C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelf: 'Surveys' }).shelf, 'Surveys');
   // A call number that agrees with the second subject is no conflict.
   p = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'International Relations', second: { subject: 'History', shelf: 'Contemporary' }, confidence: 'sure' }),
     { callNumbers: ['DS63.18 .I57 2009'], description: 'x'.repeat(100) });
