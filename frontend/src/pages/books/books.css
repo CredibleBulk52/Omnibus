@@ -1196,30 +1196,33 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   .bks-banner-count { font-size: 11px; }
 }
 
-/* A bookend between author letters: a turned wooden block with a brass medallion, standing on the shelf. */
-.bks-shell { --bks-bookend-w: 46px; }
-.bks-bookcase.has-bookends .bks-case-row { display: flex; justify-content: flex-start; align-items: flex-end; }
-.bks-shell .bks-bookcase.has-bookends .bks-shelf-slot { flex: none; width: var(--bks-cell); }
-.bks-bookend { flex: none; width: var(--bks-bookend-w); box-sizing: border-box; padding-bottom: var(--bks-board-height, 0px); scroll-margin: 140px; }
+/* A bookend between author letters: a carved wooden block the width of a book, with a brass medallion, standing on
+   the shelf in a book's place (so the shelves keep their spacing). */
+.bks-bookend { width: var(--bks-book-w); max-width: 100%; box-sizing: border-box; justify-self: center; align-self: end; padding-bottom: var(--bks-board-height, 0px); scroll-margin: 140px; }
 .bks-bookend-body {
-  position: relative; display: flex; justify-content: center; box-sizing: border-box; width: 100%; height: calc(var(--bks-book-w) * 1.24); padding-top: 13px;
-  border: 1px solid #1f0f0b; border-radius: 23px 23px 2px 2px;
-  background: linear-gradient(90deg, #0007, transparent 20%, #ffffff12 46%, transparent 72%, #0008), var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) 30% 20% / 420px, #5a3027;
-  box-shadow: inset 0 1px 0 #f5d5a540, inset 0 -12px 16px #0006, 5px 8px 12px #000a;
+  position: relative; display: grid; place-items: center; box-sizing: border-box; width: 100%; height: calc(var(--bks-book-w) * 1.36);
+  border: 1px solid #1f0f0b;
+  border-radius: calc(var(--bks-book-w) * .5) calc(var(--bks-book-w) * .5) 3px 3px / calc(var(--bks-book-w) * .36) calc(var(--bks-book-w) * .36) 3px 3px;
+  background: radial-gradient(ellipse 75% 50% at 50% 36%, #ffffff12, transparent 70%), linear-gradient(90deg, #0008, transparent 13%, transparent 87%, #0009),
+    var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) 30% 20% / 520px, #5a3027;
+  box-shadow: inset 0 1px 0 #f5d5a540, inset 0 -16px 20px #0006, 5px 8px 12px #000a;
 }
-.bks-bookend-body::before {   /* the plinth */
-  content: ''; position: absolute; left: -4px; right: -4px; bottom: -1px; height: 9px; border-radius: 2px 2px 0 0;
+.bks-bookend-body::before {   /* a recessed panel following the arch */
+  content: ''; position: absolute; inset: 9px 9px 18px; border-radius: inherit; border: 1px solid #f0cf9a3d;
+  box-shadow: inset 0 0 0 1px #0008, inset 0 8px 16px #0007;
+}
+.bks-bookend-body::after {    /* the plinth */
+  content: ''; position: absolute; left: -5px; right: -5px; bottom: -1px; height: 10px; border-radius: 2px 2px 0 0;
   background: linear-gradient(to bottom, #a8755a, #5a2e23 35%, #2a1410); box-shadow: inset 0 1px 0 #f5d5a52a, 0 2px 3px #0008;
 }
-.bks-bookend-body::after {    /* a brass inlay below the medallion */
-  content: ''; position: absolute; top: 56px; bottom: 22px; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px;
-  background: linear-gradient(to bottom, #d7b673, #8a6a35 60%, #5a4322); opacity: .8;
-}
 .bks-bookend-letter {
-  width: 32px; height: 32px; box-sizing: border-box; display: grid; place-items: center; border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d;
-  box-shadow: inset 0 0 0 2px #f9ecc455, 0 2px 4px #000a; color: #3a2a12; font: 700 17px/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88;
+  position: relative; z-index: 1; width: calc(var(--bks-book-w) * .46); aspect-ratio: 1; box-sizing: border-box; display: grid; place-items: center; margin-bottom: 8%;
+  border-radius: 50%; background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d;
+  box-shadow: inset 0 0 0 3px #f9ecc455, inset 0 0 0 4px #7a5c2e55, 0 3px 6px #000b; color: #3a2a12; font: 700 calc(var(--bks-book-w) * .25)/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88;
 }
+/* A brass rule and diamond under the medallion. */
+.bks-bookend-letter::before { content: ''; position: absolute; top: calc(100% + 15px); left: 50%; width: 92%; height: 1px; transform: translateX(-50%); background: linear-gradient(to right, #d7b67300, #d7b673, #d7b67300); }
+.bks-bookend-letter::after { content: ''; position: absolute; top: calc(100% + 12px); left: 50%; width: 7px; height: 7px; margin-left: -3.5px; background: #d7b673; transform: rotate(45deg); box-shadow: 0 1px 1px #000a; }
 
 /* The Fiction Library's signs (2026-12-02; user): the plate in the middle, between brass inlays that say the genre. */
 .bks-shell .bks-banner.is-centered { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px clamp(10px, 1.2vw, 20px); }
@@ -1241,4 +1244,29 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   .bks-banner.is-centered .bks-banner-side.is-right { display: contents; }
   .bks-banner.is-centered .bks-banner-deco { grid-column: 3; grid-row: 1; }
   .bks-banner.is-centered .bks-banner-count { grid-column: 1 / -1; grid-row: 2; justify-self: center; margin: 0; }
+}
+
+/* The Libraries' toolbar (2026-12-02; user: less busy): Clear filters and the A–Z jump sit in the toolbar, not on lines of their own. */
+.bks-toolbar .bks-clear-filters { white-space: nowrap; }
+/* The header is its own layer (isolation): lift it over the shelves so its menus open on top of them. */
+.bks-catalog-dept .bks-titlebar { position: relative; z-index: 5; }
+.bks-letter-pop { position: relative; margin-left: auto; }
+.bks-catalog-dept .bks-toolbar .bks-letter-pop + .bks-sort-label { margin-left: 0; }
+.bks-letter-pop > summary { list-style: none; white-space: nowrap; }
+.bks-letter-pop > summary::-webkit-details-marker { display: none; }
+.bks-letter-pop > summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.bks-letter-pop [role="menu"] {
+  position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; display: grid; grid-template-columns: repeat(6, 36px); gap: 2px; padding: 8px;
+  border: 1px solid var(--bk-line-strong); border-radius: 8px; background: var(--bk-panel); box-shadow: 0 12px 28px rgba(0,0,0,.55);
+}
+.bks-letter-pop [role="menu"] button { height: 36px; border: 0; border-radius: 4px; background: none; color: var(--bk-accent); font: 600 .95rem var(--bk-sans); cursor: pointer; }
+.bks-letter-pop [role="menu"] button:hover { background: #ffffff12; color: var(--bk-accent-hi); }
+@container (max-width: 580px) { .bks-letter-pop { margin-left: 0; } }
+/* A phone: search and sort on the first line; Filters, Select, Clear filters and A–Z on the second. */
+@container (max-width: 420px) {
+  .bks-catalog-dept .bks-toolbar .bks-search-field { order: -2; flex: 1 1 8rem; }
+  .bks-catalog-dept .bks-toolbar .bks-sort-label { order: -1; margin-left: 0; }
+  .bks-catalog-dept .bks-toolbar .bks-letter-pop { margin-left: auto; }
+  .bks-letter-pop [role="menu"] { grid-template-columns: repeat(6, 40px); }
+  .bks-letter-pop [role="menu"] button { height: 40px; }
 }

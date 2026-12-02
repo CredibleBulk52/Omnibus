@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BookCover, clothFor } from './BookCard';
 import { Bookcase, WoodShelf, DisplayShelf, BOOKENDS_FROM } from './shelves';
@@ -117,8 +117,12 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
   // ?all=1 (all fiction, A–Z), is the full bookcase.
   const allFiction = dept === 'fiction' && tab === 'books' && !genreSel && params.get('all') === '1';
   const fictionOverview = dept === 'fiction' && tab === 'books' && !genreSel && !allFiction;
-  const filtered = bookBrowse?.filtered ?? Boolean(q.trim());
-  const activeFilters = bookBrowse?.filters.filter(filter => filter.value) || [];
+  // In a Library the toolbar stays one line (user, 2026-12-02: the header got busy): the Fiction Library's genre is its
+  // chosen tab, not a filter; Clear filters and the A–Z jump sit in the toolbar instead of on lines of their own.
+  const deptBooks = Boolean(dept) && tab === 'books';
+  const tabNotFilter = key => dept === 'fiction' && key === 'genre';
+  const activeFilters = bookBrowse?.filters.filter(filter => filter.value && !tabNotFilter(filter.key)) || [];
+  const filtered = deptBooks ? Boolean(q.trim()) || activeFilters.length > 0 : bookBrowse?.filtered ?? Boolean(q.trim());
   const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : dept && tab === 'books' ? counts[dept] : data?.[tab]?.length || 0;
   const shelfTotal = tab === 'books' ? counts[shelf] : total;
   const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
@@ -131,7 +135,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
   const clearFilters = () => {
     const next = new URLSearchParams(params);
     next.delete('q');
-    for (const { key } of bookFilters) next.delete(key);
+    for (const { key } of bookFilters) if (!tabNotFilter(key)) next.delete(key);
     setParams(next, { replace: true });
   };
 
@@ -146,7 +150,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
             </Link>;
           })}
         </nav>
-        {nonfiction && data && <SectionBar places={placeOf} section={sectionSel} shelf={shelfSel} params={params} replaceParams={next => setParams(next, { replace: true })} books={data.books || []} />}
+        {nonfiction && data && <SectionBar places={placeOf} section={sectionSel} params={params} replaceParams={next => setParams(next, { replace: true })} books={data.books || []} />}
         {dept === 'fiction' && tab === 'books' && data && <GenreBar dept={dept} books={data.books || []} taxonomy={data.taxonomy} params={params} replaceParams={next => setParams(next, { replace: true })} />}
         {!dept && tab === 'books' && <div className="bks-shelf-switch" role="group" aria-label="Book classification">
           {Object.entries(shelfLabels).map(([key, name]) => <button key={key} type="button" aria-pressed={shelf === key}
@@ -165,13 +169,18 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
           </button>}
           {tab === 'books' && <button type="button" className="bks-filter-toggle" aria-pressed={!!chosen} onClick={() => { setSelNote(''); setChosen(s => (s ? null : new Set())); }}>
             {chosen ? 'Done' : 'Select'}</button>}
+          {deptBooks && filtered && <>
+            <button type="button" className="bks-clear-filters" onClick={clearFilters}>Clear filters</button>
+            <span className="bks-sr-only" role="status">{visible.length.toLocaleString()} {visible.length === 1 ? 'book' : 'books'}</span>
+          </>}
+          {deptBooks && sort === 'shelf' && (nonfiction ? shelfSel : !fictionOverview) && visible.length >= BOOKENDS_FROM && <LetterJump books={visible} />}
           {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
             {tab === 'books' ? <>{dept ? <option value="shelf">Author A–Z</option> : null}<option value="title">Title</option>{!dept && <option value="author">Author</option>}<option value="recent">Recently added</option><option value="year">Year</option></> :
               <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
           </select></label>}
         </div>
         {bookBrowse && <div id="book-filter-fields" className="bks-filter-fields" hidden={!filtersOpen} role="group" aria-label="Metadata filters">
-          {bookBrowse.filters.map(({ key, label, value, options }) => <label key={key} className="bks-filter-field">
+          {bookBrowse.filters.filter(f => !tabNotFilter(f.key)).map(({ key, label, value, options }) => <label key={key} className="bks-filter-field">
             <span>{label}</span>
             <select className="bks-sort" data-active={value ? 'true' : undefined} value={value}
               onChange={e => update(key, e.target.value)} disabled={!options.length}>
@@ -181,7 +190,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
           </label>)}
         </div>}
       </BkTitle>
-      {data && filtered && <div className="bks-filter-summary">
+      {data && filtered && !deptBooks && <div className="bks-filter-summary">
         <span className="bks-catalog-count" role="status">{rows.length} of {shelfTotal} {label}</span>
         {activeFilters.map(({ key, label: field, value, options }) => {
           const name = options.find(([id]) => id === value)?.[1] || value;
@@ -194,7 +203,6 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
       {!result && <BkLoading />}
       {dept && tab === 'books' && data && <DeptNotes dept={dept} counts={counts} />}
       {allFiction && <p className="bks-nf-crumb"><button type="button" className="bks-linkbtn" onClick={() => update('all', '')}>Fiction shelves</button> › <strong>All fiction, A–Z</strong></p>}
-      {dept && tab === 'books' && sort === 'shelf' && (nonfiction ? shelfSel : !fictionOverview) && visible.length >= BOOKENDS_FROM && <LetterJump books={visible} />}
       {data && !(dept && tab === 'books' && !counts[dept]) && !rows.length && <BkEmpty title={filtered ? 'Nothing matches' : shelf === 'all' ? 'Nothing here yet' : 'This shelf is empty'}>{filtered ? (bookBrowse ? 'Try another search or clear a filter.' : 'Try another search.') : shelf === 'all' ? 'Books appear here after a library scan.' : 'Choose another shelf to keep browsing.'}</BkEmpty>}
       {chosen && <div className="bks-select-bar" role="toolbar" aria-label="Selected books">
         <span>{chosen.size ? `${chosen.size} selected` : 'Pick books on the shelves'}</span>
@@ -241,6 +249,27 @@ function useChosenInView(key) {
   }, [key]);
   return ref;
 }
+// The section row stays on one line (user, 2026-12-02: the header got busy): where it would wrap, one more section moves
+// under "More" until it fits. A phone scrolls the row sideways instead (no wrapping there, so nothing moves).
+function useTabsThatFit(ref, max, key) {
+  const [fit, setFit] = useState({ n: max, key });
+  const n = fit.key === key ? fit.n : max;
+  useLayoutEffect(() => {
+    const bar = ref.current;
+    if (!bar || n <= 2 || getComputedStyle(bar).flexWrap !== 'wrap') return;
+    const kids = [...bar.children].filter(c => c.offsetParent);
+    if (kids.length > 1 && kids[kids.length - 1].offsetTop > kids[0].offsetTop + 8) setFit({ n: n - 1, key });
+  });
+  useEffect(() => {
+    const bar = ref.current;
+    if (!bar || typeof ResizeObserver === 'undefined') return undefined;
+    let width = bar.clientWidth;
+    const ro = new ResizeObserver(() => { if (bar.clientWidth !== width) { width = bar.clientWidth; setFit(f => ({ ...f, n: max })); } });
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [ref, max]);
+  return n;
+}
 function GenreBar({ dept, books, taxonomy, params, replaceParams }) {
   const D = DEPTS[dept];
   const kindOf = new Map((taxonomy?.genres || []).map(g => [g.name.toLowerCase(), g.kind]));
@@ -249,11 +278,12 @@ function GenreBar({ dept, books, taxonomy, params, replaceParams }) {
   for (const b of mine) for (const g of new Set(b.genres || [])) if (!kindOf.has(g.toLowerCase()) || kindOf.get(g.toLowerCase()) === dept) counts.set(g, (counts.get(g) || 0) + 1);
   const genres = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const current = (params.get('genre') || '').toLowerCase();
-  const shown = genres.slice(0, GENRES_SHOWN);
-  const more = genres.slice(GENRES_SHOWN);
+  const barRef = useChosenInView(current);
+  const fits = useTabsThatFit(barRef, GENRES_SHOWN, `${current}|${params.get('audience') || ''}|${genres.length}`);
+  const shown = genres.slice(0, fits);
+  const more = genres.slice(fits);
   const inMore = more.find(([g]) => g.toLowerCase() === current);
   const choose = g => { const next = new URLSearchParams(params); if (g) next.set('genre', g); else next.delete('genre'); next.delete('tag'); next.delete('all'); replaceParams(next); };
-  const barRef = useChosenInView(current);
   return <>
     <div className="bks-shelf-switch bks-genre-bar" role="group" aria-label={`${D.title} sections`} ref={barRef}>
       <button type="button" aria-pressed={!current} onClick={() => choose('')}>{D.all}<span className="bks-tab-count">{mine.length}</span></button>
@@ -278,12 +308,20 @@ function DeptNotes({ dept, counts }) {
   return <p className="bks-dept-note">{counts.unclassified} book{counts.unclassified === 1 ? ' is' : 's are'} not sorted into fiction or non-fiction yet. <Link to="/books/library?shelf=unclassified">See {counts.unclassified === 1 ? 'it' : 'them'}</Link></p>;
 }
 
-// Jump to an author letter (the first book of each letter carries its tab on the shelf).
+// Jump to an author letter: a small A–Z menu in the toolbar (the bookend of each letter stands on the shelf; on a
+// phone, the brass tab on the letter's first book).
 function LetterJump({ books }) {
   const letters = [...new Set(books.map(b => b.letter).filter(Boolean))];
   if (letters.length < 3) return null;
-  return <nav className="bks-alphabet bks-letter-jump" aria-label="Jump to authors by letter">{letters.map(l => <a key={l} href={`#bks-letter-${l}`}
-    onClick={e => { e.preventDefault(); const el = document.getElementById(`bks-letter-${l}`); (el?.closest('.bks-shelf-slot') || el)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>{l}</a>)}</nav>;
+  const go = (e, l) => {
+    e.currentTarget.closest('details').open = false;
+    const el = document.getElementById(`bks-letter-${l}`);
+    (el?.closest('.bks-shelf-slot') || el)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  return <details className="bks-letter-pop">
+    <summary className="bks-filter-toggle" aria-label="Jump to an author letter">A–Z</summary>
+    <div role="menu" aria-label="Jump to authors by letter">{letters.map(l => <button key={l} type="button" role="menuitem" onClick={e => go(e, l)}>{l}</button>)}</div>
+  </details>;
 }
 
 // ── The Fiction Library's display shelves (2026-12-02; user) ──
@@ -368,13 +406,14 @@ function homesFor(books, scheme) {
   return { of, at, sections, shelvesOf, books: books.length };
 }
 
-function SectionBar({ places, section, shelf, params, replaceParams, books }) {
+// (The chosen section's shelf chips were removed on 2026-12-02, user: the section's page shows each shelf under its sign.)
+function SectionBar({ places, section, params, replaceParams, books }) {
   const set = (sec, sh) => { const next = new URLSearchParams(params); if (sec) next.set('section', sec); else next.delete('section'); if (sh) next.set('shelf', sh); else next.delete('shelf'); replaceParams(next); };
   const all = places.books;
-  const shown = places.sections.slice(0, GENRES_SHOWN), more = places.sections.slice(GENRES_SHOWN);
-  const inMore = more.find(([s]) => s === section);
-  const shelves = section ? places.shelvesOf(section) : [];
   const barRef = useChosenInView(section);
+  const fits = useTabsThatFit(barRef, GENRES_SHOWN, `${section}|${params.get('audience') || ''}|${places.sections.length}`);
+  const shown = places.sections.slice(0, fits), more = places.sections.slice(fits);
+  const inMore = more.find(([s]) => s === section);
   return <>
     <div className="bks-shelf-switch bks-genre-bar" role="group" aria-label="Non-fiction Library sections" ref={barRef}>
       <button type="button" aria-pressed={!section} onClick={() => set('', '')}>All non-fiction<span className="bks-tab-count">{all}</span></button>
@@ -387,10 +426,6 @@ function SectionBar({ places, section, shelf, params, replaceParams, books }) {
       {more.map(([s, n]) => <button key={s} type="button" className="bks-genre-overflow" aria-pressed={s === section} onClick={() => set(s, '')}>{s}<span className="bks-tab-count">{n}</span></button>)}
       <AudienceChips books={books.filter(b => shelfOf(b) === 'nonfiction')} params={params} replaceParams={replaceParams} />
     </div>
-    {section && shelves.length > 1 && <div className="bks-subgenres" role="group" aria-label={`${section} shelves`}>
-      <button type="button" className="bks-subgenre" aria-pressed={!shelf} onClick={() => set(section, '')}>Every shelf</button>
-      {shelves.map(([sh, n]) => <button key={sh} type="button" className="bks-subgenre" aria-pressed={sh === shelf} onClick={() => set(section, sh === shelf ? '' : sh)}>{sh}<span>{n}</span></button>)}
-    </div>}
   </>;
 }
 

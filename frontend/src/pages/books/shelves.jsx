@@ -56,13 +56,14 @@ export function DisplayShelf({ name, count, byline = null, books, onOpen, label,
 // A bookcase: every book, shelf after shelf, as many per shelf as fit the width. The book width and gap come
 // from the CSS (--bks-book-w, --bks-book-gap) so they can grow on wide screens.
 // markers (the Libraries, author order): where a new author letter starts (book.letter), a bookend with the letter
-// stands between the books (user, 2026-12-02), on bookcases of BOOKENDS_FROM books or more. A bookend takes a narrow
-// place of its own, so shelves are packed by width; where a shelf holds fewer than 4 books (a phone) the letter is a
-// small brass tab on the book instead, so no book is pushed to the next shelf.
+// stands between the books (user, 2026-12-02), on bookcases of BOOKENDS_FROM books or more. A bookend is as wide as a
+// book and takes a book's place, so the shelves keep their spacing (user, later that day: the narrow ones broke it);
+// it never ends a shelf. Where a shelf holds fewer than 4 books (a phone) the letter is a small brass tab on the book
+// instead, so a letter does not cost half a shelf.
 export const BOOKENDS_FROM = 24;
 export function Bookcase({ books, tags = false, showTitles = false, label, markers = false }) {
   const ref = useRef(null);
-  const [fit, setFit] = useState({ per: 8, cell: 0, inner: 0, gap: 20, bookend: 46 });
+  const [perShelf, setPerShelf] = useState(8);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
@@ -73,9 +74,7 @@ export function Bookcase({ books, tags = false, showTitles = false, label, marke
       const row = getComputedStyle(el.querySelector('.bks-case-row') || el);
       const inner = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
         - parseFloat(row.paddingLeft) - parseFloat(row.paddingRight);
-      const per = Math.max(1, Math.floor((inner + gap) / (w + gap)));
-      const next = { per, cell: (inner - (per - 1) * gap) / per, inner, gap, bookend: parseFloat(cs.getPropertyValue('--bks-bookend-w')) || 46 };
-      setFit(f => (f.per === next.per && Math.abs(f.cell - next.cell) < 0.5 && f.bookend === next.bookend ? f : next));
+      setPerShelf(Math.max(1, Math.floor((inner + gap) / (w + gap))));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
@@ -84,26 +83,22 @@ export function Bookcase({ books, tags = false, showTitles = false, label, marke
     return () => ro.disconnect();
   }, []);
   const letters = markers && books.length >= BOOKENDS_FROM;
-  const bookends = letters && fit.per >= 4 && fit.cell > 0;
-  const shelves = [];
+  const bookends = letters && perShelf >= 4;
   const firstOfLetter = new Set();
   if (letters) { let last = null; for (const b of books) { if (b.letter && b.letter !== last) firstOfLetter.add(b.id); last = b.letter || last; } }
+  const shelves = [];
   if (bookends) {
-    // Packed by width: a book takes a cell, a bookend its own narrow place; a bookend never ends a shelf.
-    let row = [], used = 0;
-    const put = (item, w) => { used += (row.length ? fit.gap : 0) + w; row.push(item); };
+    let row = [];
     for (const b of books) {
       const end = firstOfLetter.has(b.id);
-      const need = (row.length ? fit.gap : 0) + (end ? fit.bookend + fit.gap : 0) + fit.cell;
-      if (row.length && used + need > fit.inner + 0.5) { shelves.push(row); row = []; used = 0; }
-      if (end) put({ bookend: b.letter }, fit.bookend);
-      put(b, fit.cell);
+      if (row.length + (end ? 2 : 1) > perShelf) { shelves.push(row); row = []; }
+      if (end) row.push({ bookend: b.letter });
+      row.push(b);
     }
     if (row.length) shelves.push(row);
-  } else for (let i = 0; i < books.length; i += fit.per) shelves.push(books.slice(i, i + fit.per));
+  } else for (let i = 0; i < books.length; i += perShelf) shelves.push(books.slice(i, i + perShelf));
   return (
-    <div className={`bks-shelf-frame bks-bookcase${showTitles ? ' bks-bookcase-titled' : ''}${bookends ? ' has-bookends' : ''}`} ref={ref}
-      style={{ '--bks-per-shelf': fit.per, ...(bookends ? { '--bks-cell': `${fit.cell}px` } : {}) }} role="group" aria-label={label}>
+    <div className={`bks-shelf-frame bks-bookcase${showTitles ? ' bks-bookcase-titled' : ''}`} ref={ref} style={{ '--bks-per-shelf': perShelf }} role="group" aria-label={label}>
       {shelves.map((row, i) => (
         <div className="bks-case-shelf" key={i}>
           <div className="bks-case-row">
