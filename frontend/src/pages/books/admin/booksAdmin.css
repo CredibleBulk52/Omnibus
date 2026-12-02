@@ -397,3 +397,8 @@
 .bka-cls-home-books tbody th { width: 34%; }
 .bka-cls-trial { margin-top: 22px; }
 .bka-cls-trial > summary { cursor: pointer; font-weight: 600; }
+/* The Catalog's suggested terms (2026-12-02) */
+.bka-terms { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.bka-terms li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.bka-terms small { flex-basis: 100%; color: var(--bk-soft); font-size: 12.5px; }
+.bka-terms-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--bk-line-strong); color: var(--bk-accent); font-size: 12px; font-weight: 600; text-align: center; }

@@ -80,7 +80,8 @@ test('non-fiction: a subject and one of its shelves, an earned second subject, R
   assert.ok(C.vocabulary().includes('Politics and Social Sciences') && C.vocabulary().includes('bred dragons'), 'the scheme and its notes go to the classifier');
 });
 
-test('the trial: a series is one item, each book\'s form by rule; answers kept and reused while nothing changed; nothing applied', async () => {
+test('asking: a series is one item, each book\'s form by rule; answers kept and reused while nothing changed; one retry; suggested terms counted', async () => {
+  G.setTaxonomy(null);
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages) VALUES
       ('e1', 'Leviathan Wakes', 'leviathan wakes', 'fiction', '["Science Fiction"]', '[]', 'A detective and a captain uncover a conspiracy in the solar system.', '2011', 592),
@@ -89,38 +90,37 @@ test('the trial: a series is one item, each book\'s form by rule; answers kept a
     INSERT INTO book_series (id, name) VALUES ('exp', 'The Expanse');
     INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('e1', 'exp', '1', 1, 1), ('e2', 'exp', '3.5', 3.5, 1);`);
   const calls = [];
+  let bad = 0;
   const ai = { complete: async ({ prompt }) => {
     calls.push(prompt);
+    if (bad > 0) { bad--; return { text: '{"kind": ', model: 'stub-model' }; }
     const text = /series to classify/.test(prompt)
-      ? '{"kind":"fiction","audience":"adult","genre":"Science Fiction","secondGenre":null,"tags":["Space Opera"],"form":"Novella","confidence":"sure","reason":"Space opera.","propose":[]}'
-      : '{"kind":"nonfiction","subject":"Politics and Social Sciences","shelf":"Society","topics":["Migration & Diaspora"],"mainPlace":"Israel & Palestine","confidence":"sure","reason":"Iraqi Jews in Israel.","propose":[]}';
+      ? '{"kind":"fiction","audience":"adult","genre":"Science Fiction","secondGenre":null,"tags":["Space Opera"],"form":"Novella","confidence":"sure","reason":"Space opera.","propose":[{"term":"Solar System Noir","why":"Detectives in space"}]}'
+      : '{"kind":"nonfiction","subject":"Politics and Social Sciences","shelf":"Society","topics":["Migration & Diaspora"],"mainPlace":"Israel & Palestine","confidence":"sure","reason":"Iraqi Jews in Israel.","propose":[{"term":"Solar system noir","why":"x"},{"term":"Space Opera","why":"already a tag"}]}';
     return { text, model: 'stub-model' };
   } };
   const K = C.createClassifier({ db, ai, aiReady: () => true, callCost: () => 0.001 });
-  assert.deepEqual(K.pickTrial().map(i => [i.item, i.bookIds]), [['ie', ['ie']], ['series:exp', ['e1', 'e2']]]);
-  const wait = async () => { for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10)); };
-  K.runTrial(); await wait();
+  const items = K.itemsFor(['ie', 'e1', 'e2']);
+  assert.deepEqual(items.map(i => [i.item, i.bookIds]), [['ie', ['ie']], ['series:exp', ['e1', 'e2']]]);
+  const ask = async () => { const out = {}; for (const it of items) out[it.item] = await K.classify(it, { runId: 'r' }); return out; };
+  let r = await ask();
   assert.equal(calls.length, 2);
-  const rows = K.trialResults();
-  const exp = rows.find(r => r.item === 'series:exp').proposal;
-  assert.equal(exp.form, null, 'a series answer never decides a form');
-  assert.deepEqual(exp.forms, [{ id: 'e2', title: 'The Churn', form: 'Novella' }], 'each book\'s form by rule: The Churn is 80 pages');
-  assert.deepEqual(rows.find(r => r.item === 'ie').proposal.regions, ['Middle East & North Africa']);
-  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'ie'").get().genres), ['History', 'Society & Culture'], 'nothing applied');
-  K.runTrial(); await wait();
+  assert.equal(r['series:exp'].proposal.form, null, 'a series answer never decides a form');
+  assert.deepEqual(r['series:exp'].proposal.forms, [{ id: 'e2', title: 'The Churn', form: 'Novella' }], 'each book\'s form by rule: The Churn is 80 pages');
+  assert.deepEqual(r.ie.proposal.regions, ['Middle East & North Africa']);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'ie'").get().genres), ['History', 'Society & Culture'], 'asking applies nothing');
+  r = await ask();
   assert.equal(calls.length, 2, 'the same facts: the stored answers are used again');
+  assert.ok(r.ie.reused);
   db.prepare("UPDATE books SET description = 'A new description of the exodus.' WHERE id = 'ie'").run();
-  K.runTrial(); await wait();
-  assert.equal(calls.length, 3, 'a changed description is asked again');
-  // An unreadable reply is asked once more in the same run.
-  let bad = 1;
-  const ai2 = { complete: async () => ({ text: bad-- > 0 ? '{"kind": ' : '{"kind":"nonfiction","subject":"History","shelf":"20th century","confidence":"sure","reason":"x","propose":[]}', model: 'stub-model' }) };
-  const K2 = C.createClassifier({ db, ai: ai2, aiReady: () => true, callCost: () => 0.001 });
-  db.prepare("UPDATE books SET description = 'Changed again, so it is asked.' WHERE id = 'ie'").run();
-  K2.runTrial(); for (let i = 0; i < 100 && K2.job().running; i++) await new Promise(r => setTimeout(r, 10));
-  const ie = K2.trialResults().find(r => r.item === 'ie');
-  assert.equal(ie.error, null);
-  assert.equal(ie.proposal.home.shelf, '20th century');
+  bad = 1;   // and its first reply is unreadable: asked once more in the same run
+  r = await ask();
+  assert.equal(calls.length, 4);
+  assert.equal(r.ie.error, null);
+  // Suggested terms: one per item (the latest answer), names already on the lists left out.
+  assert.deepEqual(K.suggestedTerms().map(t => [t.term, t.count, t.books.map(b => b.title)]), [['Solar system noir', 2, ['Impossible Exodus', 'The Expanse (series, 2 books)']]]);
+  assert.deepEqual(require('./callNumbers').parseLcc('DS63.18 .I57 2009'), { text: 'DS63.18 .I57 2009', cls: 'DS', num: 63.18 });
+  assert.equal(require('./callNumbers').parseLcc('MLCS 2009/1234'), null);
 });
 
 test('the backlog: sure and likely answers applied per book with Undo; unsure and conflicts to review; hand-changed books skipped', async () => {

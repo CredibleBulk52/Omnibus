@@ -101,11 +101,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   };
   // Who may download (auth.js requireDownloadAccess): an admin, or anyone unless downloads are the admin's only.
   const canDownload = req => req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true';
-  // Where each non-fiction book is shelved (placement.js, 2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md phase 2).
-  const placement = require('./placement').registerPlacementRoutes({ app, db, requireAdmin, logger });
   // The classifier (classifier.js; claude/BOOKS_METADATA_PLAN.md): each book's home, second, shelves and places
   // (book_class), the source of the library pages since the cutover (2026-12-02).
-  const classifier = require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName, placement });
+  const classifier = require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName });
   // The post-processor classifies each new import once, after the enricher (cutover step 3, 2026-12-02).
   metadata.useClassifier(classifier);
   const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, logger });

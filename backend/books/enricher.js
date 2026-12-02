@@ -638,35 +638,6 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
   }
 
-  // ── Genres retag (Library care › Genres): up to 4 genres from the list for a book, from its record ──
-  async function retagBook(id, { runId = null } = {}) {
-    const b = row(id);
-    if (!b) throw new Error('Book not found');
-    const snap = snapshot(id), jobId = crypto.randomUUID();
-    let cost = 0, model = null, answer = null, error = null, status = 'nothing';
-    try {
-      if (!aiReady()) throw new Error('No AI key for the Book Enricher\'s model (Settings › AI)');
-      const prompt = [`A book in the library:\n${recordBlock(id, b)}`,
-        `The genres and tags:\n${genreList()}`,
-        `Choose 1 to 3 broad genres from the list for this book (the main one first) and up to 8 tags from the lists (a tag's genre must be among the genres), and say whether it is fiction or nonfiction and who it is for. ${TAG_RULES}`,
-        'Reply with JSON: {"genres": ["…"], "tags": ["…"], "kind": "fiction" | "nonfiction", "audience": "adult" | "young adult" | "children"}'].join('\n\n');
-      const r = await ai.complete({ task: TASK, prompt, maxTokens: 400, thinking: 'off', source: 'books', jobId, timeout: 60000 });
-      answer = clean(parseAnswer(r.text)); model = r.model; cost = callCost(r) || 0;
-      if (!answer) throw new Error('The AI\'s reply could not be read');
-      const labels = labelsFor(b, answer, new Set(parse(b.locked, [])), parse(b.field_sources, {}));
-      if (labels.genres || labels.tags) {
-        await L.apply(id, { ...(labels.genres ? { genres: labels.genres.value } : {}), ...(labels.tags ? { tags: labels.tags.value } : {}), ...(answer.kind && !parse(b.locked, []).includes('kind') ? { kind: answer.kind } : {}),
-          ...(answer.audience && !b.audience ? { audience: answer.audience } : {}) }, {}, { by: 'assistant', keepStatus: true });
-        status = 'applied';
-      }
-      db.prepare('UPDATE books SET genre_version = ? WHERE id = ?').run(G.genreVersion(), id);
-    } catch (e) { error = e.message; status = 'failed'; }
-    const info = db.prepare(`INSERT INTO book_ai_answers (book_id, run_id, job_id, kind, reason, model, answer, applied, snapshot, status, cost, error)
-      VALUES (?, ?, ?, 'genres', 'backlog', ?, ?, ?, ?, ?, ?, ?)`).run(id, runId, jobId, model, answer ? JSON.stringify({ genres: answer.genres, tags: answer.tags, kind: answer.kind, audience: answer.audience }) : null,
-      JSON.stringify(status === 'applied' ? ['genres'] : []), status === 'applied' ? JSON.stringify(snap) : null, status, cost || null, error);
-    return { status, applied: status === 'applied' ? ['genres'] : [], cost, answerId: Number(info.lastInsertRowid), jobId, error };
-  }
-
   // ── Runs: one at a time, in the background, with Stop ──────────────
   let job = null;
   const busy = () => !!job?.running;
@@ -682,7 +653,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         if (job.stop) break;
         job.current = row(id)?.title || id;
         try {
-          const r = kind === 'genres' ? await retagBook(id, { runId }) : await enrichBook(id, { reason, runId });
+          const r = await enrichBook(id, { reason, runId });   // (the genre retag was retired 2026-12-02: the classifier gives genres)
           job[r.status === 'applied' ? 'applied' : r.status === 'suggested' ? 'suggested' : r.status === 'failed' ? 'failed' : 'nothing']++;
           job.cost += r.cost || 0;
           if (r.error && job.errors.length < 50) job.errors.push(`${job.current}: ${r.error}`);
@@ -692,7 +663,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         job.done++;
       }
     };
-    const label2 = label || (kind === 'genres' ? `Book genres retag: ${ids.length} book${ids.length === 1 ? '' : 's'}` : `Book enricher (${reason}): ${ids.length} book${ids.length === 1 ? '' : 's'}`);
+    const label2 = label || `Book enricher (${reason}): ${ids.length} book${ids.length === 1 ? '' : 's'}`;
     try { await (ai.run ? ai.run({ label: label2, userId }, work) : work()); }
     finally {
       Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() });
@@ -722,7 +693,6 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     return { ids, total: ids.length, counts, perBook: perBook('enrich'), reviewed: db.prepare('SELECT COUNT(*) AS n FROM books WHERE ai_version >= ?').get(REVIEW_VERSION).n };
   }
-  const genresPending = () => db.prepare('SELECT id FROM books WHERE genre_version IS NULL OR genre_version <> ? ORDER BY sort_title').all(G.genreVersion()).map(r => r.id);
 
   // New imports (on their own, once): books added since the enricher first saw the library.
   function sinceMark() {
@@ -842,7 +812,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       .map(r => ({ runId: r.run_id, at: r.at, books: r.books, applied: r.applied, suggested: r.suggested, undone: r.undone, cost: r.cost, kind: r.kind, reason: r.reason, aiRunId: aiRunOf(r.job_id) }));
   }
 
-  return { enrichBook, retagBook, run, stop, job: () => job, busy, backlog, genresPending, newImports, undoAnswer, undoRun, accept, dismiss, answersOf, suggestions, runs, perBook,
+  return { enrichBook, run, stop, job: () => job, busy, backlog, newImports, undoAnswer, undoRun, accept, dismiss, answersOf, suggestions, runs, perBook,
     ready: () => !!aiReady(), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; }, needsOf: id => needsOf(row(id)),
     web: () => ({ on: webOn(), available: !!webLookup, model: modelFor('web_lookup') ? modelName(modelFor('web_lookup')) : null, gemini: /^gemini:/.test(modelFor('web_lookup') || ''), setting: getSetting('books_enricher_web') }),
     version: REVIEW_VERSION };

@@ -2,7 +2,7 @@
 // ─── Books: Library care routes (2026-11-26; user: bring the comics Library groups over for books) ───
 // Admin only. The groups of the Books "Manage library" page:
 //   Metadata checks + the book enricher   /api/admin/bookshelf/enricher…, /books/:id/enrich, /ai/answers/:id/…
-//   Genres (list and AI retag)             /api/admin/bookshelf/genres/status, /genres/retag
+//   Genres and tags (the lists, read-only) /api/admin/bookshelf/genres/status
 //   Books without details                  /api/admin/bookshelf/checks
 //   Duplicate copies                       /api/admin/bookshelf/duplicates
 const fs = require('fs');
@@ -16,7 +16,6 @@ const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d
 const GENRE_NOTES = Object.fromEntries(G.DEFAULT_GENRES.map(g => [g[0], g[3]]));
 
 function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pipeline = null, getRoot = () => '/books', holdingRoot = null }) {
-  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : /already running|stop it first/i.test(e.message) ? 409 : code).json({ error: e.message });
   const authorsOf = db.prepare('SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position');
   const brief = b => ({ id: b.id, title: b.title, authors: authorsOf.all(b.id).map(a => a.name), status: b.metadata_status || null });
@@ -43,7 +42,10 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     let sameAuthors = 0; try { sameAuthors = pipeline?.people ? pipeline.people.groups().filter(g => !g.auto).length : 0; } catch { /* none */ }
     // Series Omnibus was not sure about, and names it set aside (series.js; each opens a series page).
     let series = { check: [], aside: [] }; try { series = require('./series').pending(db); } catch { /* none */ }
-    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, sameAuthors, seriesToCheck: series.check.length, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
+    // The classifier's answers waiting for an admin, and books it has not placed yet (cutover step 4, 2026-12-02).
+    let classify = 0, notClassified = 0;
+    try { classify = n("SELECT COUNT(*) AS n FROM book_classify_answers WHERE status = 'review'"); notClassified = n('SELECT COUNT(*) AS n FROM books WHERE id NOT IN (SELECT book_id FROM book_class)'); } catch { /* the classifier's tables come with it */ }
+    const needsYou = { review: status.review || 0, suggestions, failedAi, duplicates, sameAuthors, seriesToCheck: series.check.length, classify, scanErrors: notes.error || 0, unwritten: autoWrite ? 0 : unwritten };
     const badge = Object.values(needsYou).reduce((sum, count) => sum + count, 0);
     if (badgeOnly) return { ...needsYou, total: badge };
     const total = n('SELECT COUNT(*) AS n FROM books');
@@ -52,7 +54,7 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     try { if (pipeline?.dueLookups) due = pipeline.dueLookups(); } catch { /* not ready */ }
     const info = { notLookedUp: due.never.length, recheck: due.recheck.length, noMatch: status.none || 0, notReviewed: total - reviewed,
       noDescription: n("SELECT COUNT(*) AS n FROM books WHERE description IS NULL OR TRIM(description) = ''"), noCover: n('SELECT COUNT(*) AS n FROM books WHERE cover_copy_id IS NULL AND cover_file IS NULL'),
-      scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0, seriesAside: series.aside.length };
+      scanConflicts: notes.conflict || 0, writing: autoWrite ? unwritten : 0, seriesAside: series.aside.length, notClassified };
     const T = G.lists();
     return { total, needsYou, info, links: { seriesToCheck: series.check[0]?.id || null, seriesAside: series.aside[0]?.id || null }, badge,
       pipeline: { lookups: { settled: status.settled || 0, edited: status.edited || 0, review: status.review || 0, none: status.none || 0, never: due.never.length, recheck: due.recheck.length },
@@ -116,41 +118,13 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
     try { enricher.dismiss(Number(req.params.id), req.body?.part ? String(req.body.part) : null); res.json({ ok: true }); } catch (e) { fail(res, e, 400); }
   });
 
-  // ── Genres: the list and an AI retag (like comics Library › Genres) ──
-  // Books due a retag, by kind (2026-12-01: the new nonfiction tags are retagged for nonfiction only).
-  const kindOf = db.prepare('SELECT kind FROM books WHERE id = ?');
-  const pendingByKind = () => { const n = { fiction: 0, nonfiction: 0 }; for (const id of enricher.genresPending()) { const k = kindOf.get(id)?.kind; if (k in n) n[k]++; } return n; };
-  const TEST_SIZE = 30;
+  // ── Genres and tags: the lists, read-only (the Omnibus scheme, 2026-12-02; the AI retag was retired: the classifier gives them) ──
   app.get('/api/admin/bookshelf/genres/status', requireAdmin, (req, res) => {
-    const job = enricher.job();
     const L = G.lists();
     // How many books have each genre and tag.
     const count = new Map();
     for (const r of db.prepare('SELECT genres, tags FROM books').all()) for (const n of [...parse(r.genres, []), ...parse(r.tags, [])]) count.set(n, (count.get(n) || 0) + 1);
-    res.json({ ...L, genres: L.genres.map(g => ({ ...g, definition: g.note || '', books: count.get(g.name) || 0 })), tags: L.tags.map(t => ({ ...t, books: count.get(t.name) || 0 })),
-      pending: enricher.genresPending().length, pendingByKind: pendingByKind(), ready: enricher.ready(), model: enricher.model(), perBook: enricher.perBook('genres'), job: job?.kind === 'genres' ? job : null });
-  });
-  // The lists, edited: renamed names follow on every book, removed ones go (genres.js saveLists).
-  app.put('/api/admin/bookshelf/genres', requireAdmin, (req, res) => {
-    try {
-      if (enricher.busy()) return res.status(409).json({ error: 'The book enricher is running; stop it first' });
-      const r = G.saveLists(db, setSetting, req.body?.reset ? G.defaults() : req.body || {});
-      logger?.info?.('books', 'Genre and tag lists saved', r);
-      res.json({ ok: true, ...r });
-    } catch (e) { fail(res, e, 400); }
-  });
-  app.post('/api/admin/bookshelf/genres/retag', requireAdmin, (req, res) => {
-    try {
-      if (enricher.busy()) return res.status(409).json({ error: 'The book enricher is already running' });
-      if (!enricher.ready()) return res.status(400).json({ error: 'No AI key for the Book Enricher\'s model (Settings › AI)' });
-      const want = ['fiction', 'nonfiction'].includes(req.body?.kind) ? req.body.kind : null;
-      const ids = enricher.genresPending().filter(id => !want || kindOf.get(id)?.kind === want);
-      const list = req.body?.test ? ids.slice(0, TEST_SIZE) : ids;
-      if (!list.length) return res.json({ started: false });
-      enricher.run(list, { kind: 'genres', userId: userOf(req), label: `Book genres retag${want ? ` (${want})` : ''}${req.body?.test ? ' (test)' : ''}: ${list.length} book${list.length === 1 ? '' : 's'}` })
-        .catch(e => logger?.warn?.('books-enricher', 'Genres retag failed', e.message));
-      res.json({ started: true, total: list.length });
-    } catch (e) { fail(res, e); }
+    res.json({ ...L, genres: L.genres.map(g => ({ ...g, definition: g.note || '', books: count.get(g.name) || 0 })), tags: L.tags.map(t => ({ ...t, books: count.get(t.name) || 0 })) });
   });
 
   // ── Books without details (like comics "Series without details") ──

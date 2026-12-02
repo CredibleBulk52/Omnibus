@@ -9,7 +9,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, ClassifierPanel } from './LibraryCare';
+import { EnricherPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, CatalogPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -57,6 +57,7 @@ function NeedsYou({ ov, onOpen, onReload }) {
     ['AI reviews that failed', n.failedAi, 'The AI\'s answer could not be used. Review those books again from their metadata page.', () => onOpen('metadata', 'ai')],
     ['Possible duplicates', n.duplicates, 'The same book under more than one record.', () => onOpen('duplicates')],
     ['Authors to check', n.sameAuthors || 0, 'Two spellings that may be one person: join them or keep them apart.', () => onOpen('authors')],
+    ['Classifier answers to check', n.classify || 0, 'Answers the classifier was unsure of, or that disagree with a call number or with fiction and non-fiction: apply or skip them.', () => onOpen('catalog')],
     ['Series to check', n.seriesToCheck || 0, 'Names Omnibus was not sure are series (only the files name them, or they read like a publisher\'s line): say what each is on its page.', () => navigate(`/books/series/${ov.links?.seriesToCheck}`)],
     ['Unreadable files', n.scanErrors, 'Files the last scan could not read.', () => navigate('/books/report')],
     ['Changed, not written', n.unwritten, 'Settled books whose record changed since it was last written (automatic writing is off).', () => onOpen('metadata', 'writing')],
@@ -64,6 +65,7 @@ function NeedsYou({ ov, onOpen, onReload }) {
   const fyi = [
     ['Not looked up yet', i.notLookedUp, 'Looked up overnight (01:00–06:00), or now from Metadata checks.', () => onOpen('metadata', 'lookups')],
     ['No match found', i.noMatch, 'Asked again after 30 days; you can also search or edit them.', () => navigate('/books/admin/review')],
+    ['Not classified yet', i.notClassified || 0, 'Books without a home genre or subject: new books are classified after each scan; the rest from Catalog.', () => onOpen('catalog')],
     ['Not reviewed by the AI', i.notReviewed, 'Reviewed only when you start it.', () => onOpen('metadata', 'ai')],
     ['Being written', i.writing, 'Changed books that automatic writing is putting into the files.', () => onOpen('metadata', 'writing')],
     ['No description', i.noDescription, 'Books without a description.', () => onOpen('details')],
@@ -188,7 +190,7 @@ export function BooksLibraryAdmin() {
 
   return (
     <div className="bks-wrap bka-page bks-shared bka-library">
-      <BkTitle eyebrow="Library care" title="Library" icon="library" note="What needs you, the books folder, metadata checks, duplicates, gaps and genres.">
+      <BkTitle eyebrow="Library care" title="Library" icon="library" note="What needs you, the books folder, metadata checks, duplicates, gaps and the catalog.">
         <div className="bka-title-actions">
           <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={startScan}>{scan?.running ? 'Scanning…' : '⟳ Scan now'}</button>
           <details className="bka-more"><summary className="bks-btn">More ▾</summary>
@@ -306,9 +308,8 @@ export function BooksLibraryAdmin() {
           g ? `${plural(g.authors || 0, 'author')}${g.sameAuthors ? ` · ${g.sameAuthors} to check` : ''}` : null)}
         {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>,
           g ? plural(g.withoutDetails, 'book') : null)}
-        {group('genres', 'Genres & tags', 'The Omnibus scheme: genres, subjects, shelves and tags (read-only)', <div className="bka-group-body"><GenresPanel /></div>,
-          g ? `${g.genres.genres} genres · ${g.genres.tags} tags` : null)}
-        {group('classifier', 'Classifier', 'The AI gives each book a home genre or subject, an earned second, tags and places: classify the library, check it, and review the rest', <div className="bka-group-body"><ClassifierPanel /></div>, null)}
+        {group('catalog', 'Catalog', 'Genres, subjects and shelves: the classifier for new books and the rest of the library, its answers to check, suggested terms, and the scheme', <div className="bka-group-body"><CatalogPanel /></div>,
+          g ? `${(g.genres.genres || 0)} genres and subjects · ${(g.genres.tags || 0)} tags` : null)}
 
         <div className="bka-config">Configuration</div>
         {group('libraries', 'Libraries', 'Fiction and Nonfiction (or your own): each a folder in the books folder; readers pick one in the sidebar', <div className="bka-group-body"><LibrariesPanel onChanged={load} onOpenFiling={() => openGroup('filing')} onOpenFolder={() => openGroup('folder')} /></div>,

@@ -131,16 +131,16 @@ export function EnricherPanel({ onChanged }) {
 const GKIND = { fiction: 'Fiction', nonfiction: 'Non-fiction' };
 // The lists, read-only (2026-12-02; user: the scheme is fixed in code, suggested terms are added in a new version).
 // Books get their genres and tags from the classifier (Classifier, above); the AI retag is retired.
-export function GenresPanel() {
+export function GenresPanel({ defaultShow = true }) {
   const [d, error] = usePolled('/api/admin/bookshelf/genres/status', useCallback(() => false, []));
-  const [show, setShow] = useState(true);
+  const [show, setShow] = useState(defaultShow);
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const tagsOf = g => d.tags.filter(t => t.genre === g);
   const chip = t => <li key={t.name}><Link to={`/books/tag/${encodeURIComponent(t.name)}`}>{t.name}</Link> <span>{t.books}</span></li>;
   return (
     <div className="bka-genrepanel">
       <p className="bka-hint">The lists are the Omnibus scheme: {d.genres.filter(g => g.kind === 'fiction').length} fiction genres and {d.genres.filter(g => g.kind === 'nonfiction').length} non-fiction subjects, each with its shelves and topics.
-        A book's genres are its home and at most one second that earns its place; the classifier gives them (<em>Classifier</em>, above). The lists are fixed: terms the classifier suggests are added in a new version.{' '}
+        A book's genres are its home and at most one second that earns its place; the classifier gives them. The lists are fixed: terms the classifier suggests (above) are added in a new version.{' '}
         <button type="button" className="bka-linkbtn" onClick={() => setShow(s => !s)}>{show ? 'Hide the lists' : 'Show the lists'}</button></p>
       {show && (
         <div className="bka-genre-list">
@@ -531,72 +531,8 @@ export function LibrariesPanel({ onChanged, onOpenFiling, onOpenFolder }) {
   );
 }
 
-// ── Non-fiction shelving (2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md, phase 2) ──
-// Where each non-fiction book stands, like a call number: a section and a shelf, from a Library of Congress call number
-// in the lookups' saved records, else its genres and region tags; an admin's choice (on the book's page) stays. A dry run
-// first: nothing moves until Apply.
-const SOURCE_LABEL = { lcc: 'Call number', tags: 'Genres & tags', admin: 'Chosen by an admin' };
-export function ShelvingPanel({ onChanged }) {
-  const [d, error, load, setError] = usePolled('/api/admin/bookshelf/placement', useCallback(() => false, []));
-  const [busy, setBusy] = useState(false), [note, setNote] = useState(''), [open, setOpen] = useState(null), [onlyChanges, setOnlyChanges] = useState(false);
-  async function apply() {
-    setBusy(true); setNote(''); setError('');
-    try { const r = await post('/api/admin/bookshelf/placement/apply'); setNote(`Shelved: ${plural(r.written, 'book')} placed or moved.`); await load(); onChanged?.(); }
-    catch (e) { setError(e.message); }
-    setBusy(false);
-  }
-  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
-  const sections = new Map();
-  for (const r of d.rows) {
-    const s = sections.get(r.next.section) || sections.set(r.next.section, new Map()).get(r.next.section);
-    (s.get(r.next.shelf) || s.set(r.next.shelf, []).get(r.next.shelf)).push(r);
-  }
-  const order = d.scheme.sections.map(s => s.name);
-  const list = [...sections].sort((a, b) => [...b[1].values()].flat().length - [...a[1].values()].flat().length || order.indexOf(a[0]) - order.indexOf(b[0]));
-  const shown = rows => (onlyChanges ? rows.filter(r => r.changed) : rows);
-  return (
-    <div className="bka-shelving">
-      <p className="bka-hint">Each non-fiction book has one home, like a library call number: a section, then a shelf. A Library of Congress call number from the
-        lookups' saved records decides first ({plural(d.fromCallNumbers, 'book')}); otherwise the book's first genre and its region tags.
-        A region's history and politics stand together under <em>History &amp; World Regions</em>. Change one book from its page (Details › Shelved under); that choice stays.</p>
-      <p className="bka-hint"><strong>{plural(d.books, 'non-fiction book')}</strong> · {d.placed ? `${plural(d.placed, 'book')} shelved` : 'none shelved yet'}
-        {d.locked ? ` · ${d.locked} chosen by an admin` : ''} · {d.changes ? <strong>{plural(d.changes, 'book')} to place or move</strong> : 'all in place'}</p>
-      <div className="bka-actions">
-        <button type="button" className="bks-btn bks-btn-primary" disabled={busy || !d.changes} onClick={apply}>{busy ? 'Shelving…' : d.changes ? `Apply: shelve ${plural(d.changes, 'book')}` : 'Nothing to apply'}</button>
-        {d.changes > 0 && d.placed > 0 && <label className="bka-check"><input type="checkbox" checked={onlyChanges} onChange={e => setOnlyChanges(e.target.checked)} /> Only books that would move</label>}
-      </div>
-      {note && <p className="bka-job" role="status">{note}</p>}
-      {error && <p className="bka-error" role="alert">{error}</p>}
-      <div className="bka-shelving-list">
-        {list.map(([section, shelves]) => {
-          const all = [...shelves.values()].flat();
-          if (onlyChanges && !all.some(r => r.changed)) return null;
-          return <section key={section} className="bka-shelving-section">
-            <h4>{section} <span>{plural(all.length, 'book')}{all.length < 5 ? ' · shown under Other subjects until it has 5' : ''}</span></h4>
-            <ul>{[...shelves].sort((a, b) => b[1].length - a[1].length).map(([shelf, rows]) => {
-              const key = `${section}|${shelf}`, rs = shown(rows);
-              if (!rs.length) return null;
-              return <li key={shelf}>
-                <button type="button" className="bka-linkbtn" aria-expanded={open === key} onClick={() => setOpen(o => (o === key ? null : key))}>
-                  {shelf} <span>{rows.length}{rows.some(r => r.changed) ? ` · ${rows.filter(r => r.changed).length} to place` : ''}</span></button>
-                {open === key && <ul className="bka-shelving-books">{rs.map(r => <li key={r.id}>
-                  <Link to={`/books/book/${encodeURIComponent(r.id)}?tab=details`}>{r.title}</Link>
-                  <small>{r.next.source === 'admin' ? SOURCE_LABEL.admin : r.next.reason}
-                    {r.changed && r.now ? ` · now ${r.now.section} › ${r.now.shelf}` : ''}</small></li>)}</ul>}
-              </li>;
-            })}</ul>
-          </section>;
-        })}
-      </div>
-    </div>
-  );
-}
-
-// ── The classifier trial (2026-12-01; claude/BOOKS_METADATA_PLAN.md, step 2) ──
-// 30 books and series (Pern counts once for its 26 books) classified by the AI from their descriptions and call numbers,
-// shown beside today's genres, tags and home. Nothing is applied: the user compares before the backlog run.
-// (Version 3, 2026-12-01: the revised scheme, backend/books/scheme.js: a home genre or subject › shelf, at most one earned
-// second, and second copies in Regional Studies and the Young Adult and Children's views.)
+// ── The classifier's answers (claude/BOOKS_METADATA_PLAN.md): a home genre or subject › shelf, at most one earned second,
+// and second copies in Regional Studies and the Young Adult and Children's views (backend/books/scheme.js). ──
 const CONF_LABEL = { sure: 'Sure', likely: 'Likely', unsure: 'Unsure' };
 const spot = x => (x ? (x.genre || `${x.subject}${x.shelf ? ` › ${x.shelf}` : ''}`) : '');
 function Proposal({ p }) {
@@ -666,14 +602,16 @@ function HomeBooks({ home }) {
   </table>;
 }
 
-// ── The classifier (2026-12-02): classify the library, check it, review the rest (since the cutover, its answers are the books' genres and tags) ──
-export function ClassifierPanel() {
+// ── The Catalog (cutover step 4, 2026-12-02): one place for the scheme and the classifier ──
+// New books are classified once each after a scan (the switch); the rest of the library on a click; By home to check it;
+// the answers that wait for an admin; the terms the classifier suggested (added in a new version); runs with Undo; and the
+// lists themselves, read-only. (The 30-book trial that chose Sonnet was retired here.)
+export function CatalogPanel() {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
-  const [onlyFlags, setOnlyFlags] = useState(false), [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null);
+  const [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null);
   const act = async fn => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); load(); };
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const running = d.job?.running, s = d.summary;
-  const rows = (d.results || []).filter(r => !onlyFlags || r.error || r.proposal?.flags?.length);
   const per = d.backlog.estimate / Math.max(1, d.backlog.items);
   const homes = kind => s.homes.filter(h => h.kind === kind);
   const job = d.job;
@@ -682,9 +620,8 @@ export function ClassifierPanel() {
       <p className="bka-hint">The classifier reads each book's description, its Library of Congress call number when it has one, and the book sites' subjects (as hints only), and answers from the Omnibus scheme:
         a novel gets <strong>a home genre</strong>, a second genre only when it earns its place, and a few tags; a non-fiction book gets <strong>a subject and one of its shelves</strong>, a second subject only when it earns its place, and its main place (Regional Studies).
         Young-adult and children's books get a second copy in their own view. A series is decided once for all its books.</p>
-      <p className="bka-hint"><strong>Sure and likely answers are applied</strong>; unsure answers and conflicts (such as a call number that disagrees) wait below for you. Books whose genres or tags you changed by hand are never classified.
-        Every run can be undone, which puts the books' genres and tags back as they were. The classifier's answers are the books' genres and tags, and the Fiction and Non-fiction Libraries shelve by them;
-        lookups and the enricher no longer change them. Change one book on its page (Details › Shelved in).</p>
+      <p className="bka-hint"><strong>Sure and likely answers are applied</strong> and become the books' genres and tags; unsure answers and conflicts (a call number that disagrees, fiction against non-fiction) wait below.
+        Books whose genres or tags you changed by hand are never classified. Every run can be undone. Change one book on its page (Details › Shelved in).</p>
       <NoKey ready={d.ready} task="Book Classifier" />
       <div className="bka-switches">
         <label className="bka-switch">
@@ -697,12 +634,12 @@ export function ClassifierPanel() {
 
       <h3 className="bka-sub">The library</h3>
       <p>{plural(s.classified, 'book')} of {s.total.toLocaleString()} classified{s.locked ? ` · ${plural(s.locked, 'book')} changed by hand (left as they are)` : ''}{d.review.length ? ` · ${plural(d.review.length, 'answer')} waiting for you` : ''}.</p>
-      {d.backlog.items > 0 && <p className="bka-hint">To classify: {plural(d.backlog.items, 'book or series', 'books or series')} ({plural(d.backlog.books, 'book')}). {d.model ? `Model: ${d.model} · ${estimate(d.backlog.items, per)}.` : ''}</p>}
+      {d.backlog.items > 0 && <p className="bka-hint">Not classified yet: {plural(d.backlog.items, 'book or series', 'books or series')} ({plural(d.backlog.books, 'book')}). {d.model ? `Model: ${d.model} · ${estimate(d.backlog.items, per)}.` : ''}</p>}
       <div className="bka-actions">
         <button type="button" className="bks-btn bks-btn-primary" disabled={busy || running || !d.ready || !d.backlog.items} onClick={() => act(() => post('/api/admin/bookshelf/classify/backlog'))}>{s.classified ? 'Classify the rest' : 'Classify the library'}</button>
         {running && <button type="button" className="bks-btn" onClick={() => act(() => post('/api/admin/bookshelf/classify/stop'))}>Stop</button>}
       </div>
-      {job && job.kind !== 'trial' && <p className="bka-job" role="status">{running ? `Classifying… ${job.done} of ${job.total}${job.current ? ` · ${job.current}` : ''}` : 'Last run'}: applied {plural(job.applied, 'book')}, {job.review} for review{job.skipped ? `, ${job.skipped} left as changed by hand` : ''}{job.failed ? `, ${job.failed} failed` : ''}{job.reused ? ` (${job.reused} answers kept from before)` : ''} · {fmtCost(job.cost)}</p>}
+      {job && <p className="bka-job" role="status">{running ? `Classifying… ${job.done} of ${job.total}${job.current ? ` · ${job.current}` : ''}` : 'Last run'}: applied {plural(job.applied, 'book')}, {job.review} for review{job.skipped ? `, ${job.skipped} left as changed by hand` : ''}{job.failed ? `, ${job.failed} failed` : ''}{job.reused ? ` (${job.reused} answers kept from before)` : ''} · {fmtCost(job.cost)}</p>}
       {job?.errors?.length > 0 && <details><summary>Problems</summary><ul>{job.errors.map(e => <li key={e}>{e}</li>)}</ul></details>}
       {error && <p className="bka-error" role="alert">{error}</p>}
 
@@ -718,9 +655,18 @@ export function ClassifierPanel() {
       </>}
 
       {d.review.length > 0 && <>
-        <h3 className="bka-sub">Waiting for you ({d.review.length})</h3>
+        <h3 className="bka-sub" id="bka-catalog-review">Waiting for you ({d.review.length})</h3>
         <p className="bka-hint">Apply the answer as it stands (it also settles fiction or non-fiction), or skip it to leave the book unclassified. To change an answer, apply or skip it, then use the book page (Details › Shelved in).</p>
         <AnswerRows rows={d.review} busy={busy || running} onApply={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/apply`))} onSkip={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/dismiss`))} />
+      </>}
+
+      {d.terms?.length > 0 && <>
+        <h3 className="bka-sub">Suggested terms ({d.terms.length})</h3>
+        <p className="bka-hint">Terms the classifier missed on the lists, with how many books or series asked for one. The lists are fixed in code: tell Claude which to add, and they come in a new version of the scheme.</p>
+        <ul className="bka-terms">{d.terms.map(t => <li key={t.term}>
+          <strong>{t.term}</strong> <span className="bka-terms-count">{t.count}</span>
+          <small>{t.why}{t.books.length ? <> · {t.books.map((b, i) => <React.Fragment key={b.id || i}>{i ? ', ' : ''}<Link to={`/books/book/${encodeURIComponent(b.id)}?tab=details`}>{b.title}</Link></React.Fragment>)}{t.count > t.books.length ? '…' : ''}</> : null}</small>
+        </li>)}</ul>
       </>}
 
       {d.runs.length > 0 && <>
@@ -734,17 +680,8 @@ export function ClassifierPanel() {
         </li>)}</ul>
       </>}
 
-      <details className="bka-cls-trial">
-        <summary>The trial ({plural(d.trial.items, 'book or series', 'books or series')}; nothing applied)</summary>
-        <p className="bka-hint">The books you named first, then a spread. Answers are kept, and asked again only when a book's details or the scheme change. {d.model ? `${estimate(d.trial.items, d.trial.estimate / Math.max(1, d.trial.items))}.` : ''}</p>
-        <div className="bka-actions">
-          <button type="button" className="bks-btn" disabled={busy || running || !d.ready} onClick={() => act(() => post('/api/admin/bookshelf/classify/trial', { again: false }))}>{d.results?.length ? 'Run the trial again' : 'Run the trial'}</button>
-          {d.results?.length > 0 && <button type="button" className="bks-btn" disabled={busy || running || !d.ready} onClick={() => act(() => post('/api/admin/bookshelf/classify/trial', { again: true }))} title="Ask the AI again even where nothing changed">Ask again</button>}
-          {d.results?.length > 0 && <label className="bka-check"><input type="checkbox" checked={onlyFlags} onChange={e => setOnlyFlags(e.target.checked)} /> Only answers to look at</label>}
-        </div>
-        {job?.kind === 'trial' && <p className="bka-job" role="status">{running ? `Asking… ${job.done} of ${job.total}${job.current ? ` · ${job.current}` : ''}` : `Last trial: ${job.done} of ${job.total} answered${job.reused ? ` (${job.reused} kept from before)` : ''}${job.failed ? ` · ${job.failed} failed` : ''}${job.cost ? ` · ${fmtCost(job.cost)}` : ''}`}</p>}
-        {rows.length > 0 && <AnswerRows rows={rows} />}
-      </details>
+      <h3 className="bka-sub">The scheme</h3>
+      <GenresPanel defaultShow={false} />
     </div>
   );
 }

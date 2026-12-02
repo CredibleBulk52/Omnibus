@@ -14,7 +14,6 @@ const { createLookupLane } = require('./sources/lane');
 const { createBookLookup } = require('./lookup');
 const { createBookEnricher, parseAnswer, verifiedIsbn, candHolds, pageHolds, overlap } = require('./enricher');
 const { registerCareRoutes } = require('./careRoutes');
-const { GENRE_VERSION } = require('./genres');
 
 const BLURB = 'Captain Blite and Agent Cormac thought they had defeated the malevolent AI Straeger. But Straeger\'s mission to plunge the galaxy into war is far from over, and the Polity must stand with the Prador against it.';
 const GOOGLE_DESC = `Neal Asher's second suspenseful space opera returns. "Balls-to-the-walls levels of exuberance" —Locus Magazine. FORGE A NEW FUTURE. OR BE CONSUMED BY THE PAST. ${BLURB}`;
@@ -154,7 +153,7 @@ test('covers from other editions (no AI), and the web for what is still missing'
   assert.equal(db.prepare('SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get('lw').name, 'The Expanse');
 });
 
-test('new imports, the backlog (older reviews only on a click), runs with Undo, genre retag, and no key', async t => {
+test('new imports, the backlog (older reviews only on a click), runs with Undo, and no key (the genre retag was retired 2026-12-02)', async t => {
   const { db, E, book, settings, setReady } = await setup(t, p => (/Choose up to 4 genres/.test(p) ? { genres: ['Mystery'], kind: 'fiction', audience: 'adult' }
     : { changes: [], genres: ['Fantasy'], description: { action: 'keep' } }));
   await book('a', 'Old Book', 'A Writer', { description: 'x'.repeat(100), genres: '[]' });
@@ -170,8 +169,8 @@ test('new imports, the backlog (older reviews only on a click), runs with Undo, 
   assert.equal(E.backlog({ all: true }).total, 2, 'every book again: only when asked');
   assert.equal(E.undoRun(job.runId), 2);
   assert.deepEqual(JSON.parse(fields(db, 'a').genres), []);
-  const g = await E.run(E.genresPending(), { kind: 'genres' });
-  assert.equal(g.applied, 2); assert.equal(fields(db, 'a').genre_version, GENRE_VERSION);
+  assert.equal(E.genresPending, undefined);
+  assert.equal(E.retagBook, undefined);
   setReady(false);
   await book('c', 'Third', 'C Writer', { description: 'z'.repeat(100) });
   await assert.rejects(E.run(['c']), /No AI key/);
@@ -218,7 +217,7 @@ test('care: duplicate copies and books without details', async t => {
   db.prepare("UPDATE books SET metadata_status = 'review' WHERE id = 'd3'").run();
   routes['GET /api/admin/bookshelf/overview']({}, res);
   const o = res.body;
-  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, sameAuthors: 0, seriesToCheck: 0, scanErrors: 0, unwritten: 0 });
+  assert.deepEqual(o.needsYou, { review: 1, suggestions: 0, failedAi: 1, duplicates: 1, sameAuthors: 0, seriesToCheck: 0, classify: 0, scanErrors: 0, unwritten: 0 });
   assert.equal(o.badge, 3); assert.equal(o.total, 4); assert.equal(o.info.noDescription, 4);
   assert.equal(o.pipeline.lookups.review, 1); assert.equal(o.groups.duplicates, 1); assert.ok(o.groups.genres.genres > 10);
   routes['GET /api/admin/bookshelf/attention']({}, res);
