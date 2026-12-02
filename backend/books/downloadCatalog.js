@@ -1,6 +1,6 @@
 'use strict';
 const { randomUUID } = require('crypto');
-const { isbn13 } = require('./standard');
+const { isbn13, cleanDescription, isPlaceholderDescription } = require('./standard');
 const { norm } = require('./downloadClients');
 
 function createDownloadCatalog(db) {
@@ -50,7 +50,9 @@ function createDownloadCatalog(db) {
     if (!hit?.title || !hit.sourceId || hit.sourceId === 'undefined') return null;
     const series = (Array.isArray(hit.series) ? hit.series : []).filter(x => typeof (x?.name || x) === 'string').slice(0,3);
     const numbered = series.filter(x => x?.name && x.position != null && String(x.position).trim() && Number.isFinite(Number(x.position)));
-    return save({ title: hit.title, subtitle: hit.subtitle, ids: { [source]: String(hit.sourceId) },
+    // A short description, shown under a followed book on the Downloads page (2026-12-02); kept when a later record has none.
+    const about = hit.description && !isPlaceholderDescription(hit.description) ? cleanDescription(hit.description, 1200) : null;
+    return save({ title: hit.title, subtitle: hit.subtitle, ids: { [source]: String(hit.sourceId) }, ...(about ? { description: about } : {}),
       authors: (hit.authors || []).filter(a => !a.role || ['author','editor'].includes(a.role)).map(a => a.name).filter(Boolean),
       isbns: [...new Set([hit.isbn13, hit.isbn10, ...(hit.isbns || [])].map(isbn13).filter(Boolean))],
       year: hit.firstPublished || hit.editionDate?.slice(0,4), cover: hit.coverUrl, date: hit.releaseDate || null,

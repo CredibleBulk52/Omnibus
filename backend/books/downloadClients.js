@@ -18,6 +18,9 @@ const EXTRA = new Set(('epub azw3 azw mobi pdf kepub kfx ebook ebooks e book ret
   'anniversary special deluxe collector collectors s unabridged complete annotated true proper repack hq hd v1 v2 v3 v4 v5 v6 vol volume ' +
   'part book books novel series a an the of and').split(' '));
 const MIN_SIZE = 20 * 1024, MAX_SIZE = 512 * 1024 * 1024;   // smaller is a placeholder or a fake; larger is not one ebook
+// A torrent is picked without a person only with this many seeders reported by its indexer (user, 2026-12-02); fewer,
+// or no count, waits in Releases for a pick.
+const MIN_SEEDERS = 5;
 const LABEL = { epub: 'EPUB', azw3: 'AZW3', mobi: 'MOBI', pdf: 'PDF' };
 const tokens = text => norm(text).split(' ').filter(Boolean);
 
@@ -51,7 +54,12 @@ function rankReleases(book, results) {
     if (!format) doubts.push('format not named');
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
-    if (protocol === 'torrent' && hit.seeders === 0) doubts.push('no seeders');
+    if (protocol === 'torrent') {
+      const seeders = reportedCount(hit.seeders);
+      if (seeders == null) doubts.push('seeders not reported');
+      else if (seeders === 0) doubts.push('no seeders');
+      else if (seeders < MIN_SEEDERS) doubts.push('only ' + seeders + (seeders === 1 ? ' seeder' : ' seeders'));
+    }
     if (!size) doubts.push('size unknown');
     else if (size < MIN_SIZE) doubts.push('too small for a book');
     else if (size > MAX_SIZE) doubts.push('too large for one ebook');

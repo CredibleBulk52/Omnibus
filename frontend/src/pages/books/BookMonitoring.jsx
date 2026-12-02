@@ -14,6 +14,8 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
   const [filter,setFilter] = useState('All'), [working,setWorking] = useState(false), [error,setError] = useState('');
   // Box sets, companion books, other-language titles and duplicate records stay out of the list unless asked for.
   const [extras,setExtras] = useState(false);
+  // The book whose description is open (2026-12-02): one at a time, on a click on its title.
+  const [about,setAbout] = useState(null);
   const [rev,setRev] = useState(0);
   const seq = useRef(0);
   const current = groups.find(g => g.id === open);
@@ -30,7 +32,7 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     catch (e) { if (seq.current === n) setError(e.message); }
     finally { if (seq.current === n) setWorking(false); }
   }
-  function expand(id) { setOpen(id); setBooks(null); setSelected([]); setFilter('All'); setExtras(false); }
+  function expand(id) { setOpen(id); setBooks(null); setSelected([]); setFilter('All'); setExtras(false); setAbout(null); }
   async function action(path, body, after, method='POST') {
     setWorking(true); setError('');
     try {
@@ -70,7 +72,9 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     {!groups.length ? <BkEmpty title={kind === 'series' ? 'No series followed yet' : 'No authors followed yet'} /> :
       <ul className="bks-dl-list">{groups.map(g => <li key={g.id}>
         <button className="bks-dl-group" aria-expanded={open===g.id} onClick={() => expand(open===g.id ? null : g.id)}>
-          <strong>{g.name}</strong><span>{g.checked ? g.total+' books' : 'Awaiting first check'}{g.aliases?.length ? ' · with ' + g.aliases.join(', ') : ''} · {open===g.id ? 'Collapse' : 'Details'}</span></button>
+          <span className="bks-dl-group-name">{kind === 'author' && <span className="bks-dl-face" aria-hidden="true">
+            {g.image ? <img src={g.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} /> : g.name.slice(0, 1)}</span>}
+            <strong>{g.name}</strong></span><span>{g.checked ? g.total+' books' : 'Awaiting first check'}{g.aliases?.length ? ' · with ' + g.aliases.join(', ') : ''} · {open===g.id ? 'Collapse' : 'Details'}</span></button>
         {open===g.id && <div className="bks-dl-group-body">
           <div className="bks-dl-actions"><label><input type="checkbox" checked={!!g.future} disabled={working}
             onChange={e => action('/'+g.id+'/future',{enabled:e.target.checked})} /> Want future releases</label>
@@ -83,10 +87,15 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
               {button('Fill missing',fillAll,!books.some(b => state(b)==='Missing' && !b.extra))}
               {books.some(b => b.extra) && <label><input type="checkbox" checked={extras} onChange={e => setExtras(e.target.checked)} /> Show extras ({books.filter(b => b.extra).length})</label>}</div>
             <ul className="bks-dl-list">{books.filter(b => (extras || !b.extra) && (filter==='All' || (filter==='Upcoming' ? b.upcoming : state(b)===filter))).map(b =>
-              <li className="bks-dl-release" key={b.id}><label><input type="checkbox" aria-label={'Select '+b.title} disabled={!!b.owned || !!b.status}
+              <li className="bks-dl-release bks-dl-member" key={b.id}><input type="checkbox" aria-label={'Select '+b.title} disabled={!!b.owned || !!b.status}
                 checked={selected.includes(b.id)} onChange={e => setSelected(old => e.target.checked ? [...old,b.id] : old.filter(id => id!==b.id))} />
-                {b.position != null && '#'+b.position+' · '}{b.title}{b.extra && <small className="bks-dl-extra">{b.extra}</small>}</label>
-                <span>{b.released && b.released+' · '}{b.owned ? <Link to={'/books/book/'+encodeURIComponent(b.owned)}>Owned</Link> : state(b)}</span></li>)}</ul>
+                <span className="bks-dl-jacket bks-dl-thumb" aria-hidden="true">{b.cover && <img src={b.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}</span>
+                <div className="bks-dl-copy">
+                  <button type="button" className="bks-dl-title" aria-expanded={about===b.id} onClick={() => setAbout(about===b.id ? null : b.id)}>
+                    {b.position != null && '#'+b.position+' · '}{b.title}</button>{b.extra && <small className="bks-dl-extra">{b.extra}</small>}
+                  {about===b.id && <p className="bks-dl-about">{b.description || 'No description from Hardcover yet.'}</p>}
+                </div>
+                <span className="bks-dl-state">{b.released && b.released+' · '}{b.owned ? <Link to={'/books/book/'+encodeURIComponent(b.owned)}>Owned</Link> : state(b)}</span></li>)}</ul>
           </> : <BkEmpty title={g.checked ? 'No books listed yet' : 'Bibliography pending'} />}</div>}</li>)}</ul>}
   </section>;
 }

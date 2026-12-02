@@ -22,6 +22,12 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   // Extras in a bibliography (2026-11-30): box sets, omnibuses, companion books, other-language titles, duplicate
   // records. Listed under "Show extras", never wanted on their own (future releases or Fill missing); a pick by hand is.
   if (!db.prepare('PRAGMA table_info(book_download_members)').all().some(c => c.name === 'extra')) db.exec('ALTER TABLE book_download_members ADD COLUMN extra TEXT');
+  // A followed author's photo (2026-12-02). Added once; every follow is then checked again soon, which also brings in
+  // the books' descriptions.
+  if (!db.prepare('PRAGMA table_info(book_download_follows)').all().some(c => c.name === 'image')) {
+    db.exec('ALTER TABLE book_download_follows ADD COLUMN image TEXT');
+    db.exec('UPDATE book_download_follows SET due=0');
+  }
   // One series or author kept by Hardcover under more than one record (2026-11-30: "Aubrey Maturin Novels" and "Aubrey &
   // Maturin series", both Patrick O'Brian's): followed together, their books merged.
   db.exec('CREATE TABLE IF NOT EXISTS book_download_follow_aliases (follow TEXT NOT NULL, external TEXT NOT NULL, name TEXT, PRIMARY KEY(follow, external))');
@@ -84,6 +90,11 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
           if (!had) hits.push(hit);
           else if (had.position == null && hit.position != null) had.position = hit.position;
         }
+      }
+      // An author's photo, while there is none (a failure here never stops the check).
+      if (group.kind === 'author' && !group.image && source.groupInfo) {
+        const info = await source.groupInfo('author', group.external).catch(() => null);
+        if (info?.image) db.prepare('UPDATE book_download_follows SET image=? WHERE id=?').run(info.image, id);
       }
       db.transaction(() => {
         const current = follows.get(id);
@@ -175,7 +186,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const kind = kindOf(kindIn), external = String(externalIn);
     const hit = searchHits.get(kind+'/'+external);
     if (!hit || hit.until < Date.now()) throw fault('Search for the name again.');
-    const inserted = db.prepare('INSERT OR IGNORE INTO book_download_follows(id,kind,external,name,since) VALUES (?,?,?,?,?)').run(randomUUID(),kind,external,hit.name,today());
+    const image = kind === 'author' && typeof hit.image === 'string' && /^https:\/\//.test(hit.image) ? hit.image : null;
+    const inserted = db.prepare('INSERT OR IGNORE INTO book_download_follows(id,kind,external,name,since,image) VALUES (?,?,?,?,?,?)').run(randomUUID(),kind,external,hit.name,today(),image);
     const group = db.prepare('SELECT * FROM book_download_follows WHERE kind=? AND external=?').get(kind,external);
     // The other records of the same series or author, as the search grouped them.
     for (const a of hit.also || []) db.prepare('INSERT OR IGNORE INTO book_download_follow_aliases VALUES (?,?,?)').run(group.id, String(a.id), a.name || null);

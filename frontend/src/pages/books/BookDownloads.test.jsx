@@ -162,3 +162,31 @@ test('when archive search needs a browser, a reader can queue the chosen record 
     expect(rootHost.textContent).toContain('Queued for import');
   } finally { act(()=>root.unmount()); vi.unstubAllGlobals(); }
 });
+
+test('a followed author shows a photo; each book shows its cover and opens its description on a click', async () => {
+  const group = { id:'follow1',kind:'author',name:'Rae Winter',external:'5',future:1,checked:1700000000000,total:2,image:'https://assets.example/rae.jpg' };
+  const works = [{id:'w0',title:'North Tide',authors:[group.name],released:'2021-06-01',cover:'https://assets.example/north.jpg',description:'A lighthouse keeper finds a map.\n\nThen the tide turns.'},
+    {id:'w1',title:'South Tide',authors:[group.name],released:'2022-06-01'}];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('fetch',vi.fn(async url => {
+    const values = {'/api/book-downloads?current=1':[], '/api/book-downloads/monitor':[group], '/api/book-downloads/monitor/follow1/books':works};
+    return {ok:true,json:async () => values[url] || {ok:true}};
+  }));
+  const host=document.createElement('div'), root=createRoot(host);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=authors&group=follow1']}><BookDownloads /></MemoryRouter>));
+    expect(host.querySelector('.bks-dl-group .bks-dl-face img').getAttribute('src')).toBe(group.image);
+    expect([...host.querySelectorAll('.bks-dl-thumb')].map(t => t.querySelector('img')?.getAttribute('src') || null)).toEqual(['https://assets.example/north.jpg', null]);
+    expect(host.textContent).not.toContain('lighthouse keeper');
+    const [north,south] = host.querySelectorAll('.bks-dl-title');
+    await act(async () => north.click());
+    expect(north.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.bks-dl-about').textContent).toContain('A lighthouse keeper finds a map.');
+    expect(host.querySelector('input[aria-label="Select North Tide"]').checked).toBe(false);
+    await act(async () => south.click());
+    expect(host.querySelectorAll('.bks-dl-about').length).toBe(1);
+    expect(host.querySelector('.bks-dl-about').textContent).toBe('No description from Hardcover yet.');
+    await act(async () => south.click());
+    expect(host.querySelector('.bks-dl-about')).toBe(null);
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

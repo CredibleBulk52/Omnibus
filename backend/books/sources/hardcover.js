@@ -86,7 +86,8 @@ function createHardcover({ lane, token = () => '' }) {
   async function groupBooks(kind, id) {
     const relation = kind === 'series' ? 'book_series:{series_id:{_eq:$id}}' :
       'contributions:{author_id:{_eq:$id},_or:[{contribution:{_is_null:true}},{contribution:{_in:["","Author","author"]}}]}';
-    const fields = 'id title subtitle release_date release_year cached_contributors image { url } book_series { series_id position }';
+    // description: shown under a book on the Downloads page (2026-12-02).
+    const fields = 'id title subtitle description release_date release_year cached_contributors image { url } book_series { series_id position }';
     // compilation (box sets, omnibuses), canonical_id (a duplicate of another record) and users_count tell the
     // author's own books from the extras (2026-11-30); asked for when Hardcover accepts them.
     const extra = ' compilation canonical_id users_count';
@@ -113,7 +114,15 @@ function createHardcover({ lane, token = () => '' }) {
       after = last;
     }
   }
-  return { byIsbn, search, details, problems, findGroups, groupBooks };
+  // A followed author's photo, for the author's card on the Downloads page (2026-12-02). Never fails a refresh.
+  async function groupInfo(kind, id) {
+    if (kind !== 'author' || !/^\d+$/.test(String(id))) return {};
+    const r = await gql('query($id:Int!){authors(where:{id:{_eq:$id}},limit:1){image{url}}}', { id: Number(id) }, 'follow-author:' + id, true);
+    if (r.error) { problems.push('follow-author: ' + r.error); return {}; }
+    const url = r.data?.authors?.[0]?.image?.url;
+    return typeof url === 'string' && /^https:\/\//.test(url) ? { image: url } : {};
+  }
+  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo };
 }
 
 const ROLE = c => { const s = String(c || '').toLowerCase(); return !s || s === 'author' ? 'author' : /editor/.test(s) ? 'editor' : /translat/.test(s) ? 'translator' : /illustrat/.test(s) ? 'illustrator' : /narrat|reader/.test(s) ? 'narrator' : 'other'; };

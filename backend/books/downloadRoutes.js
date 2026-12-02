@@ -224,7 +224,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       }
       if (setupMessage) return update(row.id, 'setup', setupMessage, 0);
       const [wait, when, searches] = nextSearch(row);
-      return update(row.id, list.length ? 'review' : 'wanted', list.length ? `Choose a release to confirm the match. Searching again ${when}.` : `No matching release yet. Checking again ${when}.`, wait, { searches });
+      // Torrents held back only for their seeders (fewer than 5, or none reported): said plainly (2026-12-02).
+      const seedsOnly = list.length > 0 && list.every(r => !r.confident) && list.some(r => r.doubts?.length && r.doubts.every(d => /seeder/.test(d)));
+      return update(row.id, list.length ? 'review' : 'wanted', seedsOnly ? `Only torrents with few seeders so far. Choose one in Releases, or wait. Searching again ${when}.`
+        : list.length ? `Choose a release to confirm the match. Searching again ${when}.` : `No matching release yet. Checking again ${when}.`, wait, { searches });
     }
     if (row.status === 'tracking' || row.status === 'unconfirmed') {
       let transfer;
