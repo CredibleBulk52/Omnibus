@@ -9,9 +9,10 @@ import { Motif, motifsFor } from './shelfMotifs';
 // series, authors and home all show books standing on the same shelves.
 
 // A single shelf that scrolls sideways (home rows, a series, a book's neighbours).
-// showTitles (2026-12-02, the Libraries' display shelves): each book stands over its name plate, as on the bookcase.
+// showTitles: each book stands over its name plate, as on the bookcase (2026-12-02: first the Libraries' display
+// shelves, then every shelf: user, "everywhere we use shelves").
 // tags: books in reading order; the number is spoken, not shown (user, 2026-12-02: no numbers on the covers).
-export function WoodShelf({ books, tags = false, currentId = null, label, showTitles = false }) {
+export function WoodShelf({ books, tags = false, currentId = null, label, showTitles = true }) {
   const id = useId();
   return (
     <div className={`bks-shelf-frame bks-woodcase${showTitles ? ' bks-woodcase-titled' : ''}`}>
@@ -54,6 +55,26 @@ export function DisplayShelf({ name, count, byline = null, books, onOpen, label,
   );
 }
 
+// The same sign over any shelf, on every page (2026-12-02; user: carry the Libraries' shelf design to the home page,
+// book pages, series and author pages and My Shelves, sized to fit). The name stands on the enamel plate (a link when
+// the shelf has a page of its own); byline is a quiet line beside it; aside holds what the page offers there (a
+// count, a link, small buttons). small: for shelves that stand two across or inside a book's page. Without books, the
+// children are the shelf (the home page's Continue reading).
+export function SignShelf({ name, to = null, byline = null, aside = null, small = false, as: Heading = 'h3', id, className = '', label, children = null, ...shelf }) {
+  return (
+    <section className={`bks-display-shelf bks-enamel-case${small ? ' is-small' : ''}${className ? ` ${className}` : ''}`} aria-label={id ? undefined : name} aria-labelledby={id}>
+      <div className="bks-banner bks-sign">
+        <Heading className="bks-banner-wrap" id={id}>
+          {to ? <Link to={to} className="bks-banner-plaque"><span>{name}</span></Link> : <span className="bks-banner-plaque"><span>{name}</span></span>}
+        </Heading>
+        {byline && <span className="bks-banner-sub">{byline}</span>}
+        {aside && <span className="bks-banner-aside">{aside}</span>}
+      </div>
+      {children || <WoodShelf label={label || name} {...shelf} />}
+    </section>
+  );
+}
+
 // A bookcase: every book, shelf after shelf, as many per shelf as fit the width. The book width and gap come
 // from the CSS (--bks-book-w, --bks-book-gap) so they can grow on wide screens.
 // markers (the Libraries, author order): where a new author letter starts (book.letter), a bookend with the letter
@@ -62,7 +83,7 @@ export function DisplayShelf({ name, count, byline = null, books, onOpen, label,
 // it never ends a shelf. Where a shelf holds fewer than 4 books (a phone) the letter is a small brass tab on the book
 // instead, so a letter does not cost half a shelf.
 export const BOOKENDS_FROM = 24;
-export function Bookcase({ books, tags = false, showTitles = false, label, markers = false }) {
+export function Bookcase({ books, tags = false, showTitles = true, label, markers = false }) {
   const ref = useRef(null);
   const [perShelf, setPerShelf] = useState(8);
   useLayoutEffect(() => {
@@ -116,18 +137,11 @@ export function Bookcase({ books, tags = false, showTitles = false, label, marke
   );
 }
 
-// A series on its own shelf: the name plate, who wrote it, and its books in reading order.
+// A series on its own shelf: its name on the sign, who wrote it, and its books in reading order.
 export function SeriesShelf({ series, compact = false }) {
   const n = series.books ?? series.entries?.length ?? 0;
   const who = (series.authors || []).map(a => a.name).join(', ');
-  return (
-    <section className={`bks-series-shelf${compact ? ' is-compact' : ''}`} aria-label={series.name}>
-      <header className="bks-series-head">
-        <h3><Link to={`/books/series/${series.id}`} className="bks-plate">{series.name}</Link></h3>
-        <span className="bks-volume-count">{n} book{n === 1 ? '' : 's'}</span>
-        {who && <span className="bks-series-byline">{who}</span>}
-      </header>
-      <WoodShelf books={series.entries || []} tags label={`${series.name}, in reading order`} />
-    </section>
-  );
+  return <SignShelf name={series.name} to={`/books/series/${series.id}`} byline={who || null} small={compact} className="bks-series-shelf"
+    aside={<span className="bks-volume-count">{n} book{n === 1 ? '' : 's'}</span>}
+    books={series.entries || []} tags label={`${series.name}, in reading order`} />;
 }

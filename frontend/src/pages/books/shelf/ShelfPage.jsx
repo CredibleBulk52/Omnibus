@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { BkTitle, BkBack, BkLoading, BkError } from '../ui';
-import { Bookcase, WoodShelf } from '../shelves';
+import { Bookcase, SignShelf } from '../shelves';
 import { getJson } from '../booksApi';
 import { useConfirm } from '../../../components/Confirm';
 import { ShelfContext } from './shelfContext';
@@ -169,15 +169,13 @@ export default function ShelfPage() {
           Show books the library does not have ({data.groups.reduce((n, g) => n + (g.missing?.length || 0), 0)})</label>}
         {data.groups.length > 0 && <div className="bks-series-shelves bks-shelf-groups">
           {data.groups.map(g => (
-            <section key={`${g.type}:${g.id}`} className="bks-series-shelf" aria-label={g.name}>
-              <header className="bks-series-head">
-                <h3>{g.type === 'series' ? <Link to={`/books/series/${encodeURIComponent(g.id)}`} className="bks-plate">{g.name}</Link> : <span className="bks-plate">{g.name}</span>}</h3>
+            <SignShelf key={`${g.type}:${g.id}`} small className="bks-series-shelf" name={g.name} to={g.type === 'series' ? `/books/series/${encodeURIComponent(g.id)}` : null}
+              aside={<>
                 <span className="bks-volume-count">{g.type === 'line' ? 'Line · ' : ''}{g.total} book{g.total === 1 ? '' : 's'}{g.finished ? ` · ${g.finished} finished` : ''}</span>
                 {shelf.canEdit && <button type="button" className="bks-linkbtn" onClick={() => remove(g.type, g.id)} aria-label={`Remove ${g.name} from this shelf`}>Remove</button>}
                 {g.type === 'series' && <FollowNote group={g} canDownload={!!data.canDownload} onChanged={load} />}
-              </header>
-              <WoodShelf books={showMissing ? withMissing(g) : g.books} tags label={`${g.name}, in reading order`} />
-            </section>
+              </>}
+              books={showMissing ? withMissing(g) : g.books} tags label={`${g.name}, in reading order`} />
           ))}
         </div>}
         {data.gone.length > 0 && <section className="bks-shelf-gone" aria-label="Not in the library any more">

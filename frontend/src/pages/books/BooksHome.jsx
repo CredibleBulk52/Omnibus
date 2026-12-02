@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BookCover, clothFor } from './BookCard';
-import { Bookcase, WoodShelf, DisplayShelf, BOOKENDS_FROM } from './shelves';
+import { Bookcase, SignShelf, DisplayShelf, BOOKENDS_FROM } from './shelves';
+import { displayMix } from './shelfDisplay';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
 import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './booksApi';
 import { bookFilters, browseBooks } from './bookFilters';
@@ -126,6 +127,9 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
   const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : dept && tab === 'books' ? counts[dept] : data?.[tab]?.length || 0;
   const shelfTotal = tab === 'books' ? counts[shelf] : total;
   const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
+  // The display shelves show a daily mix (shelfDisplay.js) in the usual order with nothing searched or filtered; a
+  // search, a filter or another sort shows the books themselves, in that order.
+  const mixing = deptBooks && sort === 'shelf' && !filtered && (nonfiction ? !shelfSel : fictionOverview);
   const viewSearch = q ? new URLSearchParams({ q }).toString() : '';
   const update = (key, value) => {
     const next = new URLSearchParams(params);
@@ -175,7 +179,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
           </>}
           {deptBooks && sort === 'shelf' && (nonfiction ? shelfSel : !fictionOverview) && visible.length >= BOOKENDS_FROM && <LetterJump books={visible} />}
           {tab !== 'series' && <label className="bks-sort-label"><span>Sort by</span><select className="bks-sort" value={sort} onChange={e => update('sort', e.target.value)} aria-label={`Sort ${tab}`}>
-            {tab === 'books' ? <>{dept ? <option value="shelf">Author A–Z</option> : null}<option value="title">Title</option>{!dept && <option value="author">Author</option>}<option value="recent">Recently added</option><option value="year">Year</option></> :
+            {tab === 'books' ? <>{dept ? <option value="shelf">{mixing ? 'Daily mix' : 'Author A–Z'}</option> : null}<option value="title">Title</option>{!dept && <option value="author">Author</option>}<option value="recent">Recently added</option><option value="year">Year</option></> :
               <><option value="name">Name A–Z</option><option value="count">Most books</option></>}
           </select></label>}
         </div>
@@ -216,20 +220,17 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
         {selNote && <small role="status">{selNote}</small>}
       </div>}
       {nonfiction && visible.length > 0 && <SelectContext.Provider value={selection}>
-        <NonfictionShelves books={visible} places={placeOf} section={sectionSel} shelf={shelfSel} markers={sort === 'shelf'} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
+        <NonfictionShelves books={visible} places={placeOf} section={sectionSel} shelf={shelfSel} markers={sort === 'shelf'} mix={mixing} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
       {fictionOverview && rows.length > 0 && <SelectContext.Provider value={selection}>
-        <FictionShelves books={rows} taxonomy={data?.taxonomy} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
+        <FictionShelves books={rows} taxonomy={data?.taxonomy} mix={mixing} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
       {!nonfiction && !fictionOverview && rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={fictionRows} label={D ? D.title : 'Library'} showTitles
         tags={dept && sort === 'shelf'} markers={dept && sort === 'shelf'} /></SelectContext.Provider>}
       {adding && chosen && <AddManyToShelf bookIds={[...chosen]} onClose={() => setAdding(false)} />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
       {rows.length > 0 && tab === 'authors' && <AuthorDirectory authors={rows} grouped={sort !== 'count'} />}
       {rows.length > 0 && tab === 'genres' && <div className="bks-series-shelves bks-genre-shelves">
-        {rows.map(g => <section key={g.name} className="bks-series-shelf" aria-label={g.name}>
-          <header className="bks-series-head"><h3><Link className="bks-plate" to={`/books/genre/${encodeURIComponent(g.name)}`}>{g.name}</Link></h3>
-            <span className="bks-volume-count">{g.books.length} book{g.books.length === 1 ? '' : 's'}</span></header>
-          <WoodShelf books={g.books.slice(0, 40)} label={g.name} />
-        </section>)}
+        {rows.map(g => <SignShelf key={g.name} small className="bks-series-shelf" name={g.name} to={`/books/genre/${encodeURIComponent(g.name)}`}
+          aside={<span className="bks-volume-count">{g.books.length} book{g.books.length === 1 ? '' : 's'}</span>} books={g.books.slice(0, 40)} />)}
       </div>}
     </div>
   );
@@ -334,7 +335,7 @@ function LetterJump({ books }) {
 // One scrolling shelf for each genre the library has, the largest first, and one for all fiction at the end. A sign
 // opens the full bookcase of its genre (no shelves inside a genre); a book with a second genre stands on both, marked
 // "Also here" on the second. Search and Filters narrow every shelf.
-function FictionShelves({ books, taxonomy, params, replaceParams }) {
+function FictionShelves({ books, taxonomy, mix, params, replaceParams }) {
   const open = (genre, all) => {
     const next = new URLSearchParams(params);
     next.delete('tag'); next.delete('genre'); next.delete('all');
@@ -348,9 +349,10 @@ function FictionShelves({ books, taxonomy, params, replaceParams }) {
     (groups.get(g) || groups.set(g, []).get(g)).push(b.cls?.home && b.cls.home !== g ? { ...b, also: b.cls.home } : b);
   }
   const order = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const shown = (list, name) => (mix ? displayMix(list, name, { limit: SECTION_ROW }) : list.slice(0, SECTION_ROW));
   return <div className="bks-series-shelves bks-nf-rows">
-    {order.map(([name, list]) => <DisplayShelf key={name} name={name} motif={name} count={list.length} books={list.slice(0, SECTION_ROW)} onOpen={() => open(name)} />)}
-    <DisplayShelf name="All fiction" motif="All fiction" count={books.length} books={books.slice(0, SECTION_ROW)} onOpen={() => open('', true)} />
+    {order.map(([name, list]) => <DisplayShelf key={name} name={name} motif={name} count={list.length} books={shown(list, name)} onOpen={() => open(name)} />)}
+    <DisplayShelf name="All fiction" motif="All fiction" count={books.length} books={shown(books, 'All fiction')} onOpen={() => open('', true)} />
   </div>;
 }
 
@@ -438,7 +440,7 @@ function SectionBar({ places, section, params, replaceParams, books }) {
 const SECTION_ROW = 40;
 // A book standing as a second copy here carries its home ("Also here").
 const marked = (b, p) => (p?.also ? { ...b, also: p.also } : b);
-function NonfictionShelves({ books, places, section, shelf, markers, params, replaceParams }) {
+function NonfictionShelves({ books, places, section, shelf, markers, mix, params, replaceParams }) {
   const set = (sec, sh) => { const next = new URLSearchParams(params); if (sec) next.set('section', sec); else next.delete('section'); if (sh) next.set('shelf', sh); else next.delete('shelf'); replaceParams(next); window.scrollTo({ top: 0 }); };
   // One shelf: the whole bookcase, by author with letter tabs.
   if (section && shelf) return <section className="bks-nf-shelf" aria-label={`${section}: ${shelf}`}>
@@ -457,7 +459,7 @@ function NonfictionShelves({ books, places, section, shelf, markers, params, rep
   return <div className="bks-series-shelves bks-nf-rows">
     {order.map(name => {
       const list = groups.get(name);
-      return <DisplayShelf key={name} name={name} count={list.length} books={list.slice(0, SECTION_ROW)} onOpen={() => (section ? set(section, name) : set(name, ''))}
+      return <DisplayShelf key={name} name={name} count={list.length} books={mix ? displayMix(list, `${section}|${name}`, { limit: SECTION_ROW }) : list.slice(0, SECTION_ROW)} onOpen={() => (section ? set(section, name) : set(name, ''))}
         byline={section ? null : places.shelvesOf(name).filter(([sh]) => sh !== 'General').slice(0, 4).map(([sh]) => sh).join(' · ')} />;
     })}
   </div>;

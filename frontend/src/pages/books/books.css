@@ -205,8 +205,6 @@ body[data-side="books"] { background: #121417; }
 .bks-shelf-row { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #6B4C2E transparent; }
 .bks-board { height: 12px; margin: 0 calc(-1 * var(--bks-interior-pad)); background: var(--bk-cherry-glaze), var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) 0 -340px / 700px, #4b2920;
   box-shadow: 0 5px 9px #140c0880; position: relative; z-index: 1; }
-.bks-recommendations .bks-woodcase { background: transparent; box-shadow: none; }
-.bks-recommendations .bks-board { height: 8px; }
 
 /* A book on a shelf */
 .bks-shell .bks-shelf-book { position: relative; flex: none; width: var(--bks-book-w); display: block; color: var(--bk-text); text-decoration: none; transition: transform .16s ease; }
@@ -1286,4 +1284,38 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   .bks-department .bks-toolbar { grid-area: 4 / 2 / 5 / -2; flex-wrap: wrap; gap: 6px; }
   .bks-department .bks-toolbar .bks-search-field { order: -3; flex: 1 0 100%; }
   .bks-department .bks-toolbar .bks-find { width: 100%; }
+}
+
+/* The Libraries' sign over every shelf (2026-12-02; user: everywhere we use shelves). On other pages the sign is not
+   one button: the name on the plate is the link, and the page's own links and small buttons stand at its right. */
+.bks-shell .bks-sign { cursor: default; }
+.bks-sign > .bks-banner-wrap { min-width: 0; }
+.bks-shell a.bks-banner-plaque { color: #f6e8c3; text-decoration: none; }
+.bks-shell a.bks-banner-plaque:hover { filter: brightness(1.1); }
+.bks-shell a.bks-banner-plaque:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 3px; }
+.bks-banner-aside {
+  grid-column: 3; justify-self: end; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 16px; min-width: 0;
+  color: #e8c480; font: 600 12px/1.3 var(--bk-sans); letter-spacing: .07em; text-transform: uppercase;
+}
+.bks-shell .bks-banner-aside :is(a, .bks-linkbtn, .bks-volume-count, .bks-follow-note, .bks-muted) { color: inherit; font: inherit; letter-spacing: inherit; text-decoration: none; }
+.bks-shell .bks-banner-aside :is(a, .bks-linkbtn):hover { color: #fbe3ac; text-decoration: underline; text-underline-offset: .2em; }
+.bks-shell .bks-banner-aside .bks-iconbtn { color: #e8c480; border-color: #e8c48066; background: #0000002e; }
+.bks-banner-aside .bks-home-order { margin-right: 0; }
+.bks-banner-aside .bks-series-nav { font-size: inherit; justify-content: flex-end; }
+.bks-banner-aside .bks-series-nav a { max-width: 34ch; }
+/* On a shelf with name plates the book being shown lifts its jacket, not its plate; a match label sits on the jacket. */
+.bks-woodcase-titled .bks-shelf-slot.is-current { transform: none; }
+.bks-woodcase-titled .bks-shelf-book.is-current .bks-shelf-jacket { transform: translateY(-5px); }
+.bks-woodcase-titled .bks-match-label { inset: auto calc(50% - var(--bks-book-w) / 2 + 4px) calc(var(--bks-board-height) + 4px); }
+/* Smaller: shelves two across, and the shelves inside a book's page. */
+.bks-shell .is-small > .bks-banner { padding: 9px 13px; gap: 4px 14px; }
+.is-small .bks-banner-plaque { --cap: 12px; min-height: 31px; padding-block: 4px; font-size: clamp(14px, 1.08vw, 17px); letter-spacing: .045em; }
+.is-small .bks-banner-sub { font-size: 12px; }
+.is-small .bks-banner-aside { font-size: 11px; }
+/* The sign and its shelf are one piece: the old gaps under a heading go. */
+.bks-home > .bks-display-shelf, .bks-book-body > .bks-display-shelf { min-width: 0; }
+.bks-enamel-case > .bks-continue { border-radius: 0 0 6px 6px; }
+@container (max-width: 580px) {
+  .bks-banner-aside { grid-column: 1; justify-self: center; justify-content: center; font-size: 11px; }
+  .bks-sign > .bks-banner-wrap { justify-self: center; max-width: 100%; }
 }

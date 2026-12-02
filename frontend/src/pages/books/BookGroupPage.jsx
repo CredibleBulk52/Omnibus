@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BkTitle, BkBack, BkLoading, BkError } from './ui';
-import { Bookcase, WoodShelf } from './shelves';
+import { Bookcase, SignShelf } from './shelves';
 import { getJson } from './booksApi';
 import { isAdmin, useAppSettings } from '../../App';
 import SeriesSettings from './admin/SeriesSettings';
@@ -50,15 +50,9 @@ export default function BookGroupPage({ kind }) {
           <div className="bks-series-shelves">
             {named.map(sid => {
               const books = groups.get(sid).sort((a, b) => num(a.series.position) - num(b.series.position));
-              return (
-                <section key={sid} className="bks-series-shelf" aria-label={books[0].series.name}>
-                  <header className="bks-series-head">
-                    <Link to={`/books/series/${sid}`} className="bks-plate">{books[0].series.name}</Link>
-                    <span className="bks-muted">{books.length} book{books.length === 1 ? '' : 's'} here</span>
-                  </header>
-                  <WoodShelf books={books} tags label={`${books[0].series.name}, in reading order`} />
-                </section>
-              );
+              return <SignShelf key={sid} small className="bks-series-shelf" name={books[0].series.name} to={`/books/series/${sid}`}
+                aside={<span className="bks-volume-count">{books.length} book{books.length === 1 ? '' : 's'} here</span>}
+                books={books} tags label={`${books[0].series.name}, in reading order`} />;
             })}
           </div>
         )}

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAdmin } from '../../App';
 import { BookCover } from './BookCard';
-import { WoodShelf, SeriesShelf } from './shelves';
+import { SignShelf, SeriesShelf } from './shelves';
 import { BkLoading, BkError, BkEmpty } from './ui';
 import BkIcon from './icons';
 import { getJson, seriesJacket } from './booksApi';
@@ -96,8 +96,7 @@ export default function BooksHomePage() {
       </div>
       <div className="bks-wrap bks-home">
         {reading.length > 0 && (
-          <section aria-labelledby="bks-continue">
-            <div className="bks-row-head"><h2 id="bks-continue" className="bks-h2">Continue reading</h2></div>
+          <SignShelf name="Continue reading" as="h2" id="bks-continue">
             <div className="bks-shelf-frame bks-continue">{reading.map(b => {
               const percent = Math.round(b.fraction * 100);
               return <Link key={b.id} to={`/books/read/${encodeURIComponent(b.id)}`} className="bks-continue-card">
@@ -111,31 +110,21 @@ export default function BooksHomePage() {
                 </span>
               </Link>;
             })}</div>
-          </section>
+          </SignShelf>
         )}
-        {fresh.length > 0 && (
-          <section aria-labelledby="bks-fresh">
-            <div className="bks-row-head"><h2 id="bks-fresh" className="bks-h2">New in your series</h2><Link to="/books/shelves/nightstand">My Nightstand</Link></div>
-            <WoodShelf books={fresh} tags label="New in the series on your Nightstand" />
-          </section>
-        )}
-        <section aria-labelledby="bks-new">
-          <div className="bks-row-head"><h2 id="bks-new" className="bks-h2">New on the shelves</h2><Link to="/books/library?sort=recent">All {summary.books} books</Link></div>
-          <WoodShelf books={data.recent} label="New on the shelves" />
-        </section>
+        {fresh.length > 0 && <SignShelf name="New in your series" as="h2" id="bks-fresh" aside={<Link to="/books/shelves/nightstand">My Nightstand</Link>}
+          books={fresh} tags label="New in the series on your Nightstand" />}
+        <SignShelf name="New on the shelves" as="h2" id="bks-new" aside={<Link to="/books/library?sort=recent">All {summary.books} books</Link>} books={data.recent} />
         {libShelves.map((s, i) => (
-          <section key={s.id} aria-labelledby={`bks-lib-${s.id}`} className="bks-home-libshelf">
-            <div className="bks-row-head">
-              <h2 id={`bks-lib-${s.id}`} className="bks-h2">{s.name}</h2>
+          <SignShelf key={s.id} name={s.name} as="h2" id={`bks-lib-${s.id}`} className="bks-home-libshelf" to={`/books/shelves/${encodeURIComponent(s.id)}`}
+            byline={s.description || null} books={s.books}
+            aside={<>
               {isAdmin() && libShelves.length > 1 && <span className="bks-home-order">
                 <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} up on Home`} disabled={i === 0} onClick={() => moveLibShelf(i, -1)}>↑</button>
                 <button type="button" className="bks-iconbtn" aria-label={`Move ${s.name} down on Home`} disabled={i === libShelves.length - 1} onClick={() => moveLibShelf(i, 1)}>↓</button>
               </span>}
               <Link to={`/books/shelves/${encodeURIComponent(s.id)}`}>{s.total > s.books.length ? `All ${s.total}` : 'Open the shelf'}</Link>
-            </div>
-            {s.description && <p className="bks-note bks-home-libshelf-note">{s.description}</p>}
-            <WoodShelf books={s.books} label={s.name} />
-          </section>
+            </>} />
         ))}
         {series.length > 0 && (
           <section aria-labelledby="bks-series">

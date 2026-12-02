@@ -5,7 +5,7 @@ import { isAdmin } from '../../App';
 import ManageMenu from '../../components/ManageMenu';
 import { useConfirm } from '../../components/Confirm';
 import { BookCover, clothFor } from './BookCard';
-import { WoodShelf } from './shelves';
+import { SignShelf } from './shelves';
 import BookMetadata from './admin/BookMetadata';
 import BookFacts, { seriesTitle } from './BookFacts';
 import BookFiles from './BookFiles';
@@ -214,27 +214,21 @@ function BookPage({ id, toolsOpen }) {
         {notice && <p className="bks-dev-note" role="status">{notice}{onDevice && !saving && <Link to="/books/offline">See what is on this device</Link>}</p>}
         {tab === 'overview' && <>
           {book.series.map(s => (
-            <section className="bks-book-series" key={s.id} aria-label={`${s.name} series`}>
-              <div className="bks-row-head">
-                <h2 className="bks-h2"><Link to={`/books/series/${s.id}`}>{s.name}</Link></h2>
-                <span className="bks-series-nav">
-                  {s.previous && <Link to={`/books/book/${s.previous.id}`} state={location.state} title={seriesTitle(s.previous)}>‹ {seriesTitle(s.previous)}</Link>}
-                  {s.next && <Link to={`/books/book/${s.next.id}`} state={location.state} title={seriesTitle(s.next)}>{seriesTitle(s.next)} ›</Link>}
-                </span>
-              </div>
-              {shelves[s.id] && <WoodShelf books={shelves[s.id]} tags currentId={book.id} label={`${s.name}, in reading order`} />}
-            </section>
+            <SignShelf key={s.id} small as="h2" className="bks-book-series" name={s.name} to={`/books/series/${s.id}`}
+              aside={(s.previous || s.next) && <span className="bks-series-nav">
+                {s.previous && <Link to={`/books/book/${s.previous.id}`} state={location.state} title={seriesTitle(s.previous)}>‹ {seriesTitle(s.previous)}</Link>}
+                {s.next && <Link to={`/books/book/${s.next.id}`} state={location.state} title={seriesTitle(s.next)}>{seriesTitle(s.next)} ›</Link>}
+              </span>}
+              books={shelves[s.id] || []} tags currentId={book.id} label={`${s.name}, in reading order`} />
           ))}
-          {!!book.lineBooks?.length && <section className="bks-book-series" aria-labelledby="book-line">
-            <h2 className="bks-h2" id="book-line">More in {book.line.name}</h2>
-            <WoodShelf books={book.lineBooks} tags label={`Other books in the ${book.line.name} publishing line`} />
-          </section>}
-          <section className="bks-book-series bks-recommendations" aria-labelledby="book-recommendations">
-            <h2 className="bks-h2" id="book-recommendations">More like this</h2>
-            {book.recommendations?.length
-              ? <WoodShelf books={book.recommendations} label="Recommended books" />
-              : <p className="bks-muted">No related books found in this library.</p>}
-          </section>
+          {!!book.lineBooks?.length && <SignShelf small as="h2" id="book-line" className="bks-book-series" name={`More in ${book.line.name}`}
+            books={book.lineBooks} tags label={`Other books in the ${book.line.name} publishing line`} />}
+          {book.recommendations?.length
+            ? <SignShelf small as="h2" id="book-recommendations" className="bks-book-series bks-recommendations" name="More like this" books={book.recommendations} label="Recommended books" />
+            : <section className="bks-book-series bks-recommendations" aria-labelledby="book-recommendations">
+              <h2 className="bks-h2" id="book-recommendations">More like this</h2>
+              <p className="bks-muted">No related books found in this library.</p>
+            </section>}
         </>}
         {tab === 'details' && <section aria-labelledby="book-metadata">
           <h2 className="bks-h2" id="book-metadata">About this book</h2>
