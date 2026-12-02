@@ -161,11 +161,17 @@ function proposalOf(answer, { callNumbers = [], description = '', firstYear = nu
 
 function createClassifier({ db, ai = null, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, logger = null }) {
   db.exec(`CREATE TABLE IF NOT EXISTS book_classify_answers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, book_ids TEXT NOT NULL, run_id TEXT, trial INTEGER NOT NULL DEFAULT 0,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, book_ids TEXT NOT NULL, run_id TEXT,
     input_hash TEXT, model TEXT, answer TEXT, proposal TEXT, confidence TEXT, cost REAL, error TEXT,
     status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT DEFAULT (datetime('now')))`);
   db.exec('CREATE INDEX IF NOT EXISTS book_classify_item ON book_classify_answers(item, input_hash)');
-  const PL = P.createCallNumbers(db);
+  // The 30-book trial's answers and their marker go (2026-12-02; user: yes): the trial was retired in the cutover.
+  if (db.prepare('PRAGMA table_info(book_classify_answers)').all().some(c => c.name === 'trial')) {
+    const gone = db.prepare('DELETE FROM book_classify_answers WHERE trial = 1').run().changes;
+    db.exec('ALTER TABLE book_classify_answers DROP COLUMN trial');
+    logger?.info?.('books-classifier', 'Trial answers removed', { answers: gone });
+  }
+  const PL = P.createCallNumbers(db, logger);
   const book = id => db.prepare('SELECT id, title, subtitle, kind, genres, tags, description, first_published, year, publisher, line, isbn, pages FROM books WHERE id = ?').get(id);
   const authorsOf = id => db.prepare("SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position").all(id).map(r => r.name);
   const subjectsOf = id => {
@@ -217,7 +223,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   }
   const hashOf = it => crypto.createHash('sha1').update(`${VERSION}|${G.genreVersion()}|${promptOf(it)}`).digest('hex').slice(0, 16);
 
-  async function classify(it, { runId, trial, again = false }) {
+  async function classify(it, { runId, again = false }) {
     const hash = hashOf(it);
     const kept = !again && db.prepare("SELECT * FROM book_classify_answers WHERE item = ? AND input_hash = ? AND error IS NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT 1").get(it.item, hash);
     const first = book(it.bookIds[0]), cn = PL.callNumbersOf(first);
@@ -242,8 +248,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     // Fiction or non-fiction decides the library folder: a disagreement waits for an admin (2026-12-02).
     const kindName = k => (k === 'fiction' ? 'fiction' : 'non-fiction');
     if (proposal && answer.kind && ['fiction', 'nonfiction'].includes(first.kind) && answer.kind !== first.kind) proposal.flags = [...(proposal.flags || []), `The classifier says ${kindName(answer.kind)}; the book is filed as ${kindName(first.kind)}`];
-    const ins = db.prepare(`INSERT INTO book_classify_answers (item, book_ids, run_id, trial, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(it.item, JSON.stringify(it.bookIds), runId, trial ? 1 : 0, hash, model, answer ? JSON.stringify(answer) : null, proposal ? JSON.stringify(proposal) : null, answer?.confidence || null, cost || null, error);
+    const ins = db.prepare(`INSERT INTO book_classify_answers (item, book_ids, run_id, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(it.item, JSON.stringify(it.bookIds), runId, hash, model, answer ? JSON.stringify(answer) : null, proposal ? JSON.stringify(proposal) : null, answer?.confidence || null, cost || null, error);
     return { id: Number(ins.lastInsertRowid), answer, proposal, cost, error, reused: !!kept };
   }
 
@@ -443,7 +449,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       for (const it of items) {
         if (j.stop) break;
         j.current = it.name;
-        const r = await classify(it, { runId, trial: false, again });
+        const r = await classify(it, { runId, again });
         j.cost += r.cost || 0; if (r.reused) j.reused++;
         if (r.error) { j.failed++; if (j.errors.length < 30) j.errors.push(`${it.name}: ${r.error}`); if (j.failed >= 3 && j.done < 3) { j.errors.push('Stopped after 3 failures in a row.'); break; } }
         else {
@@ -511,7 +517,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       return null;   // the first time: everything already there is the backlog's
     } catch { return null; }
   }
-  const askedIds = () => new Set(db.prepare("SELECT DISTINCT j.value AS id FROM book_classify_answers a, json_each(a.book_ids) j WHERE a.trial = 0").all().map(r => r.id));
+  const askedIds = () => new Set(db.prepare("SELECT DISTINCT j.value AS id FROM book_classify_answers a, json_each(a.book_ids) j").all().map(r => r.id));
   function importIds() {
     const since = sinceMark();
     if (!since) return [];
@@ -611,10 +617,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   }
   cutoverOnce();
   // Terms the classifier suggested (cutover step 4, 2026-12-02; user: suggested terms are added in a new version):
-  // each with how many books or series asked for it, from the latest answer of each item outside the trial.
+  // each with how many books or series asked for it, from the latest answer of each item.
   function suggestedTerms() {
-    const latest = db.prepare(`SELECT a.* FROM book_classify_answers a WHERE a.trial = 0 AND a.answer IS NOT NULL
-      AND a.id = (SELECT MAX(b.id) FROM book_classify_answers b WHERE b.item = a.item AND b.trial = 0 AND b.answer IS NOT NULL) ORDER BY a.id`).all();
+    const latest = db.prepare(`SELECT a.* FROM book_classify_answers a WHERE a.answer IS NOT NULL
+      AND a.id = (SELECT MAX(b.id) FROM book_classify_answers b WHERE b.item = a.item AND b.answer IS NOT NULL) ORDER BY a.id`).all();
     const T = G.taxonomy(), terms = new Map();
     for (const r of latest) {
       const ids = parse(r.book_ids, []);

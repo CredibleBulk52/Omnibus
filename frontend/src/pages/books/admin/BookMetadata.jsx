@@ -431,7 +431,7 @@ function Editor({ rec, onSaved }) {
 
 // The Book Enricher for this book (2026-11-26): what the book still lacks, "Ask the AI", and its answers with
 // Undo (applied) or Accept / Dismiss (suggested). The same steps as a run, for one book.
-const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', genres: 'genres', series: 'a series', description: 'a description', cover: 'a cover', firstPublished: 'the first-published year' };
+const NEED_TEXT = { lookup: 'not looked up', pick: 'a record to pick', identify: 'its real title (known only by a file name)', series: 'a series', description: 'a description', cover: 'a cover', firstPublished: 'the first-published year' };
 const ANSWER_STATUS = { applied: 'Applied', suggested: 'Suggested', nothing: 'Nothing to add', failed: 'Failed', undone: 'Undone', accepted: 'Accepted', dismissed: 'Dismissed' };
 const FIELD_TEXT = { refresh: 'refreshed from the sources', lookup: 'lookup', line: 'publisher line', pick: 'picked record', identity: 'title from its pages', genres: 'genres', tags: 'tags', kind: 'kind', audience: 'audience', series: 'series', seriesIndex: 'series number',
   description: 'description', cover: 'cover', firstPublished: 'first published', year: 'year', publisher: 'publisher', language: 'language', pages: 'pages', isbn: 'ISBN', title: 'title', subtitle: 'subtitle', authors: 'authors' };
@@ -487,7 +487,6 @@ function BookAi({ id, rec, onChanged }) {
                 ...(a.suggestion.pick ? [['pick', `Probably the ${SOURCE[a.suggestion.pick.source] || a.suggestion.pick.source} record "${a.suggestion.pick.title}"`]] : []),
                 ...(a.suggestion.identity ? [['identity', `Title from its pages: "${a.suggestion.identity.title}"`]] : []),
                 ...Object.entries(a.suggestion.changes || {}).map(([f, v]) => [`change:${f}`, `${FIELD_TEXT[f] || f}: ${showVal(v.was)} → ${showVal(v.value)} (${(v.evidence || []).join(', ')})`]),
-                ...(a.suggestion.tags || []).map(t => [`tag:${t.name}`, `New tag "${t.name}"${t.genre ? ` under ${t.genre}` : ''}: add it to the tag list and to this book`]),
               ].map(([part, text]) => (
                 <span key={part} className="bka-sug-inline">
                   {text}

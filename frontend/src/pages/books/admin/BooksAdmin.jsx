@@ -410,7 +410,6 @@ export function BooksReviewPage() {
                   {a.suggestion?.pick && part(a, 'pick', `Probably the ${SOURCE[a.suggestion.pick.source] || a.suggestion.pick.source} record "${a.suggestion.pick.title}"${a.suggestion.pick.authors?.length ? ` by ${a.suggestion.pick.authors.join(', ')}` : ''}${a.suggestion.pick.reason ? `: ${a.suggestion.pick.reason}` : ''}`)}
                   {a.suggestion?.identity && part(a, 'identity', `Title from its pages: "${a.suggestion.identity.title}${a.suggestion.identity.subtitle ? `: ${a.suggestion.identity.subtitle}` : ''}"${a.suggestion.identity.authors?.length ? ` by ${a.suggestion.identity.authors.join(', ')}` : ''}`)}
                   {Object.entries(a.suggestion?.changes || {}).map(([f, v]) => part(a, `change:${f}`, `${CHANGE_TEXT[f] || f}: ${showVal(v.was)} → ${showVal(v.value)}${v.evidence?.length ? ` (backed by ${v.evidence.join(', ')})` : ''}${v.reason ? `: ${v.reason}` : ''}`))}
-                  {(a.suggestion?.tags || []).map(t => part(a, `tag:${t.name}`, `New tag "${t.name}"${t.genre ? ` under ${t.genre}` : ''}: accepting adds it to the tag list (Manage library › Genres) and to this book`))}
                 </ul>
               </li>
             ))}

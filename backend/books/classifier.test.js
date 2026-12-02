@@ -323,3 +323,30 @@ test('a second shelf of the same subject (Islam, also Christianity); Comparative
   assert.equal(K.reviewList().length, 1, 'the newer answer replaces the older in the review list');
   assert.throws(() => K.classifyItemsAgain([]), /No books/);
 });
+
+test('cleanup (2026-12-02): the retired shelving table goes, its call numbers stay; the trial answers and their marker go', () => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec("INSERT INTO books (id, title, sort_title, kind) VALUES ('n1', 'Impossible Exodus', 'impossible exodus', 'nonfiction'), ('n2', 'Other', 'other', 'nonfiction'), ('n3', 'Blank', 'blank', 'nonfiction')");
+  // As left by the retired shelving and by the classifier before the cleanup.
+  db.exec(`CREATE TABLE book_placement (book_id TEXT PRIMARY KEY, section TEXT, shelf TEXT, source TEXT, reason TEXT, call_number TEXT, locked INTEGER DEFAULT 0, updated_at TEXT);
+    INSERT INTO book_placement (book_id, section, shelf, call_number) VALUES ('n1', 'History', 'Middle East', ' DS135.I7 B37 2017 '), ('n2', 'History', 'World', NULL), ('n3', 'History', 'World', '  ');
+    CREATE TABLE book_classify_answers (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, book_ids TEXT NOT NULL, run_id TEXT, trial INTEGER NOT NULL DEFAULT 0,
+      input_hash TEXT, model TEXT, answer TEXT, proposal TEXT, confidence TEXT, cost REAL, error TEXT, status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT DEFAULT (datetime('now')));
+    INSERT INTO book_classify_answers (item, book_ids, trial, answer) VALUES ('n1', '["n1"]', 1, '{}'), ('n1', '["n1"]', 0, '{}'), ('n2', '["n2"]', 1, '{}');`);
+  const logged = [];
+  const make = () => C.createClassifier({ db, logger: { info: (area, msg, extra) => logged.push([msg, extra]) } });
+  make();
+  const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name);
+  assert.ok(!tables().includes('book_placement'));
+  assert.deepEqual(db.prepare('SELECT * FROM book_call_numbers').all(), [{ book_id: 'n1', call_number: 'DS135.I7 B37 2017' }]);
+  assert.deepEqual(require('./callNumbers').createCallNumbers(db).callNumbersOf({ id: 'n1' }), ['DS135.I7 B37 2017']);
+  assert.ok(!db.prepare('PRAGMA table_info(book_classify_answers)').all().some(c => c.name === 'trial'));
+  assert.deepEqual(db.prepare('SELECT item FROM book_classify_answers').all(), [{ item: 'n1' }], 'only the answer from a real run is left');
+  assert.deepEqual(logged, [['Trial answers removed', { answers: 2 }], ['Retired shelving table removed; its call numbers kept', { callNumbers: 1 }]]);
+  // A second start changes nothing; a new install (neither old table) starts clean.
+  make();
+  assert.equal(logged.length, 2); assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_call_numbers').get().n, 1);
+  const fresh = new Database(':memory:'); initBooksSchema(fresh);
+  C.createClassifier({ db: fresh });
+  assert.deepEqual(require('./callNumbers').createCallNumbers(fresh).callNumbersOf({ id: 'x' }), []);
+});

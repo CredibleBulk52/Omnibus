@@ -32,7 +32,7 @@ async function epub(file, html) {
   z.finalize(); await done;
 }
 
-async function setup(t, answer, { web = null, wrap = L => L, afterRun = null, labelsByClassifier = () => false } = {}) {
+async function setup(t, answer, { web = null, wrap = L => L, afterRun = null } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-enr-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -47,7 +47,7 @@ async function setup(t, answer, { web = null, wrap = L => L, afterRun = null, la
   const ai = { complete: async o => { prompts.push(o.prompt); const a = answer(o.prompt, prompts.length); return { text: typeof a === 'string' ? a : JSON.stringify(a), model: 'claude-haiku-5-5', usage: { input_tokens: 1000, output_tokens: 200 } }; } };
   let ready = true;
   const E = createBookEnricher({ db, lookup: wrap(L), ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
-    getSetting, setSetting, webLookup: web, afterRun, labelsByClassifier });
+    getSetting, setSetting, webLookup: web, afterRun });
   const book = async (id, title, author, { status = 'settled', junk = 0, by = 'epub', genres = '["Science Fiction"]', description = null, kind = 'fiction', created = '2026-01-01 00:00:00',
     page = null, year = null, sources = '{}', cover = 'k', name = null } = {}) => {
     db.prepare(`INSERT INTO books (id, title, sort_title, genres, junk_title, identified_by, metadata_status, field_sources, locked, description, kind, created_at, year, cover_copy_id)
@@ -154,8 +154,7 @@ test('covers from other editions (no AI), and the web for what is still missing'
 });
 
 test('new imports, the backlog (older reviews only on a click), runs with Undo, and no key (the genre retag was retired 2026-12-02)', async t => {
-  const { db, E, book, settings, setReady } = await setup(t, p => (/Choose up to 4 genres/.test(p) ? { genres: ['Mystery'], kind: 'fiction', audience: 'adult' }
-    : { changes: [], genres: ['Fantasy'], description: { action: 'keep' } }));
+  const { db, E, book, settings, setReady } = await setup(t, () => ({ changes: [], genres: ['Fantasy'], description: { action: 'keep' }, kind: 'fiction', audience: 'adult' }));
   await book('a', 'Old Book', 'A Writer', { description: 'x'.repeat(100), genres: '[]' });
   assert.deepEqual(E.newImports(), [], 'the first time only marks where new starts');
   assert.ok(settings.get('books_enricher_since'));
@@ -167,8 +166,10 @@ test('new imports, the backlog (older reviews only on a click), runs with Undo, 
   const job = await E.run(bl.ids, { reason: 'backlog' });
   assert.equal(job.applied, 2); assert.equal(E.backlog().total, 0, 'each book once');
   assert.equal(E.backlog({ all: true }).total, 2, 'every book again: only when asked');
+  assert.equal(fields(db, 'a').audience, 'adult');
+  assert.deepEqual(JSON.parse(fields(db, 'a').genres), [], 'genres are the classifier\'s, never the enricher\'s');
   assert.equal(E.undoRun(job.runId), 2);
-  assert.deepEqual(JSON.parse(fields(db, 'a').genres), []);
+  assert.equal(fields(db, 'a').audience, null);
   assert.equal(E.genresPending, undefined);
   assert.equal(E.retagBook, undefined);
   setReady(false);
@@ -259,36 +260,34 @@ test('a settled book: the fresh lookup refreshes what a lookup gave (old tags go
 });
 
 
-test('genres and tags (2026-11-27): both from the lists, a tag brings its genre, an edited list stays, a new tag waits for an admin; Apply this record keeps them', async t => {
-  const G = require('./genres');
-  G.setTaxonomy(null); t.after(() => G.setTaxonomy(null));
-  const { db, E, L, book, prompts, settings } = await setup(t, () => ({ changes: [], description: { action: 'keep' }, genres: ['Adventure', 'Science Fiction'],
-    tags: ['Space Opera', 'Military SF', 'Made Up'], newTags: [{ name: 'Biopunk', genre: 'Science Fiction' }, { name: 'Space Opera', genre: 'Science Fiction' }] }));
-  await book('g1', 'Dark Agent', 'Neal Asher', { genres: '["Space Opera","Adventure"]' });
+test('genres and tags are the classifier\'s (2026-12-02): the enricher never asks for or writes them; Apply this record and lookups leave the classifier\'s', async t => {
+  const { db, E, L, book, prompts } = await setup(t, () => ({ changes: [], description: { action: 'keep' }, genres: ['Adventure', 'Science Fiction'],
+    tags: ['Space Opera', 'Military SF'], newTags: [{ name: 'Biopunk', genre: 'Science Fiction' }] }));
+  await book('g1', 'Dark Agent', 'Neal Asher', { genres: '[]' });
   const r = await E.enrichBook('g1');
-  assert.match(prompts[0], /Science Fiction \[tags: Space Opera, Military SF/); assert.match(prompts[0], /tags for any genre: .*Short Stories/);
-  let b = fields(db, 'g1');
-  assert.deepEqual(JSON.parse(b.genres), ['Science Fiction']); assert.deepEqual(JSON.parse(b.tags), ['Space Opera', 'Military SF']);
-  assert.deepEqual(r.suggestion.tags, [{ name: 'Biopunk', genre: 'Science Fiction' }], 'only a tag not on the lists');
-  // Since 2026-12-02 the lists are the fixed Omnibus scheme: a suggested tag is not added from here.
-  await assert.rejects(E.accept(r.answerId, 'tag:Biopunk'), /lists are fixed/);
-  assert.deepEqual(JSON.parse(fields(db, 'g1').tags), ['Space Opera', 'Military SF']);
-  assert.ok(!G.lists().tags.some(x => x.name === 'Biopunk')); assert.ok(!settings.get('books_taxonomy'));
-  // Apply this record (an admin's pick) leaves what the enricher set.
-  await L.apply('g1', { genres: ['Fantasy'], tags: [], language: 'en' }, {}, { by: 'review', keepFrom: ['assistant', 'web'] });
-  b = fields(db, 'g1');
-  assert.deepEqual(JSON.parse(b.genres), ['Science Fiction']); assert.equal(b.language, 'en');
-  // Genres an admin edited stay; tags are fitted to them.
-  await book('g2', 'A Fantasy', 'B Writer', { genres: '["Fantasy"]', sources: '{"genres":"edit"}' });
-  await E.enrichBook('g2');
-  b = fields(db, 'g2');
-  assert.deepEqual(JSON.parse(b.genres), ['Fantasy']); assert.deepEqual(JSON.parse(b.tags || '[]'), []);
-  // The classifier's labels (2026-12-02) stand like an admin's: the enricher and lookups leave them.
+  assert.doesNotMatch(prompts[0], /The genres and tags/); assert.doesNotMatch(prompts[0], /"newTags"|"genres": \[/);
+  assert.deepEqual(JSON.parse(fields(db, 'g1').genres), []); assert.deepEqual(JSON.parse(fields(db, 'g1').tags || '[]'), []);
+  assert.ok(!r.suggestion?.tags); assert.ok(!r.applied.includes('genres'));
+  assert.equal(E.needsOf('g1').genres, undefined, 'missing genres are not the enricher\'s gap');
+  await assert.rejects(E.accept(r.answerId, 'tag:Biopunk'), /Nothing to accept|not found/i);
+  // The classifier's labels stand like an admin's: the enricher and lookups leave them.
   await book('g3', 'Dragonflight', 'Anne McCaffrey', { genres: '["Science Fiction"]', sources: '{"genres":"classifier","tags":"classifier"}' });
   await E.enrichBook('g3');
   assert.deepEqual(JSON.parse(fields(db, 'g3').genres), ['Science Fiction']);
   await L.apply('g3', { genres: ['Fantasy'], tags: ['Epic Fantasy'] }, { genres: 'openlibrary', tags: 'openlibrary' }, { by: 'lookup' });
   assert.deepEqual(JSON.parse(fields(db, 'g3').genres), ['Science Fiction']);
+});
+
+test('new-tag proposals from before the classifier leave Metadata review at start; other parts of the same answer stay', async t => {
+  const { db, L, book } = await setup(t, () => ({}));
+  await book('p1', 'One', 'A Writer'); await book('p2', 'Two', 'B Writer');
+  const ins = db.prepare("INSERT INTO book_ai_answers (book_id, kind, reason, suggestion, status) VALUES (?, 'enrich', 'import', ?, 'suggested')");
+  const only = ins.run('p1', JSON.stringify({ tags: [{ name: 'Biopunk', genre: 'Science Fiction' }] })).lastInsertRowid;
+  const both = ins.run('p2', JSON.stringify({ tags: [{ name: 'Biopunk', genre: 'Science Fiction' }], changes: { year: { value: 2011, was: null } } })).lastInsertRowid;
+  createBookEnricher({ db, lookup: L });
+  const row = id => db.prepare('SELECT suggestion, status FROM book_ai_answers WHERE id = ?').get(id);
+  assert.deepEqual(row(only), { suggestion: null, status: 'dismissed' });
+  assert.deepEqual([JSON.parse(row(both).suggestion), row(both).status], [{ changes: { year: { value: 2011, was: null } } }, 'suggested']);
 });
 
 test('Dark Agent, second run (2026-11-27): pages from the same publisher\'s print record; a tidy checked against every record\'s text; no Undo after a later lookup', async t => {
@@ -460,15 +459,4 @@ test('cover picked by hand (2026-11-27): one of the found covers, or the files\'
   await L.chooseCover('bp', null);
   b = fields(db, 'bp');
   assert.equal(b.cover_file, null, 'the files\' own cover');
-});
-
-test('while the classifier classifies new books (2026-12-02), the enricher neither asks for nor writes genres and tags', async t => {
-  const { db, E, book, prompts } = await setup(t, () => ({ changes: [], description: { action: 'keep' }, genres: ['Fantasy'], tags: ['Epic Fantasy'], newTags: [{ name: 'Biopunk', genre: 'Science Fiction' }] }),
-    { labelsByClassifier: () => true });
-  await book('c1', 'Dragonflight', 'Anne McCaffrey', { genres: '[]' });
-  const r = await E.enrichBook('c1');
-  assert.doesNotMatch(prompts[0], /The genres and tags/);
-  assert.doesNotMatch(prompts[0], /"newTags"/);
-  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'c1'").get().genres), []);
-  assert.ok(!r.suggestion?.tags);
 });

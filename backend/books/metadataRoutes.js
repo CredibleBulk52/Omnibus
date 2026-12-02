@@ -83,7 +83,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   let classifier = null;
   const classifyOn = () => getSetting('books_auto_classify') !== '0';
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
-    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup, labelsByClassifier: () => !!classifier && classifyOn(),
+    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup,
     afterRun: () => { if (on(getSetting('books_auto_write'))) requestWrite('after the AI review'); } });
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : code).json({ error: e.message });
 
