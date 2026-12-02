@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import ShelfScroller from '../../components/ShelfScroller';
 import { ShelfBook } from './BookCard';
 import MissingBook from './shelf/MissingBook';
+import { Motif, motifsFor } from './shelfMotifs';
 
 // Wood shelves for the Books side (2026-11-25 visual pass; claude/BOOKS_DESIGN.md "Shells"). The library,
 // series, authors and home all show books standing on the same shelves.
@@ -27,15 +28,25 @@ export function WoodShelf({ books, tags = false, currentId = null, label, showTi
 // A display shelf (2026-12-02; user: "a display banner one might find in a book store above a shelf"): a wooden
 // sign with the section's name on a brass-framed plate, mounted on a scrolling shelf of its books. The whole sign
 // opens the section.
-export function DisplayShelf({ name, count, byline = null, books, onOpen, label }) {
+// motif (the Fiction Library, 2026-12-02): the plate stands in the middle of the sign, between brass inlays that say
+// the genre (shelfMotifs.jsx: a planet and a rocket, a sword and a tower…). The Non-fiction Library's signs keep the
+// plate at the left with the subject's shelf names beside it.
+export function DisplayShelf({ name, count, byline = null, books, onOpen, label, motif = null }) {
+  const counted = <span className="bks-banner-count">{count.toLocaleString()} book{count === 1 ? '' : 's'}<span className="bks-banner-arrow" aria-hidden="true">›</span></span>;
+  const [near, far] = motif ? motifsFor(motif) : [];
   return (
     <section className="bks-display-shelf" aria-label={name}>
       <h3 className="bks-banner-wrap">
-        <button type="button" className="bks-banner" onClick={onOpen} aria-label={`${name}: ${count} book${count === 1 ? '' : 's'}. Open the shelf`}>
+        {motif ? <button type="button" className="bks-banner is-centered" onClick={onOpen} aria-label={`${name}: ${count} book${count === 1 ? '' : 's'}. Open the shelf`}>
+          <span className="bks-banner-side is-left" aria-hidden="true"><span className="bks-banner-rule" /><Motif name={far} /><Motif name={near} /></span>
+          <span className="bks-banner-plaque">{name}</span>
+          <span className="bks-banner-side is-right"><span className="bks-banner-deco" aria-hidden="true"><Motif name={near} /><Motif name={far} /><span className="bks-banner-rule" /></span>{counted}</span>
+        </button>
+        : <button type="button" className="bks-banner" onClick={onOpen} aria-label={`${name}: ${count} book${count === 1 ? '' : 's'}. Open the shelf`}>
           <span className="bks-banner-plaque">{name}</span>
           <span className="bks-banner-sub">{byline || ''}</span>
-          <span className="bks-banner-count">{count.toLocaleString()} book{count === 1 ? '' : 's'}<span className="bks-banner-arrow" aria-hidden="true">›</span></span>
-        </button>
+          {counted}
+        </button>}
       </h3>
       <WoodShelf books={books} label={label || name} showTitles />
     </section>

@@ -147,7 +147,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
           })}
         </nav>
         {nonfiction && data && <SectionBar places={placeOf} section={sectionSel} shelf={shelfSel} params={params} replaceParams={next => setParams(next, { replace: true })} books={data.books || []} />}
-        {dept === 'fiction' && tab === 'books' && data && <GenreBar dept={dept} books={data.books || []} taxonomy={data.taxonomy} params={params} update={update} replaceParams={next => setParams(next, { replace: true })} />}
+        {dept === 'fiction' && tab === 'books' && data && <GenreBar dept={dept} books={data.books || []} taxonomy={data.taxonomy} params={params} replaceParams={next => setParams(next, { replace: true })} />}
         {!dept && tab === 'books' && <div className="bks-shelf-switch" role="group" aria-label="Book classification">
           {Object.entries(shelfLabels).map(([key, name]) => <button key={key} type="button" aria-pressed={shelf === key}
             onClick={() => update('shelf', key === 'all' ? '' : key)}>
@@ -228,8 +228,8 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
 }
 
 // ── The Fiction Library's header (2026-12-01; the user's browsing brief) ──
-// All fiction and the department's genres in this library, the largest first; the rest under More genres. A genre
-// shows its subgenres (its tags, then tags any genre may have) as filters; the author order is kept.
+// All fiction and the department's genres in this library, the largest first; the rest under More genres. (A genre's
+// subgenre chips were removed on 2026-12-02, user: the Tag filter under Filters already has them.)
 const GENRES_SHOWN = 6;
 // On a phone the section row scrolls sideways: keep the chosen one in view (without moving the page).
 function useChosenInView(key) {
@@ -241,10 +241,9 @@ function useChosenInView(key) {
   }, [key]);
   return ref;
 }
-function GenreBar({ dept, books, taxonomy, params, update, replaceParams }) {
+function GenreBar({ dept, books, taxonomy, params, replaceParams }) {
   const D = DEPTS[dept];
   const kindOf = new Map((taxonomy?.genres || []).map(g => [g.name.toLowerCase(), g.kind]));
-  const tagGenre = new Map((taxonomy?.tags || []).map(t => [t.name.toLowerCase(), t.genre]));
   const mine = books.filter(b => shelfOf(b) === dept);
   const counts = new Map();
   for (const b of mine) for (const g of new Set(b.genres || [])) if (!kindOf.has(g.toLowerCase()) || kindOf.get(g.toLowerCase()) === dept) counts.set(g, (counts.get(g) || 0) + 1);
@@ -254,12 +253,6 @@ function GenreBar({ dept, books, taxonomy, params, update, replaceParams }) {
   const more = genres.slice(GENRES_SHOWN);
   const inMore = more.find(([g]) => g.toLowerCase() === current);
   const choose = g => { const next = new URLSearchParams(params); if (g) next.set('genre', g); else next.delete('genre'); next.delete('tag'); next.delete('all'); replaceParams(next); };
-  // Subgenres: the chosen genre's own tags first, then tags any genre may have, each with how many of its books.
-  const tagCounts = new Map();
-  if (current) for (const b of mine) if ((b.genres || []).some(g => g.toLowerCase() === current)) for (const t of b.tags || []) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
-  const own = t => (tagGenre.get(t.toLowerCase()) || '').toLowerCase() === current;
-  const tags = [...tagCounts].filter(([t]) => own(t) || !tagGenre.get(t.toLowerCase())).sort((a, b) => own(b[0]) - own(a[0]) || b[1] - a[1] || a[0].localeCompare(b[0]));
-  const tag = (params.get('tag') || '').toLowerCase();
   const barRef = useChosenInView(current);
   return <>
     <div className="bks-shelf-switch bks-genre-bar" role="group" aria-label={`${D.title} sections`} ref={barRef}>
@@ -274,15 +267,6 @@ function GenreBar({ dept, books, taxonomy, params, update, replaceParams }) {
       {more.map(([g, n]) => <button key={g} type="button" className="bks-genre-overflow" aria-pressed={g.toLowerCase() === current} onClick={() => choose(g)}>{g}<span className="bks-tab-count">{n}</span></button>)}
       <AudienceChips books={mine} params={params} replaceParams={replaceParams} />
     </div>
-    {current && tags.length > 0 && <div className="bks-subgenres" role="group" aria-label="Subgenres">
-      {/* The genre's own subgenres, then (set apart: user, 2026-12-01, useful but not how the shelves are organised) the
-          tags any genre may have: Adventure, Classics, Time Travel… */}
-      {tags.map(([t, n], i) => <React.Fragment key={t}>
-        {!own(t) && (i === 0 || own(tags[i - 1][0])) && <span className="bks-subgenre-sep">Across genres</span>}
-        <button type="button" className={`bks-subgenre${own(t) ? '' : ' is-general'}`} aria-pressed={t.toLowerCase() === tag}
-          onClick={() => update('tag', t.toLowerCase() === tag ? '' : t)}>{t}<span>{n}</span></button>
-      </React.Fragment>)}
-    </div>}
   </>;
 }
 
@@ -321,8 +305,8 @@ function FictionShelves({ books, taxonomy, params, replaceParams }) {
   }
   const order = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   return <div className="bks-series-shelves bks-nf-rows">
-    {order.map(([name, list]) => <DisplayShelf key={name} name={name} count={list.length} books={list.slice(0, SECTION_ROW)} onOpen={() => open(name)} />)}
-    <DisplayShelf name="All fiction" byline="Every book, by author A–Z" count={books.length} books={books.slice(0, SECTION_ROW)} onOpen={() => open('', true)} />
+    {order.map(([name, list]) => <DisplayShelf key={name} name={name} motif={name} count={list.length} books={list.slice(0, SECTION_ROW)} onOpen={() => open(name)} />)}
+    <DisplayShelf name="All fiction" motif="All fiction" count={books.length} books={books.slice(0, SECTION_ROW)} onOpen={() => open('', true)} />
   </div>;
 }
 

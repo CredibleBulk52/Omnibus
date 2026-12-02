@@ -1220,3 +1220,25 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d;
   box-shadow: inset 0 0 0 2px #f9ecc455, 0 2px 4px #000a; color: #3a2a12; font: 700 17px/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88;
 }
+
+/* The Fiction Library's signs (2026-12-02; user): the plate in the middle, between brass inlays that say the genre. */
+.bks-shell .bks-banner.is-centered { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px clamp(10px, 1.2vw, 20px); }
+.bks-banner-side, .bks-banner-deco { display: flex; align-items: center; gap: clamp(8px, .9vw, 14px); min-width: 0; }
+.bks-banner-side.is-left { justify-content: flex-end; }
+.bks-banner-deco { flex: 1; }
+.bks-banner-motif { flex: none; width: clamp(22px, 1.9vw, 30px); height: auto; color: #e2c27e; filter: drop-shadow(0 1px 0 #000b) drop-shadow(0 0 3px #f5d5a526); }
+/* A brass rule runs out from the inlays and fades toward the ends of the sign, with a small diamond where it starts. */
+.bks-banner-rule { position: relative; flex: 1; max-width: 300px; height: 1px; background: linear-gradient(to right, #e2c27e00, #e2c27ed9); }
+.bks-banner-side.is-right .bks-banner-rule { background: linear-gradient(to left, #e2c27e00, #e2c27ed9); }
+.bks-banner-rule::after { content: ''; position: absolute; top: -3px; right: -1px; width: 6px; height: 6px; background: #e2c27e; transform: rotate(45deg); box-shadow: 0 1px 1px #000a; }
+.bks-banner-side.is-right .bks-banner-rule::after { right: auto; left: -1px; }
+.bks-banner.is-centered .bks-banner-count { flex: none; margin-left: 8px; }
+@container (max-width: 760px) { .bks-banner-deco .bks-banner-motif:nth-of-type(2), .bks-banner-side.is-left .bks-banner-motif:first-of-type { display: none; } }
+@container (max-width: 580px) {
+  .bks-shell .bks-banner.is-centered { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); row-gap: 7px; }
+  .bks-banner-rule { display: none; }
+  .bks-banner.is-centered .bks-banner-plaque { justify-self: center; }
+  .bks-banner.is-centered .bks-banner-side.is-right { display: contents; }
+  .bks-banner.is-centered .bks-banner-deco { grid-column: 3; grid-row: 1; }
+  .bks-banner.is-centered .bks-banner-count { grid-column: 1 / -1; grid-row: 2; justify-self: center; margin: 0; }
+}
