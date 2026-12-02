@@ -1122,3 +1122,17 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-nf-crumb strong { color: var(--bk-head); }
 /* Sections and shelves run the full width, like an aisle: more books in view on each row. */
 .bks-series-shelves.bks-nf-rows { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+/* Second copies and the young readers' views (2026-12-02, the scheme cutover) */
+.bks-also { position: absolute; z-index: 3; left: 6px; bottom: 8px; padding: 3px 7px; border-radius: 4px; pointer-events: none;
+  background: color-mix(in srgb, var(--bk-bg) 85%, transparent); border: 1px solid var(--bk-gilt); color: var(--bk-accent-hi);
+  font: 600 10.5px/1.1 var(--bk-sans); letter-spacing: .04em; text-transform: uppercase; box-shadow: 0 2px 6px #0008; }
+.bks-bar-sep { flex: none; align-self: stretch; width: 1px; margin: 4px 2px; background: var(--bk-line-strong); }
+.bks-genre-bar .bks-audience-chip { font-style: italic; }
+.bks-shelving { display: grid; gap: 4px; }
+.bks-shelving .bks-also-line { color: var(--bk-soft); }
+.bks-shelving-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 6px; }
+.bks-shelving-form label { display: grid; gap: 3px; font-size: .85rem; color: var(--bk-soft); }
+.bks-shelving-form select { min-height: 34px; }
+/* On a phone the cover is narrow: the short label keeps clear of the book's menu button. */
+.bks-also-short { display: none; }
+@container (max-width: 580px) { .bks-also-long { display: none; } .bks-also-short { display: inline; } }

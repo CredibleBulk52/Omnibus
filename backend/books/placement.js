@@ -1,4 +1,6 @@
 'use strict';
+// RETIRED (2026-12-02, cutover step 2): the library pages and the book page read book_class (classifier.js). Only
+// parseLcc and callNumbersOf are still used (by the classifier); the shelving panel and its routes go in step 4.
 // ─── Books: where a non-fiction book is shelved (2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md, phase 2) ───
 // Like a library's call number: every non-fiction book has one home, a section and a shelf, and the reason it is there.
 // The scheme the user chose (option 1, library style):

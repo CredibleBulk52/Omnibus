@@ -9,7 +9,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, ShelvingPanel, ClassifierPanel } from './LibraryCare';
+import { EnricherPanel, GenresPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, ClassifierPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -306,10 +306,9 @@ export function BooksLibraryAdmin() {
           g ? `${plural(g.authors || 0, 'author')}${g.sameAuthors ? ` · ${g.sameAuthors} to check` : ''}` : null)}
         {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>,
           g ? plural(g.withoutDetails, 'book') : null)}
-        {group('genres', 'Genres & tags', 'The two lists, and retagging books with them (AI)', <div className="bka-group-body"><GenresPanel /></div>,
+        {group('genres', 'Genres & tags', 'The Omnibus scheme: genres, subjects, shelves and tags (read-only)', <div className="bka-group-body"><GenresPanel /></div>,
           g ? `${g.genres.genres} genres · ${g.genres.tags} tags` : null)}
         {group('classifier', 'Classifier', 'The AI gives each book a home genre or subject, an earned second, tags and places: classify the library, check it, and review the rest', <div className="bka-group-body"><ClassifierPanel /></div>, null)}
-        {group('shelving', 'Non-fiction shelving', 'Where each non-fiction book stands: a section and a shelf, from call numbers and tags', <div className="bka-group-body"><ShelvingPanel /></div>, null)}
 
         <div className="bka-config">Configuration</div>
         {group('libraries', 'Libraries', 'Fiction and Nonfiction (or your own): each a folder in the books folder; readers pick one in the sidebar', <div className="bka-group-body"><LibrariesPanel onChanged={load} onOpenFiling={() => openGroup('filing')} onOpenFolder={() => openGroup('folder')} /></div>,

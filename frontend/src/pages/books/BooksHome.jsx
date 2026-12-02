@@ -103,12 +103,16 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
       (sort === 'count' ? b.books - a.books : 0) || authorSortName(a).localeCompare(authorSortName(b)));
     return list;
   }, [bookBrowse, data, tab, q, sort]);
-  // The Non-fiction Library (2026-12-01): each book's section and shelf (placement.js), small sections on Other subjects.
+  // The Non-fiction Library (2026-12-02: the classifier's places, book_class): each book on its home subject and shelf,
+  // a second copy on its second subject and in Regional Studies; small subjects on Other subjects.
   const nonfiction = dept === 'nonfiction' && tab === 'books';
   const placeOf = useMemo(() => (nonfiction ? homesFor((data?.books || []).filter(b => shelfOf(b) === 'nonfiction'), data?.taxonomy?.scheme) : null), [nonfiction, data]);
   const sectionSel = nonfiction ? params.get('section') || '' : '', shelfSel = nonfiction && sectionSel ? params.get('shelf') || '' : '';
-  const visible = useMemo(() => (placeOf ? rows.filter(b => (!sectionSel || placeOf.of(b).section === sectionSel) && (!shelfSel || placeOf.of(b).shelf === shelfSel)) : rows),
+  const visible = useMemo(() => (placeOf ? rows.filter(b => placeOf.at(b, sectionSel, shelfSel)) : rows),
     [placeOf, rows, sectionSel, shelfSel]);
+  // The Fiction Library: a book on its second genre is a second copy, marked "Also here" (2026-12-02).
+  const genreSel = (params.get('genre') || '').toLowerCase();
+  const fictionRows = useMemo(() => (dept === 'fiction' && genreSel ? rows.map(b => (b.cls?.home && b.cls.home.toLowerCase() !== genreSel ? { ...b, also: b.cls.home } : b)) : rows), [dept, genreSel, rows]);
   const filtered = bookBrowse?.filtered ?? Boolean(q.trim());
   const activeFilters = bookBrowse?.filters.filter(filter => filter.value) || [];
   const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : dept && tab === 'books' ? counts[dept] : data?.[tab]?.length || 0;
@@ -138,7 +142,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
             </Link>;
           })}
         </nav>
-        {nonfiction && data && <SectionBar places={placeOf} section={sectionSel} shelf={shelfSel} params={params} replaceParams={next => setParams(next, { replace: true })} />}
+        {nonfiction && data && <SectionBar places={placeOf} section={sectionSel} shelf={shelfSel} params={params} replaceParams={next => setParams(next, { replace: true })} books={data.books || []} />}
         {dept === 'fiction' && tab === 'books' && data && <GenreBar dept={dept} books={data.books || []} taxonomy={data.taxonomy} params={params} update={update} replaceParams={next => setParams(next, { replace: true })} />}
         {!dept && tab === 'books' && <div className="bks-shelf-switch" role="group" aria-label="Book classification">
           {Object.entries(shelfLabels).map(([key, name]) => <button key={key} type="button" aria-pressed={shelf === key}
@@ -200,7 +204,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
       </div>}
       {nonfiction && visible.length > 0 && <SelectContext.Provider value={selection}>
         <NonfictionShelves books={visible} places={placeOf} section={sectionSel} shelf={shelfSel} markers={sort === 'shelf'} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
-      {!nonfiction && rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={rows} label={D ? D.title : 'Library'} showTitles
+      {!nonfiction && rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={fictionRows} label={D ? D.title : 'Library'} showTitles
         tags={dept && sort === 'shelf'} markers={dept && sort === 'shelf'} /></SelectContext.Provider>}
       {adding && chosen && <AddManyToShelf bookIds={[...chosen]} onClose={() => setAdding(false)} />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}
@@ -261,6 +265,7 @@ function GenreBar({ dept, books, taxonomy, params, update, replaceParams }) {
       </details>}
       {/* On a phone the sections scroll sideways instead, with every genre in the row. */}
       {more.map(([g, n]) => <button key={g} type="button" className="bks-genre-overflow" aria-pressed={g.toLowerCase() === current} onClick={() => choose(g)}>{g}<span className="bks-tab-count">{n}</span></button>)}
+      <AudienceChips books={mine} params={params} replaceParams={replaceParams} />
     </div>
     {current && tags.length > 0 && <div className="bks-subgenres" role="group" aria-label="Subgenres">
       {/* The genre's own subgenres, then (set apart: user, 2026-12-01, useful but not how the shelves are organised) the
@@ -290,35 +295,66 @@ function LetterJump({ books }) {
     onClick={e => { e.preventDefault(); document.getElementById(`bks-letter-${l}`)?.closest('.bks-shelf-slot')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>{l}</a>)}</nav>;
 }
 
-// ── The Non-fiction Library (2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md, phase 4) ──
-// Like a library's stacks: sections (History & World Regions, Politics & Government, Religion…), each opening into its
-// shelves (Middle East & North Africa, International Relations, Islam…), books by author on each. A section with fewer
-// than 5 books stands on Other subjects, as a shelf of its own (user, 2026-12-01). Every book stands once.
-const OTHER_SUBJECTS = 'Other subjects', MIN_SECTION = 5;
-function homesFor(books, scheme) {
-  const raw = b => b.home?.section || OTHER_SUBJECTS;
-  const size = new Map();
-  for (const b of books) size.set(raw(b), (size.get(raw(b)) || 0) + 1);
-  const small = s => s !== OTHER_SUBJECTS && (size.get(s) || 0) < MIN_SECTION;
-  const of = b => (small(raw(b)) ? { section: OTHER_SUBJECTS, shelf: raw(b) } : { section: raw(b), shelf: b.home?.shelf || 'General' });
-  const total = new Map(), shelves = new Map();
-  for (const b of books) {
-    const p = of(b);
-    total.set(p.section, (total.get(p.section) || 0) + 1);
-    const m = shelves.get(p.section) || shelves.set(p.section, new Map()).get(p.section);
-    m.set(p.shelf, (m.get(p.shelf) || 0) + 1);
-  }
-  // Sections: the largest first, Other subjects last. Shelves: the scheme's order (regions first), General last.
-  const sections = [...total].sort((a, b) => (a[0] === OTHER_SUBJECTS) - (b[0] === OTHER_SUBJECTS) || b[1] - a[1] || a[0].localeCompare(b[0]));
-  const planned = name => scheme?.sections?.find(s => s.name === name)?.shelves || [];
-  const shelfOrder = name => [...(shelves.get(name) || [])].sort((a, b) => (a[0] === 'General') - (b[0] === 'General')
-    || ((planned(name).indexOf(a[0]) + 1 || 99) - (planned(name).indexOf(b[0]) + 1 || 99)) || b[1] - a[1] || a[0].localeCompare(b[0]));
-  return { of, sections, shelvesOf: shelfOrder };
+// Young Adult and Children's (2026-12-02; user: a choice in the genre bar): second copies of the books for younger
+// readers, as a filter on the audience (shown only when the department has some).
+const AUDIENCES = [['young adult', 'Young Adult'], ['children', 'Children’s']];
+function AudienceChips({ books, params, replaceParams }) {
+  const current = (params.get('audience') || '').toLowerCase();
+  const counts = AUDIENCES.map(([key, name]) => [key, name, books.filter(b => (b.cls?.audience || b.audience || '').toLowerCase() === key).length]).filter(x => x[2] > 0);
+  if (!counts.length) return null;
+  const choose = key => { const next = new URLSearchParams(params); if (key && key !== current) next.set('audience', key); else next.delete('audience'); replaceParams(next); };
+  return <>
+    <span className="bks-bar-sep" aria-hidden="true" />
+    {counts.map(([key, name, n]) => <button key={key} type="button" className="bks-audience-chip" aria-pressed={current === key} onClick={() => choose(key)}>{name}<span className="bks-tab-count">{n}</span></button>)}
+  </>;
 }
 
-function SectionBar({ places, section, shelf, params, replaceParams }) {
+// ── The Non-fiction Library (2026-12-02; claude/BOOKS_METADATA_PLAN.md, cutover step 2) ──
+// Like a bookshop's sections: the 17 subjects, each opening into its shelves (History by period, Politics and Social
+// Sciences by International Relations, Society…), books by author on each. A book stands on its home subject and
+// shelf; a second copy stands on its second subject and in Regional Studies (its main place's region), marked
+// "Also here". A subject with fewer than 5 books at home stands on Other subjects (user, 2026-12-01); books the
+// classifier has not placed yet wait there too.
+const OTHER_SUBJECTS = 'Other subjects', REGIONAL = 'Regional Studies', UNPLACED = 'Not classified yet', MIN_SECTION = 5;
+function homesFor(books, scheme) {
+  const homeCount = new Map();
+  for (const b of books) if (b.cls?.home) homeCount.set(b.cls.home, (homeCount.get(b.cls.home) || 0) + 1);
+  const small = s => (homeCount.get(s) || 0) < MIN_SECTION;
+  const spot = (section, shelf, also) => (small(section) ? { section: OTHER_SUBJECTS, shelf: section, also } : { section, shelf: shelf || 'General', also });
+  // Every place a book stands: home first, then its second subject, then Regional Studies.
+  const subjects = new Set((scheme?.subjects || []).map(s => s.name));
+  const placesOf = b => {
+    const c = b.cls;
+    if (!c?.home || (subjects.size && !subjects.has(c.home))) return [{ section: OTHER_SUBJECTS, shelf: UNPLACED, also: null }];
+    const out = [spot(c.home, c.shelf, null)];
+    if (c.second) out.push(spot(c.second, c.secondShelf, c.home));
+    for (const r of c.regions || []) out.push({ section: REGIONAL, shelf: r, also: null });   // a view of every subject: no "Also here" marks
+    return out.filter((p, i) => out.findIndex(q => q.section === p.section && q.shelf === p.shelf) === i);
+  };
+  const memo = new Map(), of = b => memo.get(b.id) || memo.set(b.id, placesOf(b)).get(b.id);
+  const total = new Map(), shelves = new Map();
+  for (const b of books) {
+    const seen = new Set();
+    for (const p of of(b)) {
+      if (!seen.has(p.section)) { total.set(p.section, (total.get(p.section) || 0) + 1); seen.add(p.section); }
+      const m = shelves.get(p.section) || shelves.set(p.section, new Map()).get(p.section);
+      m.set(p.shelf, (m.get(p.shelf) || 0) + 1);
+    }
+  }
+  // Subjects: the largest first; Regional Studies, then Other subjects, last. Shelves: the scheme's order, General last.
+  const rank = s => (s === OTHER_SUBJECTS ? 2 : s === REGIONAL ? 1 : 0);
+  const sections = [...total].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  const planned = name => (name === REGIONAL ? scheme?.regions : name === OTHER_SUBJECTS ? (scheme?.subjects || []).map(s => s.name) : scheme?.subjects?.find(s => s.name === name)?.shelves) || [];
+  const shelvesOf = name => [...(shelves.get(name) || [])].sort((a, b) => (a[0] === 'General' || a[0] === UNPLACED) - (b[0] === 'General' || b[0] === UNPLACED)
+    || ((planned(name).indexOf(a[0]) + 1 || 99) - (planned(name).indexOf(b[0]) + 1 || 99)) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  // Is the book in this section (and shelf)? → its place there, or null.
+  const at = (b, section, shelf) => (!section ? of(b)[0] : of(b).find(p => p.section === section && (!shelf || p.shelf === shelf)) || null);
+  return { of, at, sections, shelvesOf, books: books.length };
+}
+
+function SectionBar({ places, section, shelf, params, replaceParams, books }) {
   const set = (sec, sh) => { const next = new URLSearchParams(params); if (sec) next.set('section', sec); else next.delete('section'); if (sh) next.set('shelf', sh); else next.delete('shelf'); replaceParams(next); };
-  const all = places.sections.reduce((n, [, c]) => n + c, 0);
+  const all = places.books;
   const shown = places.sections.slice(0, GENRES_SHOWN), more = places.sections.slice(GENRES_SHOWN);
   const inMore = more.find(([s]) => s === section);
   const shelves = section ? places.shelvesOf(section) : [];
@@ -333,6 +369,7 @@ function SectionBar({ places, section, shelf, params, replaceParams }) {
           onClick={e => { e.currentTarget.closest('details').open = false; set(s, ''); }}>{s}<span className="bks-tab-count">{n}</span></button>)}</div>
       </details>}
       {more.map(([s, n]) => <button key={s} type="button" className="bks-genre-overflow" aria-pressed={s === section} onClick={() => set(s, '')}>{s}<span className="bks-tab-count">{n}</span></button>)}
+      <AudienceChips books={books.filter(b => shelfOf(b) === 'nonfiction')} params={params} replaceParams={replaceParams} />
     </div>
     {section && shelves.length > 1 && <div className="bks-subgenres" role="group" aria-label={`${section} shelves`}>
       <button type="button" className="bks-subgenre" aria-pressed={!shelf} onClick={() => set(section, '')}>Every shelf</button>
@@ -342,15 +379,23 @@ function SectionBar({ places, section, shelf, params, replaceParams }) {
 }
 
 const SECTION_ROW = 40;
+// A book standing as a second copy here carries its home ("Also here").
+const marked = (b, p) => (p?.also ? { ...b, also: p.also } : b);
 function NonfictionShelves({ books, places, section, shelf, markers, params, replaceParams }) {
   const set = (sec, sh) => { const next = new URLSearchParams(params); if (sec) next.set('section', sec); else next.delete('section'); if (sh) next.set('shelf', sh); else next.delete('shelf'); replaceParams(next); window.scrollTo({ top: 0 }); };
   // One shelf: the whole bookcase, by author with letter tabs.
   if (section && shelf) return <section className="bks-nf-shelf" aria-label={`${section}: ${shelf}`}>
     <p className="bks-nf-crumb"><button type="button" className="bks-linkbtn" onClick={() => set(section, '')}>{section}</button> › <strong>{shelf}</strong></p>
-    <Bookcase books={books} label={`${section}: ${shelf}`} showTitles markers={markers} />
+    <Bookcase books={books.map(b => marked(b, places.at(b, section, shelf)))} label={`${section}: ${shelf}`} showTitles markers={markers} />
   </section>;
   const groups = new Map();
-  for (const b of books) { const p = places.of(b), k = section ? p.shelf : p.section; (groups.get(k) || groups.set(k, []).get(k)).push(b); }
+  for (const b of books) {
+    const spots = section ? places.of(b).filter(p => p.section === section) : places.of(b);
+    for (const p of spots) {
+      const k = section ? p.shelf : p.section, list = groups.get(k) || groups.set(k, []).get(k);
+      if (!list.some(x => x.id === b.id)) list.push(marked(b, p));
+    }
+  }
   const order = (section ? places.shelvesOf(section) : places.sections).map(([name]) => name).filter(name => groups.has(name));
   return <div className="bks-series-shelves bks-nf-rows">
     {order.map(name => {

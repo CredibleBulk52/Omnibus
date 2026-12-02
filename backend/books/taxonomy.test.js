@@ -79,42 +79,39 @@ test('two lists: broad genres, tags that bring their genre; old one-level names 
   m = G.mapSubjects(['Space opera']);
   assert.deepEqual(m.genres, ['Science Fiction'], 'a tag alone still puts the book on its shelf');
   m = G.mapSubjects(['History', 'World War, 1939-1945', 'Iraq']);
-  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Iraq', 'Middle East & North Africa', 'Military History', '20th century'], 'a world war says its period (2026-12-01b)');
+  assert.deepEqual(m.genres, ['History']); assert.deepEqual(m.tags, ['Iraq', 'Middle East & North Africa', '20th century', 'Military History'], 'a world war says its period (2026-12-01b)');
   assert.deepEqual(G.relabel(['Space Opera', 'Military SF', 'Adventure'], []), { genres: ['Science Fiction'], tags: ['Space Opera', 'Military SF', 'Adventure'] });
-  assert.deepEqual(G.relabel(['Mystery', 'Crime', 'Economics'], ['kindle-import']).genres, ['Mystery & Crime', 'Economics & Business']);
-  // At most 3 genres; a tag's genre is never the one dropped.
-  assert.deepEqual(G.settle(['History', 'Science', 'Philosophy', 'Law'], ['Cold War']), { genres: ['History', 'Science', 'Philosophy'], tags: ['Cold War'] });
-  assert.deepEqual(G.settle(['Science', 'Philosophy', 'Law'], ['Cold War']).genres, ['Science', 'Philosophy', 'History']);
-  assert.equal(G.mapSubjects(['Political science', 'History', 'History']).genres.includes('Science'), false);
+  assert.deepEqual(G.relabel(['Mystery', 'Crime', 'Economics'], ['kindle-import']).genres, ['Mystery & Crime', 'Business and Economics']);
+  // The scheme (2026-12-02): old genres become subjects, old tags the shelves; at most 2 genres (a home and a second).
+  assert.deepEqual(G.relabel(['Politics & Government'], ['Conflict & Peace', 'Iraq']), { genres: ['Politics and Social Sciences'], tags: ['Security & Conflict', 'Iraq', 'Middle East & North Africa'] });
+  assert.deepEqual(G.settle(['History', 'Politics and Social Sciences', 'Philosophy and Religion'], ['Cold War']), { genres: ['History', 'Politics and Social Sciences'], tags: ['Cold War'] });
+  assert.deepEqual(G.settle(['Politics and Social Sciences', 'Philosophy and Religion'], ['Cold War']).genres, ['Politics and Social Sciences', 'History'], 'a tag\'s genre is never the one dropped');
+  assert.deepEqual(G.mapSubjects(['Political science', 'History', 'History']).genres, ['History']);
+  assert.deepEqual(G.mapSubjects(['Emigration and immigration', 'History']).tags, ['Migration & Diaspora'], 'Society\'s topics bring no genre (they stand on History books too)');
 });
 
-test('editing the lists: renames follow on every book, removed names go, edited genres are converted', () => {
+test('the scheme\'s lists are fixed (2026-12-02): admin-edited lists are dropped once; books move onto the lists; the classifier\'s labels are left alone', () => {
   const db = new Database(':memory:'); initBooksSchema(db);
-  const settings = new Map(), set = (k, v) => settings.set(k, v), get = k => settings.get(k) ?? null;
+  const settings = new Map([['books_taxonomy', '{"genres":[{"name":"SF"}],"tags":[]}']]), set = (k, v) => settings.set(k, v), get = k => settings.get(k) ?? null;
   G.setTaxonomy(null);
   const add = (id, genres, tags, src = '{}') => db.prepare("INSERT INTO books (id, title, sort_title, genres, tags, field_sources) VALUES (?, ?, ?, ?, ?, ?)").run(id, id, id, JSON.stringify(genres), JSON.stringify(tags), src);
   add('a', ['Space Opera', 'Military SF', 'Adventure'], [], '{"genres":"assistant"}');
-  add('b', ['Fiction / Science Fiction / Cyberpunk'], ['kindle-import']);
+  add('b', ['Politics & Government', 'History'], ['International Relations', 'Conflict & Peace']);
   add('c', ['Mystery', 'Thriller'], [], '{"genres":"edit"}');
-  assert.equal(G.initTaxonomy(db, get, set), 3, 'the split, once');
+  add('d', ['Science Fiction'], ['Planetary Romance', 'Science Fantasy'], '{"genres":"classifier","tags":"classifier"}');
+  assert.equal(G.initTaxonomy(db, get, set), 3, 'onto the scheme, once');
+  assert.equal(settings.get('books_taxonomy'), '', 'the edited lists are cleared');
   assert.equal(G.initTaxonomy(db, get, set), 0);
   const row = id => { const r = db.prepare('SELECT genres, tags FROM books WHERE id = ?').get(id); return { genres: JSON.parse(r.genres), tags: JSON.parse(r.tags) }; };
   assert.deepEqual(row('a'), { genres: ['Science Fiction'], tags: ['Space Opera', 'Military SF', 'Adventure'] });
-  assert.deepEqual(row('b'), { genres: ['Science Fiction'], tags: ['Cyberpunk'] });
+  assert.deepEqual(row('b').genres, ['Politics and Social Sciences', 'History']);
+  assert.deepEqual(row('b').tags, ['International Relations', 'Security & Conflict']);
   assert.deepEqual(row('c'), { genres: ['Mystery & Crime', 'Thriller'], tags: [] });
-  // Rename Science Fiction, drop Adventure, add a tag.
-  const L = G.lists();
-  const next = { genres: L.genres.map(g => (g.name === 'Science Fiction' ? { ...g, name: 'SF' } : g)),
-    tags: [...L.tags.filter(t => t.name !== 'Adventure').map(t => (t.genre === 'Science Fiction' ? { ...t, genre: 'SF' } : t)), { name: 'Solarpunk', genre: 'SF', words: ['solar punk'] }] };
-  const r = G.saveLists(db, set, next);
-  assert.ok(r.changed >= 2); assert.notEqual(r.version, '2026-11-27');
-  assert.deepEqual(row('a'), { genres: ['SF'], tags: ['Space Opera', 'Military SF'] });
-  assert.deepEqual(G.mapSubjects(['Solar punk']), { genres: ['SF'], tags: ['Solarpunk'], kind: 'fiction', audience: 'adult' }, 'an added tag\'s words map');
-  assert.throws(() => G.saveLists(db, set, { genres: [{ name: 'A' }, { name: 'a' }], tags: [] }), /twice/);
-  G.saveLists(db, set, G.defaults());
-  assert.equal(settings.get('books_taxonomy'), '', 'back to the built-in lists');
-  assert.deepEqual(row('a').genres, ['Science Fiction']);
-  G.setTaxonomy(null);
+  assert.deepEqual(row('d'), { genres: ['Science Fiction'], tags: ['Planetary Romance', 'Science Fantasy'] });
+  assert.throws(() => G.saveLists(db, set, G.defaults()), /fixed/);
+  assert.equal(G.currentName('Politics & Government', 'genre'), 'Politics and Social Sciences');
+  assert.equal(G.currentName('Conflict & Peace', 'tag'), 'Security & Conflict');
+  assert.equal(G.currentName('Space Opera', 'tag'), null);
 });
 
 test('the scan: a Kindle file\'s header and copyright page; an EPUB\'s copyright page at the back; subjects onto the lists', async t => {
@@ -248,7 +245,7 @@ test('nonfiction tags (2026-12-01): regions and countries for nonfiction only, a
   G.setTaxonomy(null);
   assert.deepEqual(G.settle(['History'], ['Egypt']).tags, ['Egypt', 'Middle East & North Africa']);
   assert.deepEqual(G.settle(['Historical Fiction'], ['Egypt', 'Time Travel']).tags, ['Time Travel'], 'a novel set in Egypt takes no country tag');
-  assert.deepEqual(G.mapSubjects(['Middle East -- Politics and government', 'Africa, North -- Politics', 'Nonfiction']).tags, ['Middle East & North Africa'], '"North Africa" is not Africa');
+  assert.deepEqual(G.mapSubjects(['Middle East -- Politics and government', 'Africa, North -- Politics', 'Nonfiction']).tags, ['Government & Institutions', 'Middle East & North Africa'], '"North Africa" is not Africa');
   assert.ok(!G.mapSubjects(['Latin America -- History', 'History']).tags.includes('United States'));
   assert.ok(G.mapSubjects(['Islam -- History', 'Religion']).tags.includes('Islam'));
   assert.equal(G.MAX_TAGS, 8);
@@ -277,9 +274,9 @@ test('the agreed vocabulary (2026-12-01b): periods for any book, old history tag
   assert.ok(r.tags.includes('Lebanon') && r.tags.includes('Middle East & North Africa') && r.tags.includes('20th century'));
   r = G.settle(['Historical Fiction'], ['Ancient', 'Iraq', 'Love Story']);
   assert.deepEqual(r.tags, ['Ancient', 'Love Story'], 'a novel takes a period and fiction crossovers, never a country');
-  r = G.settle(['Politics & Government'], ['Love Story', 'Contemporary', 'Afghanistan']);
+  r = G.settle(['Politics and Social Sciences'], ['Love Story', 'Contemporary', 'Afghanistan']);
   assert.deepEqual(r.tags, ['Contemporary', 'Afghanistan', 'South Asia'], 'non-fiction takes no fiction crossovers; a country brings its region');
   r = G.mapSubjects(['Science fantasy', 'Fiction', 'Science Fiction']);
   assert.ok(r.tags.includes('Science Fantasy'));
-  assert.equal(G.taxonomy().tagOf.get('philosophers')?.genre, 'Philosophy');
+  assert.equal(G.taxonomy().tagOf.get('philosophers')?.genre, 'Philosophy and Religion');
 });

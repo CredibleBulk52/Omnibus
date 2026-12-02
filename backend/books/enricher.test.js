@@ -271,9 +271,10 @@ test('genres and tags (2026-11-27): both from the lists, a tag brings its genre,
   let b = fields(db, 'g1');
   assert.deepEqual(JSON.parse(b.genres), ['Science Fiction']); assert.deepEqual(JSON.parse(b.tags), ['Space Opera', 'Military SF']);
   assert.deepEqual(r.suggestion.tags, [{ name: 'Biopunk', genre: 'Science Fiction' }], 'only a tag not on the lists');
-  await E.accept(r.answerId, 'tag:Biopunk');
-  assert.deepEqual(JSON.parse(fields(db, 'g1').tags), ['Space Opera', 'Military SF', 'Biopunk']);
-  assert.ok(G.lists().tags.some(x => x.name === 'Biopunk' && x.genre === 'Science Fiction')); assert.ok(settings.get('books_taxonomy'));
+  // Since 2026-12-02 the lists are the fixed Omnibus scheme: a suggested tag is not added from here.
+  await assert.rejects(E.accept(r.answerId, 'tag:Biopunk'), /lists are fixed/);
+  assert.deepEqual(JSON.parse(fields(db, 'g1').tags), ['Space Opera', 'Military SF']);
+  assert.ok(!G.lists().tags.some(x => x.name === 'Biopunk')); assert.ok(!settings.get('books_taxonomy'));
   // Apply this record (an admin's pick) leaves what the enricher set.
   await L.apply('g1', { genres: ['Fantasy'], tags: [], language: 'en' }, {}, { by: 'review', keepFrom: ['assistant', 'web'] });
   b = fields(db, 'g1');
@@ -283,6 +284,12 @@ test('genres and tags (2026-11-27): both from the lists, a tag brings its genre,
   await E.enrichBook('g2');
   b = fields(db, 'g2');
   assert.deepEqual(JSON.parse(b.genres), ['Fantasy']); assert.deepEqual(JSON.parse(b.tags || '[]'), []);
+  // The classifier's labels (2026-12-02) stand like an admin's: the enricher and lookups leave them.
+  await book('g3', 'Dragonflight', 'Anne McCaffrey', { genres: '["Science Fiction"]', sources: '{"genres":"classifier","tags":"classifier"}' });
+  await E.enrichBook('g3');
+  assert.deepEqual(JSON.parse(fields(db, 'g3').genres), ['Science Fiction']);
+  await L.apply('g3', { genres: ['Fantasy'], tags: ['Epic Fantasy'] }, { genres: 'openlibrary', tags: 'openlibrary' }, { by: 'lookup' });
+  assert.deepEqual(JSON.parse(fields(db, 'g3').genres), ['Science Fiction']);
 });
 
 test('Dark Agent, second run (2026-11-27): pages from the same publisher\'s print record; a tidy checked against every record\'s text; no Undo after a later lookup', async t => {

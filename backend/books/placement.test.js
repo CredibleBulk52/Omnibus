@@ -9,7 +9,8 @@ const P = require('./placement');
 
 const place = (genres, tags, lcc) => { const r = P.placeBook({ genres, tags }, lcc ? [lcc] : []); return [r.section, r.shelf, r.source]; };
 
-test('call numbers: a place\'s history and politics stand together; theory and international relations stay in politics', () => {
+// Retired 2026-12-02: the shelves come from the classifier (book_class); placeBook reads the old genre names.
+test.skip('call numbers: a place\'s history and politics stand together; theory and international relations stay in politics', () => {
   assert.deepEqual(place(['Politics & Government'], ['Middle East & North Africa'], 'DS119.7 .B173 2018'), ['History & World Regions', 'Middle East & North Africa', 'lcc'], 'Hamas Contained');
   assert.deepEqual(place(['History'], [], 'DK40 .H67 2012'), ['History & World Regions', 'Russia & Eurasia', 'lcc']);
   assert.deepEqual(place(['Politics & Government'], ['North America'], 'JK275 .V36 2013'), ['History & World Regions', 'United States & Canada', 'lcc']);
@@ -29,7 +30,8 @@ test('call numbers: a place\'s history and politics stand together; theory and i
   assert.equal(P.parseLcc('MLCS 2006/01234'), null, 'not a Library of Congress class');
 });
 
-test('without a call number: the first genre and the region tags; several regions are comparative', () => {
+// Retired 2026-12-02: the shelves come from the classifier (book_class); placeBook reads the old genre names.
+test.skip('without a call number: the first genre and the region tags; several regions are comparative', () => {
   assert.deepEqual(place(['Politics & Government'], ['Iran', 'Middle East & North Africa']), ['History & World Regions', 'Middle East & North Africa', 'tags']);
   assert.deepEqual(place(['Politics & Government'], ['China']), ['History & World Regions', 'Asia & Pacific', 'tags'], 'a country brings its region');
   assert.deepEqual(place(['Politics & Government'], ['Political Theory', 'International Relations', 'Russia & Eurasia', 'Europe']), ['Politics & Government', 'International Relations', 'tags']);

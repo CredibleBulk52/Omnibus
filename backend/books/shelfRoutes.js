@@ -44,6 +44,26 @@ function initShelvesSchema(db) {
   for (const [c, type] of [['rules', 'TEXT'], ['sort', 'TEXT'], ['on_home', 'INTEGER NOT NULL DEFAULT 0'], ['home_order', 'REAL']]) {
     if (!cols.has(c)) db.exec(`ALTER TABLE book_shelves ADD COLUMN ${c} ${type}`);
   }
+  renameRulesOnce(db);
+}
+// Once, at the scheme cutover (2026-12-02): rule shelves' old genre and tag names become today's ("Politics &
+// Government" is Politics and Social Sciences, "Conflict & Peace" is Security & Conflict). → shelves changed, or null.
+function renameRulesOnce(db) {
+  const KEY = 'books_rules_scheme', VERSION = '2026-12-02';
+  try { if (db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY)?.value === VERSION) return null; } catch { return null; }   // no settings table (tests)
+  const G = require('./genres');
+  const walk = g => ({ ...g, rules: g.rules.map(r => (r.rules ? walk(r) : (r.field === 'genre' || r.field === 'tag') && G.currentName(r.value, r.field) ? { ...r, value: G.currentName(r.value, r.field) } : r)) });
+  let n = 0;
+  db.transaction(() => {
+    for (const s of db.prepare('SELECT id, rules FROM book_shelves WHERE rules IS NOT NULL').all()) {
+      let g = null; try { g = JSON.parse(s.rules); } catch { continue; }
+      if (!g || !Array.isArray(g.rules)) continue;
+      const next = JSON.stringify(walk(g));
+      if (next !== s.rules) { db.prepare('UPDATE book_shelves SET rules = ? WHERE id = ?').run(next, s.id); n++; }
+    }
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(KEY, VERSION);
+  })();
+  return n;
 }
 
 // cardsFor(ids): the library's book cards in that order (routes.js listCards). monitor: the downloader's series
@@ -546,4 +566,4 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   return { nightstandOf, view, summary };
 }
 
-module.exports = { registerShelfRoutes, initShelvesSchema };
+module.exports = { registerShelfRoutes, initShelvesSchema, renameRulesOnce };

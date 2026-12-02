@@ -343,7 +343,8 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   // The genres and tags to write from an answer: what changed, kept consistent (a tag brings its genre). A list an
   // admin edited (or locked) stays; the other is fitted to it. → { genres?: {value, was}, tags?: {value, was} }
   function labelsFor(b, answer, locked, srcOf) {
-    const fixedG = locked.has('genres') || srcOf.genres === 'edit', fixedT = locked.has('tags') || srcOf.tags === 'edit';
+    // The classifier's labels (classifier.js, 2026-12-02) stand like an admin's: the enricher no longer changes them.
+    const fixedG = locked.has('genres') || ['edit', 'classifier'].includes(srcOf.genres), fixedT = locked.has('tags') || ['edit', 'classifier'].includes(srcOf.tags);
     const oldG = parse(b.genres, []), oldT = parse(b.tags, []);
     if ((fixedG && fixedT) || (!answer.genres.length && !answer.tags.length)) return {};
     const T = G.taxonomy();

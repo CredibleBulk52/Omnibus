@@ -171,3 +171,69 @@ test('the backlog: sure and likely answers applied per book with Undo; unsure an
   // After the undo the books are backlog again; their answers are reused, not asked again.
   assert.deepEqual(K.backlogItems().map(i => i.item).sort(), ['ie', 'series:pern']);
 });
+
+test('the cutover (step 2): a row becomes the book\'s genres, tags and audience; Undo puts them back; an admin\'s choice and back to the classifier; kind disagreements wait', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, audience, description, first_published, pages, field_sources) VALUES
+      ('ie', 'Impossible Exodus', 'impossible exodus', 'nonfiction', '["History","Society & Culture"]', '["Judaism"]', 'adult', 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.', '2017', 320, '{"genres":"openlibrary"}'),
+      ('ou', 'Outlander', 'outlander', 'nonfiction', '["Romance"]', '[]', 'adult', 'A nurse from 1945 walks through standing stones into 1743 Scotland and falls in love with Jamie Fraser.', '1991', 850, '{}');`);
+  const answers = {
+    ie: '{"kind":"nonfiction","subject":"History","shelf":"20th century","topics":["Migration & Diaspora"],"second":{"subject":"Politics and Social Sciences","shelf":"Society"},"mainPlace":"Israel & Palestine","confidence":"sure","reason":"x","propose":[]}',
+    ou: '{"kind":"fiction","genre":"Historical Fiction","secondGenre":"Romance","tags":["Time Travel"],"period":"Early modern","confidence":"sure","reason":"x","propose":[]}',
+  };
+  const ai = { complete: async ({ prompt }) => ({ text: /Impossible Exodus/.test(prompt.slice(0, 200)) ? answers.ie : answers.ou, model: 'stub-model' }) };
+  const K = C.createClassifier({ db, ai, aiReady: () => true, callCost: () => 0.01 });
+  K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  const labels = id => { const b = db.prepare('SELECT genres, tags, audience, kind, field_sources FROM books WHERE id = ?').get(id); return { genres: JSON.parse(b.genres), tags: JSON.parse(b.tags), audience: b.audience, kind: b.kind, src: JSON.parse(b.field_sources) }; };
+  let ie = labels('ie');
+  assert.deepEqual([ie.genres, ie.tags, ie.src.genres], [['History', 'Politics and Social Sciences'], ['20th century', 'Society', 'Migration & Diaspora', 'Israel & Palestine', 'Middle East & North Africa'], 'classifier']);
+  // Outlander is filed as non-fiction here: the classifier's "fiction" waits for an admin, and Apply settles it.
+  const [rv] = K.reviewList();
+  assert.ok(rv.proposal.flags.includes('The classifier says fiction; the book is filed as non-fiction'));
+  K.applyReview(rv.id);
+  const ou = labels('ou');
+  assert.deepEqual([ou.kind, ou.genres, ou.tags], ['fiction', ['Historical Fiction', 'Romance'], ['Time Travel', 'Early modern']]);
+  // An admin's choice on the book page, then back to the classifier.
+  assert.throws(() => K.setByAdmin('ou', { home: 'Science Fiction', second: 'Fantasy' }), /never paired/);
+  assert.throws(() => K.setByAdmin('ie', { home: 'History', shelf: 'Society' }), /Choose a shelf in History/);
+  let v = K.setByAdmin('ie', { home: 'Politics and Social Sciences', shelf: 'Society', second: 'History', secondShelf: '20th century' });
+  assert.deepEqual([v.home, v.shelf, v.second, v.secondShelf, v.source, v.regions], ['Politics and Social Sciences', 'Society', 'History', '20th century', 'admin', ['Middle East & North Africa']]);
+  assert.deepEqual(labels('ie').genres, ['Politics and Social Sciences', 'History']);
+  v = K.clearAdmin('ie');
+  assert.deepEqual([v.home, v.source], ['History', 'classifier']);
+  // Undo the backlog run: the book's own labels come back as they were.
+  const run = K.runs().find(r => r.kind === 'backlog');
+  K.undoRun(run.id);
+  ie = labels('ie');
+  assert.deepEqual([ie.genres, ie.tags, ie.src.genres], [['History', 'Society & Culture'], ['Judaism'], 'openlibrary']);
+  assert.equal(K.viewOf('ie'), null);
+  // The cutover writes every row's labels once.
+  db.prepare("UPDATE books SET genres = '[]' WHERE id = 'ou'").run();
+  assert.equal(K.cutoverOnce(), null, 'done when the classifier started');
+  db.prepare("DELETE FROM settings WHERE key = 'books_class_cutover'").run();
+  assert.equal(K.cutoverOnce(), 1);
+  assert.deepEqual(labels('ou').genres, ['Historical Fiction', 'Romance']);
+  assert.equal(K.cutoverOnce(), null, 'once');
+  // A row step 1 applied against the book's kind waits for review at the cutover instead.
+  db.prepare("UPDATE books SET kind = 'nonfiction' WHERE id = 'ou'").run();
+  db.prepare("DELETE FROM settings WHERE key = 'books_class_cutover'").run();
+  K.cutoverOnce();
+  assert.equal(K.viewOf('ou'), null);
+  assert.ok(K.reviewList().some(r => r.bookId === 'ou' && r.proposal.flags.includes('The classifier says fiction; the book is filed as non-fiction')));
+});
+
+test('rule shelves at the cutover: old genre and tag names become the scheme\'s, once', () => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+  const { initShelvesSchema, renameRulesOnce } = require('./shelfRoutes');
+  initShelvesSchema(db);
+  const rules = { op: 'and', rules: [{ field: 'genre', operator: 'is', value: 'Politics & Government' }, { op: 'or', rules: [{ field: 'tag', operator: 'is', value: 'Conflict & Peace' }, { field: 'tag', operator: 'is', value: 'Iraq' }] }] };
+  db.prepare("INSERT INTO book_shelves (id, owner_id, name, visibility, rules) VALUES ('s1', 'u', 'Middle East politics', 'library', ?)").run(JSON.stringify(rules));
+  assert.equal(renameRulesOnce(db), null, 'already done when the shelves were set up');
+  db.prepare("DELETE FROM settings").run();
+  assert.equal(renameRulesOnce(db), 1);
+  const now = JSON.parse(db.prepare("SELECT rules FROM book_shelves WHERE id = 's1'").get().rules);
+  assert.deepEqual([now.rules[0].value, now.rules[1].rules[0].value, now.rules[1].rules[1].value], ['Politics and Social Sciences', 'Security & Conflict', 'Iraq']);
+});

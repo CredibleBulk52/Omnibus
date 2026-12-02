@@ -128,34 +128,21 @@ export function EnricherPanel({ onChanged }) {
 }
 
 // ── Genres and tags (2026-11-27: two lists; user: broad genres, the specific ones as tags) ──
-const GKIND = { fiction: 'Fiction', nonfiction: 'Nonfiction' };
-const words = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+const GKIND = { fiction: 'Fiction', nonfiction: 'Non-fiction' };
+// The lists, read-only (2026-12-02; user: the scheme is fixed in code, suggested terms are added in a new version).
+// Books get their genres and tags from the classifier (Classifier, above); the AI retag is retired.
 export function GenresPanel() {
-  const [d, error, load, setError] = usePolled('/api/admin/bookshelf/genres/status', useCallback(x => x?.job?.running, []));
-  const [show, setShow] = useState(false);
-  const [draft, setDraft] = useState(null);
-  const [saved, setSaved] = useState('');
-  const [saving, setSaving] = useState(false);
-  const go = async body => { setError(''); try { await post('/api/admin/bookshelf/genres/retag', body); } catch (e) { setError(e.message); } load(); };
-  const save = async body => {
-    setSaving(true); setError(''); setSaved('');
-    try {
-      const r = await getJson('/api/admin/bookshelf/genres', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      setSaved(`Saved. ${plural(r.changed || 0, 'book')} moved onto the lists.`); setDraft(null); load();
-    } catch (e) { setError(e.message); }
-    setSaving(false);
-  };
+  const [d, error] = usePolled('/api/admin/bookshelf/genres/status', useCallback(() => false, []));
+  const [show, setShow] = useState(true);
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
-  const running = d.job?.running;
   const tagsOf = g => d.tags.filter(t => t.genre === g);
   const chip = t => <li key={t.name}><Link to={`/books/tag/${encodeURIComponent(t.name)}`}>{t.name}</Link> <span>{t.books}</span></li>;
   return (
     <div className="bka-genrepanel">
-      <p className="bka-hint">Books use {d.genres.length} broad genres (1 to 3 a book: the shelves) and {d.tags.length} tags (up to 8: the specifics, such as Space Opera; for nonfiction also the region and country).
-        {' '}A tag belongs to a genre and brings it with it. Lookups map the sources' subjects onto both lists; a retag asks the AI instead.{d.edited ? ' The lists have been edited.' : ''}{' '}
-        <button type="button" className="bka-linkbtn" onClick={() => setShow(s => !s)}>{show ? 'Hide the lists' : 'Show the lists'}</button>{' · '}
-        <button type="button" className="bka-linkbtn" onClick={() => { setDraft(draft ? null : { genres: d.genres.map(({ id, name, kind, note, words: w }) => ({ id, name, kind, note, words: (w || []).join(', ') })), tags: d.tags.map(({ books, words: w, ...t }) => ({ ...t, words: (w || []).join(', ') })) }); setShow(false); setSaved(''); }}>{draft ? 'Close the editor' : 'Edit the lists'}</button></p>
-      {show && !draft && (
+      <p className="bka-hint">The lists are the Omnibus scheme: {d.genres.filter(g => g.kind === 'fiction').length} fiction genres and {d.genres.filter(g => g.kind === 'nonfiction').length} non-fiction subjects, each with its shelves and topics.
+        A book's genres are its home and at most one second that earns its place; the classifier gives them (<em>Classifier</em>, above). The lists are fixed: terms the classifier suggests are added in a new version.{' '}
+        <button type="button" className="bka-linkbtn" onClick={() => setShow(s => !s)}>{show ? 'Hide the lists' : 'Show the lists'}</button></p>
+      {show && (
         <div className="bka-genre-list">
           {Object.entries(GKIND).map(([k, label]) => (
             <div key={k}><h4>{label}</h4>
@@ -166,89 +153,14 @@ export function GenresPanel() {
           ))}
           <div><h4>Tags for any genre</h4><ul className="bka-tag-list">{tagsOf(null).filter(t => !t.group).map(chip)}</ul></div>
           {[...new Set(d.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => (
-            <div key={g}><h4>{GROUP_NAME[g] || g} <span className="bka-hint">({d.tags.find(t => t.group === g)?.kind === 'nonfiction' ? 'nonfiction only' : 'any book'}{g === 'Country' ? '; a country brings its region' : ''})</span></h4>
+            <div key={g}><h4>{GROUP_NAME[g] || g} <span className="bka-hint">({d.tags.find(t => t.group === g)?.kind === 'nonfiction' ? 'non-fiction only' : 'any book'}{g === 'Country' ? '; a country brings its region' : ''})</span></h4>
               <ul className="bka-tag-list">{d.tags.filter(t => !t.genre && t.group === g).map(chip)}</ul></div>))}
         </div>
       )}
-      {draft && <ListsEditor draft={draft} setDraft={setDraft} saving={saving} onSave={() => save({ genres: draft.genres.map(g => ({ ...g, words: words(g.words) })), tags: draft.tags.map(t => ({ ...t, genre: t.genre || null, words: words(t.words) })) })}
-        onReset={() => save({ reset: true })} />}
-      {saved && <p className="bka-job" role="status">{saved}</p>}
-      <NoKey ready={d.ready} />
-      <p className="bka-hint">{d.pending ? `${plural(d.pending, 'book')} not yet tagged by the AI from these lists (all: ${estimate(d.pending, d.perBook)}).` : 'Every book is tagged from these lists.'}</p>
-      <div className="bka-actions">
-        <button type="button" className="bks-btn" disabled={running || !d.ready || !d.pending} onClick={() => go({ test: true })}>Retag 30 (test)</button>
-        {d.pendingByKind?.nonfiction > 0 && <button type="button" className="bks-btn bks-btn-primary" disabled={running || !d.ready} onClick={() => go({ kind: 'nonfiction' })}
-          title={`The nonfiction tags were extended on 2026-12-01 (regions, countries, religions, topics): ${estimate(d.pendingByKind.nonfiction, d.perBook)}`}>Retag nonfiction {d.pendingByKind.nonfiction.toLocaleString()}</button>}
-        <button type="button" className={`bks-btn${d.pendingByKind?.nonfiction ? '' : ' bks-btn-primary'}`} disabled={running || !d.ready || !d.pending} onClick={() => go({})}>Retag all {d.pending ? d.pending.toLocaleString() : ''}</button>
-        {running && <button type="button" className="bks-btn" onClick={() => post('/api/admin/bookshelf/enricher/stop').then(load)}>Stop</button>}
-      </div>
-      <JobLine job={d.job} />
-      <p className="bka-hint">Each retag can be undone from <em>Metadata checks › Recent runs</em>. Genres and tags you set by hand stay.</p>
-      {error && <p className="bka-error" role="alert">{error}</p>}
     </div>
   );
 }
 
-// The two lists, edited in place. Renaming keeps every book's label (it follows the new name); removing a name takes
-// it off every book; "words" are what the sources call it, for lookups ("solar punk, solarpunk fiction").
-function ListsEditor({ draft, setDraft, saving, onSave, onReset }) {
-  const [confirmReset, setConfirmReset] = useState(false);
-  const setG = (i, k, v) => setDraft(x => {
-    const genres = x.genres.map((g, j) => (j === i ? { ...g, [k]: v } : g));
-    // A renamed genre keeps its tags.
-    const tags = k === 'name' ? x.tags.map(t => (t.genre === x.genres[i].name ? { ...t, genre: v } : t)) : x.tags;
-    return { genres, tags };
-  });
-  const setT = (i, k, v) => setDraft(x => ({ ...x, tags: x.tags.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }));
-  const dropG = i => setDraft(x => ({ genres: x.genres.filter((_, j) => j !== i), tags: x.tags.map(t => (t.genre === x.genres[i].name ? { ...t, genre: null } : t)) }));
-  const dropT = i => setDraft(x => ({ ...x, tags: x.tags.filter((_, j) => j !== i) }));
-  const addG = kind => setDraft(x => ({ ...x, genres: [...x.genres, { id: '', name: '', kind, note: '', words: '' }] }));
-  const addT = genre => setDraft(x => ({ ...x, tags: [...x.tags, { id: '', name: '', genre, words: '' }] }));
-  // group: the regions and countries (nonfiction only, 2026-12-01) are listed in their own sections.
-  const tagRows = (genre, group = null) => draft.tags.map((t, i) => [t, i]).filter(([t]) => (t.genre || null) === genre && (t.group || null) === group).map(([t, i]) => (
-    <div key={`t${i}`} className="bka-list-row bka-list-tag">
-      <input aria-label="Tag" value={t.name} placeholder="Tag name" onChange={e => setT(i, 'name', e.target.value)} />
-      <select aria-label="Its genre" value={t.genre || ''} onChange={e => setT(i, 'genre', e.target.value || null)}>
-        <option value="">Any genre</option>{draft.genres.map(g => <option key={g.name} value={g.name}>{g.name}</option>)}
-      </select>
-      <input aria-label="Words the sources use" value={t.words} placeholder="Also matches (comma-separated)" onChange={e => setT(i, 'words', e.target.value)} />
-      <button type="button" className="bks-btn bka-small" onClick={() => dropT(i)}>Remove</button>
-    </div>
-  ));
-  return (
-    <div className="bka-lists-editor">
-      {Object.entries(GKIND).map(([k, label]) => (
-        <section key={k}>
-          <h4>{label} genres</h4>
-          {draft.genres.map((g, i) => [g, i]).filter(([g]) => g.kind === k).map(([g, i]) => (
-            <div key={`g${i}`} className="bka-list-genre">
-              <div className="bka-list-row">
-                <input aria-label="Genre" value={g.name} placeholder="Genre name" onChange={e => setG(i, 'name', e.target.value)} />
-                <input aria-label="What it covers" value={g.note} placeholder="What it covers" onChange={e => setG(i, 'note', e.target.value)} />
-                <input aria-label="Words the sources use" value={g.words} placeholder="Also matches (comma-separated)" onChange={e => setG(i, 'words', e.target.value)} />
-                <button type="button" className="bks-btn bka-small" onClick={() => dropG(i)}>Remove</button>
-              </div>
-              {tagRows(g.name)}
-              <button type="button" className="bka-linkbtn" onClick={() => addT(g.name)}>Add a tag to {g.name || 'this genre'}</button>
-            </div>
-          ))}
-          <button type="button" className="bks-btn bka-small" onClick={() => addG(k)}>Add a {label.toLowerCase()} genre</button>
-        </section>
-      ))}
-      <section><h4>Tags for any genre</h4>{tagRows(null)}<button type="button" className="bka-linkbtn" onClick={() => addT(null)}>Add a tag</button></section>
-      {[...new Set(draft.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => <section key={g}><h4>{GROUP_NAME[g] || g} ({draft.tags.find(t => t.group === g)?.kind === 'nonfiction' ? 'nonfiction only' : 'any book'})</h4>{tagRows(null, g)}
-        <button type="button" className="bka-linkbtn" onClick={() => setDraft(x => ({ ...x, tags: [...x.tags, { id: '', name: '', genre: null, words: '', kind: 'nonfiction', group: g }] }))}>Add a {g === 'Country' ? 'country' : 'region'}</button></section>)}
-      <p className="bka-hint">Saving puts every book on the lists: a renamed genre or tag follows on its books, a removed one comes off them. A removed genre's tags become tags for any genre.</p>
-      <div className="bka-actions">
-        <button type="button" className="bks-btn bks-btn-primary" disabled={saving} onClick={onSave}>{saving ? 'Saving…' : 'Save the lists'}</button>
-        {!confirmReset ? <button type="button" className="bks-btn" disabled={saving} onClick={() => setConfirmReset(true)}>Back to the built-in lists…</button>
-          : <><button type="button" className="bks-btn bka-danger" disabled={saving} onClick={onReset}>Yes, use the built-in lists</button><button type="button" className="bks-btn" onClick={() => setConfirmReset(false)}>Cancel</button></>}
-      </div>
-    </div>
-  );
-}
-
-// ── Books without details ──────────────────────────────────────────
 const GAPS = [['notLookedUp', 'Not looked up'], ['review', 'Waiting for review'], ['none', 'No match found'], ['fileName', 'Known only by a file name'],
   ['noDescription', 'No description'], ['noCover', 'No cover'], ['noGenres', 'No genres'], ['noAuthor', 'No author']];
 export function WithoutDetailsPanel() {
@@ -754,7 +666,7 @@ function HomeBooks({ home }) {
   </table>;
 }
 
-// ── The classifier (2026-12-02, step 1 of the cutover): classify the library, check it, review the rest; nothing visible changes yet ──
+// ── The classifier (2026-12-02): classify the library, check it, review the rest (since the cutover, its answers are the books' genres and tags) ──
 export function ClassifierPanel() {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
   const [onlyFlags, setOnlyFlags] = useState(false), [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null);
@@ -771,7 +683,8 @@ export function ClassifierPanel() {
         a novel gets <strong>a home genre</strong>, a second genre only when it earns its place, and a few tags; a non-fiction book gets <strong>a subject and one of its shelves</strong>, a second subject only when it earns its place, and its main place (Regional Studies).
         Young-adult and children's books get a second copy in their own view. A series is decided once for all its books.</p>
       <p className="bka-hint"><strong>Sure and likely answers are applied</strong>; unsure answers and conflicts (such as a call number that disagrees) wait below for you. Books whose genres or tags you changed by hand are never classified.
-        Every run can be undone. <strong>Nothing on the library pages changes yet:</strong> check the results here first; the pages switch over in the next step.</p>
+        Every run can be undone, which puts the books' genres and tags back as they were. The classifier's answers are the books' genres and tags, and the Fiction and Non-fiction Libraries shelve by them;
+        lookups and the enricher no longer change them. Change one book on its page (Details › Shelved in).</p>
       <NoKey ready={d.ready} task="Book Classifier" />
 
       <h3 className="bka-sub">The library</h3>
@@ -798,7 +711,7 @@ export function ClassifierPanel() {
 
       {d.review.length > 0 && <>
         <h3 className="bka-sub">Waiting for you ({d.review.length})</h3>
-        <p className="bka-hint">Apply the answer as it stands, or skip it to leave the book unclassified. Changing an answer by hand comes with the book page's controls in the next step.</p>
+        <p className="bka-hint">Apply the answer as it stands (it also settles fiction or non-fiction), or skip it to leave the book unclassified. To change an answer, apply or skip it, then use the book page (Details › Shelved in).</p>
         <AnswerRows rows={d.review} busy={busy || running} onApply={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/apply`))} onSkip={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/dismiss`))} />
       </>}
 

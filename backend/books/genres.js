@@ -1,7 +1,7 @@
 'use strict';
 // ─── Books: genres and tags (2026-11-27; user: "there is value with broad genres like Sci-Fi. Maybe more specific
 // ones should be tags") ───
-// Two levels, both fixed lists an admin can change (Manage library › Genres):
+// Two levels, both fixed lists (since 2026-12-02 the Omnibus scheme, kept in code; Manage library shows them read-only):
 //   genres  the shelves: broad (Science Fiction, History), 1 to 3 a book, every book at least one. Discover's
 //           rows, the library filters and the genre pages use them.
 //   tags    the specifics (Space Opera, Military History, Short Stories): up to 6 a book, each belonging to one
@@ -10,41 +10,50 @@
 // Subjects from Open Library, Hardcover, Google Books and the files are mapped onto the lists by the words the
 // sources use; what maps to nothing is dropped (free source tags were mostly noise: "Owned", other languages).
 // Kind (fiction / nonfiction) and audience are separate fields.
-// The lists are kept in code (the defaults) and, once an admin edits them, in the setting books_taxonomy (set
-// with setTaxonomy at start and on every save). genreVersion() changes with the lists, so books can be mapped again.
+// The lists are kept in code. Admin-edited lists (the setting books_taxonomy, 2026-11-27 to 2026-12-01) are no longer
+// read: the scheme replaced them. genreVersion() changes with the lists, so books can be mapped again. Books the
+// classifier has placed (field source 'classifier') keep its labels: classifier.js writes them, not the mapping.
 const crypto = require('crypto');
 
-const BASE_VERSION = '2026-12-01b';  // 2026-12-01: nonfiction tags, regions and countries; b: the agreed vocabulary (claude/BOOKS_METADATA_PLAN.md)
+const BASE_VERSION = '2026-12-02';    // 2026-12-02: the Omnibus scheme (scheme.js; claude/BOOKS_METADATA_PLAN.md, cutover step 2)
+// The lists are the Omnibus scheme (user, 2026-12-01/02): 11 fiction genres and 17 non-fiction subjects. A book's
+// genres are its home and at most one earned second; the classifier (classifier.js) decides them, and these words only
+// place a book that has not been classified yet. The lists are fixed in code since 2026-12-02 (shown read-only).
 // [name, kind, words the sources use, what it covers]
 const DEFAULT_GENRES = [
   ['Science Fiction', 'fiction', /science[ -]?fiction|\bsci-?fi\b|\bsf\b|speculative fiction/i, 'Futures, space, science and technology; strange worlds explained by science (bred dragons on a colony world are science fiction)'],
   ['Fantasy', 'fiction', /\bfantasy\b/i, 'Magic and invented worlds, where the impossible is not explained by science'],
-  ['Horror', 'fiction', /\bhorror\b|ghost stor/i, 'Fear, the supernatural, dread'],
+  ['Horror', 'fiction', /\bhorror\b|ghost stor/i, 'Fear, the supernatural, dread as the point of the book'],
   ['Mystery & Crime', 'fiction', /\bmyster(y|ies)\b|detective|whodunit|crime fiction|\bcrime\b.*fiction|fiction.*\bcrime\b|\bnoir\b/i, 'A crime or puzzle, and those who solve or commit it'],
   ['Thriller', 'fiction', /thriller|suspense|espionage|spy (fiction|stories)/i, 'Suspense, danger, espionage'],
   ['Romance', 'fiction', /romance|love stories/i, 'The love story is the main plot; a love story inside another genre is the tag Love Story'],
-  ['Historical Fiction', 'fiction', /historical fiction|fiction.*historical|historical novel/i, 'Set in a real past that is the main draw (no magic or science fiction as the point)'],
-  ['Literary Fiction', 'fiction', /\bliterary fiction\b|\bliterature\b(?!.*(history|criticism))/i, 'Character- and style-driven novels that fit no genre above'],
+  ['Historical Fiction', 'fiction', /historical fiction|fiction.*historical|historical novel/i, 'Set in a real past that is the main draw'],
+  ['Literary Fiction', 'fiction', /\bliterary fiction\b/i, 'Character- and style-driven novels that fit no genre above'],
   ['Humor', 'fiction', /\bhumou?r\b|comic (fiction|novel)|satire/i, 'Comic novels and satire'],
-  ['History', 'nonfiction', /(?<!alternat(?:e|ive) )\bhistory\b|historical(?! fiction| novel)/i, 'The past, from any period'],
-  ['Politics & Government', 'nonfiction', /politic|government|public administration|democracy|nationalism|ideolog/i, 'Political systems, ideas, parties and diplomacy'],
-  ['Economics & Business', 'nonfiction', /econom|finance|capitalism|business|management/i, 'Economies, money, business'],
-  ['Philosophy', 'nonfiction', /philosoph|ethics|existential/i, 'Ideas, ethics, thought'],
-  ['Religion', 'nonfiction', /religio|theolog|islam|christian|judaism|buddhis|bible|protestant/i, 'Faiths, theology, scripture'],
-  ['Science', 'nonfiction', /(?<!(?:political|social|library|military|computer|information|health|cognitive|behavioral|behavioural) )\bscience\b(?! fiction)|physics|biology|chemistry|astronomy|mathematic/i, 'The natural sciences and mathematics'],
-  ['Nature & Environment', 'nonfiction', /nature|environment|ecolog|climate|natural history/i, 'The natural world and climate'],
-  ['Technology', 'nonfiction', /technolog|computer|engineering|internet|artificial intelligence/i, 'Computing, engineering, the internet'],
-  ['Biography & Memoir', 'nonfiction', /biograph|memoir|autobiograph/i, 'Lives, told by others or themselves'],
-  ['Society & Culture', 'nonfiction', /social science|sociolog|anthropolog|cultur|gender|feminis|social movements/i, 'Sociology, anthropology, culture'],
-  ['Law', 'nonfiction', /\blaw\b|legal|jurisprudence/i, 'Legal systems and cases'],
-  ['Psychology', 'nonfiction', /psycholog|mental health|neuroscience/i, 'The mind and behaviour'],
-  ['Art & Design', 'nonfiction', /\bart\b|\barts\b|design|architecture|photograph|museum/i, 'Art, architecture, design, photography'],
-  ['Travel', 'nonfiction', /\btravel\b|guidebook/i, 'Places and journeys'],
-  ['Self-Help', 'nonfiction', /self-help|self help|personal development|productivity/i, 'Personal development'],
-  ['Reference', 'nonfiction', /reference|dictionar|encyclopedi|handbook/i, 'Dictionaries, handbooks, guides'],
+  ['Poetry', 'fiction', /\bpoetry\b|\bpoems\b/i, 'Poems: collections, long poems, verse'],
+  ['Drama', 'fiction', /\bdrama\b|\bplays\b/i, 'Plays written for the stage or screen'],
+  ['History', 'nonfiction', /(?<!alternat(?:e|ive) )\bhistory\b|historical(?! fiction| novel)/i, 'Past events, eras, civilisations and historical figures'],
+  ['Science, Technology and Nature', 'nonfiction', /(?<!(?:political|social|library|military|computer|information|health|cognitive|behavioral|behavioural) )\bscience\b(?! fiction)|physics|biology|chemistry|astronomy|mathematic|technolog|computer|engineering|internet|artificial intelligence|nature|environment|ecolog|climate|natural history/i, 'Natural sciences, technology and the natural world'],
+  ['Politics and Social Sciences', 'nonfiction', /politic|government|public administration|democracy|nationalism|ideolog|social science|sociolog|anthropolog|\blaw\b|legal|jurisprudence|psycholog/i, 'Government, international relations, law, society and psychology'],
+  ['Business and Economics', 'nonfiction', /econom|finance|capitalism|business|management/i, 'Markets, finance, management and economic theory'],
+  ['Philosophy and Religion', 'nonfiction', /philosoph|ethics|existential|religio|theolog|islam|christian|judaism|buddhis|bible|protestant/i, 'Ethics, logic, metaphysics, theology and spiritual traditions'],
+  ['Arts, Culture and Humanities', 'nonfiction', /\bart\b|\barts\b|design|architecture|photograph|museum|literary criticism|linguistics|\bmusic\b/i, 'Visual arts, music, literature, language and cultural criticism'],
+  ['Biography and Autobiography', 'nonfiction', /biograph|autobiograph/i, 'A whole life: told by another author (biography) or by the subject from childhood on (autobiography)'],
+  ['Memoir', 'nonfiction', /memoir/i, 'The author\'s own account of one part of their life: years in office, a war, a journey, an illness'],
+  ['Journalism and True Crime', 'nonfiction', /true crime|journalism|reportage/i, 'Real-world reporting, investigation and true crime'],
+  ['Travel Writing', 'nonfiction', /\btravel\b|guidebook/i, 'Journeys, places and cultures; travel guides'],
+  ['Essays', 'nonfiction', /\bessays\b/i, 'Collections of essays and reflections'],
+  ['Self-Help and Personal Development', 'nonfiction', /self-help|self help|personal development|productivity/i, 'Habits, productivity, mindset and personal growth'],
+  ['Health and Wellness', 'nonfiction', /\bhealth\b|fitness|nutrition|\bdiet\b|medicine|wellness/i, 'Fitness, nutrition, medicine and mental well-being'],
+  ['How-To, Crafts and Hobbies', 'nonfiction', /\bcrafts?\b|hobbies|how-to|do-it-yourself|\bdiy\b|gardening/i, 'Practical skills, DIY and pastimes'],
+  ['Food and Drink', 'nonfiction', /cook(ing|ery|books?)|recipes|\bwine\b|gastronom/i, 'Cookbooks, culinary history and drinks'],
+  ['Parenting and Relationships', 'nonfiction', /parenting|child rearing|relationships|marriage/i, 'Family life, raising children and relationships'],
+  ['Reference', 'nonfiction', /reference|dictionar|encyclopedi|handbook/i, 'Dictionaries, handbooks and guides to look things up in'],
 ];
-// [name, genre (null: any genre), words the sources use]
+const NF = { kind: 'nonfiction' }, SHELF = { kind: 'nonfiction', group: 'Shelf' }, FIC = { kind: 'fiction' };
+// [name, genre (null: any genre), words the sources use, extras]
 const DEFAULT_TAGS = [
+  // Fiction: each genre's subgenres
   ['Space Opera', 'Science Fiction', /space opera/i],
   ['Military SF', 'Science Fiction', /military (science fiction|sf|sci-?fi)|science fiction\s*\/\s*military/i],
   ['Hard SF', 'Science Fiction', /hard (science fiction|sf|sci-?fi)|science fiction\s*\/\s*hard/i],
@@ -53,7 +62,7 @@ const DEFAULT_TAGS = [
   ['Post-Apocalyptic', 'Science Fiction', /post-?apocalyp|apocalyptic/i],
   ['First Contact', 'Science Fiction', /first contact|alien contact|human-alien encounters/i],
   ['Alternate History', 'Science Fiction', /alternat(e|ive) histor/i],
-  ['Planetary Romance', 'Science Fiction', /planetary romance|sword (&|and) planet/i],   // 2026-12-01b (Pern)
+  ['Planetary Romance', 'Science Fiction', /planetary romance|sword (&|and) planet/i],
   ['Epic Fantasy', 'Fantasy', /epic fantasy|high fantasy|fantasy\s*\/\s*epic/i],
   ['Urban Fantasy', 'Fantasy', /urban fantasy|paranormal|fantasy\s*\/\s*urban/i],
   ['Grimdark', 'Fantasy', /grimdark|dark fantasy|fantasy\s*\/\s*dark/i],
@@ -65,61 +74,65 @@ const DEFAULT_TAGS = [
   ['Espionage', 'Thriller', /espionage|spy (fiction|stories)|\bspies\b/i],
   ['Techno-Thriller', 'Thriller', /techno-?thriller|thrillers?\s*\/\s*technological/i],
   ['Psychological', 'Thriller', /psychological (thriller|suspense|fiction)/i],
-  ['Military History', 'History', /military history|\bwarfare\b|world war|\bwars?\b.*history|military art/i],
-  // Ancient History and Medieval History became the periods Ancient and Medieval (2026-12-01b; TAG_RENAMED).
-  ['Cold War', 'History', /cold war/i],
-  ['International Relations', 'Politics & Government', /international relations|foreign (policy|relations)|geopolitic|globali[sz]ation|world politics|diplomacy/i],
-  ['Political Theory', 'Politics & Government', /political (theory|philosophy|thought)/i],
-  // Nonfiction, 2026-12-01 (user: "we may have to firm up the tags for non-fiction especially"; only eight were in use
-  // on 206 nonfiction books, so the AI review chose near misses: Police Procedural on a geopolitics book).
-  ['Political Economy', 'Politics & Government', /political economy|economic policy|international economic relations/i],
-  ['Security & Terrorism', 'Politics & Government', /terroris|national security|security, international|international security|counterterror|insurgen|intelligence service/i],
-  ['Conflict & Peace', 'Politics & Government', /\bpeace\b|peace-?building|conflict (resolution|management)|civil war|ethnic conflict|political violence|arab-israeli conflict/i],
-  ['Development', 'Politics & Government', /economic development|developing countries|development studies|resource curse|foreign aid|poverty/i],
-  ['Human Rights', 'Politics & Government', /human rights|civil rights/i],
-  ['International Law', 'Law', /international law|law of nations|public international law/i],
-  // Modern History went (2026-12-01b): on 97 books it told nothing; the periods say when.
-  ['Colonialism & Empire', 'History', /coloni[sz]|imperialis|\bempires?\b|decoloni/i],
-  ['Revolutions', 'History', /\brevolutions?\b(?! in (science|technology))|arab spring/i],
-  ['Islam', 'Religion', /\bislam|muslim|qur.?an|koran|wahhab|sharia/i],
-  ['Christianity', 'Religion', /christian|church history|protestant|catholic|evangelical|\bbible\b|new testament/i],
-  ['Judaism', 'Religion', /judaism|jewish|\bjews\b|torah|talmud/i],
-  ['Buddhism', 'Religion', /buddhis/i],
-  ['Hinduism', 'Religion', /hindu/i],
-  ['Religion & Politics', 'Religion', /religion and politics|political (islam|theology)|islamism|religious (right|nationalism|fundamentalism)|church and state/i],
-  // The agreed vocabulary (2026-12-01b): Philosophy, Economics and Law get topics of their own.
-  ['Philosophers', 'Philosophy', /\bphilosophers\b/i],
-  ['Ethics', 'Philosophy', /\bethics\b|moral philosophy/i],
-  ['Movements & Ideas', 'Philosophy', /existentialism|humanism|utopia|stoicism|pragmatism/i],
-  ['Economic Theory', 'Economics & Business', /economic theory|microeconomics|macroeconomics|neoliberalism/i],
-  ['Economic History', 'Economics & Business', /economic history/i],
-  ['Constitutional Law', 'Law', /constitutional law|constitutional history/i],
-  ['Gender & Women', 'Society & Culture', /\bwomen\b|feminis|\bgender\b/i],
-  ['Migration & Diaspora', 'Society & Culture', /emigration|immigration|migration|diaspora|refugee|exile/i],
-  ['Race & Ethnicity', 'Society & Culture', /race relations|racism|\bethnicity\b|ethnic (groups|relations)|african americans/i],
-  ['Social Movements', 'Society & Culture', /social movements|protest movements|\bactivism\b/i],
-  ['Business & Marketing', 'Economics & Business', /marketing|advertising|branding|entrepreneur|business management|^management\b/i],
-  // Forms and themes found in any genre (Time Travel: Outlander is romance, not science fiction).
-  ['Time Travel', null, /time travel/i],
+  // Fiction: tags for any genre (Science Fantasy says a science fiction or fantasy book mixes the two: they never pair)
+  ['Science Fantasy', null, /science fantasy/i, FIC],
+  ['Love Story', null, /love stor(y|ies)|romantic (comedy|fiction)/i, FIC],
+  ['War', null, /war (stories|fiction)|military fiction/i, FIC],
+  ['Coming of Age', null, /coming of age|bildungsroman/i, FIC],
+  ['Adventure', null, /adventure (stories|fiction)|action (&|and) adventure/i, FIC],
+  ['Classics', null, /\bclassics?\b/i, FIC],
+  ['Time Travel', null, /time travel/i, FIC],
+  // Forms, decided for each book (never a whole series)
+  ['Novella', null, /\bnovellas?\b/i, FIC],
   ['Short Stories', null, /short stories/i],
   ['Anthology', null, /antholog/i],
-  ['Classics', null, /\bclassics?\b/i],
-  ['Adventure', null, /adventure (stories|fiction)|action (&|and) adventure/i],
-  // Fiction across genres (2026-12-01b): a crossover is a tag, not a second genre (user: one home genre per novel).
-  ['Science Fantasy', null, /science fantasy/i, { kind: 'fiction' }],
-  ['Love Story', null, /love stor(y|ies)|romantic (comedy|fiction)/i, { kind: 'fiction' }],
-  ['War', null, /war (stories|fiction)|military fiction/i, { kind: 'fiction' }],
-  ['Coming of Age', null, /coming of age|bildungsroman/i, { kind: 'fiction' }],
-  ['Novella', null, /\bnovellas?\b/i, { kind: 'fiction' }],
-  // Periods (2026-12-01b): when a book is about, for any book (a historical novel's setting too).
+  // Periods: History's shelves, and the setting of historical fiction
   ['Ancient', null, /ancient (history|world|greece|rome|egypt)|antiquity|classical civili[sz]ation/i, { group: 'Period' }],
   ['Medieval', null, /medieval|middle ages/i, { group: 'Period' }],
   ['Early modern', null, /early modern|renaissance|reformation|(16th|17th|18th|sixteenth|seventeenth|eighteenth) century|enlightenment/i, { group: 'Period' }],
   ['19th century', null, /19th century|nineteenth century|victorian/i, { group: 'Period' }],
   ['20th century', null, /20th century|twentieth century|world war|cold war|interwar/i, { group: 'Period' }],
   ['Contemporary', null, /21st century|twenty-first century|post-cold war|contemporary (history|politics|world)/i, { group: 'Period' }],
-  // Regions and countries (nonfiction only: a novel set in Egypt is not tagged Egypt). A country brings its region,
-  // as a tag brings its genre. Countries are the ones the library has several books on (2026-12-01).
+  ['Surveys', 'History', /history of the world|world history|concise history|short history/i, SHELF],
+  // Non-fiction shelves: each subject's (a book stands on one, and its second subject's)
+  ['International Relations', 'Politics and Social Sciences', /international relations|foreign (policy|relations)|geopolitic|globali[sz]ation|world politics|diplomacy/i, SHELF],
+  ['Political Theory', 'Politics and Social Sciences', /political (theory|philosophy|thought)|ideolog/i, SHELF],
+  ['Security & Conflict', 'Politics and Social Sciences', /national security|international security|counterterror|insurgen|intelligence service|\bpeace\b|peace-?building|conflict (resolution|management)|civil war|ethnic conflict|political violence/i, SHELF],
+  ['Law', 'Politics and Social Sciences', /\blaw\b|legal|jurisprudence/i, SHELF],
+  ['Government & Institutions', 'Politics and Social Sciences', /government|elections|parliament|political parties|public administration/i, SHELF],
+  ['Society', 'Politics and Social Sciences', /sociolog|anthropolog|social (science|conditions|life)/i, SHELF],
+  ['Psychology', 'Politics and Social Sciences', /psycholog|neuroscience/i, SHELF],
+  ['Economic Theory', 'Business and Economics', /economic theory|microeconomics|macroeconomics|neoliberalism/i, SHELF],
+  ['Economic History', 'Business and Economics', /economic history/i, SHELF],
+  ['Political Economy & Development', 'Business and Economics', /political economy|economic policy|international economic relations|economic development|developing countries|development studies|resource curse|foreign aid|poverty/i, SHELF],
+  ['Business & Marketing', 'Business and Economics', /marketing|advertising|branding|entrepreneur|business management|^management\b/i, SHELF],
+  ['Philosophers', 'Philosophy and Religion', /\bphilosophers\b/i, SHELF],
+  ['Ethics', 'Philosophy and Religion', /\bethics\b|moral philosophy/i, SHELF],
+  ['Movements & Ideas', 'Philosophy and Religion', /existentialism|humanism|utopia|stoicism|pragmatism/i, SHELF],
+  ['Islam', 'Philosophy and Religion', /\bislam|muslim|qur.?an|koran|wahhab|sharia/i, SHELF],
+  ['Christianity', 'Philosophy and Religion', /christian|church history|protestant|catholic|evangelical|\bbible\b|new testament/i, SHELF],
+  ['Judaism', 'Philosophy and Religion', /judaism|jewish|\bjews\b|torah|talmud/i, SHELF],
+  ['Other traditions', 'Philosophy and Religion', /buddhis|hindu|taois|confucian|shinto|sikh/i, SHELF],
+  ['Religion & Politics', 'Philosophy and Religion', /religion and politics|political (islam|theology)|islamism|religious (right|nationalism|fundamentalism)|church and state/i, SHELF],
+  ['Natural Sciences', 'Science, Technology and Nature', /physics|biology|chemistry|astronomy|mathematic|natural science/i, SHELF],
+  ['Technology & Computing', 'Science, Technology and Nature', /technolog|computer|engineering|internet|artificial intelligence/i, SHELF],
+  ['Environment & Climate', 'Science, Technology and Nature', /environment|ecolog|climate|natural history/i, SHELF],
+  ['Visual Arts', 'Arts, Culture and Humanities', /\bart\b|\barts\b|design|architecture|photograph|painting|prints?\b/i, SHELF],
+  ['Literature & Language', 'Arts, Culture and Humanities', /literary criticism|linguistics|\blanguage\b/i, SHELF],
+  // Non-fiction topics: History's, and Politics and Social Sciences' (Society's five may stand on History books too)
+  ['Military History', 'History', /military history|\bwarfare\b|world war|\bwars?\b.*history|military art/i],
+  ['Colonialism & Empire', 'History', /coloni[sz]|imperialis|\bempires?\b|decoloni/i],
+  ['Revolutions', 'History', /\brevolutions?\b(?! in (science|technology))|arab spring/i],
+  ['Cold War', 'History', /cold war/i],
+  ['International Law', 'Politics and Social Sciences', /international law|law of nations|public international law/i],
+  ['Constitutional Law', 'Politics and Social Sciences', /constitutional law|constitutional history/i],
+  ['Terrorism', 'Politics and Social Sciences', /terroris/i],
+  ['Human Rights', null, /human rights|civil rights/i, NF],
+  ['Gender & Women', null, /\bwomen\b|feminis|\bgender\b/i, NF],
+  ['Migration & Diaspora', null, /emigration|immigration|migration|diaspora|refugee|exile/i, NF],
+  ['Race & Ethnicity', null, /race relations|racism|\bethnicity\b|ethnic (groups|relations)|african americans/i, NF],
+  ['Social Movements', null, /social movements|protest movements|\bactivism\b/i, NF],
+  // Regions and countries (non-fiction only; Regional Studies). A country brings its region.
   ['Middle East & North Africa', null, /middle east|\barab (countries|states|world|spring)|\barabs?\b|north africa|maghreb|levant|persian gulf|gulf states|\bmena\b|algeri|morocc|tunisi|libya|syria|leban|jordan|yemen|saudi|kuwait|qatar|emirates|bahrain|\boman\b|kurd/i, { kind: 'nonfiction', group: 'Region' }],
   ['Europe', null, /\beurope|european union/i, { kind: 'nonfiction', group: 'Region' }],
   ['Russia & Eurasia', null, /eurasia|soviet union|former soviet|caucasus|central asia/i, { kind: 'nonfiction', group: 'Region' }],
@@ -137,7 +150,6 @@ const DEFAULT_TAGS = [
   ['Iran', null, /\biran\b|iranian|persia\b/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
   ['Egypt', null, /egypt/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
   ['United Kingdom', null, /united kingdom|great britain|\bbritain|\bbritish\b|\bengland\b|\bscotland\b|\bnorthern ireland\b/i, { kind: 'nonfiction', group: 'Country', within: 'Europe' }],
-  // More countries (2026-12-01b): those two or more of the library's books are about, each in one region.
   ['Gulf States', null, /gulf states|persian gulf|qatar|united arab emirates|\buae\b|kuwait|bahrain|\boman\b/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
   ['Lebanon', null, /leban/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
   ['Saudi Arabia', null, /saudi/i, { kind: 'nonfiction', group: 'Country', within: 'Middle East & North Africa' }],
@@ -153,10 +165,15 @@ const DEFAULT_TAGS = [
   ['Mexico', null, /mexic/i, { kind: 'nonfiction', group: 'Country', within: 'Latin America' }],
   ['South Africa', null, /south africa/i, { kind: 'nonfiction', group: 'Country', within: 'Africa' }],
 ];
-// Old one-level names (before 2026-11-27) → what they are now, for books tagged before the split.
-const RENAMED = { Mystery: 'Mystery & Crime', Crime: 'Mystery & Crime', Economics: 'Economics & Business', 'Dystopian & Post-Apocalyptic': 'Science Fiction' };
-// Tags that became others (2026-12-01b): the history tags that were periods.
-const TAG_RENAMED = { 'Ancient History': 'Ancient', 'Medieval History': 'Medieval' };
+// Old names → what they are now: the one-level names before 2026-11-27, and the genres before the scheme (2026-12-02).
+const RENAMED = { Mystery: 'Mystery & Crime', Crime: 'Mystery & Crime', Economics: 'Business and Economics', 'Dystopian & Post-Apocalyptic': 'Science Fiction',
+  Science: 'Science, Technology and Nature', Technology: 'Science, Technology and Nature', 'Nature & Environment': 'Science, Technology and Nature',
+  'Politics & Government': 'Politics and Social Sciences', Law: 'Politics and Social Sciences', 'Society & Culture': 'Politics and Social Sciences', Psychology: 'Politics and Social Sciences',
+  'Economics & Business': 'Business and Economics', Philosophy: 'Philosophy and Religion', Religion: 'Philosophy and Religion', 'Art & Design': 'Arts, Culture and Humanities',
+  'Biography & Memoir': 'Biography and Autobiography', Travel: 'Travel Writing', 'Self-Help': 'Self-Help and Personal Development' };
+// Tags that became others: the history tags that were periods (2026-12-01b), and the scheme's shelves (2026-12-02).
+const TAG_RENAMED = { 'Ancient History': 'Ancient', 'Medieval History': 'Medieval', 'Security & Terrorism': 'Security & Conflict', 'Conflict & Peace': 'Security & Conflict',
+  'Political Economy': 'Political Economy & Development', Development: 'Political Economy & Development', Buddhism: 'Other traditions', Hinduism: 'Other traditions' };
 // Tags taken off the lists that must simply go, not be read again as words ("Modern History" read as a subject says
 // History, which would move 67 books' main genre: 2026-12-01b).
 const RETIRED = new Set(['Modern History']);
@@ -190,12 +207,20 @@ const TAG_NOTES = {
   'War': 'War is the setting of the story', 'Coming of Age': 'Growing up is the story', 'Novella': 'A short novel or novella, often between the books of a series',
   'Ancient': 'Before about 500 CE', 'Medieval': 'About 500 to 1500', 'Early modern': 'About 1500 to 1800', '19th century': '1800 to 1914', '20th century': '1914 to 1991', 'Contemporary': 'Since 1991',
   'Gulf States': 'Kuwait, Qatar, Bahrain, the UAE and Oman',
+  // The scheme's shelves and new topics (2026-12-02)
+  'Surveys': 'A history across several periods: a whole country, people or theme over the centuries',
+  'Security & Conflict': 'War, terrorism, insurgency and peace-making as political problems', 'Law': 'Legal systems, international and constitutional law',
+  'Government & Institutions': 'How one country or bloc is governed: parties, elections, constitutions', 'Society': 'Sociology and anthropology: gender, migration, race, movements',
+  'Psychology': 'The mind and behaviour (self-help goes to its own subject)', 'Political Economy & Development': 'Economic policy, trade, oil and markets as political questions; poverty and development',
+  'Other traditions': 'Buddhism, Hinduism and other faiths', 'Natural Sciences': 'Physics, biology, chemistry, astronomy, mathematics',
+  'Technology & Computing': 'Engineering, computing, AI and the internet', 'Environment & Climate': 'Ecology, climate and the natural world',
+  'Visual Arts': 'Painting, prints, photography, architecture and design', 'Literature & Language': 'Writing about literature and language', 'Terrorism': 'Terrorism and counter-terrorism',
 };
-const MAX_GENRES = 3, MAX_TAGS = 8;   // 8 tags since 2026-12-01 (a region and a country beside the subject tags)
+const MAX_GENRES = 2, MAX_TAGS = 8;   // 2 genres since 2026-12-02 (a home and an earned second); 8 tags (shelves, topics, a country and its region)
 // Labels that one stray subject suggests are noise ("Political science" once, "Biography" as a catalogue
 // subdivision, "Classics" on a reissue): they need two mentions (a source's own name counts as three) when
 // others have them (2026-11-26).
-const NOISY = new Set(['Science', 'Philosophy', 'Psychology', 'Biography & Memoir', 'Art & Design', 'Fantasy', 'Reference', 'Society & Culture', 'Literary Fiction', 'Thriller', 'Adventure', 'Classics']);
+const NOISY = new Set(['Science, Technology and Nature', 'Philosophy and Religion', 'Psychology', 'Biography and Autobiography', 'Arts, Culture and Humanities', 'Fantasy', 'Reference', 'Politics and Social Sciences', 'Literary Fiction', 'Thriller', 'Adventure', 'Classics', 'Visual Arts', 'Natural Sciences']);
 const FICTION = /\bfiction\b|\bnovels?\b/i, NONFICTION = /non-?fiction/i;
 const AUDIENCE = [['children', /juvenile|children'?s|picture book/i], ['young adult', /young adult|\bya\b|teen/i]];
 // Shelf and reading-status labels readers give their own copies, from any source: never genres or tags.
@@ -351,6 +376,7 @@ function relabelBooks(db, renames = {}) {
   db.transaction(() => {
     for (const r of rows) {
       const g = parse(r.genres, []), t = parse(r.tags, []), src = parse(r.field_sources, {});
+      if (src.genres === 'classifier' && src.tags === 'classifier') continue;   // the classifier's labels (classifier.js)
       const ren = x => (x in renames ? renames[x] : x);
       const labels = [...g, ...t].map(ren).filter(x => x && !RETIRED.has(x));
       const out = src.genres === 'edit' || src.tags === 'edit' ? relabel(labels, []) : mapSubjects(labels);
@@ -359,20 +385,15 @@ function relabelBooks(db, renames = {}) {
   })();
   return n;
 }
-function saveLists(db, setSetting, next) {
-  const before = lists(), checked = check(next);
-  const renames = changesBetween(before, checked);
-  // Back to the built-in lists when they are the same again.
-  const same = JSON.stringify(checked) === JSON.stringify(check(defaults()));
-  setSetting('books_taxonomy', same ? '' : JSON.stringify(checked));
-  setTaxonomy(same ? null : checked);
-  const changed = relabelBooks(db, renames);
-  setSetting('books_taxonomy_applied', genreVersion());
-  return { changed, version: genreVersion() };
+function saveLists() {
+  // The lists are the Omnibus scheme, fixed in code since 2026-12-02 (user: read-only lists; new terms are added in code).
+  throw Object.assign(new Error('The lists are fixed now: they are the Omnibus scheme. Suggested terms are added in a new version.'), { status: 409 });
 }
 // At start: the saved lists, and books put on them once after the lists changed (the 2026-11-27 split too).
 function initTaxonomy(db, getSetting, setSetting) {
-  setTaxonomy(getSetting('books_taxonomy') || null);
+  // Lists an admin edited before the scheme are no longer used (2026-12-02); the setting is cleared once.
+  if (getSetting('books_taxonomy')) setSetting('books_taxonomy', '');
+  setTaxonomy(null);
   if (getSetting('books_taxonomy_applied') === genreVersion()) return 0;
   const n = relabelBooks(db);
   setSetting('books_taxonomy_applied', genreVersion());
@@ -426,4 +447,7 @@ function nonfictionTagsOnce(db, getSetting, setSetting, logger = null) {
 const GENRES = DEFAULT_GENRES.map(([name, kind, re]) => [name, kind, re]);
 const GENRE_VERSION = BASE_VERSION;
 
-module.exports = { nonfictionTagsOnce, newTagsFor, relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };
+// An old genre or tag name → today's (rule shelves' values at the cutover, 2026-12-02); null when it is not old.
+const currentName = (name, field) => (field === 'genre' ? RENAMED[name] : TAG_RENAMED[name]) || null;
+
+module.exports = { currentName, nonfictionTagsOnce, newTagsFor, relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };

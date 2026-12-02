@@ -194,7 +194,8 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     if (!old) throw new Error('Book not found');
     const locked = new Set(parse(old.locked, [])), sources = parse(old.field_sources, {});
     const kept = new Set(Object.keys(sources).filter(k => keepFrom.includes(sources[k])));
-    const can = k => by === 'edit' || (!locked.has(k) && !kept.has(k));
+    // The classifier's genres, tags and audience (classifier.js, 2026-12-02) are not replaced by lookups or the enricher.
+    const can = k => by === 'edit' || by === 'classifier' || (!locked.has(k) && !kept.has(k) && sources[k] !== 'classifier');
     const src = k => (by === 'edit' ? 'edit' : from[k] || by);
     const cols = {};
     const col = (k, column, value) => { if (record[k] === undefined || !can(k)) return; cols[column] = value; sources[k] = src(k); if (lockEdited) locked.add(k); };

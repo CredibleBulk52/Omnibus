@@ -103,8 +103,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const canDownload = req => req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true';
   // Where each non-fiction book is shelved (placement.js, 2026-12-01; claude/BOOKS_CLASSIFICATION_PLAN.md phase 2).
   const placement = require('./placement').registerPlacementRoutes({ app, db, requireAdmin, logger });
-  // The classifier (classifier.js, 2026-12-01; claude/BOOKS_METADATA_PLAN.md step 2): a trial on a click, nothing applied.
-  require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName, placement });
+  // The classifier (classifier.js; claude/BOOKS_METADATA_PLAN.md): each book's home, second, shelves and places
+  // (book_class), the source of the library pages since the cutover (2026-12-02).
+  const classifier = require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName, placement });
   const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, logger });
   require('./shelfRoutes').registerShelfRoutes({ app, db, requireAuth, cardsFor, logger, monitor: downloads?.monitor || null, canDownload, requests });
 
@@ -152,11 +153,15 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     // meta=1: the genre and tag lists, so a department shows its own genres and a genre its subgenres.
     const meta = req.query.meta ? (() => { const T = G.taxonomy(); return {
       genres: T.genres.map(g => ({ name: g.name, kind: g.kind })), tags: T.tags.map(t => ({ name: t.name, genre: t.genre || null, kind: t.kind || null })) }; })() : undefined;
-    // A non-fiction book's home (placement.js): its section and shelf, for the Non-fiction Library (2026-12-01).
+    // Each book's place (book_class, 2026-12-02): its home and shelf, its second, Regional Studies and its audience,
+    // for the Fiction and Non-fiction Libraries; and the scheme, so the pages keep its order.
     if (meta) {
-      const homes = new Map(db.prepare('SELECT book_id, section, shelf FROM book_placement').all().map(r => [r.book_id, r]));
-      for (const c of out) if (c.kind === 'nonfiction') { const h = homes.get(c.id) || placement.homeOf(c.id); if (h) c.home = { section: h.section, shelf: h.shelf }; }
-      meta.scheme = require('./placement').scheme();
+      const rows = new Map(db.prepare('SELECT book_id, kind, home, shelf, second, second_shelf, regions, audience FROM book_class').all().map(r => [r.book_id, r]));
+      for (const c of out) {
+        const r = rows.get(c.id);
+        if (r) c.cls = { home: r.home, shelf: r.shelf || null, second: r.second || null, secondShelf: r.second_shelf || null, regions: json(r.regions), audience: r.audience || null };
+      }
+      meta.scheme = classifier.schemeFor();
     }
     res.json({ books: out, ...(meta ? { taxonomy: meta } : {}) });
   });
@@ -173,7 +178,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
     });
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
-      kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date, placement: shelfKind(b) === 'nonfiction' ? placement.homeOf(b.id) : null,
+      kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date, shelving: classifier.viewOf(b.id),
       ...detailShelves(b, series.length > 0, libOf(req)),
       isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
