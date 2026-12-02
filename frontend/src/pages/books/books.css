@@ -9,10 +9,10 @@
   --bk-accent: #E0B46A; --bk-accent-hi: #F2CD8E; --bk-on-accent: #121417; --bk-danger: #E58C80;
   --bk-brass: linear-gradient(180deg, #D9B36E, #A57C3A 55%, #8A6430); --bk-on-brass: #22170A;
   --bk-serif: 'Literata', Georgia, serif; --bk-sans: 'Inter', system-ui, sans-serif;
-  --bk-cloth: #203c34; --bk-cloth-dark: #152b24; --bk-gilt: #ac9768;
+  --bk-cloth: #263c2c; --bk-cloth-dark: #1a2b20; --bk-gilt: #ac9768;
   --bk-paper: #eee5d1; --bk-paper-ink: #322d22;
   --bk-binding: repeating-linear-gradient(0deg, transparent 0 2px, #fff1cf04 2px 3px),
-    linear-gradient(110deg, var(--bk-cloth) 4%, #29463a 45%, var(--bk-cloth-dark));
+    linear-gradient(110deg, var(--bk-cloth) 4%, #304632 45%, var(--bk-cloth-dark));
   --bk-wood: url('./assets/wood-dark-oak.jpg');
   --bk-cherry-stain: linear-gradient(100deg, #792e2880, #67261f73 50%, #461a188c);
   --bk-cherry-glaze: linear-gradient(95deg, #23161355, #21131088);
@@ -520,7 +520,7 @@ body[data-side="books"] { background: #121417; }
 .bks-series-spotlight:is(:hover, :focus-visible) .bks-series-open { border-color: currentColor; }
 .bks-series-display {
   position: relative; isolation: isolate; display: grid; place-items: center; overflow: hidden; padding: 16px;
-  background: radial-gradient(ellipse at 50% 32%, #38584999, transparent 70%), var(--bk-binding);
+  background: radial-gradient(ellipse at 50% 32%, #40583f99, transparent 70%), var(--bk-binding);
   box-shadow: inset 7px 0 11px -9px #000c;
 }
 .bks-series-display::before {
@@ -603,7 +603,7 @@ body[data-side="books"] { background: #121417; }
 .bks-book-hero { position: relative; overflow: hidden; background: var(--bk-binding); border-bottom: 1px solid var(--bk-gilt); }
 .bks-book-hero::before { content: ''; position: absolute; inset: -60px; background: radial-gradient(ellipse 60% 80% at 18% 40%, var(--bks-hero-tint, #3D4650), transparent 70%); opacity: .45; }
 .bks-book-hero.has-art::before { background: var(--bks-hero-img) center / cover no-repeat; filter: blur(48px) saturate(1.15); opacity: .3; }
-.bks-book-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 8%, #193127cf 62%, var(--bk-cloth-dark)); }
+.bks-book-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 8%, #203123cf 62%, var(--bk-cloth-dark)); }
 .bks-book-hero .bks-back, .bks-book-hero .bks-muted { color: #d2d5c5; }
 .bks-book-hero-inner { position: relative; z-index: 1; padding-bottom: 40px; }
 .bks-detail { display: grid; grid-template-columns: clamp(170px, 17vw, 240px) minmax(0, 1fr); column-gap: clamp(24px, 3vw, 48px); align-items: end; }
@@ -1240,7 +1240,7 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 }
 .bks-department .bks-titlebar .bks-foil {
   display: block; width: clamp(42px, 6cqi, 78px); height: auto; aspect-ratio: 102 / 58;
-  mask-image: radial-gradient(ellipse, black 59%, transparent 79%);
+  mix-blend-mode: lighten;
   background: url('./enamel/open-book.png') center / contain no-repeat; border: 0; box-shadow: none; outline: 0; border-radius: 0;
 }
 .bks-department .bks-foil svg { visibility: hidden; }
