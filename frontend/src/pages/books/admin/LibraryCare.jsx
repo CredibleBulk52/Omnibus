@@ -68,7 +68,7 @@ export function EnricherPanel({ onChanged }) {
     <div className="bka-enricher">
       <p className="bka-hint">The Book Enricher reviews each book's record against the evidence: every record the sources return (other editions too) and the book's own
         title and copyright pages. It fills gaps, corrects errors such as the wrong year, tidies descriptions (the publisher's text kept, review quotes and taglines dropped),
-        finds covers from other editions, and sorts genres. Every value must be backed by a record or the book's pages; corrections need the pages or two sources.
+        and finds covers from other editions (genres and tags are the Classifier's). Every value must be backed by a record or the book's pages; corrections need the pages or two sources.
         Changes are marked <em>Assistant</em> and can be undone; anything less certain waits on <Link to="/books/admin/review">Metadata review</Link>.
         Model: <strong>{d.model || 'none'}</strong> (<Link to="/books/settings?group=ai">Settings › AI</Link>).</p>
       <NoKey ready={d.ready} />
@@ -686,6 +686,14 @@ export function ClassifierPanel() {
         Every run can be undone, which puts the books' genres and tags back as they were. The classifier's answers are the books' genres and tags, and the Fiction and Non-fiction Libraries shelve by them;
         lookups and the enricher no longer change them. Change one book on its page (Details › Shelved in).</p>
       <NoKey ready={d.ready} task="Book Classifier" />
+      <div className="bka-switches">
+        <label className="bka-switch">
+          <input type="checkbox" checked={d.auto} disabled={busy} onChange={e => act(() => getJson('/api/admin/bookshelf/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ books_auto_classify: e.target.checked ? '1' : '0' }) }))} />
+          <span className="bka-switch-ui" aria-hidden="true" />
+          <span><strong>Classify each new book once</strong><small>After a scan finds new books, each is looked up, reviewed by the enricher, then classified once.
+            A new book in a series already classified takes the series' answer, with no AI call. While this is on, the enricher leaves genres and tags to the classifier.</small></span>
+        </label>
+      </div>
 
       <h3 className="bka-sub">The library</h3>
       <p>{plural(s.classified, 'book')} of {s.total.toLocaleString()} classified{s.locked ? ` · ${plural(s.locked, 'book')} changed by hand (left as they are)` : ''}{d.review.length ? ` · ${plural(d.review.length, 'answer')} waiting for you` : ''}.</p>

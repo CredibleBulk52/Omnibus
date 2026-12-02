@@ -152,7 +152,7 @@ const SYSTEM = 'You review the records of a home book library. You are given the
   + 'the source records (name it as C1, C2…) or in the book\'s own pages (name it "page"). Do not use memory for facts. Reply with one JSON object and nothing else.';
 
 function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m,
-  getSetting = () => null, setSetting = () => {}, logger = null, webLookup = null, afterRun = null }) {
+  getSetting = () => null, setSetting = () => {}, logger = null, webLookup = null, afterRun = null, labelsByClassifier = () => false }) {
 
   // A title only the file name gave, which no source has confirmed since.
   const unidentified = b => !!b.junk_title || (b.identified_by === 'file name' && [undefined, 'file'].includes(parse(b.field_sources, {}).title));
@@ -273,7 +273,9 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const names = copiesOf(id).map(c => path.basename(c.path));
     if (names.length) parts.push(`The book's file name${names.length === 1 ? '' : 's'} (named by its owner; may give this edition's publisher and year): ${names.join(' · ')}`);
     if (text) parts.push(`Text from the book's own file (its first pages, and its copyright page when that is further in; may be cut off):\n<<<\n${text}\n>>>`);
-    parts.push(`The genres and tags (names only from these lists):\n${genreList()}`);
+    // Genres and tags are the classifier's (classifier.js) while it classifies new books: not asked here (2026-12-02).
+    const labels = !labelsByClassifier();
+    if (labels) parts.push(`The genres and tags (names only from these lists):\n${genreList()}`);
     const ask = [
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page), its file name (evidence "file") or the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
@@ -281,10 +283,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         + 'A record may list several series, each with its own numbers: series and seriesIndex must be one name with its own number from one record, never a name from one list and a number from another; a reading order ("… (Chronological Order)") is not a series. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"); "write" only when no record and no current description exists: from the pages when they make clear what it is about ("from": "page"), else from what you know of this book ("from": "knowledge"; only when you are sure which book it is) — 2-4 plain, factual sentences, no spoilers, no praise; or "keep".',
-      '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 8 tags from the lists for what kind of book it is within them (subgenre, form; for nonfiction its topics and the region or country it is mainly about) — a tag\'s genre must be among the genres; ' +
+      labels ? '"genres": 1 to 3 broad genres from the list, the main one first; "tags": up to 8 tags from the lists for what kind of book it is within them (subgenre, form; for nonfiction its topics and the region or country it is mainly about) — a tag\'s genre must be among the genres; ' +
       `${TAG_RULES} `
         + '"newTags": only when an important, well-known subgenre of this book is missing from the tag lists, up to 2 as {"name", "genre"} (an admin decides); usually []. '
-        + 'Judge the book itself, not its catalogue subjects word for word. "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").',
+        + 'Judge the book itself, not its catalogue subjects word for word. "kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children").'
+        : '"kind" ("fiction"/"nonfiction"), "audience" ("adult"/"young adult"/"children"); judge the book itself.',
     ];
     if (pick) ask.unshift('"pick": which record (C1, C2…) is this same book, or null if none is. confidence "sure" only when title and author clearly agree and nothing contradicts it; "likely" when probable.');
     if (unidentified(b)) ask.push('"identity": the real title, subtitle and authors as printed on the title page above, confidence "sure" only when printed plainly; null when the record is already right.');
@@ -293,7 +296,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       + ' "identity": {"title": "…", "subtitle": null, "authors": ["…"], "confidence": "sure|likely|unsure"} | null,\n'
       + ' "changes": [{"field": "firstPublished", "value": "2025", "evidence": ["page", "C3"], "reason": "…"}],\n'
       + ' "description": {"action": "keep|clean|write", "from": "C1|current|page", "text": "…"},\n'
-      + ' "genres": ["…"], "tags": ["…"], "newTags": [], "kind": "fiction|nonfiction", "audience": "adult|young adult|children"}');
+      + (labels ? ' "genres": ["…"], "tags": ["…"], "newTags": [], ' : ' ') + '"kind": "fiction|nonfiction", "audience": "adult|young adult|children"}');
     return parts.join('\n\n');
   }
 
@@ -595,9 +598,9 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       }
       // Genres and tags: the AI's (from the lists) are the final ones over the word-matching of the lookup (user,
       // 2026-11-26), unless an admin set them. New tags it proposes wait for an admin (Metadata review).
-      const labels = labelsFor(b, answer, locked, srcOf);
+      const labels = labelsByClassifier() ? {} : labelsFor(b, answer, locked, srcOf);
       for (const k of ['genres', 'tags']) if (labels[k]) { rec[k] = labels[k].value; markAs(k); log.push({ field: k, value: labels[k].value, was: labels[k].was, status: labels[k].was.length ? 'corrected' : 'filled' }); }
-      if (answer.newTags.length) suggestion.tags = answer.newTags;
+      if (answer.newTags.length && !labelsByClassifier()) suggestion.tags = answer.newTags;
       if (!b.kind && answer.kind && !locked.has('kind')) { rec.kind = answer.kind; markAs('kind'); }
       if (!b.audience && answer.audience && !locked.has('audience')) { rec.audience = answer.audience; markAs('audience'); }
       if (Object.keys(rec).length) await L.apply(id, rec, {}, { by: 'assistant', keepStatus: true });

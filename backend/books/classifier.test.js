@@ -237,3 +237,41 @@ test('rule shelves at the cutover: old genre and tag names become the scheme\'s,
   const now = JSON.parse(db.prepare("SELECT rules FROM book_shelves WHERE id = 's1'").get().rules);
   assert.deepEqual([now.rules[0].value, now.rules[1].rules[0].value, now.rules[1].rules[1].value], ['Politics and Social Sciences', 'Security & Conflict', 'Iraq']);
 });
+
+test('new imports (step 3): once each after the mark; a new book in a classified series takes its answer with no AI call; Undo covers it', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages, created_at) VALUES
+      ('p1', 'Dragonflight', 'dragonflight', 'fiction', '[]', '[]', 'Lessa of Pern impresses a queen dragon on a world threatened by Thread.', '1968', 300, '2026-01-01 00:00:00'),
+      ('old', 'An Old Book', 'old book', 'nonfiction', '[]', '[]', 'A book already in the library before the mark, for the backlog only.', '2000', 200, '2026-01-01 00:00:00');
+    INSERT INTO book_series (id, name) VALUES ('pern', 'Pern');
+    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('p1', 'pern', '1', 1, 1);`);
+  const calls = [];
+  const ai = { complete: async ({ prompt }) => { calls.push(prompt.slice(0, 120)); return { text: '{"kind":"nonfiction","subject":"History","shelf":"20th century","mainPlace":"Iraq","confidence":"sure","reason":"x","propose":[]}', model: 'stub-model' }; } };
+  const K = C.createClassifier({ db, ai, aiReady: () => true, callCost: () => 0.01 });
+  db.exec(`INSERT INTO book_class (book_id, kind, home, tags, regions, audience, source, confidence) VALUES ('p1', 'fiction', 'Science Fiction', '["Planetary Romance"]', '[]', 'adult', 'classifier', 'likely')`);
+  assert.deepEqual(K.importIds(), [], 'the first call only marks where new books start');
+  assert.equal(await K.runImports(), null);
+  db.prepare("UPDATE settings SET value = '2026-06-01 00:00:00' WHERE key = 'books_classify_since'").run();
+  db.exec(`INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages, created_at) VALUES
+      ('p2', 'The Chronicles of Pern: First Fall', 'chronicles', NULL, '["Fantasy"]', '[]', 'Short stories of the first colonists of Pern.', '1993', 100, '2026-07-01 00:00:00'),
+      ('ie', 'Impossible Exodus', 'impossible exodus', 'nonfiction', '["History"]', '[]', 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.', '2017', 320, '2026-07-01 00:00:00');
+    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('p2', 'pern', '2', 2, 1);`);
+  assert.deepEqual(K.importIds().sort(), ['ie', 'p2']);
+  const out = await K.runImports();
+  assert.deepEqual([out.books, out.fromSeries, out.asked, out.applied], [2, 1, 1, 2]);
+  assert.equal(calls.length, 1, 'only the book outside a classified series is asked');
+  const p2 = K.viewOf('p2');
+  assert.deepEqual([p2.home, p2.form], ['Science Fiction', 'Novella'], 'the series\' answer, its own form');
+  assert.equal(db.prepare("SELECT kind FROM books WHERE id = 'p2'").get().kind, 'fiction', 'a book with no kind takes its series\'');
+  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'p2'").get().genres), ['Science Fiction']);
+  assert.equal(K.viewOf('ie').home, 'History');
+  assert.deepEqual(K.importIds(), [], 'once each');
+  assert.equal(K.viewOf('old'), null, 'the library before the mark is the backlog\'s');
+  const run = K.runs().find(r => r.kind === 'import');
+  assert.deepEqual([run.applied, run.items], [2, 2]);
+  K.undoRun(run.id);
+  assert.equal(K.viewOf('p2'), null);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'p2'").get().genres), ['Fantasy'], 'Undo puts the book\'s own labels back');
+});

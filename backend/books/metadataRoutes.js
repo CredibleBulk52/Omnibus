@@ -11,8 +11,9 @@
 //   POST /api/admin/bookshelf/metadata/run              { lookup, write, limit } the code backfill (lookups) + writing
 //   GET  /api/admin/bookshelf/metadata/job               its progress, what is due, the overnight switch;  POST …/job/stop
 // The pipeline (user, 2026-11-27; like the comics side):
-//   new imports   after each scan: looked up (code), then the book enricher once (AI) — books_auto_lookup and
-//                 books_auto_enrich, both on unless switched off
+//   new imports   after each scan: looked up (code), then the book enricher once (AI), then the classifier once (AI:
+//                 home, second, shelves, places; a new book in a classified series takes its answer with no call) —
+//                 books_auto_lookup, books_auto_enrich and books_auto_classify, all on unless switched off
 //   code backfill books never looked up, and unmatched ones (no match / to review) again after 30 days: overnight
 //                 between 01:00 and 06:00 (books_lookup_nightly, on unless switched off), or on a click
 //   AI backfill   the enricher's backlog, only on a click (careRoutes.js)
@@ -35,7 +36,7 @@ const SER = require('./series');
 const { createLibraries } = require('./libraries');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
-const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_enricher_web',
+const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_auto_classify', 'books_enricher_web',
   'books_lookup_nightly', 'books_auto_rename', 'books_auto_merge_people', 'books_folder_series', 'books_file_series', 'books_folder_single', 'books_file_single'];
 const RECHECK_DAYS = 30;                 // an unmatched book is looked up again after this long
 const NIGHT = { from: 1, until: 6 };     // the overnight window, server time (like the comic sweeper)
@@ -77,8 +78,12 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   const checkSeries = () => { const n = SER.refresh(db, logger); if (n) dueCache = null; return n; };
   const joinNames = () => { if (!joinOn()) return 0; try { const n = P.autoMerge(); if (n) dueCache = null; return n; } catch (e) { logger?.warn?.('books-people', 'Joining names failed', e.message); return 0; } };
   // The book enricher (AI, enricher.js): on its own once for each new import (afterScan), else when an admin starts it.
+  // The classifier (classifier.js) is created after this (routes.js) and handed over with useClassifier. While it
+  // classifies new books, the enricher leaves genres and tags to it (cutover step 3, 2026-12-02).
+  let classifier = null;
+  const classifyOn = () => getSetting('books_auto_classify') !== '0';
   const enricher = createBookEnricher({ db, lookup: L, ai: ai || { complete: async () => { throw new Error('AI is not available'); } }, aiReady: () => !!ai && aiReady(),
-    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup,
+    callCost, estimateCost, modelFor, modelName, getSetting, setSetting, logger, webLookup, labelsByClassifier: () => !!classifier && classifyOn(),
     afterRun: () => { if (on(getSetting('books_auto_write'))) requestWrite('after the AI review'); } });
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : code).json({ error: e.message });
 
@@ -308,7 +313,7 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // scope: 'backlog' (never looked up + unmatched due again) or 'new' (new imports only). deadline: ms; the run
   // stops there (the overnight window's end) and goes on the next night.
   // scope 'list': the books in ids (the language check). keepFrom: sources whose fields a lookup leaves (apply).
-  async function runFlow({ lookup = true, write = true, enrich = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null, rename = renameOn(), ids = [], keepFrom = [] } = {}) {
+  async function runFlow({ lookup = true, write = true, enrich = false, classify = false, limit = 0, reason = 'manual', scope = 'backlog', deadline = null, rename = renameOn(), ids = [], keepFrom = [] } = {}) {
     if (job?.running) return job;
     const due = lookup && scope === 'backlog' ? dueLookups() : null;
     const needLookup = !lookup ? [] : scope === 'list' ? ids : scope === 'new' ? newLookups() : [...due.never, ...due.recheck];
@@ -349,6 +354,12 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
           try { const e = await enricher.run(ids, { reason: 'import' }); job.enriched = { applied: e.applied, suggested: e.suggested, failed: e.failed, cost: e.cost }; }
           catch (e) { job.errors.push(`Book enricher: ${e.message}`); }
         }
+      }
+      // New imports: the classifier, once each, after the enricher (its description is the one classified).
+      if (classify && classifier && !job.stop) {
+        job.current = 'Book classifier: new books';
+        try { const c = await classifier.runImports(); if (c) job.classified = c; }
+        catch (e) { job.errors.push(`Book classifier: ${e.message}`); }
       }
       // Spellings of one author joined before writing, so the files are written and filed under one name.
       const joined = joinNames(); if (joined) job.joined = joined;
@@ -628,15 +639,18 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     joinNames(); checkSeries();
     if (first) { try { enricher.newImports(); } catch (e) { logger?.warn?.('books-enricher', 'Could not mark where new books start', e.message); } }
     const enrich = autoEnrich && !first && enricher.ready();
+    const classify = !!classifier && classifyOn();
     // Only when there is something new (or writing is on): an empty run would hide the last real one.
     let pending = false;
-    try { pending = (lookup && newLookups().length) || (enrich && enricher.newImports().length); }
+    try { pending = (lookup && newLookups().length) || (enrich && enricher.newImports().length) || (classify && classifier.importIds().length); }
     catch (e) { logger?.warn?.('books-metadata', 'Could not list new imports', e.message); return 'nothing'; }
     if (!pending && !write) return 'nothing';
-    runFlow({ lookup, write, enrich, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
+    runFlow({ lookup, write, enrich, classify, reason: 'scan', scope: 'new' }).catch(e => logger?.warn?.('books-metadata', 'Metadata run after scan failed', e.message));
     return 'started';
   }
-  return { afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, languageCheck, organizer: O, people: P, libraries: LIB, lookup: L, writer: W, lane, enricher };
+  // routes.js hands the classifier over once it exists; its first call marks where new books start.
+  const useClassifier = c => { classifier = c; try { c.importIds(); } catch (e) { logger?.warn?.('books-classifier', 'Could not mark where new books start', e.message); } };
+  return { useClassifier, afterScan, runFlow, nightly, dueLookups, dueWrites, dueWriteCount, requestWrite, languageCheck, organizer: O, people: P, libraries: LIB, lookup: L, writer: W, lane, enricher };
 }
 
 module.exports = { registerMetadataRoutes, SETTINGS };

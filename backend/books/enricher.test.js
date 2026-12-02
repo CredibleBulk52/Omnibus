@@ -33,7 +33,7 @@ async function epub(file, html) {
   z.finalize(); await done;
 }
 
-async function setup(t, answer, { web = null, wrap = L => L, afterRun = null } = {}) {
+async function setup(t, answer, { web = null, wrap = L => L, afterRun = null, labelsByClassifier = () => false } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-enr-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -48,7 +48,7 @@ async function setup(t, answer, { web = null, wrap = L => L, afterRun = null } =
   const ai = { complete: async o => { prompts.push(o.prompt); const a = answer(o.prompt, prompts.length); return { text: typeof a === 'string' ? a : JSON.stringify(a), model: 'claude-haiku-5-5', usage: { input_tokens: 1000, output_tokens: 200 } }; } };
   let ready = true;
   const E = createBookEnricher({ db, lookup: wrap(L), ai, aiReady: () => ready, callCost: () => 0.002, estimateCost: () => 0.003, modelFor: id => (id === 'web_lookup' ? 'gemini:gemini-3.8-flash' : 'claude-haiku-5-5'),
-    getSetting, setSetting, webLookup: web, afterRun });
+    getSetting, setSetting, webLookup: web, afterRun, labelsByClassifier });
   const book = async (id, title, author, { status = 'settled', junk = 0, by = 'epub', genres = '["Science Fiction"]', description = null, kind = 'fiction', created = '2026-01-01 00:00:00',
     page = null, year = null, sources = '{}', cover = 'k', name = null } = {}) => {
     db.prepare(`INSERT INTO books (id, title, sort_title, genres, junk_title, identified_by, metadata_status, field_sources, locked, description, kind, created_at, year, cover_copy_id)
@@ -461,4 +461,15 @@ test('cover picked by hand (2026-11-27): one of the found covers, or the files\'
   await L.chooseCover('bp', null);
   b = fields(db, 'bp');
   assert.equal(b.cover_file, null, 'the files\' own cover');
+});
+
+test('while the classifier classifies new books (2026-12-02), the enricher neither asks for nor writes genres and tags', async t => {
+  const { db, E, book, prompts } = await setup(t, () => ({ changes: [], description: { action: 'keep' }, genres: ['Fantasy'], tags: ['Epic Fantasy'], newTags: [{ name: 'Biopunk', genre: 'Science Fiction' }] }),
+    { labelsByClassifier: () => true });
+  await book('c1', 'Dragonflight', 'Anne McCaffrey', { genres: '[]' });
+  const r = await E.enrichBook('c1');
+  assert.doesNotMatch(prompts[0], /The genres and tags/);
+  assert.doesNotMatch(prompts[0], /"newTags"/);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT genres FROM books WHERE id = 'c1'").get().genres), []);
+  assert.ok(!r.suggestion?.tags);
 });
