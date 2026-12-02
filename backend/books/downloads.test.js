@@ -97,27 +97,46 @@ test('wanted persists, restart reconciles an uncertain submission, and only a ve
   };
   const [{id}] = await call('/find?q=Moon');
   const [release] = await call('/'+id+'/releases'); assert.equal(release.url, undefined);
+  db.prepare('INSERT INTO book_download_bad VALUES (?,?)').run(id,release.id);
+  assert.deepEqual(await call('/'+id+'/releases'),[]);
+  const manual = await call('/'+id+'/releases?details=1');
+  assert.equal(manual.rows[0].previouslyTried,true);
+  db.prepare('DELETE FROM book_download_bad WHERE wanted=?').run(id);
   await call('/'+id+'/want', 'POST'); await call('/'+id+'/want', 'POST'); await worker.tick(); assert.equal(submits, 1);
   worker = registerBookDownloads({ ...deps, app: express() });
   await epub('Another Book');
   db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
-  // Not the book (2026-12-01): that release is set aside and the next one looked for, not left for a person.
-  const [wrong] = await call('');
-  assert.equal(wrong.status, 'wanted'); assert.match(wrong.message, /^The download was not this book/);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_bad').get().n, 1);
-  assert.deepEqual(fs.readdirSync(library), []);
-  // The same release again (the test indexer has only one), now holding the book.
-  db.exec('DELETE FROM book_download_bad'); await epub(book.title);
-  db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
-  db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
+  const [review] = await call('');
+  assert.equal(review.status,'import-review');
+  assert.match(review.message,/Another Book by Alex Smith/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_bad').get().n,0);
+  assert.deepEqual(fs.readdirSync(library),[]);
+  assert.ok(fs.existsSync(path.join(received,'received.epub')));
+  await epub(book.title);
+  await call('/'+id+'/retry','POST');
+  await worker.tick();
   const [result] = await call('');
   assert.equal(result.status, 'imported', result.message);
   assert.equal(db.prepare('SELECT title FROM books WHERE id=?').get(result.book_id).title, book.title);
   assert.equal((await call('/find?q=Moon'))[0].owned, result.book_id);
   const events = await call('/activity');
   assert.equal(events[0].book_id, result.book_id);
-  assert.ok(events.some(event => /not this book/.test(event.message)));
-  assert.equal(submits, 2); assert.equal(enriched, 1);
+  assert.ok(events.some(event => event.status === 'import-review'));
+  assert.equal(submits, 1); assert.equal(enriched, 1);
   assert.ok(fs.existsSync(path.join(received, 'received.epub')));
 });
 
+
+test('work identity accepts catalog and edition variations while distinguishing other books in the series', () => {
+  const work = {title:'Silence of the Lambs',subtitle:'Hannibal Lecter series. book 2',authors:['Thomas Harris'],isbns:['9781846570926']};
+  for (const title of ['The Silence of the Lambs (Hannibal Lecter)','The Silence of the Lambs (Hannibal Lecter Book 2)',
+    'The Silence of the Lambs: 25th Anniversary Edition','Silence of the Lambs, The']) {
+    assert.ok(sameBook(work,{title,authors:['Harris, Thomas'],isbn:'9781429957656'}),title);
+  }
+  for (const title of ['The Silence of the Lambs (Hannibal Lecter Book 3)','The Silence of the Lambs Companion',
+    'The Silence of the Lambs: A Study Guide','Black Sunday']) {
+    assert.equal(sameBook(work,{title,authors:['Thomas Harris']}),false,title);
+  }
+  assert.equal(sameBook(work,{title:work.title,authors:[]}),false);
+  assert.equal(sameBook({isbns:['9780306406157']},{isbn:'0-306-40615-2'}),true);
+});

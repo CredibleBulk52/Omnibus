@@ -314,6 +314,33 @@ test('LibGen follows a public CDN and validates the next redirect before fetchin
   assert.deepEqual(await fs.readFile((await settle()).file),bytes);
 });
 
+test('an interrupted direct download stays available for retry', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(),'broken-file-stream-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  const direct = createDirect({db,env:{BOOKS_DDL_DIR:root,BOOKS_LIBGEN_URL:'https://mirror.test'},
+    http:{get:async url => {
+      if (url.includes('/ads.php')) return {data:'<a href="get.php?file">GET</a>'};
+      const stream = Readable.from((async function* () {
+        yield Buffer.from('partial');
+        throw Object.assign(Error('aborted'),{code:'ECONNRESET'});
+      })());
+      return {status:200,headers:{},data:stream};
+    }}});
+  const token = 'omnibus-book-'+randomUUID();
+  direct.submit({hash:'a'.repeat(32),protocol:'libgen',format:'epub'},token);
+  for (let i=0;i<100;i++) {
+    const result = await direct.poll({token});
+    if (result.blocked) {
+      assert.match(result.error,/LibGen transfer was interrupted.*Retry transfer/);
+      assert.deepEqual(await fs.readdir(path.join(root,token)),[]);
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  assert.fail('Interrupted transfer did not enter review');
+});
+
 test('browser-only AA search can queue a record and attach its verified ebook over HTTP', async t => {
   const root = await fs.mkdtemp(path.join(tmpdir(),'archive-http-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));

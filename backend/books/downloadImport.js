@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { formats, norm } = require('./downloadClients');
+const { isbn13, normalizePerson } = require('./standard');
 const { bookMapping } = require('./downloadSettings');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
@@ -29,7 +30,7 @@ async function candidates(start) {
   let count = 0;
   while (todo.length) {
     const file = todo.pop(), stat = await fs.lstat(file);
-    if (++count > 500) throw Object.assign(Error('This download contains too many files to import automatically.'), { wrongRelease: true });
+    if (++count > 500) throw Error('This download contains too many files to import automatically. Inspect the completed folder.');
     if (stat.isDirectory()) {
       for (const entry of await fs.readdir(file, { withFileTypes: true })) {
         if (!entry.isSymbolicLink() && !entry.name.startsWith('.')) todo.push(path.join(file, entry.name));
@@ -41,16 +42,48 @@ async function candidates(start) {
   return files.sort((a, b) => formats.indexOf(path.extname(a).slice(1).toLowerCase()) - formats.indexOf(path.extname(b).slice(1).toLowerCase()) || a.localeCompare(b));
 }
 
-function sameBook(book, embedded) {
-  if (!embedded) return false;
-  if ([embedded.isbn, ...(embedded.isbns || [])].some(v => v && book.isbns.includes(String(v).replace(/[-\s]/g, '')))) return true;
-  const authors = (embedded.authors || []).map(a => norm(a.name || a));
-  return !!norm(book.title) && norm(book.title) === norm(embedded.title) && book.authors.some(a => authors.includes(norm(a)));
+// A catalogue may put a series in the subtitle while an edition puts it in parentheses.
+function titleKey(title, book) {
+  const subtitle = norm(book.subtitle);
+  const serial = subtitle.match(/^(.+?) (?:series )?(?:book|volume|vol) (\d+)$/);
+  const names = (book.series || []).map(norm);
+  if (serial) names.push(serial[1]);
+  const position = book.position ?? serial?.[2];
+  function removable(tail) {
+    const text = norm(tail);
+    if (!text) return false;
+    if (text === subtitle || names.includes(text)) return true;
+    if (/^(?:a novel|(?:\d+(?:st|nd|rd|th) )?anniversary edition)$/.test(text)) return true;
+    const numbered = text.match(/^(.+?) (?:book|volume|vol) (\d+)$/);
+    return !!numbered && names.includes(numbered[1]) && position != null && Number(numbered[2]) === Number(position);
+  }
+  let value = String(title || '').trim();
+  while (value) {
+    const tail = value.match(/\s*[([]([^()[\]]+)[)\]]$|\s*:\s*([^:]+)$|\s+(\d+(?:st|nd|rd|th) anniversary edition)$/i);
+    if (!tail || !removable(tail[1] || tail[2] || tail[3])) break;
+    value = value.slice(0,tail.index).trim();
+  }
+  const words = norm(value.replace(/,\s*(the|a|an)$/i,''));
+  return words.replace(/^(?:the|a|an) /,'');
 }
 
-async function verified(book, file, ext) {
+function sameBook(book, embedded) {
+  if (!embedded) return false;
+  const expected = new Set((book.isbns || []).map(isbn13).filter(Boolean));
+  if ([embedded.isbn, ...(embedded.isbns || [])].some(v => expected.has(isbn13(v)))) return true;
+  const title = titleKey(book.title,book);
+  if (!title || title !== titleKey(embedded.title,book)) return false;
+  const person = a => norm(normalizePerson(a?.name || a)?.name);
+  const authors = new Set((embedded.authors || []).map(person).filter(Boolean));
+  return (book.authors || []).some(a => authors.has(person(a)));
+}
+
+async function metadata(file, ext) {
   const reader = ext === '.epub' ? readEpub : ext === '.pdf' ? readPdf : readMobi;
-  return sameBook(book, await reader(file).catch(() => null));
+  return reader(file).catch(() => null);
+}
+async function verified(book, file, ext) {
+  return sameBook(book, await metadata(file,ext));
 }
 
 function fileStem(book) {
@@ -64,12 +97,20 @@ function fileStem(book) {
 }
 
 async function importBook({ book, completed, getRoot, db, scanner }) {
-  let source;
-  for (const file of await candidates(completed)) {
-    const ext = path.extname(file).toLowerCase();
-    if (await verified(book, file, ext)) { source = file; break; }
+  const files = await candidates(completed);
+  if (!files.length) throw Error('No supported ebook found in the completed download. Check the folder for an EPUB, AZW3, MOBI or PDF.');
+  let source, first;
+  for (const file of files) {
+    const record = await metadata(file,path.extname(file).toLowerCase());
+    if (sameBook(book,record)) { source = file; break; }
+    if (!first) {
+      const author = (record?.authors || []).map(a => a.name || a).join(', ');
+      const identity = [record?.title,author].filter(Boolean).join(' by ');
+      first = path.basename(file) + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : ' has insufficient readable metadata');
+    }
   }
-  if (!source) throw Object.assign(Error('No supported ebook with matching embedded ISBN or title and author. Inspect the completed download or choose another release.'), { wrongRelease: true });
+  if (!source) throw Error('Could not verify “'+book.title+'” by '+book.authors.join(', ')+'. '+first+
+    (files.length > 1 ? ' ('+files.length+' ebook files checked).' : '.')+' Inspect the completed download or choose another release.');
   const root = await fs.realpath(getRoot());
   const folderName = createHash('sha256').update(book.id).digest('hex').slice(0, 24);
   let dir = root;

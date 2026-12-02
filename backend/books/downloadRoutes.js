@@ -101,7 +101,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (error?.isAxiosError || error?.config || error?.code) return fallback;
     return error?.message || fallback;
   }
-  async function choices(book, browserSearch = null) {
+  async function choices(book, browserSearch = null, includeTried = false) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
     const sources = [...direct.enabled];
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
@@ -111,6 +111,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
     const choices = rows.filter(r => !bad.has(r.id));
+    if (includeTried) choices.push(...rows.filter(r => bad.has(r.id)).map(r => ({...r,previouslyTried:true})));
     choices.warnings = errors;
     return choices;
   }
@@ -211,8 +212,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
           update(row.id, 'imported', 'Imported into your library.', 0, { book_id: id, followed: '{}', follow_until: Date.now() + 7 * 1440 * minute });
         })();
       } catch (e) {
-        // Not the book (no ebook with its ISBN or its title and author): the next release, not a person (2026-12-01).
-        if (e?.wrongRelease && !direct.handles(row.protocol)) return giveUp(row, `The download was not this book: ${e.message.split('. ')[0]}.`);
+        // Metadata alone cannot prove that a completed file should be removed from the client.
         return update(row.id, 'import-review', note(e, 'Check the completed books mount and file permissions, then retry the import.'), 0);
       }
       if (direct.handles(row.protocol)) await direct.discard(row.token);
@@ -391,7 +391,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   app.get(api + '/:id/releases', access, handle(async req => {
     const book = bookOf(req.params.id);
     const browserSearch = req.query.details === '1' && direct.archiveSearch?.(book);
-    const list = await choices(book,browserSearch);
+    const list = await choices(book,browserSearch,req.query.details === '1');
     const rows = list.map(({url,hash,...release}) => release);
     return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}) } : rows;
   }));

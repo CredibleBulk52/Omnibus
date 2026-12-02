@@ -197,8 +197,16 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       const free = row.provider === 'anna';
       active.set(row.token,free ? 'resolving' : 0);
       if (row.state !== 'waiting') state(row.token,'fetching');
-      download(row).catch(e => state(row.token,e.badRelease || e.response?.status===404 ? 'failed' : 'blocked',
-          e.isAxiosError ? names[row.provider]+' transfer failed. Check the connection and retry.' : e.message))
+      download(row).catch(e => {
+        let message = e.message;
+        if (['ECONNRESET','ECONNABORTED','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','ERR_CANCELED'].includes(e.code) || message === 'aborted') {
+          message = names[row.provider]+' transfer was interrupted before the file finished. Retry transfer or choose another release.';
+        } else if (e.isAxiosError) {
+          const status = e.response?.status;
+          message = names[row.provider]+(status ? ' returned HTTP '+status+'.' : ' could not reach the download server.')+' Check the connection or choose another release.';
+        }
+        state(row.token,e.badRelease || e.response?.status===404 ? 'failed' : 'blocked',message);
+      })
         .finally(() => active.delete(row.token));
       return free ? waiting : { progress:0 };
     }
