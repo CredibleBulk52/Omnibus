@@ -27,7 +27,6 @@ export default function MissingBook({ book }) {
   return (
     <div className="bks-shelf-slot bks-missing" aria-label={`${title}: not in the library${book.upcoming && date ? `, coming ${date}` : ''}`} role="group">
       <div className="bks-missing-card">
-        {book.position != null && book.position !== '' && <span className="bks-tag" aria-hidden="true">{book.position}</span>}
         <strong>{book.title || (book.position ? `Book ${book.position}` : 'Missing book')}</strong>
         <small>{book.upcoming ? `Coming ${date || 'soon'}` : book.title ? 'Not in the library' : 'Not in the library · title unknown'}</small>
         {state === 'wanted' ? <span className="bks-missing-state">In Wanted</span>

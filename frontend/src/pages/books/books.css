@@ -1072,9 +1072,9 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-dept-note { margin: 0 0 12px; color: var(--bk-soft); font-size: .9rem; }
 .bks-letter-jump { margin-bottom: 14px; }
 .bks-letter-tab {
-  position: absolute; z-index: 2; top: -11px; right: -6px; min-width: 22px; height: 22px; display: grid; place-items: center; padding: 0 4px; box-sizing: border-box;
-  border-radius: 4px; background: var(--bk-panel); border: 1px solid var(--bk-gilt); color: var(--bk-accent-hi);
-  font: 700 12px/1 var(--bk-serif); box-shadow: 0 2px 6px rgba(0,0,0,.45); pointer-events: none; scroll-margin: 120px; }
+  position: absolute; z-index: 2; top: -10px; left: calc(50% - var(--bks-book-w) / 2 - 9px); width: 26px; height: 26px; display: grid; place-items: center; box-sizing: border-box;
+  border-radius: 50%; background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d; color: #3a2a12;
+  font: 700 13px/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88; box-shadow: inset 0 0 0 2px #f9ecc455, 0 2px 5px rgba(0,0,0,.6); pointer-events: none; scroll-margin: 120px; }
 @container (max-width: 580px) { .bks-more-genres > summary { font-size: .875rem; } }
 /* A department's header: the genre sections get their own row, then search, filters and sort. */
 .bks-catalog-dept .bks-genre-bar { grid-area: 2 / 2 / 3 / -2; padding-right: 0; margin-bottom: 0; }
@@ -1136,3 +1136,87 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 /* On a phone the cover is narrow: the short label keeps clear of the book's menu button. */
 .bks-also-short { display: none; }
 @container (max-width: 580px) { .bks-also-long { display: none; } .bks-also-short { display: inline; } }
+
+/* ── Display shelves, name plates on scrolling shelves, and bookends (2026-12-02; user) ── */
+/* A scrolling shelf whose books stand over name plates, as on the bookcase. The rail's scrollbar is hidden so the
+   plates sit on the board: the arrows, the arrow keys, a trackpad or a finger scroll it. */
+.bks-woodcase-titled { --bks-board-height: 50px; }
+.bks-woodcase-titled .bks-shelf-row { position: relative; z-index: 1; gap: calc(var(--bks-book-gap) - 8px); scrollbar-width: none; }
+.bks-woodcase-titled .bks-shelf-row::-webkit-scrollbar { display: none; }
+.bks-woodcase-titled > .bks-board {
+  position: absolute; inset: auto 0 0; z-index: 0; margin: 0; height: var(--bks-board-height); pointer-events: none;
+  background-image: var(--bk-cherry-glaze), linear-gradient(to bottom, #dbac8e7a, #90523e7a 2px, #321711c9 3px, #421f1777 5px,
+    #361d1580 calc(100% - 5px), #25110dc9 calc(100% - 4px), #b7795e66 calc(100% - 2px), #2d1510), var(--bk-cherry-stain), var(--bk-wood);
+}
+.bks-shell .bks-woodcase-titled .bks-shelf-slot { width: calc(var(--bks-book-w) + 14px); display: grid; justify-items: center; }
+.bks-woodcase-titled .bks-shelf-slot:is(:hover, :focus-within) { transform: none; }
+.bks-woodcase-titled .bks-shelf-book { display: grid; justify-items: center; width: 100%; min-width: 0; transform: none; }
+.bks-woodcase-titled .bks-finished { right: calc(50% - var(--bks-book-w) / 2 + 6px); }
+.bks-woodcase-titled .bks-book-menu { right: calc(50% - var(--bks-book-w) / 2 + 6px); bottom: auto; top: calc(var(--bks-book-w) * 1.5 - 38px); }
+.bks-woodcase-titled .bks-missing { align-self: flex-start; }
+
+/* The sign above a display shelf: a wooden header board mounted on the case, the section's name on a brass-framed plate. */
+.bks-display-shelf { min-width: 0; display: flex; flex-direction: column; }
+.bks-banner-wrap { margin: 0; font: inherit; }
+.bks-shell .bks-banner {
+  position: relative; z-index: 2; width: 100%; box-sizing: border-box; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 18px;
+  padding: 11px clamp(14px, 1.6vw, 26px) 12px; margin: 0 0 -1px; border: 0; border-radius: 9px 9px 0 0; cursor: pointer; text-align: left; color: #f1e2c2;
+  background: var(--bk-cherry-glaze), linear-gradient(to bottom, #c9977866, #7a463655 3px, #2f1611c4 4px, #6e3a2c40 6px, #3c1d1670 calc(100% - 5px), #25110dd0 calc(100% - 4px), #b7795e55 calc(100% - 2px), #2d1510),
+    var(--bk-cherry-stain), var(--bk-wood) center 30% / 700px, #5a3027;
+  box-shadow: inset 0 1px #f5d5a52e, inset 0 -1px #0007, 0 4px 8px #110c0866;
+}
+.bks-shell .bks-banner:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+.bks-banner-plaque {
+  position: relative; padding: 7px 24px 8px; border: 2px solid transparent; border-radius: 5px; overflow-wrap: anywhere;
+  background: linear-gradient(104deg, #bc9e76, #dfcba7 15%, #e6d5b5 52%, #d9c29d 87%, #b59a72) padding-box,
+    linear-gradient(155deg, #58412a, #c9a575 12%, #856843 44%, #49351f 70%, #ad895d) border-box;
+  box-shadow: inset 0 0 0 1px #75583880, inset 0 2px 3px #6e4c292b, 0 2px 4px #100a04cc;
+  color: var(--bk-paper-ink); font: 600 clamp(17px, 1.3vw, 22px)/1.15 var(--bk-serif); letter-spacing: .01em;
+}
+/* Two brass tacks hold the plate. */
+.bks-banner-plaque::before, .bks-banner-plaque::after {
+  content: ''; position: absolute; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f3dfae, #8a6a35); box-shadow: 0 1px 1px #0007;
+}
+.bks-banner-plaque::before { left: 8px; }
+.bks-banner-plaque::after { right: 8px; }
+.bks-banner-sub { min-width: 0; color: #e3d2b0c9; font: 500 12.5px/1.3 var(--bk-sans); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-banner-count { display: inline-flex; align-items: center; gap: 8px; color: #e8c480; font: 600 12px/1 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; white-space: nowrap; }
+.bks-banner-arrow { font-size: 19px; line-height: .6; }
+.bks-banner:hover .bks-banner-plaque { filter: brightness(1.07); }
+@media (prefers-reduced-motion: no-preference) {
+  .bks-banner-arrow { transition: transform .16s ease; }
+  .bks-banner:hover .bks-banner-arrow, .bks-banner:focus-visible .bks-banner-arrow { transform: translateX(4px); }
+}
+@container (max-width: 580px) {
+  .bks-shell .bks-banner { grid-template-columns: minmax(0, 1fr) auto; padding: 9px 12px 10px; gap: 4px 10px; }
+  .bks-banner-plaque { justify-self: start; padding: 6px 18px 7px; font-size: 16px; }
+  .bks-banner-sub { grid-column: 1 / -1; grid-row: 2; }
+  .bks-banner-sub:empty { display: none; }
+  .bks-banner-count { font-size: 11px; }
+}
+
+/* A bookend between author letters: a turned wooden block with a brass medallion, standing on the shelf. */
+.bks-shell { --bks-bookend-w: 46px; }
+.bks-bookcase.has-bookends .bks-case-row { display: flex; justify-content: flex-start; align-items: flex-end; }
+.bks-shell .bks-bookcase.has-bookends .bks-shelf-slot { flex: none; width: var(--bks-cell); }
+.bks-bookend { flex: none; width: var(--bks-bookend-w); box-sizing: border-box; padding-bottom: var(--bks-board-height, 0px); scroll-margin: 140px; }
+.bks-bookend-body {
+  position: relative; display: flex; justify-content: center; box-sizing: border-box; width: 100%; height: calc(var(--bks-book-w) * 1.24); padding-top: 13px;
+  border: 1px solid #1f0f0b; border-radius: 23px 23px 2px 2px;
+  background: linear-gradient(90deg, #0007, transparent 20%, #ffffff12 46%, transparent 72%, #0008), var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) 30% 20% / 420px, #5a3027;
+  box-shadow: inset 0 1px 0 #f5d5a540, inset 0 -12px 16px #0006, 5px 8px 12px #000a;
+}
+.bks-bookend-body::before {   /* the plinth */
+  content: ''; position: absolute; left: -4px; right: -4px; bottom: -1px; height: 9px; border-radius: 2px 2px 0 0;
+  background: linear-gradient(to bottom, #a8755a, #5a2e23 35%, #2a1410); box-shadow: inset 0 1px 0 #f5d5a52a, 0 2px 3px #0008;
+}
+.bks-bookend-body::after {    /* a brass inlay below the medallion */
+  content: ''; position: absolute; top: 56px; bottom: 22px; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px;
+  background: linear-gradient(to bottom, #d7b673, #8a6a35 60%, #5a4322); opacity: .8;
+}
+.bks-bookend-letter {
+  width: 32px; height: 32px; box-sizing: border-box; display: grid; place-items: center; border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d;
+  box-shadow: inset 0 0 0 2px #f9ecc455, 0 2px 4px #000a; color: #3a2a12; font: 700 17px/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88;
+}

@@ -56,7 +56,7 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
   const jacket = (
     <>
       <BookCover book={book} />
-      {tag != null && tag !== '' && <span className="bks-tag" aria-hidden="true">{tag}</span>}
+      {/* The series number is spoken (aria-label), not shown: user, 2026-12-02, no numbers on the covers. */}
       {/* A second copy (2026-12-02): the book's home is another genre or subject. */}
       {book.also && <span className="bks-also" title={`Also here · home: ${book.also}`} aria-hidden="true"><span className="bks-also-long">Also here</span><span className="bks-also-short">Also</span></span>}
       <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}{book.matchReason && <span>{caption.join(' · ') || book.matchReason}</span>}</span>
