@@ -9,7 +9,7 @@ const { languageName } = require('./releaseLanguage');
 const { bookMapping } = require('./downloadSettings');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
-const { readPdf } = require('./pdf');
+const { readPdf, pdfProblem } = require('./pdf');
 
 function inside(root, file) {
   const relative = path.relative(root, file);
@@ -156,12 +156,14 @@ function selectedMatch(book, record, evidence, ext) {
 // Is this the kind of file its name says, where its own title and author cannot be read (2026-12-02; user: the right
 // release, "book.epub has insufficient readable metadata", and nothing to confirm)? An EPUB is a zip; a Kindle file
 // names its kind in its header. A file like this is kept for a person to confirm; a file that is not an ebook at all
-// (a text file named .epub) still is not. PDFs keep their rule (readable pages).
+// (a text file named .epub) still is not. A PDF too (user, later that day: a PDF that opens on disk, whose pages the
+// import could not count): one that begins as a PDF is kept; one that does not is not.
 async function ebookByShape(file, ext) {
-  if (ext === '.pdf') return false;
   const kind = (await sniff(file)).kind;
-  return ext === '.epub' ? kind === 'zip' : kind === 'kindle';
+  return ext === '.pdf' ? kind === 'pdf' : ext === '.epub' ? kind === 'zip' : kind === 'kindle';
 }
+// Nothing of the book could be read: no record at all, or a PDF whose pages could not be counted.
+const lacking = (record, ext) => !record || (ext === '.pdf' && !record.pages);
 // What a file is by its first bytes, whatever its name says (2026-12-02; user: "book.epub has no title or author that
 // can be read", with nothing kept to confirm: a file named .epub that is not an EPUB). → { kind, ext, says }:
 // ext: the ebook format it really is (.pdf, .epub, .mobi), or null; says: words for the message.
@@ -189,8 +191,9 @@ const KIND_NAME = { '.epub':'an EPUB', '.pdf':'a PDF', '.mobi':'a Kindle file', 
 async function readAsItIs(file) {
   const named = path.extname(file).toLowerCase();
   const record = await metadata(file, named);
-  if (record) return { record, ext:named, kind:null };
+  if (!lacking(record, named)) return { record, ext:named, kind:null };
   const kind = await sniff(file);
+  if (record && kind.kind === 'pdf') return { record, ext:named, kind };   // a PDF by name and by content, its pages not counted
   const real = kind.ext && kind.ext !== named && !(kind.kind === 'kindle' && named === '.azw3') ? kind.ext : null;
   const other = real ? await metadata(file, real) : null;
   return other ? { record:other, ext:real, kind } : { record:null, ext:named, kind };
@@ -207,9 +210,10 @@ async function retain(file, directory) {
   try {
     await fs.copyFile(file,temp);
     const { record, ext } = await readAsItIs(temp);
-    // unreadable: an ebook by its shape whose own title and author cannot be read; a person may still confirm it.
-    const unreadable = !record && await ebookByShape(temp,ext);
-    if ((!record && !unreadable) || (ext === '.pdf' && !record.pages)) return null;
+    // unreadable: an ebook by its shape that could not be read (no title and author; a PDF's pages not counted); a
+    // person may still confirm it.
+    const unreadable = lacking(record,ext) && await ebookByShape(temp,ext);
+    if (lacking(record,ext) && !unreadable) return null;
     const key = await digest(temp) + ext;
     await fs.rename(temp,path.join(directory,key));
     return {key, filename:path.basename(file), title:record?.title || null,
@@ -243,7 +247,7 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
     if (record) languages.push(languageCode(record.language));
     if (confirmed) {
       // (A confirmed file whose metadata cannot be read is still the file the person confirmed, by its digest.)
-      if ((!record && !await ebookByShape(file,ext)) || (ext === '.pdf' && !record.pages) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
+      if ((lacking(record,ext) && !await ebookByShape(file,ext)) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
       pick(); catalogIdentity = true; break;
     }
     if (sameBook(book,record)) { pick(); stated = languageCode(record?.language); break; }
@@ -257,7 +261,9 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
       const wrongKind = !record && kind && !sameKind ? ' is not '+(KIND_NAME[named] || 'an ebook')+': it is '+kind.says+(size != null ? ' ('+(size < 1024 ? size+' bytes' : size < 1048576 ? Math.round(size/1024)+' kB' : (size/1048576).toFixed(1)+' MB')+')' : '') : null;
       // (a file read as another kind than its name says: "book.epub is a PDF, named as an EPUB, and …")
       const really = record && ext !== named ? ' is '+KIND_NAME[ext]+', named as '+(KIND_NAME[named] || 'another kind')+', and' : '';
-      first = path.basename(file) + really + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : record ? ' has insufficient readable metadata' : wrongKind || ' has no title or author that can be read');
+      // (a PDF whose pages could not be counted: why, in poppler's words)
+      const unread = record && ext === '.pdf' && !record.pages ? await pdfProblem(file) : null;
+      first = path.basename(file) + really + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : unread ? ' could not be read as a PDF ('+unread+')' : record ? ' has insufficient readable metadata' : wrongKind || ' has no title or author that can be read');
     }
   }
   // Not the book by its own title, and every file says another language than the one wanted: a translation under its

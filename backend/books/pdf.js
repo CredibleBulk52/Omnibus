@@ -45,6 +45,19 @@ async function readPdf(file) {
   return out;
 }
 
+// Why a PDF's pages could not be counted, in a few words, for a person (2026-12-02; user: a PDF that opens on disk
+// but that the import could not read): poppler's own first line of complaint, that the tools are not installed, or
+// that it took too long. null when pdfinfo reads the file.
+async function pdfProblem(file) {
+  const t = await available();
+  if (!t.info) return 'the PDF tools (poppler) are not installed';
+  return new Promise(resolve => execFile('pdfinfo', [file], { timeout: TIMEOUT, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    if (!err) return resolve(/^Pages:\s*[1-9]/m.test(String(stdout)) ? null : 'pdfinfo found no pages');
+    const lines = String(stderr || '').split('\n').map(s => s.trim()).filter(Boolean), said = lines.find(l => /error/i.test(l)) || lines[0];
+    resolve((err.killed ? 'reading it took more than ' + TIMEOUT / 1000 + ' seconds' : said || err.message || 'pdfinfo failed').replace(/\s+/g, ' ').slice(0, 160));
+  }));
+}
+
 // The first page as an image Buffer (JPEG), for a PDF's cover; null when it cannot be drawn.
 async function firstPageImage(file) {
   const t = await available();
@@ -61,4 +74,4 @@ async function pdfText(file, { pages = 8, maxChars = 8000 } = {}) {
   return String(text || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxChars);
 }
 
-module.exports = { readPdf, firstPageImage, available, pdfText };
+module.exports = { readPdf, firstPageImage, available, pdfText, pdfProblem };

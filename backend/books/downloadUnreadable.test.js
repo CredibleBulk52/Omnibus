@@ -164,3 +164,28 @@ test('rejecting the release waiting at the import marks it bad, clears it away a
   // Only a release waiting at the import can be rejected.
   await call('/' + id + '/reject', 'POST', { release: next.release_id }, 409);
 });
+
+// User, 2026-12-02 (later): the file is a PDF that opens on disk, but the import could not read it, so nothing was kept.
+test('a PDF whose pages cannot be counted is kept for a person, with why, and imports as a PDF once confirmed', async t => {
+  for (const name of ['book.epub', 'book.pdf']) {
+    const { library, received, db, reviewDir, run } = await setup(t);
+    // It begins as a PDF and has nothing a PDF needs after that: poppler cannot read it.
+    fs.writeFileSync(path.join(received, name), Buffer.concat([Buffer.from('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n', 'latin1'), Buffer.alloc(4000, 0x20)]));
+    const refused = await run().then(() => null, e => e);
+    assert.match(refused.message, name === 'book.epub'
+      ? /book\.epub is a PDF, named as an EPUB, and could not be read as a PDF \(.+\)\. Review the retained file before importing\./
+      : /book\.pdf could not be read as a PDF \(.+\)\. Review the retained file before importing\./, refused.message);
+    const [file] = refused.options;
+    assert.deepEqual([file.filename, file.format, file.unreadable, file.misnamed], [name, 'pdf', true, name === 'book.epub' ? 'epub' : undefined]);
+    assert.deepEqual(fs.readdirSync(library), []);
+    const id = await run({ completed: path.join(reviewDir, file.key), confirmed: file.key });
+    assert.match(path.basename(db.prepare('SELECT path FROM book_copies WHERE book_id=?').get(id).path), /^Last Christmas.* - Sherrilyn Kenyon\.pdf$/);
+    assert.equal(db.prepare('SELECT title FROM books WHERE id=?').get(id).title, 'Last Christmas');
+  }
+  // Named .pdf and not a PDF at all: still not offered.
+  const { received, run } = await setup(t);
+  fs.writeFileSync(path.join(received, 'book.pdf'), 'plain text, no PDF here. '.repeat(10));
+  const none = await run().then(() => null, e => e);
+  assert.equal(none.options.length, 0);
+  assert.match(none.message, /book\.pdf is not a PDF: it is not a kind of file Omnibus knows/);
+});
