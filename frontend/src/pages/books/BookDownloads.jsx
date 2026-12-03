@@ -184,7 +184,7 @@ export default function BookDownloads() {
       const result = await getJson(action === 'remove' ? path : path + '/' + action, { method: action === 'remove' ? 'DELETE' : 'POST',
         headers: { 'Content-Type': 'application/json' }, body: browserChoice ? JSON.stringify(browserChoice) : release ? JSON.stringify({ release }) : undefined });
       sequence.current++; setPicker(null); await refresh(); setTab(queueStates.includes(result.status) || (action === 'retry' && queueStates.includes(byId.get(book.id)?.status)) ? 'Queue' : 'Wanted');
-      const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed', 'confirm-file':'Confirmed file queued for import' };
+      const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed', 'confirm-file':'Confirmed file queued for import', reject:'Release rejected' };
       setNotice(feedback[action] + ' · ' + book.title);
     } catch (err) { setError(err.message); }
     finally { setWorking(false); }
@@ -193,6 +193,13 @@ export default function BookDownloads() {
     if (await confirm({title:'Import this file?',message:'File: '+file.filename+'\nImport as “'+job.book.title+'” by '+job.book.authors.join(', ')+'?'+
       (file.unreadable ? '\nOmnibus could not read this file’s own title and author, so it cannot check the match. Import it only if you are sure it is this book.' : ''),confirmLabel:'Confirm import'})) {
       await act(job.book,'confirm-file',null,{file:file.key,release:job.release_id});
+    }
+  }
+  // Turn down the release waiting at the import (2026-12-02): it is not tried again for this book.
+  async function rejectRelease(job) {
+    if (await confirm({title:'Reject this release?',message:'“'+(job.release_title || 'This release')+'” will not be tried again for “'+job.book.title+'”. Omnibus removes its download and '+
+      (job.evidence?.selection === 'manual' ? 'waits for you to choose another release.' : 'looks for another release.'),confirmLabel:'Reject release',danger:true})) {
+      await act(job.book,'reject',null,{release:job.release_id});
     }
   }
   async function attach(job, file) {
@@ -325,10 +332,11 @@ export default function BookDownloads() {
             </div>}
             {changeable.includes(job.status) && button('Releases', () => openPicker(job.book), ['review','pick-release'].includes(job.status))}
             {(changeable.includes(job.status) || job.status === 'unconfirmed') && <>{button(job.status === 'import-review' ? 'Retry import' : job.status === 'transfer-review' ? 'Retry transfer' : job.status === 'pick-release' ? 'Resume automatic search' : 'Check again', () => act(job.book, 'retry'), tab === 'Queue')}
+              {job.status === 'import-review' && button('Reject release', () => rejectRelease(job))}
               <button type="button" className="bks-dl-remove" disabled={working} onClick={() => act(job.book, 'remove')}>Remove request</button></>}</div></div>
           {job.status === 'import-review' && job.review_files?.length > 0 && <section className="bks-dl-picker" aria-label="Retained files">
             <h3>Confirm a retained file</h3>{job.review_files.map(file => <div key={file.key} className="bks-dl-release">
-              <div><strong>{file.filename}</strong><small>{(file.unreadable ? ['Its own title and author cannot be read'] : [file.title || 'No embedded title', file.authors.join(', ') || 'No embedded author']).concat(file.format.toUpperCase()).join(' · ')}</small></div>
+              <div><strong>{file.filename}</strong><small>{(file.unreadable ? ['Its own title and author cannot be read'] : [file.title || 'No embedded title', file.authors.join(', ') || 'No embedded author']).concat(file.format.toUpperCase() + (file.misnamed ? ' (named .' + file.misnamed + ')' : '')).join(' · ')}</small></div>
               {button('Import as this book',() => confirmFile(job,file))}</div>)}</section>}
           {releasePicker(job.book)}</li>)}</ul></section>)}
       {tab==='Queue' && jobs?.some(j => j.status==='imported' && j.book_id) && <section><h3>Recent imports</h3>

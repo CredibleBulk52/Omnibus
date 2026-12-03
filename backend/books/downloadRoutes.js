@@ -582,6 +582,28 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     update(row.id,'importing','Importing the file you confirmed.',0,{confirmed:key});
     return {ok:true,status:'importing'};
   }));
+  // Reject the release waiting at the import (2026-12-02; user: a file that could not be verified, and no way to
+  // turn it down): never tried again for this book, its download and kept copies removed, and the next release looked
+  // for (a release a person chose: back to choosing).
+  app.post(api + '/:id/reject', access, handle(async req => {
+    const row = read(req.params.id);
+    if (row?.status !== 'import-review' || busy.has(row.id) || req.body?.release !== row.release_id) throw fault('Refresh the queue: this release is no longer waiting at the import.');
+    busy.add(row.id);
+    try {
+      const why = 'You rejected this release.';
+      if (direct.handles(row.protocol)) {
+        await direct.discard(row.token);
+        db.transaction(() => {
+          db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id, row.release_id);
+          const manual = JSON.parse(row.evidence)?.selection === 'manual';
+          update(row.id, manual ? 'pick-release' : 'wanted', why + (manual ? ' Choose another release.' : ' Looking for another release.'), 0, { progress:0, progress_at:null, searches:0, cleanup_pending:null });
+        })();
+      } else await giveUp(row, why);
+      db.prepare('UPDATE book_download_wanted SET review_files=NULL,confirmed=NULL WHERE id=?').run(row.id);
+      await clearReview(row.id);
+    } finally { busy.delete(row.id); }
+    return { ok:true, status:read(row.id)?.status };
+  }));
   app.post(api + '/:id/retry', access, handle(async req => {
     const row = read(req.params.id);
     if (!row || busy.has(row.id)) throw fault('This job is unavailable or busy.');

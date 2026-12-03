@@ -159,14 +159,41 @@ function selectedMatch(book, record, evidence, ext) {
 // (a text file named .epub) still is not. PDFs keep their rule (readable pages).
 async function ebookByShape(file, ext) {
   if (ext === '.pdf') return false;
+  const kind = (await sniff(file)).kind;
+  return ext === '.epub' ? kind === 'zip' : kind === 'kindle';
+}
+// What a file is by its first bytes, whatever its name says (2026-12-02; user: "book.epub has no title or author that
+// can be read", with nothing kept to confirm: a file named .epub that is not an EPUB). → { kind, ext, says }:
+// ext: the ebook format it really is (.pdf, .epub, .mobi), or null; says: words for the message.
+async function sniff(file) {
   let handle;
   try {
     handle = await fs.open(file, 'r');
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(68), 0, 68, 0);
-    if (ext === '.epub') return bytesRead >= 4 && buffer.readUInt32LE(0) === 0x04034b50;
-    return bytesRead >= 68 && buffer.toString('latin1', 60, 68) === 'BOOKMOBI';
-  } catch { return false; }
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(512), 0, 512, 0);
+    const head = buffer.subarray(0, bytesRead), text = head.toString('latin1');
+    if (!bytesRead) return { kind:'empty', ext:null, says:'an empty file' };
+    if (text.startsWith('%PDF-')) return { kind:'pdf', ext:'.pdf', says:'a PDF' };
+    if (bytesRead >= 4 && head.readUInt32LE(0) === 0x04034b50) return { kind:'zip', ext:'.epub', says:'a zip file' };
+    if (bytesRead >= 68 && text.slice(60, 68) === 'BOOKMOBI') return { kind:'kindle', ext:'.mobi', says:'a Kindle file' };
+    if (text.startsWith('Rar!')) return { kind:'rar', ext:null, says:'a RAR archive' };
+    if (text.startsWith('7z\xbc\xaf')) return { kind:'7z', ext:null, says:'a 7-Zip archive' };
+    if (text.startsWith('AT&TFORM')) return { kind:'djvu', ext:null, says:'a DjVu file' };
+    if (/^\s*(?:\xef\xbb\xbf)?\s*<(?:!doctype html|html|head|body|\?xml)/i.test(text)) return { kind:'page', ext:null, says:'a web page, not a book (often an error page from the source)' };
+    return { kind:'unknown', ext:null, says:'not a kind of file Omnibus knows' };
+  } catch { return { kind:'unknown', ext:null, says:'not a file Omnibus could open' }; }
   finally { await handle?.close().catch(() => {}); }
+}
+const KIND_NAME = { '.epub':'an EPUB', '.pdf':'a PDF', '.mobi':'a Kindle file', '.azw3':'a Kindle file' };
+// A file read as what it is: by its name first, then by its content when the name is wrong (a PDF named book.epub).
+// → { record, ext, kind } (ext: the format it was read as; record null when nothing could be read).
+async function readAsItIs(file) {
+  const named = path.extname(file).toLowerCase();
+  const record = await metadata(file, named);
+  if (record) return { record, ext:named, kind:null };
+  const kind = await sniff(file);
+  const real = kind.ext && kind.ext !== named && !(kind.kind === 'kindle' && named === '.azw3') ? kind.ext : null;
+  const other = real ? await metadata(file, real) : null;
+  return other ? { record:other, ext:real, kind } : { record:null, ext:named, kind };
 }
 
 function reviewDirectory(root, id) {
@@ -174,19 +201,20 @@ function reviewDirectory(root, id) {
 }
 
 async function retain(file, directory) {
-  const ext = path.extname(file).toLowerCase();
   await fs.mkdir(directory,{recursive:true});
-  const temp = path.join(directory, randomUUID()+'.part');
+  const named = path.extname(file).toLowerCase();
+  const temp = path.join(directory, randomUUID()+named);   // (kept under its own ending, so it is read as the original is)
   try {
     await fs.copyFile(file,temp);
-    const record = await metadata(temp,ext);
+    const { record, ext } = await readAsItIs(temp);
     // unreadable: an ebook by its shape whose own title and author cannot be read; a person may still confirm it.
     const unreadable = !record && await ebookByShape(temp,ext);
     if ((!record && !unreadable) || (ext === '.pdf' && !record.pages)) return null;
     const key = await digest(temp) + ext;
     await fs.rename(temp,path.join(directory,key));
     return {key, filename:path.basename(file), title:record?.title || null,
-      authors:(record?.authors || []).map(a => a.name || a), format:ext.slice(1), ...(unreadable ? {unreadable:true} : {})};
+      authors:(record?.authors || []).map(a => a.name || a), format:ext.slice(1), ...(unreadable ? {unreadable:true} : {}),
+      ...(ext !== named ? {misnamed:named.slice(1)} : {})};   // misnamed: the ending its name had ("epub" for a PDF named book.epub)
   } finally { await fs.rm(temp,{force:true}); }
 }
 
@@ -206,23 +234,30 @@ function fileStem(book) {
 async function importBook({ book, completed, getRoot, db, scanner, evidence, reviewDir, confirmed, language = null }) {
   const files = await candidates(completed);
   if (!files.length) throw Error('No supported ebook found in the completed download. Check the folder for an EPUB, AZW3, MOBI or PDF.');
-  let source, first, catalogIdentity = false, stated = null;
+  let source, sourceExt, first, catalogIdentity = false, stated = null;
   const languages = [];   // what each readable file says of its language
   for (const file of files) {
-    const ext = path.extname(file).toLowerCase();
-    const record = await metadata(file,ext);
+    // (read as what it is: a PDF named book.epub is a PDF, imported as one)
+    const { record, ext, kind } = await readAsItIs(file);
+    const pick = () => { source = file; sourceExt = ext; };
     if (record) languages.push(languageCode(record.language));
     if (confirmed) {
       // (A confirmed file whose metadata cannot be read is still the file the person confirmed, by its digest.)
       if ((!record && !await ebookByShape(file,ext)) || (ext === '.pdf' && !record.pages) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
-      source = file; catalogIdentity = true; break;
+      pick(); catalogIdentity = true; break;
     }
-    if (sameBook(book,record)) { source = file; stated = languageCode(record?.language); break; }
-    if (files.length === 1 && selectedMatch(book,record,evidence,ext)) { source = file; catalogIdentity = true; stated = languageCode(record?.language); break; }
+    if (sameBook(book,record)) { pick(); stated = languageCode(record?.language); break; }
+    if (files.length === 1 && selectedMatch(book,record,evidence,ext)) { pick(); catalogIdentity = true; stated = languageCode(record?.language); break; }
     if (!first) {
       const author = (record?.authors || []).map(a => a.name || a).join(', ');
       const identity = [record?.title,author].filter(Boolean).join(' by ');
-      first = path.basename(file) + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : record ? ' has insufficient readable metadata' : ' has no title or author that can be read');
+      const named = path.extname(file).toLowerCase(), size = (await fs.stat(file).catch(() => null))?.size;
+      // Not the kind of file its name says, and not an ebook Omnibus reads: say what it is, and how big.
+      const sameKind = kind && (kind.ext === named || (kind.kind === 'kindle' && named === '.azw3'));
+      const wrongKind = !record && kind && !sameKind ? ' is not '+(KIND_NAME[named] || 'an ebook')+': it is '+kind.says+(size != null ? ' ('+(size < 1024 ? size+' bytes' : size < 1048576 ? Math.round(size/1024)+' kB' : (size/1048576).toFixed(1)+' MB')+')' : '') : null;
+      // (a file read as another kind than its name says: "book.epub is a PDF, named as an EPUB, and …")
+      const really = record && ext !== named ? ' is '+KIND_NAME[ext]+', named as '+(KIND_NAME[named] || 'another kind')+', and' : '';
+      first = path.basename(file) + really + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : record ? ' has insufficient readable metadata' : wrongKind || ' has no title or author that can be read');
     }
   }
   // Not the book by its own title, and every file says another language than the one wanted: a translation under its
@@ -244,7 +279,7 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
     }
     const error = Error('Could not verify “'+book.title+'” by '+book.authors.join(', ')+'. '+first+
       (files.length > 1 ? ' ('+files.length+' ebook files checked).' : '.')+
-      (options.length ? ' Review the retained file before importing.' : ' Inspect the completed download.')+
+      (options.length ? ' Review the retained file before importing.' : ' Nothing here can be imported: reject this release to try another, or inspect the completed download.')+
       (limited ? ' Additional files exceed the review storage limit and remain in the completed folder.' : ''));
     error.options = options;
     throw error;
@@ -260,7 +295,7 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
     try { await fs.mkdir(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; }
     if ((await fs.realpath(dir)) !== dir) throw Error('The library import folder points somewhere else.');
   }
-  const ext = path.extname(source).toLowerCase();
+  const ext = sourceExt;
   const dest = path.join(dir, fileStem(book) + ext);
   const expectedHash = confirmed?.slice(0,64) || (catalogIdentity ? await digest(source) : null);
   const verified = async file => {

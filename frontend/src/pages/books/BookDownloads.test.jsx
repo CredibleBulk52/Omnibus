@@ -78,6 +78,39 @@ test('Queue confirms the retained file for the displayed release without another
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
+// User, 2026-12-02: a file that could not be verified, with nothing kept to confirm and no way to turn it down.
+test('Queue can reject the release waiting at the import, with or without a file kept; a misnamed file says so', async () => {
+  const book = {id:'b1',title:'Atlas',authors:['Chris Watford']};
+  const file = {key:'b'.repeat(64)+'.pdf',filename:'book.epub',title:null,authors:[],format:'pdf',misnamed:'epub'};
+  let job = {id:'b1',book,status:'import-review',release_id:'release',release_title:'Atlas Chris Watford EPUB',evidence:{selection:'automatic'},
+    message:'Could not verify “Atlas” by Chris Watford. book.epub is not an EPUB: it is a web page, not a book. Nothing here can be imported: reject this release to try another, or inspect the completed download.'};
+  const posts = [];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('confirm',vi.fn().mockReturnValue(true));
+  vi.stubGlobal('fetch',vi.fn(async (url, options) => {
+    if (options?.method === 'POST') { posts.push([url,JSON.parse(options.body)]); job = {...job,status:'wanted',message:'You rejected this release. Looking for another release.'}; }
+    const data = url.endsWith('?current=1') ? [job] : url.endsWith('/monitor') ? [] : {status:'wanted'};
+    return {ok:true,json:async () => data};
+  }));
+  const host = document.createElement('div'), root = createRoot(host);
+  const find = text => [...host.querySelectorAll('button')].find(b => b.textContent === text);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']}><BookDownloads /></MemoryRouter>));
+    // Nothing kept: no file to confirm, but the release can be rejected.
+    expect(find('Import as this book')).toBeUndefined();
+    await act(async () => find('Reject release').click());
+    expect(posts).toEqual([['/api/book-downloads/b1/reject',{release:'release'}]]);
+    expect(host.textContent).toContain('Release rejected');
+    expect(find('Reject release')).toBeUndefined();   // no longer waiting at the import
+    // A PDF kept under the name book.epub is shown as what it is.
+    job = {...job,status:'import-review',review_files:[file]};
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']} key="again"><BookDownloads /></MemoryRouter>));
+    expect(host.textContent).toContain('PDF (named .epub)');
+    expect(find('Import as this book')).toBeDefined();
+    expect(find('Reject release')).toBeDefined();
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 test('author monitoring leaves the backlist unselected and sends only the chosen work to Wanted', async () => {
   const group = { id:'follow1',kind:'author',name:'Rae Winter',external:'5',future:1,checked:1700000000000,total:2 };
   const works = ['North Tide','South Tide'].map((title,i) => ({id:'work'+i,title,authors:[group.name],released:'2021-06-01'}));
