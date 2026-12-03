@@ -34,6 +34,19 @@ function CurrentCover({ id, v }) {
 // After a Hardcover edition's cover is chosen for a book in a series, "Match the rest of the series" finds that
 // publisher's covers for the series' other books, side by side with their own, and sets the ones kept.
 const FORMAT = f => String(f || '').replace(/mass market paperback/i, 'Mass market').replace(/paperback/i, 'Paperback').replace(/hardcover/i, 'Hardcover');
+// One cover to pick: shown whole (scaled into the thumbnail, never cut), with its size in pixels once it has loaded
+// (user, 2026-12-03). A picture too small to be a cover (Open Library's 1×1 "no cover") is not offered.
+function CoverOption({ c, cap, title, picked, busy, onPick }) {
+  const [size, setSize] = useState(null);
+  return (
+    <button type="button" className={`bka-cover-option${picked ? ' is-picked' : ''}`} disabled={!!busy} onClick={() => onPick(c)} title={title}>
+      <img src={c.url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.closest('button').hidden = true; }}
+        onLoad={e => { const { naturalWidth: w, naturalHeight: h } = e.currentTarget; if (w < 50 || h < 80) e.currentTarget.closest('button').hidden = true; else setSize([w, h]); }} />
+      <span className="bka-cover-cap">{busy === c.url ? 'Saving…' : cap}</span>
+      <span className={`bka-cover-size${size && size[1] < 600 ? ' is-small' : ''}`} title={size && size[1] < 600 ? 'Small: may look soft on large screens' : undefined}>{size ? `${size[0]} × ${size[1]}` : '\u00a0'}</span>
+    </button>
+  );
+}
 export function CoverPicker({ id, current, onChosen, series = null }) {
   const [open, setOpen] = useState(false);
   const [covers, setCovers] = useState(null);
@@ -83,11 +96,7 @@ export function CoverPicker({ id, current, onChosen, series = null }) {
   const publishers = [...new Set((found || []).filter(c => c.publisher && (others || !c.other)).map(c => c.publisher))].sort((a, b) => a.localeCompare(b));
   const shown = (found || []).filter(c => (others || !c.other) && (!publisher || c.publisher === publisher));
   const hidden = (found || []).filter(c => c.other).length;
-  const option = (c, cap, title) => (
-    <button key={c.url} type="button" className={`bka-cover-option${picked?.url === c.url ? ' is-picked' : ''}`} disabled={!!busy} onClick={() => choose(c)} title={title}>
-      <img src={c.url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.closest('button').hidden = true; }} />
-      <span className="bka-cover-cap">{busy === c.url ? 'Saving…' : cap}</span>
-    </button>);
+  const option = (c, cap, title) => <CoverOption key={c.url} c={c} cap={cap} title={title} picked={picked?.url === c.url} busy={busy} onPick={choose} />;
   return (
     <div className="bka-cover-picker">
       {picked && <div className="bka-cover-match">

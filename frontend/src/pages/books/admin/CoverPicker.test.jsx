@@ -47,6 +47,13 @@ test('the picker lists every edition cover with its publisher, filters by publis
     expect(host.textContent).toContain('No Ace Books edition with a cover');
     await press('Use these for 1 book');
     expect(sent[2]).toEqual(['PUT', '/api/admin/bookshelf/books/d2/cover', { url: 'https://a/ace2.jpg' }]);
+    // Each cover's size once loaded; too small to be a cover: not offered.
+    const imgs = [...host.querySelectorAll('.bka-cover-option img')];
+    Object.defineProperty(imgs[0], 'naturalWidth', { value: 1000 }); Object.defineProperty(imgs[0], 'naturalHeight', { value: 1500 });
+    Object.defineProperty(imgs[1], 'naturalWidth', { value: 1 }); Object.defineProperty(imgs[1], 'naturalHeight', { value: 1 });
+    await act(async () => { imgs[0].dispatchEvent(new Event('load')); imgs[1].dispatchEvent(new Event('load')); });
+    expect(imgs[0].closest('button').querySelector('.bka-cover-size').textContent).toBe('1000 × 1500');
+    expect(imgs[1].closest('button').hidden).toBe(true);
     expect(host.textContent).toContain('1 of 1 cover set from Ace Books.');
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

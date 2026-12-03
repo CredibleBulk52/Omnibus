@@ -65,8 +65,8 @@
 .bka-cands { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .bka-cand { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 8px; border-radius: 8px; border: 1px solid transparent; }
 .bka-cand.is-sure { border-color: rgba(156,203,152,.45); background: rgba(156,203,152,.06); }
-.bka-cand-cover img, .bka-cand-cover .bks-cover { width: 46px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; display: block; }
-.bka-cover { width: 64px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 3px; display: block; background: var(--bk-bg); }
+.bka-cand-cover img, .bka-cand-cover .bks-cover { width: 46px; aspect-ratio: 2 / 3; object-fit: contain; border-radius: 2px; display: block; }
+.bka-cover { width: 64px; aspect-ratio: 2 / 3; object-fit: contain; border-radius: 3px; display: block; background: var(--bk-bg); }
 .bka-cover-list { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .bka-cand-cover .bks-cover-none { font-size: 6px; padding: 3px; }
 .bka-cand-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13.5px; color: var(--bk-soft); }
@@ -335,8 +335,11 @@
 .bka-cover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; max-width: 720px; }
 .bka-cover-option { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--bk-line-strong); border-radius: 8px; background: var(--bk-bg); color: var(--bk-soft); cursor: pointer; font: 12px var(--bk-sans); }
 .bka-cover-option:hover:not(:disabled), .bka-cover-option:focus-visible { border-color: var(--bk-accent); outline: none; }
-.bka-cover-option img, .bka-cover-none { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; display: grid; place-items: center; background: var(--bk-panel); }
+.bka-cover-option img, .bka-cover-none { width: 100%; aspect-ratio: 2 / 3; object-fit: contain; border-radius: 4px; display: grid; place-items: center; background: var(--bk-panel); }
 .bka-cover-cap { text-align: center; }
+/* (2026-12-03) Covers shown whole in their thumbnails (scaled, never cut), and each one's size in pixels. */
+.bka-cover-size { text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .75; }
+.bka-cover-size.is-small { color: var(--bk-danger, #e08a7a); opacity: 1; }
 /* The cover picker's own search (2026-12-03): a publisher filter, other languages, the lookups' covers below, and
    Match the rest of the series. */
 .bka-cover-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 10px; font-size: 13px; }
