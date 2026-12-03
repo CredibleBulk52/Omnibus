@@ -11,8 +11,10 @@ export const ENGINE_FILES = ['view.js', 'paginator.js', 'fixed-layout.js', 'epub
 const PDF_FONTS = ['FoxitDingbats.pfb', 'FoxitFixed.pfb', 'FoxitFixedBold.pfb', 'FoxitFixedBoldItalic.pfb', 'FoxitFixedItalic.pfb',
   'FoxitSerif.pfb', 'FoxitSerifBold.pfb', 'FoxitSerifBoldItalic.pfb', 'FoxitSerifItalic.pfb', 'FoxitSymbol.pfb',
   'LiberationSans-Bold.ttf', 'LiberationSans-BoldItalic.ttf', 'LiberationSans-Italic.ttf', 'LiberationSans-Regular.ttf'];
+// And its decoders for JPEG 2000 and JBIG2 images and colour profiles (2026-12-02): a scanned book is all such images.
+const PDF_DECODERS = ['openjpeg.wasm', 'jbig2.wasm', 'qcms_bg.wasm'];
 export const PDF_FILES = ['pdf.js', 'vendor/pdfjs/pdf.mjs', 'vendor/pdfjs/pdf.worker.mjs', 'vendor/pdfjs/text_layer_builder.css', 'vendor/pdfjs/annotation_layer_builder.css',
-  ...PDF_FONTS.map(f => `vendor/pdfjs/standard_fonts/${f}`)];
+  ...PDF_FONTS.map(f => `vendor/pdfjs/standard_fonts/${f}`), ...PDF_DECODERS.map(f => `vendor/pdfjs/wasm/${f}`)];
 
 export const cacheEngine = format => Promise.allSettled([...ENGINE_FILES, ...(format === 'pdf' ? PDF_FILES : [])].map(f => fetch(FOLIATE + f)));
 export async function fetchCover(id, hasCover) {

@@ -9,15 +9,20 @@ The e-book engine behind the Books reader (`frontend/src/pages/books/reader/`): 
 - Served as plain ES modules from `/foliate/` (no build step) and loaded by the reader with a dynamic import.
 
 Taken: the modules the viewer loads (view, paginator, fixed-layout, epub, epubcfi, mobi, fb2, comic-book, pdf, overlayer,
-progress, search, text-walker, footnotes, tts) and `vendor/` (zip.js, fflate, PDF.js with its cmaps and standard fonts).
+progress, search, text-walker, footnotes, tts) and `vendor/` (zip.js, fflate, PDF.js with its cmaps, standard fonts and,
+since 2026-12-02, its `wasm/` decoders: OpenJPEG for JPEG 2000 images with its plain-JavaScript fallback, JBIG2, and QCMS
+for colour profiles; from pdfjs-dist 5.5.207 with their licence files).
 Left out: the demo reader, `ui/`, tests, build files, OPDS, dictionary and quote-image modules, source maps.
 
 Changes from upstream:
 - `epub.js`: a plain-JavaScript SHA-1 when Web Crypto is missing (plain HTTP), for IDPF-obfuscated fonts.
 - PDF.js: the `sourceMappingURL` lines removed (the maps are not shipped).
+- `pdf.js`: `wasmUrl` given to PDF.js (`vendor/pdfjs/wasm/`). Without the decoders a scanned book whose pages are
+  JPEG 2000 pictures (the Internet Archive's PDFs) showed blank white pages (2026-12-02).
 
 Security: books can contain scripts. The app's pages are served with a Content Security Policy that allows only the
 app's own scripts (backend/server.js, `contentSecurityPolicy`), which the reader's book frames inherit, so a book's
 scripts never run.
 
-To update: copy the same files from a newer commit, reapply the two changes, and run the reader tests.
+To update: copy the same files from a newer commit (and `wasm/` from the matching pdfjs-dist release), reapply the
+changes, and run the reader tests.

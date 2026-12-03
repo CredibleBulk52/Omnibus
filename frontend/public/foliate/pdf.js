@@ -123,6 +123,10 @@ export const makePDF = async file => {
         range: transport,
         cMapUrl: pdfjsPath('cmaps/'),
         standardFontDataUrl: pdfjsPath('standard_fonts/'),
+        // Omnibus: PDF.js's decoders for JPEG 2000 and JBIG2 images and for colour profiles (vendor/pdfjs/wasm/).
+        // Without them a scanned book (every page a JPEG 2000 picture, as the Internet Archive makes them) shows
+        // blank white pages.
+        wasmUrl: pdfjsPath('wasm/'),
         isEvalSupported: false,
     }).promise
 
