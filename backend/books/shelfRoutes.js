@@ -271,6 +271,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     return { id: s.id, name: s.name, description: s.description || null, kind: s.kind, visibility: s.visibility,
       owner: s.visibility === 'library' ? null : { id: s.owner_id, name: userName(s.owner_id) }, mine: s.owner_id === user && s.visibility !== 'library',
       canEdit: canEdit(s, user, admin), following, books: live.length, finished: finishedOf(user, live).size, groups: items.filter(i => i.item_type !== 'book').length,
+      ...(s.kind === 'nightstand' ? { previewBooks: live.length ? cardsFor(live.slice(0, 4)).map(({ id, title, authors, hasCover }) => ({ id, title, authors, hasCover })) : [] } : {}),
       covers: live.filter(id => covers.includes(id)).slice(0, 4), followers: db.prepare('SELECT COUNT(*) AS n FROM book_shelf_follows WHERE shelf_id = ?').get(s.id).n,
       updatedAt: s.updated_at, ruled: !!s.rules, onHome: !!s.on_home };
   }
@@ -567,3 +568,4 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
 }
 
 module.exports = { registerShelfRoutes, initShelvesSchema, renameRulesOnce };
+
