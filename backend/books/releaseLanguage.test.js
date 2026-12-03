@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { languagesNamed, judgeLanguage, wantedLanguage, reportedCode, languageName } = require('./releaseLanguage');
+const { languagesNamed, judgeLanguage, isbnLanguage, wantedLanguage, reportedCode, languageName } = require('./releaseLanguage');
 
 const book = { title: 'Leviathan Wakes', authors: ['James S. A. Corey'], series: ['The Expanse'], isbns: [] };
 const named = (title, b = book, reported) => languagesNamed(title, b, reported).codes.sort();
@@ -53,6 +53,33 @@ test('a release in another language than the one wanted is never picked on its o
   assert.deepEqual(before.doubts, []);
   // A release with no score or doubts of its own (another source's shape) is handled too.
   assert.equal(judgeLanguage({ id: 'x', title: 'Leviathan Wakes', language: 'spa', confident: true }, book, 'en').confident, false);
+});
+
+// User, 2026-12-02: a release listed as English (ISBN 9783570303337, publisher cbj) was the German Eragon.
+test('an ISBN from another language area holds a release for a person, whatever its name says', () => {
+  const eragon = { title: 'Eragon', authors: ['Christopher Paolini'], isbns: ['9780375826689', '9780552552097'] };
+  const rel = (title, extra = {}) => ({ id: title, title, confident: true, score: 1100, doubts: [], why: ['title and author match'], ...extra });
+  const german = judgeLanguage(rel('9783570303337 b f 6592043 Christopher Paolini cbj 2006 English 76 1 MB epub 1 2 3 4 5'), eragon, 'en');
+  assert.deepEqual([german.confident, german.otherLanguage, german.language, german.languageName, german.doubts],
+    [false, true, 'de', 'German', ['ISBN 9783570303337 is from a German-language publisher (English wanted)']]);
+  // Written with hyphens, or given by the source apart from the name.
+  assert.equal(judgeLanguage(rel('Eragon - Christopher Paolini [978-3-570-30333-7] EPUB'), eragon, 'en').confident, false);
+  assert.equal(judgeLanguage(rel('Eragon - Christopher Paolini EPUB', { isbn: '9788499182964' }), eragon, 'en').languageName, 'Spanish');
+  // An English-area ISBN, or none, or a number that is not an ISBN (a bad check digit, a longer number): nothing held.
+  for (const title of ['9780375826689 Christopher Paolini Knopf 2003 English epub', 'Eragon - Christopher Paolini EPUB', 'Eragon 9783570303338 EPUB', 'Eragon 97835703033371 EPUB'])
+    assert.deepEqual(judgeLanguage(rel(title), eragon, 'en').doubts, [], title);
+  // German wanted: the German ISBN names the language (no "language not named"); an English one holds the release.
+  const wanted = judgeLanguage(rel('9783570303337 Christopher Paolini cbj 2006 epub'), eragon, 'de');
+  assert.deepEqual([wanted.confident, wanted.language, wanted.doubts], [true, 'de', []]);
+  assert.deepEqual(judgeLanguage(rel('9780375826689 Christopher Paolini Knopf 2003 epub'), eragon, 'de').doubts, ['ISBN 9780375826689 is from an English-language publisher (German wanted)']);
+  // A name that says another language still decides when the ISBN is the wanted area's.
+  assert.deepEqual(judgeLanguage(rel('Eragon Christopher Paolini (Spanish) 9780375826689 EPUB'), eragon, 'en').doubts, ['in Spanish, not English']);
+  // An English book whose own ISBNs are all from a German press: the area says nothing.
+  const academic = { title: 'Pattern Recognition', authors: ['A. Writer'], isbns: ['9783540000006', '9783642000003'] };
+  assert.deepEqual(judgeLanguage(rel('9783540000006 A Writer Springer 2006 English pdf'), academic, 'en').doubts, []);
+  assert.equal(isbnLanguage({ title: '9783540000006' }, academic, 'en'), null);
+  // Any language: never held.
+  assert.deepEqual(judgeLanguage(rel('9783570303337 Christopher Paolini cbj 2006'), eragon, 'any').doubts, []);
 });
 
 test('wanted languages and reported codes', () => {

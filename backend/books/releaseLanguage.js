@@ -12,7 +12,12 @@
 //     book's own title, subtitle, series and authors ("The English Patient", "The German Girl" say nothing);
 //   - a three-letter code in brackets or parentheses ("[SPA / EPUB]", "(ENG)"), or in capitals in a name that is not all
 //     capitals ("Title.Author.SPA.epub"); a two-letter code in capitals inside brackets ("[ES]");
-//   - what the indexer reports (languages / language), when it does.
+//   - what the indexer reports (languages / language), when it does;
+//   - an ISBN it carries (2026-12-02; user: a release listed as English, ISBN 9783570303337, publisher cbj, was the
+//     German Eragon). An ISBN's first digits name the language area of its publisher (978-3: German; 978-2: French;
+//     978-84: Spain). When that is not the language wanted the release waits for a person, whatever its name says.
+//     Not, for English, when the wanted book's own ISBNs are all of that area (an English book from a German or
+//     Dutch academic press): then the area says nothing about the language.
 const flat = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 // code, name, names in a release (accents and case ignored), three-letter codes
@@ -48,6 +53,35 @@ const BY_CODE3 = new Map(LANGUAGES.flatMap(l => l[3].map(w => [w, l[0]])));
 const MANY = new Set(['multi', 'multilingual', 'multilanguage', 'multilang', 'dual', 'bilingual']);
 const languageName = code => NAME.get(code) || String(code || '').toUpperCase();
 const OPTIONS = LANGUAGES.map(([code, name]) => ({ code, name }));
+
+// The language area of an ISBN-13's publisher (its registration group), where one language is the rule. India (81,
+// 93), the small shared groups and the rest say nothing.
+const ISBN_AREAS = [['9780', 'en'], ['9781', 'en'], ['9798', 'en'], ['9782', 'fr'], ['97910', 'fr'], ['9783', 'de'], ['9784', 'ja'], ['9785', 'ru'], ['9787', 'zh'],
+  ['97880', 'cs'], ['97882', 'no'], ['97883', 'pl'], ['97884', 'es'], ['97885', 'pt'], ['97887', 'da'], ['97888', 'it'], ['97912', 'it'], ['97889', 'ko'], ['97911', 'ko'],
+  ['97890', 'nl'], ['97894', 'nl'], ['97891', 'sv'], ['978951', 'fi'], ['978952', 'fi'], ['978963', 'hu'], ['978972', 'pt'], ['978989', 'pt'], ['978975', 'tr'], ['978605', 'tr'],
+  ['978960', 'el'], ['978618', 'el'], ['978950', 'es'], ['978987', 'es'], ['978956', 'es'], ['978958', 'es'], ['978968', 'es'], ['978970', 'es'], ['978607', 'es']];
+const validIsbn13 = n => /^97[89]\d{10}$/.test(n) && [...n].reduce((sum, d, i) => sum + Number(d) * (i % 2 ? 3 : 1), 0) % 10 === 0;
+const isbnArea = isbn => ISBN_AREAS.find(([prefix]) => String(isbn).startsWith(prefix))?.[1] || null;
+// The ISBN-13s a release carries: in its name ("9783570303337", "978-3-570-30333-7") or as the source gives them.
+function isbnsOf(release) {
+  const found = [...String(release.title || '').matchAll(/(?<!\d)97[89](?:[- ]?\d){10}(?!\d)/g)].map(m => m[0].replace(/\D/g, ''));
+  for (const v of [release.isbn, release.isbn13, ...(Array.isArray(release.isbns) ? release.isbns : [])]) if (v) found.push(String(v).replace(/\D/g, ''));
+  return [...new Set(found.filter(validIsbn13))];
+}
+// → { isbn, code } for the first ISBN whose area is another language than `want` (unless English is wanted and the
+// book's own ISBNs are all of that area); { code } alone when an ISBN's area is the wanted language; else null.
+function isbnLanguage(release, book, want) {
+  let same = false;
+  const own = (book?.isbns || []).map(v => String(v).replace(/\D/g, '')).map(isbnArea).filter(Boolean);
+  for (const isbn of isbnsOf(release)) {
+    const code = isbnArea(isbn);
+    if (!code) continue;
+    if (code === want) { same = true; continue; }
+    if (want === 'en' && own.length && own.every(area => area === code)) continue;   // an English book from that area's press
+    return { isbn, code };
+  }
+  return same ? { code: want } : null;
+}
 
 // "en" | … | "any"; anything else is null (use the default).
 function wantedLanguage(value) {
@@ -99,9 +133,17 @@ function judgeLanguage(release, book, want) {
   out.languageName = out.language === 'several' ? (codes.length ? codes.map(languageName).join(', ') : 'Several languages') : out.language ? languageName(out.language) : null;
   if (!want || want === 'any') return out;
   let doubt = null;
-  if (codes.includes(want)) { if (!out.why.includes(languageName(want))) out.why.push(languageName(want)); }
+  const byIsbn = isbnLanguage(release, book, want);
+  if (byIsbn?.isbn) {
+    // Its ISBN is another language area's: said before anything its name says (a listing may say "English" of a
+    // German edition).
+    doubt = `ISBN ${byIsbn.isbn} is from ${/^[aeiou]/i.test(languageName(byIsbn.code)) ? 'an' : 'a'} ${languageName(byIsbn.code)}-language publisher (${languageName(want)} wanted)`;
+    out.language = byIsbn.code; out.languageName = languageName(byIsbn.code);
+  }
+  else if (codes.includes(want)) { if (!out.why.includes(languageName(want))) out.why.push(languageName(want)); }
   else if (codes.length) doubt = `in ${codes.map(languageName).join(', ')}, not ${languageName(want)}`;
   else if (many) doubt = `several languages, ${languageName(want)} not named`;
+  else if (byIsbn) { out.why.push(languageName(want) + ' (by its ISBN)'); out.language = want; out.languageName = languageName(want); }   // its ISBN names the language
   else if (want !== 'en') doubt = `language not named (${languageName(want)} wanted)`;
   if (doubt) {
     out.doubts.push(doubt); out.otherLanguage = true;
@@ -110,4 +152,4 @@ function judgeLanguage(release, book, want) {
   return out;
 }
 
-module.exports = { OPTIONS, languageName, wantedLanguage, reportedCode, languagesNamed, judgeLanguage };
+module.exports = { OPTIONS, languageName, wantedLanguage, reportedCode, languagesNamed, judgeLanguage, isbnLanguage };
