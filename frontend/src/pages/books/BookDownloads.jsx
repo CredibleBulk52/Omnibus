@@ -190,7 +190,8 @@ export default function BookDownloads() {
     finally { setWorking(false); }
   }
   async function confirmFile(job,file) {
-    if (await confirm({title:'Import this file?',message:'File: '+file.filename+'\nImport as “'+job.book.title+'” by '+job.book.authors.join(', ')+'?',confirmLabel:'Confirm import'})) {
+    if (await confirm({title:'Import this file?',message:'File: '+file.filename+'\nImport as “'+job.book.title+'” by '+job.book.authors.join(', ')+'?'+
+      (file.unreadable ? '\nOmnibus could not read this file’s own title and author, so it cannot check the match. Import it only if you are sure it is this book.' : ''),confirmLabel:'Confirm import'})) {
       await act(job.book,'confirm-file',null,{file:file.key,release:job.release_id});
     }
   }
@@ -321,7 +322,7 @@ export default function BookDownloads() {
               <button type="button" className="bks-dl-remove" disabled={working} onClick={() => act(job.book, 'remove')}>Remove request</button></>}</div></div>
           {job.status === 'import-review' && job.review_files?.length > 0 && <section className="bks-dl-picker" aria-label="Retained files">
             <h3>Confirm a retained file</h3>{job.review_files.map(file => <div key={file.key} className="bks-dl-release">
-              <div><strong>{file.filename}</strong><small>{[file.title || 'No embedded title', file.authors.join(', ') || 'No embedded author', file.format.toUpperCase()].join(' · ')}</small></div>
+              <div><strong>{file.filename}</strong><small>{(file.unreadable ? ['Its own title and author cannot be read'] : [file.title || 'No embedded title', file.authors.join(', ') || 'No embedded author']).concat(file.format.toUpperCase()).join(' · ')}</small></div>
               {button('Import as this book',() => confirmFile(job,file))}</div>)}</section>}
           {releasePicker(job.book)}</li>)}</ul></section>)}
       {tab==='Queue' && jobs?.some(j => j.status==='imported' && j.book_id) && <section><h3>Recent imports</h3>

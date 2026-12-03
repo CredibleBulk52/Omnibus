@@ -229,6 +229,28 @@ test('a series name without a catalog position still identifies a distinct title
   assert.equal(sameBook({...work,seriesPositions:{'Hannibal Lecter':2.5}},file),false);
 });
 
+// A series label before the title (user, 2026-12-02: "Chronicles of Nick 05 - Illusion" was not taken for Illusion).
+test('a series label before the title is read as one after it is: the book\'s own series and number, or no known series', () => {
+  const file = title => ({ title, authors:['Sherrilyn Kenyon'] });
+  // The wanted book names no series (a followed book before this change): the label is taken, the title decides.
+  const bare = { title:'Illusion', authors:['Sherrilyn Kenyon'], isbns:[] };
+  for (const title of ['Chronicles of Nick 05 - Illusion', 'Chronicles of Nick, Book 5: Illusion', '[Chronicles of Nick 5] Illusion', '(Chronicles of Nick #5) Illusion',
+    'Chronicles of Nick 5 – Illusion', '05 - Illusion', '5. Illusion']) assert.ok(sameBook(bare,file(title)),title);
+  for (const title of ['Chronicles of Nick 05 - Inferno', 'Chronicles of Nick 05 - Illusion Companion', 'Chronicles of Nick 05 Illusion Returns', 'Illusion 2 - The Return'])
+    assert.equal(sameBook(bare,file(title)),false,title);
+  assert.equal(sameBook(bare,{ title:'Chronicles of Nick 05 - Illusion', authors:['Someone Else'] }),false);
+  // The catalog names the series and the number: the label must be that series, with that number.
+  const known = { ...bare, series:['Chronicles of Nick'], seriesPositions:{'Chronicles of Nick':5} };
+  for (const title of ['Chronicles of Nick 05 - Illusion', 'The Chronicles of Nick, Book 5: Illusion', '05 - Illusion', 'Illusion (Chronicles of Nick Book 5)'])
+    assert.ok(sameBook(known,file(title)),title);
+  for (const title of ['Chronicles of Nick 06 - Illusion', '06 - Illusion', 'Dark-Hunter 05 - Illusion', 'Chronicles of Nick 05 - Inferno'])
+    assert.equal(sameBook(known,file(title)),false,title);
+  // Titles that only look like a label stay themselves.
+  assert.ok(sameBook({ title:'Catch-22', authors:['Joseph Heller'], isbns:[] },{ title:'Catch-22', authors:['Joseph Heller'] }));
+  assert.equal(sameBook({ title:'A Novel', authors:['Joseph Heller'], isbns:[] },{ title:'Catch-22: A Novel', authors:['Joseph Heller'] }),false);
+  assert.ok(sameBook({ title:'2001: A Space Odyssey', authors:['Arthur C. Clarke'], isbns:[] },{ title:'2001: A Space Odyssey', authors:['Arthur C. Clarke'] }));
+});
+
 test('catalog retains positions alongside the series they belong to for ebook verification', () => {
   const db = new Database(':memory:');
   try {

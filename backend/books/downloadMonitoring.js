@@ -118,7 +118,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         const listed = followEditions.extras(hits, { kind: current.kind, since: current.since, name: current.name, skip: hit => !!own.get(hit) });
         const handled = db.prepare('SELECT handled FROM book_download_members WHERE follow=? AND work=?');
         for (const hit of hits) {
-          const book = catalog.record('hardcover',hit);
+          // A followed series' book is in that series, at its number, whether or not the source named the series.
+          const named = current.kind === 'series' && !(hit.series || []).length ? { ...hit, series:[{ name:current.name, position:hit.position ?? null }] } : hit;
+          const book = catalog.record('hardcover',named);
           if (!book) continue;
           seen.add(book.id);
           const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) ? hit.releaseDate : null;

@@ -71,6 +71,18 @@ function titleEvidence(title, book, series) {
   return {title:norm(value.replace(/,\s*(the|a|an)$/i,'')).replace(/^(?:the|a|an) /,''), numbers};
 }
 
+// A series label before the title, as Calibre and many releases write it (2026-12-02; user: "Chronicles of Nick 05 -
+// Illusion" was not taken for Illusion): "Series 05 - Title", "Series, Book 5: Title", "[Series 5] Title", "05 - Title".
+// → { name (normalised; null for a bare number), position, rest } or null.
+function headLabel(value) {
+  const text = String(value || '').trim();
+  let m = text.match(/^(\d+(?:\.\d+)?)\s*(?:[-–—.]\s+|\s+[-–—]\s*)(\S.*)$/);
+  if (m) return { name:null, position:Number(m[1]), rest:m[2] };
+  m = text.match(/^[[(]\s*(.+?)[\s,]*(?:#\s*|book\s+|volume\s+|vol\.?\s+)?(\d+(?:\.\d+)?)\s*[\])]\s*[-–—:.]?\s*(\S.*)$/i)
+    || text.match(/^(.+?)[\s,]+(?:#\s*|book\s+|volume\s+|vol\.?\s+)?(\d+(?:\.\d+)?)\s*(?:[-–—:]\s+|\s+[-–—]\s*)(\S.*)$/i);   // a space before the number: "Catch-22: …" is a title
+  return m && norm(m[1]) ? { name:norm(m[1]), position:Number(m[2]), rest:m[3] } : null;
+}
+
 function sameBook(book, embedded) {
   if (!embedded) return false;
   const expected = new Set((book.isbns || []).map(isbn13).filter(Boolean));
@@ -86,7 +98,19 @@ function sameBook(book, embedded) {
   const fileTitle = String(embedded.title || '');
   const byline = fileTitle.match(/:\s*([^:]+)$/);
   const repeatsAuthor = byline && authors.has(person(byline[1])) && book.authors.some(a => person(a) === person(byline[1]));
-  const file = titleEvidence(repeatsAuthor && norm(fileTitle) !== norm(book.title) ? fileTitle.slice(0,byline.index) : fileTitle,book,series);
+  const stated = repeatsAuthor && norm(fileTitle) !== norm(book.title) ? fileTitle.slice(0,byline.index) : fileTitle;
+  let file = titleEvidence(stated,book,series);
+  if (wanted.title && wanted.title !== file.title) {
+    // The file's title opens with a series label and what follows is the wanted title. The label must be one of the
+    // book's series, where the catalog names any (another series' label is another book, as with a label in brackets
+    // after the title); its number is then checked like any other. A bare number counts for the book's one series.
+    const head = headLabel(stated), plain = name => name.replace(/^(?:the|a|an) /,'');
+    const known = head?.name ? [...series].find(name => plain(name) === plain(head.name)) : series.size === 1 ? [...series][0] : null;
+    if (head && (known || !series.size)) {
+      const rest = titleEvidence(head.rest,book,series);
+      if (rest.title === wanted.title) file = { title:rest.title, numbers:[...rest.numbers, ...(known ? [{name:known, position:head.position}] : [])] };
+    }
+  }
   if (!wanted.title || wanted.title !== file.title) return false;
 
   const positions = new Map();
@@ -129,6 +153,22 @@ function selectedMatch(book, record, evidence, ext) {
   return sameBook(book, { ...record, authors:book.authors, isbn:null, isbns:[] });
 }
 
+// Is this the kind of file its name says, where its own title and author cannot be read (2026-12-02; user: the right
+// release, "book.epub has insufficient readable metadata", and nothing to confirm)? An EPUB is a zip; a Kindle file
+// names its kind in its header. A file like this is kept for a person to confirm; a file that is not an ebook at all
+// (a text file named .epub) still is not. PDFs keep their rule (readable pages).
+async function ebookByShape(file, ext) {
+  if (ext === '.pdf') return false;
+  let handle;
+  try {
+    handle = await fs.open(file, 'r');
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(68), 0, 68, 0);
+    if (ext === '.epub') return bytesRead >= 4 && buffer.readUInt32LE(0) === 0x04034b50;
+    return bytesRead >= 68 && buffer.toString('latin1', 60, 68) === 'BOOKMOBI';
+  } catch { return false; }
+  finally { await handle?.close().catch(() => {}); }
+}
+
 function reviewDirectory(root, id) {
   return path.join(root, createHash('sha256').update(id).digest('hex'));
 }
@@ -140,11 +180,13 @@ async function retain(file, directory) {
   try {
     await fs.copyFile(file,temp);
     const record = await metadata(temp,ext);
-    if (!record || (ext === '.pdf' && !record.pages)) return null;
+    // unreadable: an ebook by its shape whose own title and author cannot be read; a person may still confirm it.
+    const unreadable = !record && await ebookByShape(temp,ext);
+    if ((!record && !unreadable) || (ext === '.pdf' && !record.pages)) return null;
     const key = await digest(temp) + ext;
     await fs.rename(temp,path.join(directory,key));
-    return {key, filename:path.basename(file), title:record.title || null,
-      authors:(record.authors || []).map(a => a.name || a), format:ext.slice(1)};
+    return {key, filename:path.basename(file), title:record?.title || null,
+      authors:(record?.authors || []).map(a => a.name || a), format:ext.slice(1), ...(unreadable ? {unreadable:true} : {})};
   } finally { await fs.rm(temp,{force:true}); }
 }
 
@@ -171,7 +213,8 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
     const record = await metadata(file,ext);
     if (record) languages.push(languageCode(record.language));
     if (confirmed) {
-      if (!record || (ext === '.pdf' && !record.pages) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
+      // (A confirmed file whose metadata cannot be read is still the file the person confirmed, by its digest.)
+      if ((!record && !await ebookByShape(file,ext)) || (ext === '.pdf' && !record.pages) || await digest(file)+ext !== confirmed) throw Error('The retained ebook has changed. Review the completed file again.');
       source = file; catalogIdentity = true; break;
     }
     if (sameBook(book,record)) { source = file; stated = languageCode(record?.language); break; }
@@ -179,7 +222,7 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
     if (!first) {
       const author = (record?.authors || []).map(a => a.name || a).join(', ');
       const identity = [record?.title,author].filter(Boolean).join(' by ');
-      first = path.basename(file) + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : ' has insufficient readable metadata');
+      first = path.basename(file) + (identity ? ' identifies itself as “' + identity.slice(0,180) + '”' : record ? ' has insufficient readable metadata' : ' has no title or author that can be read');
     }
   }
   // Not the book by its own title, and every file says another language than the one wanted: a translation under its

@@ -156,6 +156,9 @@ test('a followed series: one record a number; translations, other editions and a
   await call('/monitor/' + follow.id + '/fill', { ids: 'all' });
   const wanted = (await call('')).map(w => w.book.title).sort();
   assert.deepEqual(wanted, ['Dead Witch Walking', 'Every Which Way But Dead', 'The Good, the Bad, and the Undead', 'The Witch With No Name', 'White Witch, Black Curse'], 'Fill missing: the series\' own books only');
+  // A followed series' book knows its series and number (for the import: a file titled "The Hollows 07 - White Witch, Black Curse").
+  const seventh = (await call('')).find(w => w.book.title === 'White Witch, Black Curse').book;
+  assert.deepEqual([seventh.series, seventh.seriesPositions], [['The Hollows'], { 'The Hollows': 7 }]);
 });
 
 test('one series under two Hardcover records (Aubrey-Maturin): one result, followed together, each book once', async t => {

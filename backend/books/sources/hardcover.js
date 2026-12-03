@@ -87,7 +87,9 @@ function createHardcover({ lane, token = () => '' }) {
     const relation = kind === 'series' ? 'book_series:{series_id:{_eq:$id}}' :
       'contributions:{author_id:{_eq:$id},_or:[{contribution:{_is_null:true}},{contribution:{_in:["","Author","author"]}}]}';
     // description: shown under a book on the Downloads page (2026-12-02).
-    const fields = 'id title subtitle description release_date release_year cached_contributors image { url } book_series { series_id position }';
+    // series { name }: a followed book keeps its series' names, so a file titled "Chronicles of Nick 05 - Illusion" is
+    // known for Illusion at the import (2026-12-02; the same shape the lookup's query asks for).
+    const fields = 'id title subtitle description release_date release_year cached_contributors image { url } book_series { series_id position series { name } }';
     // compilation (box sets, omnibuses), canonical_id (a duplicate of another record) and users_count tell the
     // author's own books from the extras (2026-11-30); asked for when Hardcover accepts them.
     const extra = ' compilation canonical_id users_count';
