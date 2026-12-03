@@ -187,6 +187,47 @@ test('one series under two Hardcover records (Aubrey-Maturin): one result, follo
   assert.deepEqual(list[0].aliases, ['Aubrey & Maturin series']);
 });
 
+// User, 2026-12-02: following Dune joined "Dune Universe (Publication Order)" and "The Dune Sequence" into it, mixed
+// their numbers, and set aside nearly every book.
+test('a reading order or a universe is a list of its own: not joined to the series it shares titles with, and let go by an old follow', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const fh = [{ name: 'Frank Herbert', role: 'author' }], bk = [{ name: 'Brian Herbert', role: 'author' }, { name: 'Kevin J. Anderson', role: 'author' }];
+  const b = (id, title, position, authors = fh, readers = 5000) => ({ source: 'hardcover', sourceId: String(id), title, authors, isbns: [], position, releaseDate: '1990-01-01', readers });
+  const records = {
+    '1': [b(1, 'Dune', 1), b(2, 'Dune Messiah', 2), b(3, 'Children of Dune', 3), b(4, 'God Emperor of Dune', 4), b(5, 'Heretics of Dune', 5), b(6, 'Chapterhouse: Dune', 6),
+      b(7, 'Hunters of Dune', 7, bk, 900), b(8, 'Sandworms of Dune', 8, bk, 800), b(9, 'Dune: A Graphic Novel', 3, [{ name: 'Raúl Allén', role: 'author' }], 40)],
+    '2': [b(1, 'Dune', 1), b(10, 'Dune: House Atreides', 7, bk), b(11, 'Dune: House Harkonnen', 8, bk), b(12, 'Dune: House Corrino', 9, bk)],
+    '3': [b(1, 'Dune', 1), b(2, 'Dune Messiah', 2)],
+  };
+  const hardcover = {
+    findGroups: async () => [
+      { id: '1', name: 'Dune', author: 'Frank Herbert', books: 8, readers: 900, titles: ['Dune', 'Dune Messiah'] },
+      { id: '2', name: 'Dune Universe (Publication Order)', author: 'Frank Herbert', books: 30, readers: 50, titles: ['Dune', 'Dune: House Atreides'] },
+      { id: '3', name: 'The Dune Sequence', author: 'Frank Herbert', books: 6, readers: 20, titles: ['Dune', 'Dune Messiah'] }],
+    groupBooks: async (kind, id) => records[id],
+  };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/book-downloads`;
+  const call = async (u, body) => (await fetch(base + u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  const hits = await call('/monitor/search?kind=series&q=dune');
+  assert.deepEqual(hits.map(h => [h.name, h.also.map(a => a.name)]), [['Dune', ['The Dune Sequence']], ['Dune Universe (Publication Order)', []]]);
+  const follow = await call('/monitor', { kind: 'series', external: '1' });
+  await call('/monitor/' + follow.id + '/refresh', {});
+  let books = await call('/monitor/' + follow.id + '/books');
+  // Brian Herbert and Kevin J. Anderson's sequels stay; a stray by another author at a Frank Herbert number does not.
+  assert.deepEqual(books.filter(x => !x.extra).map(x => `${x.position} ${x.title}`), ['1 Dune', '2 Dune Messiah', '3 Children of Dune', '4 God Emperor of Dune', '5 Heretics of Dune', '6 Chapterhouse: Dune', '7 Hunters of Dune', '8 Sandworms of Dune']);
+  assert.equal(books.find(x => x.title === 'Dune: A Graphic Novel').extra, 'Not by the series’ author');
+  // A follow made before this change, with the publication order joined to it: let go at the next check, its books gone.
+  db.prepare('INSERT INTO book_download_follow_aliases VALUES (?,?,?)').run(follow.id, '2', 'Dune Universe (Publication Order)');
+  await call('/monitor/' + follow.id + '/refresh', {});
+  books = await call('/monitor/' + follow.id + '/books');
+  assert.equal(books.some(x => x.title.startsWith('Dune: House')), false);
+  assert.deepEqual((await call('/monitor'))[0].aliases, ['The Dune Sequence']);
+  assert.ok((await call('/activity')).some(e => /No longer following “Dune Universe \(Publication Order\)” with Dune: it is a list of its own\./.test(e.message)));
+});
+
 test('translations on Hardcover (J.R.R. Tolkien): left out of the samples, ranked after, and extras when little read', async t => {
   for (const title of ['Pán prstenů', 'Il Signore degli Anelli', 'O Senhor dos Anéis', 'Der Herr der Ringe', 'Sagan om ringen', 'In de ban van de ring', 'Властелин колец'])
     assert.equal(looksForeign(title), true, title);

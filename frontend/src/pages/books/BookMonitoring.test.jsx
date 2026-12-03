@@ -1,4 +1,4 @@
-import { numbersOnlyInExtras } from './BookMonitoring';
+import { numbersOnlyInExtras, numberRuns } from './BookMonitoring';
 
 test('a series number whose every record is an extra is named; a number with a plain record, and part numbers, are not', () => {
   const books = [{ title: 'Nieskończoność', position: 1, extra: 'Other-language title' },
@@ -7,4 +7,9 @@ test('a series number whose every record is an extra is named; a number with a p
     { title: 'Tres', position: 3, extra: 'Other-language title' }, { title: 'Drei', position: 3, extra: 'Other-language title' }];
   expect(numbersOnlyInExtras(books).map(g => [g.number, g.books.map(b => b.title)])).toEqual([[1, ['Nieskończoność']], [3, ['Tres', 'Drei']]]);
   expect(numbersOnlyInExtras(null)).toEqual([]);
+});
+
+test('numbers as runs, for the one line naming many', () => {
+  expect(numberRuns([21, 0, 7, 8, 9, 10, 12, 13])).toBe('#0, #7–#10, #12, #13, #21');
+  expect(numberRuns([3])).toBe('#3');
 });

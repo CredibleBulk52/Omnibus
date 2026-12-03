@@ -51,13 +51,22 @@ function extras(hits, { kind, since = null, name = '', skip = () => false } = {}
   const live = () => hits.filter(h => !skip(h) && !marks.has(h));
   const mark = (h, why) => { if (!marks.has(h)) marks.set(h, why); };
 
-  // 1. A series: a book by none of the authors most of the series is by.
+  // 1. A series: a stray book by none of the series' authors (Lisa Unger's "Gnade Deiner Seele" at The Hollows' #2).
+  //    The series' authors are those of most of its records. Another author's book is a stray when that author has no
+  //    other record in the list, or when its number belongs to a book by the series' authors. Others who write many of
+  //    the series' books stay (user, Dune: Brian Herbert and Kevin J. Anderson's books after Frank Herbert's).
   if (kind === 'series') {
     const authorsOf = h => (h.authors || []).filter(a => !a.role || a.role === 'author').map(a => flat(a.name)).filter(Boolean);
     const list = live(), count = new Map();
     for (const h of list) for (const a of new Set(authorsOf(h))) count.set(a, (count.get(a) || 0) + 1);
     const main = new Set([...count].filter(([, n]) => n > list.length / 2).map(([a]) => a));
-    if (main.size) for (const h of list) { const own = authorsOf(h); if (own.length && !own.some(a => main.has(a))) mark(h, 'Not by the series’ author'); }
+    const theirs = new Set(list.filter(h => authorsOf(h).some(a => main.has(a))).map(h => num(h.position)).filter(p => p != null));
+    if (main.size) for (const h of list) {
+      const own = authorsOf(h);
+      if (!own.length || own.some(a => main.has(a))) continue;
+      const alone = own.every(a => (count.get(a) || 0) <= 1), taken = num(h.position) != null && theirs.has(num(h.position));
+      if (alone || taken) mark(h, 'Not by the series’ author');
+    }
   }
 
   // 2. One book listed twice anywhere in the list: the same whole title; or the same title before a subtitle, where

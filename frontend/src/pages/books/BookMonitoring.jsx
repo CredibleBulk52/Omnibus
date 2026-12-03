@@ -15,6 +15,16 @@ export function numbersOnlyInExtras(books) {
   return [...at].filter(([, list]) => list.every(b => b.extra)).sort((a, b) => a[0] - b[0]).map(([number, list]) => ({ number, books: list }));
 }
 
+// "#0, #7–#21": numbers as runs.
+export function numberRuns(nums) {
+  const out = [];
+  for (const n of [...nums].sort((a, b) => a - b)) {
+    const last = out.at(-1);
+    if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
+  }
+  return out.map(([a, b]) => (a === b ? '#' + a : b === a + 1 ? '#' + a + ', #' + b : '#' + a + '–#' + b)).join(', ');
+}
+
 // languages: { default, options } (the languages a follow's books may be wanted in; 2026-12-02).
 export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed, languages = null }) {
   const confirm = useConfirm();
@@ -99,9 +109,12 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
               {button('Want selected'+(selected.length ? ' ('+selected.length+')' : ''),() => fill(selected),!selected.length)}
               {button('Fill missing',fillAll,!books.some(b => state(b)==='Missing' && !b.extra))}
               {books.some(b => b.extra) && <label><input type="checkbox" checked={extras} onChange={e => setExtras(e.target.checked)} /> Show extras ({books.filter(b => b.extra).length})</label>}</div>
-            {kind === 'series' && !extras && numbersOnlyInExtras(books).map(gap => <p className="bks-dl-gap" key={gap.number}>
-              #{gap.number} is listed only as {gap.books.length === 1 ? 'a record' : 'records'} set aside as extras: {gap.books.slice(0, 3).map(b => '“' + b.title + '” (' + b.extra + ')').join(', ')}{gap.books.length > 3 ? ', …' : ''}.
-              {' '}Tick Show extras to see or pick {gap.books.length === 1 ? 'it' : 'one'}.</p>)}
+            {kind === 'series' && !extras && (gaps => gaps.length > 3
+              // Many numbers (user, Dune: a line for each filled the page): one line for all of them.
+              ? <p className="bks-dl-gap">{gaps.length} numbers are listed only as records set aside as extras: {numberRuns(gaps.map(g => g.number))}. Tick Show extras to see or pick them.</p>
+              : gaps.map(gap => <p className="bks-dl-gap" key={gap.number}>
+                #{gap.number} is listed only as {gap.books.length === 1 ? 'a record' : 'records'} set aside as extras: {gap.books.slice(0, 3).map(b => '“' + b.title + '” (' + b.extra + ')').join(', ')}{gap.books.length > 3 ? ', …' : ''}.
+                {' '}Tick Show extras to see or pick {gap.books.length === 1 ? 'it' : 'one'}.</p>))(numbersOnlyInExtras(books))}
             <ul className="bks-dl-list">{books.filter(b => (extras || !b.extra) && (filter==='All' || (filter==='Upcoming' ? b.upcoming : state(b)===filter))).map(b =>
               <li className="bks-dl-release bks-dl-member" key={b.id}><input type="checkbox" aria-label={'Select '+b.title} disabled={!!b.owned || !!b.status}
                 checked={selected.includes(b.id)} onChange={e => setSelected(old => e.target.checked ? [...old,b.id] : old.filter(id => id!==b.id))} />

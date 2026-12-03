@@ -7,6 +7,18 @@ const day = 86400000;
 const api = '/api/book-downloads/monitor';
 const today = () => new Date().toISOString().slice(0,10);
 
+// A series record that is a list of its own (2026-12-02; user followed Dune and got "Dune Universe (Publication
+// Order)" and "The Dune Sequence" mixed in, with their numbers): a reading or publication order, a universe, the
+// prequels. Such a record shares titles with the series by nature, so it is never taken for another record of the same
+// series, unless both names say the same words. → true when two series records must stay apart.
+const LIST_WORDS = /\b(orders?|chronolog\w*|publication|reading|release|internal|universe|timeline|prequels?|sequels?|legends|expanded|extended|world)\b/;
+const nameWords = n => String(n || '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+  .split(' ').filter(w => w && !['series','novels','novel','saga','the','and','books','book','a','of','sequence','cycle'].includes(w)).sort().join(' ');
+function separateLists(a, b) {
+  const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase();
+  return (LIST_WORDS.test(x) || LIST_WORDS.test(y)) && nameWords(x) !== nameWords(y);
+}
+
 function registerMonitoring({ app, access, db, handle, fault, source, catalog, owned, add, startWorker }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_follows (
@@ -81,6 +93,13 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     try {
       // The record followed, then any other records of the same series or author; a book listed by more than one
       // counts once (its title before any subtitle), with the first record's number.
+      // A record joined to a series follow before 2026-12-02 that is a list of its own (a reading order, a universe)
+      // is let go; its books leave the list below unless the followed record has them too.
+      if (group.kind === 'series') for (const a of db.prepare('SELECT external,name FROM book_download_follow_aliases WHERE follow=?').all(id)) {
+        if (!a.name || !separateLists(group.name, a.name)) continue;
+        db.prepare('DELETE FROM book_download_follow_aliases WHERE follow=? AND external=?').run(id, a.external);
+        log.run(id, group.name, group.kind, `No longer following “${a.name}” with ${group.name}: it is a list of its own.`, Date.now());
+      }
       const externals = [group.external, ...db.prepare('SELECT external FROM book_download_follow_aliases WHERE follow=?').all(id).map(r => r.external)];
       const hits = [];
       const flat = t => String(t || '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -198,8 +217,11 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
       const x = person(a).split(' '), y = person(b).split(' ');
       return x.at(-1) === y.at(-1) && (x[0] === y[0] || x.every(w => y.includes(w)) || y.every(w => x.includes(w)));
     };
+    // (a reading order or a universe is a list of its own; and two records of one series hold about as many books)
+    const alike = (a,b) => !(a.books > 0 && b.books > 0) || Math.max(a.books,b.books) <= 2 * Math.min(a.books,b.books);
     const same = (a,b) => kind === 'author' ? person(a.name) === person(b.name) || (!!a.personal && person(a.personal) === person(b.personal || b.name))
-      : sameAuthor(a.author, b.author) && (close(a.name,b.name) || (a.titles || []).some(t => (b.titles || []).map(shortTitle).includes(shortTitle(t))));
+      : sameAuthor(a.author, b.author) && !separateLists(a.name, b.name) && alike(a,b)
+        && (close(a.name,b.name) || (a.titles || []).some(t => (b.titles || []).map(shortTitle).includes(shortTitle(t))));
     const grouped = [];
     for (const g of hits) {
       const home = grouped.find(p => same(p, g));
@@ -296,4 +318,4 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   }));
   return { tick, searchGroups, followHit, followOf, membersOf, fillOne, refresh };
 }
-module.exports = { registerMonitoring };
+module.exports = { registerMonitoring, separateLists };
