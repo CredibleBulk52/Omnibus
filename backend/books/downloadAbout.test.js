@@ -90,6 +90,9 @@ test('a torrent is picked on its own only with 5 or more reported seeders; Usene
   assert.deepEqual(one('torrent', { seeders: 1 }).doubts, ['only 1 seeder']);
   assert.deepEqual(one('torrent', { seeders: 0 }).doubts, ['no seeders']);
   assert.deepEqual([one('torrent', {}).confident, one('torrent', {}).doubts], [false, ['seeders not reported']]);
+  // Releases hides a torrent with a count under five; one with no count, and Usenet, stay in view.
+  assert.deepEqual([4, 0, 5, undefined].map(seeders => !!one('torrent', seeders === undefined ? {} : { seeders }).fewSeeders), [true, true, false, false]);
+  assert.equal(one('usenet', {}).fewSeeders, undefined);
   assert.deepEqual(one('torrent', { seeders: '12' }).doubts, ['seeders not reported'], 'a count that is not a number is not trusted');
   assert.equal(one('usenet', {}).confident, true);
   // A well-seeded torrent and a thin one: the thin one still shows, after it.

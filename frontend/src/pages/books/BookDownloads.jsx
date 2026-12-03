@@ -229,12 +229,18 @@ export default function BookDownloads() {
         <small>{byId.has(book.id) ? 'Kept for this book: the automatic search follows it.' : 'Shows the releases for that language.'}</small></div>}
       {(() => {
         if (!picker.rows) return <BkLoading label="Searching release sources…" />;
-        const other = picker.rows.filter(r => r.otherLanguage), shown = picker.showOther ? picker.rows : picker.rows.filter(r => !r.otherLanguage);
+        // Out of view unless asked for (user, 2026-12-02): releases in another language than the one chosen above, and
+        // torrents with too few seeders. PDFs stand after the other formats.
+        const other = picker.rows.filter(r => r.otherLanguage), thin = picker.rows.filter(r => r.fewSeeders && !r.otherLanguage);
+        const hidden = other.length + thin.length, count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+        const inView = picker.showOther ? picker.rows : picker.rows.filter(r => !r.otherLanguage && !r.fewSeeders);
+        const shown = [...inView.filter(r => r.format !== 'pdf'), ...inView.filter(r => r.format === 'pdf')];
+        const what = [other.length && count(other.length, 'release', 'releases') + ' not in ' + languageLabel(picker.language, picker.info),
+          thin.length && count(thin.length, 'torrent', 'torrents') + ' with few seeders'].filter(Boolean).join(', ');
         return <>
-          {!shown.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : other.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : "No matching releases"} /> :
+          {!shown.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : other.length && !thin.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : hidden ? 'No releases in view' : "No matching releases"} /> :
             <ReleaseChoices rows={shown} grab={id => act(book, 'grab', id)} disabled={working} />}
-          {other.length > 0 && <p className="bks-muted">{other.length + (other.length === 1 ? ' release' : ' releases') + ' not in ' + languageLabel(picker.language, picker.info)
-            + (picker.showOther ? (other.length === 1 ? ' is' : ' are') + ' shown too.' : (other.length === 1 ? ' is' : ' are') + ' hidden.')}{' '}
+          {hidden > 0 && <p className="bks-muted">{(picker.showOther ? 'Shown too: ' : 'Hidden: ') + what + '.'}{' '}
             <button type="button" className="bks-linkbtn" onClick={() => setPicker(p => ({ ...p, showOther: !p.showOther }))}>{picker.showOther ? 'Hide them' : 'Show them'}</button></p>}
         </>;
       })()}

@@ -79,7 +79,10 @@ function rankReleases(book, results) {
       + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(english) * 6 + Number(retail) * 2;
     found.set(id, { id, title, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
       ...(protocol === 'torrent'
-        ? { seeders: reportedCount(hit.seeders), leechers: reportedCount(hit.leechers) }
+        // fewSeeders: a count was reported and it is under the least for an automatic pick; Releases hides these
+        // unless asked (2026-12-02). A torrent with no count reported stays in view.
+        ? { seeders: reportedCount(hit.seeders), leechers: reportedCount(hit.leechers),
+          ...(reportedCount(hit.seeders) != null && reportedCount(hit.seeders) < MIN_SEEDERS ? { fewSeeders: true } : {}) }
         : { ageDays: reportedCount(hit.age) ?? daysSincePosting(hit.publishDate) }),
       availability: Number(hit.seeders ?? hit.grabs) || 0,
       // What the indexer says of the language, when it does (releaseLanguage.js judges it against the language wanted).

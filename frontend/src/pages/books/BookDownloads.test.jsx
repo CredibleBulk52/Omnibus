@@ -223,8 +223,9 @@ test('a followed series has a language menu; Releases hides other-language relea
     // Wanted › Releases: the Spanish release is hidden while English is wanted, and can be shown.
     await press('Wanted'); await press('Releases');
     expect([...host.querySelectorAll('.bks-dl-choices strong')].map(e => e.textContent)).toEqual(['Alex Smith - Moon Library EPUB']);
-    expect(host.textContent).toContain('1 release not in English is hidden.');
+    expect(host.textContent).toContain('Hidden: 1 release not in English.');
     await press('Show them');
+    expect(host.textContent).toContain('Shown too: 1 release not in English.');
     expect(host.querySelectorAll('.bks-dl-choices li').length).toBe(2);
     expect([...host.querySelectorAll('.bks-dl-source')].map(e => e.textContent).some(t => t.startsWith('Test') && t.endsWith('· Spanish'))).toBe(true);
     // Choosing Spanish keeps it for this wanted book and searches under it.
@@ -232,6 +233,38 @@ test('a followed series has a language menu; Releases hides other-language relea
     expect(posts.at(-1)).toEqual(['/api/book-downloads/w0/language',{language:'es'}]);
     expect(asked.at(-1)).toContain('language=es');
     expect([...host.querySelectorAll('.bks-dl-choices strong')].map(e => e.textContent)).toEqual(['Alex Smith - Moon Library (Spanish) EPUB']);
-    expect(host.textContent).toContain('1 release not in Spanish is hidden.');
+    expect(host.textContent).toContain('Hidden: 1 release not in Spanish.');
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+// User, 2026-12-02: PDFs at the bottom of the list; torrents with too few seeders out of view; other languages too.
+test('Releases lists PDFs last and keeps thin torrents and other-language releases out of view until asked', async () => {
+  const book = { id:'w0',title:'Moon Library',authors:['Alex Smith'] };
+  const languages = { default:'en', options:[{code:'en',name:'English'},{code:'es',name:'Spanish'}] };
+  const release = (id, title, extra = {}) => ({ id, title, indexer:'Test', protocol:'usenet', size:123456, format:'epub', confident:true, why:[], doubts:[], ...extra });
+  const rows = [release('p1','Moon Library PDF',{format:'pdf'}), release('e1','Moon Library EPUB'), release('t1','Moon Library EPUB thin',{protocol:'torrent',seeders:2,fewSeeders:true,confident:false,doubts:['only 2 seeders']}),
+    release('t2','Moon Library EPUB seeded',{protocol:'torrent',seeders:40}), release('t3','Moon Library EPUB uncounted',{protocol:'torrent',seeders:null,confident:false,doubts:['seeders not reported']}),
+    release('m1','Moon Library MOBI',{format:'mobi'}), release('s1','Moon Library (Spanish) EPUB',{otherLanguage:true,languageName:'Spanish',confident:false}),
+    release('s2','Moon Library (Spanish) thin',{protocol:'torrent',seeders:1,fewSeeders:true,otherLanguage:true,languageName:'Spanish',confident:false}), release('p2','Moon Library PDF thin',{format:'pdf',protocol:'torrent',seeders:0,fewSeeders:true,confident:false})];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('fetch',vi.fn(async url => {
+    if (url.includes('/releases')) return {ok:true,json:async () => ({ rows, warnings:[], language:{ wanted:'en', own:null, default:'en', options:languages.options } })};
+    const values = {'/api/book-downloads?current=1':[{ id:'w0', book, status:'review', message:'Choose a release.', reasons:[], due:1700000000000, language:{own:null,wanted:'en'} }], '/api/book-downloads/monitor':[], '/api/book-downloads/languages':languages};
+    return {ok:true,json:async () => values[url] || {ok:true}};
+  }));
+  const host=document.createElement('div'), root=createRoot(host);
+  const press = text => act(async () => [...host.querySelectorAll('button')].find(b => b.textContent.startsWith(text)).click());
+  const titles = () => [...host.querySelectorAll('.bks-dl-choices strong')].map(e => e.textContent);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads']}><BookDownloads /></MemoryRouter>));
+    await press('Wanted'); await press('Releases');
+    // In view: the other formats in the order given, then the PDF. A torrent with no count reported stays.
+    expect(titles()).toEqual(['Moon Library EPUB','Moon Library EPUB seeded','Moon Library EPUB uncounted','Moon Library MOBI','Moon Library PDF']);
+    expect(host.textContent).toContain('Hidden: 2 releases not in English, 2 torrents with few seeders.');
+    await press('Show them');
+    expect(titles()).toEqual(['Moon Library EPUB','Moon Library EPUB thin','Moon Library EPUB seeded','Moon Library EPUB uncounted','Moon Library MOBI','Moon Library (Spanish) EPUB','Moon Library (Spanish) thin','Moon Library PDF','Moon Library PDF thin']);
+    expect(host.textContent).toContain('Shown too: 2 releases not in English, 2 torrents with few seeders.');
+    await press('Hide them');
+    expect(titles().length).toBe(5);
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
