@@ -308,7 +308,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         const progress = transfer.progress || 0, moved = progress !== (row.progress || 0) || !row.progress_at || !transfer.active;
         const since = moved ? Date.now() : row.progress_at, hours = STALL[row.protocol];
         if (hours && !direct.handles(row.protocol) && Date.now() - since >= hours * 60 * minute) return giveUp({ ...row, client_id: transfer.id || row.client_id }, `No progress for ${hours} hours.`);
-        return update(row.id, 'tracking', transfer.message || 'Downloading', 15000, { progress, progress_at: since, client_id: transfer.id || row.client_id });
+        // (downloaded and the client unpacking it: looked at again sooner, to import it as soon as it is ready)
+        return update(row.id, 'tracking', transfer.message || 'Downloading', transfer.post ? 5000 : 15000, { progress, progress_at: since, client_id: transfer.id || row.client_id });
       }
       update(row.id, 'importing', 'Verifying the downloaded ebook.', 0, { completed: transfer.file, progress: 100 });
       row = read(row.id);
@@ -519,6 +520,22 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       ...(row.protocol === 'anna' && row.status === 'tracking' ? {transfer:direct.snapshot?.(token)} : {}),
       ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
       }));
+  }));
+  // Live progress for the Downloads page (2026-12-03; user: smooth, like comics): the clients asked now for each job they
+  // are downloading (SABnzbd and qBittorrent; direct transfers report their own). Nothing is written: the worker keeps
+  // the record. → [{ id, progress, message, post, speed, eta }]
+  app.get(api + '/live', access, handle(async () => {
+    const rows = db.prepare("SELECT id,protocol,client_id,token,progress FROM book_download_wanted WHERE status='tracking' AND protocol IN ('usenet','torrent')").all();
+    const out = await Promise.all(rows.map(async row => {
+      try {
+        const t = await clients.poll(row);
+        if (!t) return null;
+        if (t.file) return { id: row.id, progress: 100, post: true, message: 'Downloaded' };
+        if (t.failed) return null;
+        return { id: row.id, progress: Math.min(100, Math.max(0, Number(t.progress) || 0)), message: t.message || null, post: !!t.post, speed: t.speed ?? null, eta: t.eta ?? null };
+      } catch { return null; }
+    }));
+    return out.filter(Boolean);
   }));
   app.get(api + '/languages', access, handle(() => ({ default: defaultLanguage(), options: LANGUAGE_OPTIONS })));
   app.get(api + '/activity', logAccess, handle(() => db.prepare('SELECT * FROM book_download_events ORDER BY seq DESC LIMIT 200').all()));

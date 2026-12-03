@@ -28,42 +28,111 @@ function CurrentCover({ id, v }) {
 }
 // Pick a cover with a click (2026-11-27, user: some books grab bad covers): the covers the lookups found, bigger
 // thumbnails, and the files' own. The pick is locked (lookups leave it).
-function CoverPicker({ id, current, onChosen }) {
+// 2026-12-03 (user: covers apart from a lookup, to match a series' art): opening it also asks the sources for every
+// cover they have of the book (each Hardcover edition with its publisher, year and format; Open Library's and Google
+// Books' editions). A publisher filter narrows them to one printing; other-language editions wait behind a tick.
+// After a Hardcover edition's cover is chosen for a book in a series, "Match the rest of the series" finds that
+// publisher's covers for the series' other books, side by side with their own, and sets the ones kept.
+const FORMAT = f => String(f || '').replace(/mass market paperback/i, 'Mass market').replace(/paperback/i, 'Paperback').replace(/hardcover/i, 'Hardcover');
+export function CoverPicker({ id, current, onChosen, series = null }) {
   const [open, setOpen] = useState(false);
   const [covers, setCovers] = useState(null);
+  const [found, setFound] = useState(null), [problems, setProblems] = useState([]);
+  const [publisher, setPublisher] = useState(''), [others, setOthers] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { if (open && !covers) getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/covers`).then(d => setCovers(d.covers), e => setError(e.message)); }, [open, covers, id]);
-  useEffect(() => { setCovers(null); }, [id]);
-  const choose = async url => {
-    setBusy(url || 'file'); setError('');
-    try { await post(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/cover`, { url }, 'PUT'); setOpen(false); await onChosen(); }
-    catch (e) { setError(e.message); }
+  const [picked, setPicked] = useState(null);     // the edition just chosen (for Match the rest of the series)
+  const [match, setMatch] = useState(null), [keep, setKeep] = useState({}), [applied, setApplied] = useState('');
+  useEffect(() => {
+    if (!open || covers) return;
+    getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/covers`).then(d => setCovers(d.covers), e => setError(e.message));
+    getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/covers/search`).then(d => { setFound(d.covers || []); setProblems(d.problems || []); }, e => { setFound([]); setProblems([e.message]); });
+  }, [open, covers, id]);
+  useEffect(() => { setCovers(null); setFound(null); setPicked(null); setMatch(null); }, [id]);
+  const choose = async c => {
+    const url = c?.url || null;
+    setBusy(url || 'file'); setError(''); setApplied('');
+    try {
+      await post(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/cover`, { url }, 'PUT');
+      await onChosen();
+      if (c?.source === 'hardcover' && c.publisher && series) { setPicked(c); setMatch(null); }
+      else setOpen(false);
+    } catch (e) { setError(e.message); }
     setBusy('');
   };
+  async function findMatch() {
+    setBusy('match'); setError('');
+    try {
+      const r = await post(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/covers/series`, { publisher: picked.publisher, format: picked.format || null, year: picked.year || null });
+      setMatch(r); setKeep(Object.fromEntries(r.books.filter(b => b.cover).map(b => [b.id, true])));
+    } catch (e) { setError(e.message); }
+    setBusy('');
+  }
+  async function applyMatch() {
+    const rows = match.books.filter(b => b.cover && keep[b.id]);
+    setBusy('apply'); setError('');
+    let n = 0;
+    for (const b of rows) {
+      try { await post(`/api/admin/bookshelf/books/${encodeURIComponent(b.id)}/cover`, { url: b.cover.url }, 'PUT'); n++; }
+      catch (e) { setError(`${b.title}: ${e.message}`); }
+    }
+    setApplied(`${n} of ${rows.length} cover${rows.length === 1 ? '' : 's'} set from ${match.publisher}.`);
+    setBusy('');
+  }
   if (!open) return <button type="button" className="bks-btn bka-small bka-cover-choose" onClick={() => setOpen(true)}>Choose a cover…</button>;
+  const publishers = [...new Set((found || []).filter(c => c.publisher && (others || !c.other)).map(c => c.publisher))].sort((a, b) => a.localeCompare(b));
+  const shown = (found || []).filter(c => (others || !c.other) && (!publisher || c.publisher === publisher));
+  const hidden = (found || []).filter(c => c.other).length;
+  const option = (c, cap, title) => (
+    <button key={c.url} type="button" className={`bka-cover-option${picked?.url === c.url ? ' is-picked' : ''}`} disabled={!!busy} onClick={() => choose(c)} title={title}>
+      <img src={c.url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.closest('button').hidden = true; }} />
+      <span className="bka-cover-cap">{busy === c.url ? 'Saving…' : cap}</span>
+    </button>);
   return (
     <div className="bka-cover-picker">
-      {!covers && !error && <p className="bka-hint">Loading the covers the lookups found…</p>}
-      {covers && !covers.length && <p className="bka-hint">The lookups found no covers. Look the book up first.</p>}
+      {picked && <div className="bka-cover-match">
+        <p>Cover set: {picked.publisher}{picked.year ? `, ${picked.year}` : ''}{picked.format ? ` · ${FORMAT(picked.format)}` : ''}.</p>
+        {!match && <button type="button" className="bks-btn bka-small" disabled={!!busy} onClick={findMatch}>{busy === 'match' ? 'Looking for the series’ covers…' : `Match the rest of ${series}: use ${picked.publisher}’s covers`}</button>}
+        {match && <>
+          <p className="bka-hint">{match.publisher}’s edition covers for the other books in {match.series.name}. Untick any to leave its cover as it is.</p>
+          <ul className="bka-match-list">{match.books.map(b => <li key={b.id}>
+            <label><input type="checkbox" disabled={!b.cover || !!busy} checked={!!(b.cover && keep[b.id])} onChange={e => setKeep(k => ({ ...k, [b.id]: e.target.checked }))} />
+              <span className="bka-match-title">{b.position ? `#${b.position} · ` : ''}{b.title}</span></label>
+            <span className="bka-match-pair"><CurrentCover id={b.id} v={applied ? 'after' : 'before'} /><span aria-hidden="true">→</span>
+              {b.cover ? <img className="bka-cover" src={b.cover.url} alt="" referrerPolicy="no-referrer" title={`${b.cover.publisher || ''}${b.cover.year ? ', ' + b.cover.year : ''}`} />
+                : <span className="bks-muted">No {match.publisher} edition with a cover</span>}</span>
+          </li>)}</ul>
+          {!applied && <button type="button" className="bks-btn bks-btn-primary bka-small" disabled={!!busy || !match.books.some(b => b.cover && keep[b.id])} onClick={applyMatch}>
+            {busy === 'apply' ? 'Setting covers…' : `Use these for ${match.books.filter(b => b.cover && keep[b.id]).length} book${match.books.filter(b => b.cover && keep[b.id]).length === 1 ? '' : 's'}`}</button>}
+          {applied && <p className="bka-hint" role="status">{applied}</p>}
+        </>}
+      </div>}
+      <div className="bka-cover-tools">
+        {found === null ? <p className="bka-hint">Looking at Hardcover, Open Library and Google Books…</p>
+          : <><label>Publisher <select value={publisher} onChange={e => setPublisher(e.target.value)}><option value="">All ({(found || []).filter(c => others || !c.other).length})</option>
+              {publishers.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
+            {hidden > 0 && <label><input type="checkbox" checked={others} onChange={e => setOthers(e.target.checked)} /> Other-language editions ({hidden})</label>}</>}
+      </div>
+      {problems.length > 0 && <p className="bka-hint">Not reached: {problems.join(' · ')}</p>}
+      {found && !shown.length && <p className="bka-hint">No edition covers found{publisher ? ` from ${publisher}` : ''}.</p>}
       <div className="bka-cover-grid">
         {current && current !== 'file' && (
           <button type="button" className="bka-cover-option" disabled={!!busy} onClick={() => choose(null)} title="Use the cover in the book's own files">
             <span className="bka-cover-none">Files' own cover</span><span className="bka-cover-cap">{busy === 'file' ? 'Saving…' : 'Files'}</span>
           </button>
         )}
-        {(covers || []).map(c => (
-          <button key={c.url} type="button" className="bka-cover-option" disabled={!!busy} onClick={() => choose(c.url)} title={`${c.title || ''} · ${SOURCE[c.source] || c.source}${c.matched ? ' (matched)' : ''}`}>
-            <img src={c.url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.closest('button').hidden = true; }} />
-            <span className="bka-cover-cap">{busy === c.url ? 'Saving…' : `${SOURCE[c.source] || c.source}${c.matched ? ' ✓' : ''}`}</span>
-          </button>
-        ))}
+        {shown.map(c => option(c, [c.publisher || SOURCE[c.source] || c.source, c.year].filter(Boolean).join(' · '),
+          [c.title, c.publisher, c.year, FORMAT(c.format), SOURCE[c.source] || c.source].filter(Boolean).join(' · ')))}
       </div>
-      <div className="bka-actions"><button type="button" className="bks-btn bka-small" onClick={() => setOpen(false)}>Close</button></div>
+      {covers?.length > 0 && <><h4 className="bka-cover-head">From the lookups</h4>
+        <div className="bka-cover-grid">{covers.filter(c => !(found || []).some(f => f.url === c.url)).map(c =>
+          option(c, `${SOURCE[c.source] || c.source}${c.matched ? ' ✓' : ''}`, `${c.title || ''} · ${SOURCE[c.source] || c.source}${c.matched ? ' (matched)' : ''}`))}</div></>}
+      <div className="bka-actions"><button type="button" className="bks-btn bka-small" onClick={() => { setOpen(false); setPicked(null); setMatch(null); setApplied(''); }}>Close</button></div>
       {error && <p className="bka-error" role="alert">{error}</p>}
     </div>
   );
 }
+
 // "hardcover+google" (genres and tags come from several sources) → "Hardcover + Google Books".
 const srcLabel = v => (v ? String(v).split('+').map(x => SOURCE[x] || x).join(' + ') : '');
 function valueOf(r, k) {
@@ -170,7 +239,7 @@ export default function BookMetadata({ onRecordLoaded }) {
               <tr>
                 <th scope="row">Cover</th>
                 <td><CurrentCover id={id} v={rec.coverKey || rec.sources?.cover || 'file'} />
-                  <CoverPicker id={id} current={rec.coverKey} onChosen={load} /></td>
+                  <CoverPicker id={id} current={rec.coverKey} onChosen={load} series={seriesListOf(rec).find(x => x.main)?.name || seriesListOf(rec)[0]?.name || null} /></td>
                 <td className="bka-src">{rec.sources?.cover ? srcLabel(rec.sources.cover) : 'Files'}{locked.has('cover') && <button type="button" className="bka-lock" title="Locked: lookups leave it. Unlock?" onClick={() => unlock('cover')}>locked ✕</button>}</td>
               </tr>
               <tr><th scope="row">Identifiers</th><td colSpan={2}>{identifiers}</td></tr>

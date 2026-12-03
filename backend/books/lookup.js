@@ -283,12 +283,14 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     return out.slice(0, 16);
   }
   // An admin's cover: one of the found ones (url), or null for the files' own. The cover is then locked.
-  async function chooseCover(bookId, url) {
+  // found: the cover search offered it (coverSearch.js; its address is checked to be public before it is fetched).
+  async function chooseCover(bookId, url, { found = false } = {}) {
     const old = db.prepare('SELECT cover_file, locked, field_sources FROM books WHERE id = ?').get(bookId);
     if (!old) throw new Error('Book not found');
     let file = null;
     if (url) {
-      if (!coverChoices(bookId).some(c => c.url === url)) throw new Error('That cover is not one the lookups found');
+      if (found) await require('../urlSafety').assertPublicHttpUrl(url);
+      else if (!coverChoices(bookId).some(c => c.url === url)) throw new Error('That cover is not one the lookups found');
       const got = await saveCover(bookId, [{ url, source: 'edit' }], { chosen: true });
       if (!got) throw new Error('That picture could not be fetched or is not a cover');
       file = got.file;

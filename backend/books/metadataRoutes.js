@@ -229,8 +229,20 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   });
   // Covers the lookups found, and an admin's pick (2026-11-27).
   app.get('/api/admin/bookshelf/books/:id/covers', requireAdmin, (req, res) => { try { res.json({ covers: L.coverChoices(req.params.id) }); } catch (e) { fail(res, e); } });
+  // Covers found apart from a lookup (2026-12-03, coverSearch.js): every edition's cover at the sources; and for a
+  // series, the same publisher's covers of its other books.
+  const C = L.sources ? require('./coverSearch').createCoverSearch({ db, sources: L.sources, logger }) : null;
+  app.get('/api/admin/bookshelf/books/:id/covers/search', requireAdmin, async (req, res) => {
+    if (!C) return res.status(503).json({ error: 'Cover search is not available.' });
+    try { res.json(await C.find(req.params.id)); } catch (e) { fail(res, e, e.status || 500); }
+  });
+  app.post('/api/admin/bookshelf/books/:id/covers/series', requireAdmin, async (req, res) => {
+    if (!C) return res.status(503).json({ error: 'Cover search is not available.' });
+    try { res.json(await C.seriesMatch(req.params.id, req.body || {})); } catch (e) { fail(res, e, e.status || 500); }
+  });
   app.put('/api/admin/bookshelf/books/:id/cover', requireAdmin, async (req, res) => {
-    try { await L.chooseCover(req.params.id, req.body?.url || null); res.json({ ok: true }); } catch (e) { fail(res, e, 400); }
+    const url = req.body?.url || null;
+    try { await L.chooseCover(req.params.id, url, { found: !!(url && C?.allowed(req.params.id, url)) }); res.json({ ok: true }); } catch (e) { fail(res, e, 400); }
   });
   // The whole record as the writer sees it, with where each field came from and what is locked.
   app.get('/api/admin/bookshelf/books/:id/record', requireAdmin, (req, res) => {

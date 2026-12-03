@@ -169,11 +169,19 @@ function createClients(getSetting, qbtLogin, http = axios) {
       if (history) {
         if (history.status === 'Completed') return { file: history.storage };
         if (history.status === 'Failed') return { failed: true };
+        // Downloaded, and SABnzbd is checking, repairing or unpacking it (2026-12-03; user: the job went back to
+        // "Waiting for the client" here). Not stuck: the stall clock does not run.
+        return { progress: 100, id: history.nzo_id, active: false, post: true, message: 'SABnzbd: ' + (history.status || 'Unpacking') };
       }
-      const queued = (await sab({ mode: 'queue', ...params })).queue?.slots.find(matches);
+      const queue = (await sab({ mode: 'queue', ...params })).queue;
+      const queued = queue?.slots.find(matches);
       // active: the client is working on it, so no progress for hours means it is stuck (not waiting its turn or paused).
+      // speed (bytes a second, SABnzbd's whole queue) and eta (seconds) for the Downloads page.
+      const eta = String(queued?.timeleft || '').split(':').map(Number);
       return queued ? { progress: Number(queued.percentage) || 0, id: queued.nzo_id, active: queued.status === 'Downloading',
-        message: queued.status || 'With SABnzbd' } : null;
+        message: queued.status || 'With SABnzbd',
+        speed: queued.status === 'Downloading' && Number(queue.kbpersec) > 0 ? Math.round(Number(queue.kbpersec) * 1024) : null,
+        eta: eta.length === 3 && eta.every(Number.isFinite) && queued.status === 'Downloading' ? eta[0] * 3600 + eta[1] * 60 + eta[2] : null } : null;
     }
     const client = await qbt();
     const rows = (await client.get('torrents/info', { params: { tag: job.token } })).data;
@@ -181,12 +189,15 @@ function createClients(getSetting, qbtLogin, http = axios) {
     if (!torrent) return null;
     if (['error', 'missingFiles'].includes(torrent.state)) return { failed: true };
     if (torrent.progress === 1 && torrent.amount_left === 0 && !/checking|moving/i.test(torrent.state)) return { file: torrent.content_path };
+    // All there, and qBittorrent is checking or moving it: downloaded (2026-12-03).
+    if (torrent.progress === 1 && torrent.amount_left === 0) return { progress: 100, id: torrent.hash, active: false, post: true, message: 'qBittorrent: ' + (/moving/i.test(torrent.state) ? 'Moving files' : 'Checking files') };
     const states = { queuedDL: 'Queued', pausedDL: 'Paused', stoppedDL: 'Stopped', stalledDL: 'Waiting for peers',
       metaDL: 'Fetching torrent metadata', forcedMetaDL: 'Fetching torrent metadata', checkingDL: 'Checking files',
       checkingResumeData: 'Checking files', checkingUP: 'Checking files', moving: 'Moving files', allocating: 'Allocating space',
       downloading: 'Downloading', forcedDL: 'Downloading' };
+    const speed = Number(torrent.dlspeed), eta = Number(torrent.eta);
     return { progress: Math.floor(torrent.progress * 100), id: torrent.hash, active: ACTIVE.has(torrent.state),
-      message: states[torrent.state] || 'With qBittorrent' };
+      message: states[torrent.state] || 'With qBittorrent', speed: speed > 0 ? speed : null, eta: eta > 0 && eta < 8640000 ? eta : null };
   }
   // The client's own job for a request: SABnzbd's nzo id, or qBittorrent's torrent (found by the request's tag).
   async function torrentOf(job) {

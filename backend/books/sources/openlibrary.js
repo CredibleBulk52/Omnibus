@@ -47,7 +47,17 @@ function createOpenLibrary({ lane, contact = () => '' }) {
     if (w.status !== 200) return candidate;
     return { ...candidate, description: textOf(w.body.description) || candidate.description, subjects: (w.body.subjects || []).slice(0, 20), raw: { ...candidate.raw, work: w.body } };
   }
-  return { byIsbn, search, details };
+  // A work's editions with a cover (the cover picker, 2026-12-03): publisher, date, format and language.
+  async function editionCovers(workKey) {
+    const key = String(workKey || '').replace(/^\/works\//, '');
+    if (!/^OL\d+W$/.test(key)) return [];
+    const r = await get(`/works/${key}/editions.json?limit=60`);
+    if (r.status !== 200) return [];
+    return (r.body?.entries || []).map(e => ({ e, cover: (e.covers || []).find(c => c > 0) })).filter(x => x.cover).map(({ e, cover }) => ({
+      url: COVER(cover), edition: String(e.key || '').replace(/^\/books\//, ''), title: e.title || null, publisher: (e.publishers || [])[0] || null,
+      date: e.publish_date || null, format: e.physical_format || null, language: String(e.languages?.[0]?.key || '').replace(/^\/languages\//, '') || null }));
+  }
+  return { byIsbn, search, details, editionCovers };
 }
 
 // "Very short introductions ; 87" or "Dragonriders of Pern (7)" → { name, position }

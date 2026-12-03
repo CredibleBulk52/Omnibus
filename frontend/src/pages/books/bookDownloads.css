@@ -98,6 +98,12 @@
 .bks-dl-state.needs-attention { color: var(--bk-accent); }
 .bks-dl-percent { color: var(--bk-soft); margin-left: auto; }
 .bks-dl-status progress { width: 100%; height: .55rem; accent-color: var(--bk-accent); }
+/* The live bar (2026-12-03): eases between the 2-second readings so it moves smoothly; unknown progress slides. */
+.bks-dl-bar { position: relative; flex-basis: 100%; height: .55rem; overflow: hidden; border-radius: 999px; background: var(--bk-line-strong); }
+.bks-dl-bar > i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--bk-accent); transition: width 2s linear; }
+.bks-dl-bar.is-unknown > i { width: 30%; animation: bks-dl-slide 1.4s ease-in-out infinite; }
+@keyframes bks-dl-slide { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bks-dl-bar > i { transition: none; } .bks-dl-bar.is-unknown > i { animation: none; left: 0; } }
 @media (max-width: 960px) {
   .bks-dl-job { grid-template-columns: auto minmax(0,1fr) minmax(10rem,.8fr); }
   .bks-dl-job > .bks-dl-actions { grid-column: 2 / -1; justify-content: flex-start; }

@@ -124,7 +124,20 @@ function createHardcover({ lane, token = () => '' }) {
     const url = r.data?.authors?.[0]?.image?.url;
     return typeof url === 'string' && /^https:\/\//.test(url) ? { image: url } : {};
   }
-  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo };
+  // Every edition of a book with a cover (2026-12-03, the cover picker: user wanted covers apart from a lookup, to
+  // match a series' art): its publisher, date, format, readers and language, when Hardcover accepts those fields.
+  async function editionCovers(bookId) {
+    const id = Number(bookId);
+    if (!id) return [];
+    const base = 'id title release_date publisher { name } image { url }';
+    const q = f => `query($id: Int!) { editions(where: {book_id: {_eq: $id}}, limit: 150) { ${f} } }`;
+    const r = await ask('edition-covers', q(base + ' edition_format users_count language { code2 language }'), q(base), { id });
+    if (r.error) throw Error(r.error);
+    return (r.data?.editions || []).filter(e => /^https:\/\//.test(e.image?.url || '')).map(e => ({ url: e.image.url, edition: String(e.id), title: e.title || null,
+      publisher: e.publisher?.name || null, date: e.release_date || null, format: e.edition_format || null, readers: e.users_count ?? null,
+      language: e.language?.code2 || e.language?.language || null }));
+  }
+  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo, editionCovers };
 }
 
 const ROLE = c => { const s = String(c || '').toLowerCase(); return !s || s === 'author' ? 'author' : /editor/.test(s) ? 'editor' : /translat/.test(s) ? 'translator' : /illustrat/.test(s) ? 'illustrator' : /narrat|reader/.test(s) ? 'narrator' : 'other'; };

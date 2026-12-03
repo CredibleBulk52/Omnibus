@@ -45,7 +45,7 @@ test('Wanted opens release choices inline and Logs links an imported book to its
     expect(host.textContent).not.toContain('Posted 4 days ago');
     await click('Grab release');
     expect(host.textContent).toContain('Downloading');
-    expect(host.querySelector('progress').value).toBe(37);
+    expect(host.querySelector('.bks-dl-bar').getAttribute('aria-valuenow')).toBe('37');
     expect(host.textContent).not.toContain('Grab release');
     await click('Logs');
     expect(host.querySelector('a').getAttribute('href')).toBe('/books/book/bk_salt');
@@ -300,4 +300,30 @@ test('Releases lists PDFs last and keeps thin torrents and other-language releas
     await press('Hide them');
     expect(titles().length).toBe(5);
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+// User, 2026-12-03: smooth live progress, like comics; once downloaded, "Importing" rather than back to an earlier step.
+test('the Queue reads live progress every 2 seconds, with speed and time left, and says Importing once downloaded', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const book = { id:'b1', title:'Dune', authors:['Frank Herbert'] };
+  const job = { id:'b1', book, status:'tracking', protocol:'usenet', progress:10, message:'Downloading', reasons:[], release_id:'r', evidence:{selection:'automatic'} };
+  const readings = [[{ id:'b1', progress:42, message:'Downloading', speed:2202010, eta:75 }], [{ id:'b1', progress:100, post:true, message:'SABnzbd: Extracting' }]];
+  let asked = 0;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', vi.fn(async url => ({ ok:true, json: async () => (url.endsWith('/live') ? readings[Math.min(asked++, 1)] : url.endsWith('?current=1') ? [job] : url.endsWith('/monitor') ? [] : []) })));
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']}><BookDownloads /></MemoryRouter>));
+    await act(async () => {});
+    const bar = () => host.querySelector('.bks-dl-bar');
+    expect(bar().getAttribute('aria-valuenow')).toBe('42');
+    expect(host.textContent).toContain('42%');
+    expect(host.textContent).toContain('2.1 MB/s · 1m 15s left');
+    await act(async () => { vi.advanceTimersByTime(2100); });
+    await act(async () => {});
+    expect(host.querySelector('.bks-dl-state').textContent).toBe('Downloaded · Importing');
+    expect(host.textContent).toContain('SABnzbd: Extracting');
+    expect(bar().getAttribute('aria-valuenow')).toBe('100');
+    expect(asked).toBeGreaterThanOrEqual(2);
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); }
 });

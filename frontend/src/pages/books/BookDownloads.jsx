@@ -65,7 +65,17 @@ function ReleaseChoices({ rows, grab, disabled }) {
   </>;
 }
 
-function JobStatus({ job, inQueue }) {
+// A progress bar that moves smoothly between the live readings (2026-12-03; user: like comics). value null: unknown.
+function Bar({ value, label }) {
+  const known = value != null && Number.isFinite(value);
+  return <span className={'bks-dl-bar' + (known ? '' : ' is-unknown')} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
+    {...(known ? { 'aria-valuenow': value } : {})}><i style={known ? { width: value + '%' } : undefined} /></span>;
+}
+const rate = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB/s' : Math.max(1, Math.round(n / 1024)) + ' kB/s');
+const left = s => (s >= 3600 ? Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm' : s >= 60 ? Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's' : s + 's') + ' left';
+
+// live: the client's reading a moment ago (GET /live), when the Queue is open.
+function JobStatus({ job, inQueue, live = null }) {
   const attention = needsAttention.has(job.status);
   const tracking = job.status === 'tracking';
   const transfer = tracking && job.transfer;
@@ -85,15 +95,20 @@ function JobStatus({ job, inQueue }) {
       {transfer.until > 0 && <small>{remaining ? 'Next check in '+Math.floor(remaining/60)+'m '+remaining%60+'s' : 'Checking shortly'}</small>}
     </div>;
   }
-  const progress = Math.min(100, Math.max(0, Number(job.progress) || 0));
-  const measured = progress > 0 || (['torrent','usenet'].includes(job.protocol) && job.message === 'Downloading' && job.progress != null);
+  const progress = Math.min(100, Math.max(0, Number(live?.progress ?? job.progress) || 0));
+  const message = live?.message || job.message;
+  const measured = progress > 0 || (['torrent','usenet'].includes(job.protocol) && message === 'Downloading' && (live?.progress ?? job.progress) != null);
+  // Downloaded, the client still unpacking or moving it, or Omnibus importing it: one step, not back to an earlier one.
+  const done = tracking && (live?.post || progress >= 100);
   const stage = job.status === 'import-review' ? 'Downloaded · Check import' :
-    job.status === 'importing' ? 'Downloaded · Importing' : tracking ? job.message || labels.tracking : labels[job.status];
+    job.status === 'importing' || done ? 'Downloaded · Importing' : tracking ? message || labels.tracking : labels[job.status];
   return <div className="bks-dl-status">
     <span className={'bks-dl-state' + (attention ? ' needs-attention' : '')}>{stage}</span>
-    {tracking && measured && <span className="bks-dl-percent">{progress}%</span>}
-    {tracking && (measured || job.message === 'Downloading') &&
-      <progress max="100" value={measured ? progress : undefined} aria-label={'Transfer progress for ' + job.book.title} />}
+    {tracking && measured && !done && <span className="bks-dl-percent">{progress}%</span>}
+    {tracking && !done && (measured || message === 'Downloading') && <Bar value={measured ? progress : null} label={'Transfer progress for ' + job.book.title} />}
+    {tracking && !done && (live?.speed || live?.eta) ? <small>{[live.speed && rate(live.speed), live.eta && left(live.eta)].filter(Boolean).join(' · ')}</small> : null}
+    {(job.status === 'importing' || done) && <Bar value={100} label={'Transfer progress for ' + job.book.title} />}
+    {done && message && message !== 'Downloaded' && <small>{message}</small>}
     {!tracking && job.message && <small>{job.message}</small>}
     {!inQueue && ['wanted','review'].includes(job.status) && job.due > 0 && <small>Next search · <time dateTime={new Date(job.due).toISOString()}>{new Date(job.due).toLocaleString()}</time></small>}
   </div>;
@@ -141,6 +156,20 @@ export default function BookDownloads() {
     return () => { stopped = true; clearTimeout(timer); listSeq.current++; };
   }, [refresh]);
   useEffect(() => () => { searchSeq.current++; sequence.current++; }, []);
+  // Live progress while the Queue is open and a client is downloading (2026-12-03): asked every 2 seconds; the bar
+  // eases between readings.
+  const [live, setLive] = useState({});
+  const downloading = tab === 'Queue' && !!jobs?.some(j => j.status === 'tracking' && ['usenet','torrent'].includes(j.protocol));
+  useEffect(() => {
+    if (!downloading) { setLive({}); return undefined; }
+    let stopped = false, timer;
+    async function tickLive() {
+      try { const list = await getJson(api + '/live'); if (!stopped) setLive(Object.fromEntries((Array.isArray(list) ? list : []).map(x => [x.id, x]))); } catch { /* the 10-second refresh carries on */ }
+      if (!stopped) timer = setTimeout(tickLive, 2000);
+    }
+    tickLive();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [downloading]);
   async function search(e) {
     e.preventDefault(); const n = ++searchSeq.current;
     sequence.current++; setPicker(null); setSearching(true); setError(''); setHits(null);
@@ -322,7 +351,7 @@ export default function BookDownloads() {
             {job.language?.wanted && languages && job.language.wanted !== languages.default && <small className="bks-dl-origin">Wanted in: {languageLabel(job.language.wanted, languages)}</small>}
             {job.release_title && <small className="bks-dl-origin">{tab === 'Wanted' ? 'Last release · ' : ''}{job.evidence?.source || directName[job.protocol] || clientName(job.protocol)} · {job.release_title}</small>}
             {job.evidence && <small>{job.evidence.selection === 'manual' ? 'Selected by you' : 'Selected automatically'}</small>}</div>
-          <JobStatus job={job} inQueue={tab === 'Queue'} />
+          <JobStatus job={job} inQueue={tab === 'Queue'} live={live[job.id] || null} />
           <div className="bks-dl-actions">{job.book_id && view(job.book_id)}
             {job.archiveRecord && <div>
               <a href={job.archiveRecord} target="_blank" rel="noreferrer">Open release in Anna’s Archive ↗</a>
