@@ -52,6 +52,7 @@
 .bks-release-copy > span { max-width: 100%; overflow: hidden; color: #6a5c44; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .bks-release-date { margin-top: 4px; padding: 2px 7px; border: 1px solid #9c3b2c8c; border-radius: 3px; color: #8c3426; font: 700 10.5px/1.35 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; transform: rotate(-2deg); }
 .bks-release.is-soon .bks-release-date { border-color: #2f5a448c; color: #2a5540; }
+.bks-release.is-fresh .bks-release-date { border-color: #b07a1c; background: #f2cd8e55; color: #6e4a0c; }   /* new in a Nightstand series */
 .bks-release:hover strong, .bks-release:focus-visible strong { text-decoration: underline; text-underline-offset: .14em; }
 .bks-shell .bks-release:focus-visible { outline: 2px solid #423521; outline-offset: 3px; }
 .bks-shell .bks-releases-foot { display: block; margin: 10px 4px 0; padding-top: 10px; border-top: 3px double #b7a583; color: #5a4320; font: 650 11.5px/1.4 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; text-decoration: none; }

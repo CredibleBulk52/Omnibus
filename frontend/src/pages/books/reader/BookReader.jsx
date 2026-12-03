@@ -6,6 +6,8 @@ import * as store from './offlineBooks';
 import { FOLIATE, cacheEngine, fetchCover } from './offlineSave';
 import { reportProblem } from '../../../components/ReportProblem';
 import AddToShelf from '../shelf/AddToShelf';
+import WantNext from '../shelf/WantNext';
+import { getJson } from '../booksApi';
 import '../books.css';   // the Add to a shelf dialog's look (2026-12-01)
 import './bookReader.css';
 
@@ -414,6 +416,17 @@ function Reader({ id }) {
   // The end card marks the book finished (the reader turned past its last page); it can be undone there.
   useEffect(() => { if (endCard && !finished) markFinished(true); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [endCard]);
   const next = data?.book.next;
+  // At the end (2026-12-02): what comes next when the library lacks it, and whether the book is on the Nightstand by
+  // itself (to take it off now it is read). Asked once, when the end card first opens, online only.
+  const [after, setAfter] = useState(undefined), [offStand, setOffStand] = useState(false);
+  useEffect(() => {
+    if (!endCard || after !== undefined || !online) return;
+    getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/next`).then(setAfter, () => setAfter(null));
+  }, [endCard, after, online, id]);
+  async function offNightstand() {
+    try { await getJson(`/api/bookshelf/shelves/nightstand/items/book/${encodeURIComponent(id)}`, { method: 'DELETE' }); setOffStand(true); say('Taken off your Nightstand.'); }
+    catch (e) { say(e.message); }
+  }
   const close = () => setPanel(null);
 
   return (
@@ -477,6 +490,9 @@ function Reader({ id }) {
               ? <button type="button" className="bkr-btn is-on" onClick={() => navigate(`/books/read/${encodeURIComponent(next.id)}`)}>Start reading</button>
               : <button type="button" className="bkr-btn" onClick={() => navigate(`/books/book/${encodeURIComponent(next.id)}`)}>See the book</button>}
           </div>}
+          {!next && after && <WantNext bookId={id} info={after} className="bkr-end-next bkr-want-next" buttonClass="bkr-btn is-on" />}
+          {after?.nightstand?.book && <p className="bkr-end-stand">{offStand ? 'Taken off your Nightstand.'
+            : <>On your Nightstand. <button type="button" className="bkr-link" onClick={offNightstand}>Take it off</button></>}</p>}
           <div className="bkr-pop-actions">
             <button type="button" className="bkr-btn" onClick={exit}>Back to the book</button>
             <button type="button" className="bkr-btn" onClick={() => setEndCard(false)}>Keep reading</button>

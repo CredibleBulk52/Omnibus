@@ -172,8 +172,8 @@ export default function BooksHomePage() {
         )}
         {fresh.length > 0 && <SignShelf name="New in your series" as="h2" id="bks-fresh" aside={<Link to="/books/shelves/nightstand">My Nightstand</Link>}
           books={fresh} tags label="New in the series on your Nightstand" />}
-        <div className={`bks-home-grid${released.length || coming.length ? ' has-list' : ''}`}>
-          {(released.length > 0 || coming.length > 0) && <NewBooks coming={coming} released={released} canFollow={canDownload} />}
+        <div className={`bks-home-grid${released.length || coming.length || fresh.length ? ' has-list' : ''}`}>
+          {(released.length > 0 || coming.length > 0 || fresh.length > 0) && <NewBooks coming={coming} released={released} fresh={fresh} canFollow={canDownload} />}
           <div className="bks-home-main">
             <SignShelf name="New on the shelves" as="h2" id="bks-new" aside={<Link to="/books/library?sort=recent">All {summary.books} books</Link>} books={recent} />
 
@@ -240,11 +240,14 @@ export default function BooksHomePage() {
 // Beside the shelves it is a list as tall as they are, holding the rows that fit (no list scrolling inside the page);
 // on a narrow screen it is a rail. Coming soon takes five rows at most, so the library's own books always show.
 const RELEASED_MOST = 30, RAIL_RELEASED = 16, SOON_ROWS = 5, AUTHOR_CARDS = 12;   // 12 cards fill 6, 4, 3 or 2 columns
-function NewBooks({ coming, released, canFollow }) {
+// fresh (2026-12-02; user): new books of the series on this reader's Nightstand lead Recently released, stamped so.
+function NewBooks({ coming, released, fresh = [], canFollow }) {
   const list = useRef(null);
-  const rows = useRowsThatFit(list, `${coming.length}|${released.length}`);
+  const rows = useRowsThatFit(list, `${coming.length}|${released.length}|${fresh.length}`);
   const soon = rows == null ? coming : coming.slice(0, Math.max(0, Math.min(SOON_ROWS, rows - 3)));
-  const out = released.slice(0, rows == null ? RAIL_RELEASED : Math.max(0, rows - soon.length));
+  const lead = new Set(fresh.map(b => b.id));
+  const all = [...fresh.map(b => ({ ...b, fresh: true })), ...released.filter(b => !lead.has(b.id))];
+  const out = all.slice(0, rows == null ? RAIL_RELEASED : Math.max(0, rows - soon.length));
   return (
     <aside className="bks-releases" aria-labelledby="bks-releases">
       <header className="bks-releases-head"><span className="bks-kicker">New and coming</span><h2 id="bks-releases">New books</h2></header>
@@ -259,10 +262,11 @@ function NewBooks({ coming, released, canFollow }) {
         </section>}
         {out.length > 0 && <section aria-labelledby="bks-out">
           <h3 id="bks-out">Recently released</h3>
-          <ul>{out.map(b => <li key={b.id}><Link className="bks-release" to={`/books/book/${b.id}`}>
+          <ul>{out.map(b => <li key={b.id}><Link className={`bks-release${b.fresh ? ' is-fresh' : ''}`} to={`/books/book/${b.id}`}
+            title={b.fresh && b.newIn ? `New in ${b.newIn}, a series on your Nightstand` : undefined}>
             <BookCover book={b} />
-            <span className="bks-release-copy"><strong>{b.title}</strong><span>{b.authors?.map(a => a.name).join(', ')}</span>
-              <small className="bks-release-date">{b.year}</small></span>
+            <span className="bks-release-copy"><strong>{b.title}</strong><span>{b.authors?.map(a => a.name || a).join(', ')}</span>
+              <small className="bks-release-date">{b.fresh ? 'New in your series' : b.year}</small></span>
           </Link></li>)}</ul>
         </section>}
       </div>

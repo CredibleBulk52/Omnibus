@@ -10,6 +10,11 @@
 // series item remembers its books (last_ids) and moves to the series that now holds most of them; a book item
 // remembers its title and author and moves to the book that has them (a file renamed outside Omnibus comes back as
 // a new book; a duplicate's record is forgotten). An item that cannot be found is listed as gone, never dropped.
+//
+// Rule shelves and the reader's hand (2026-12-02; user: "personal shelves made with rules can also have books manually
+// added to them. rules still apply for automated adding"): a rule shelf also holds the books, series and lines added to
+// it by hand, in its own order with the rest, and a book taken off it stays off though the rules match it (an item of
+// type 'hidden'; put back from the shelf's page, or by adding the book again).
 const crypto = require('crypto');
 const N = require('./names');
 const R = require('./shelfRules');
@@ -202,7 +207,24 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     if (!list.length) return { item, gone: true };
     return { item, books: list.map(({ id, position }) => ({ id, position })), name: list[0].name };
   }
-  const itemsOf = shelfId => db.prepare('SELECT * FROM book_shelf_items WHERE shelf_id = ? ORDER BY position IS NULL, position, added_at').all(shelfId);
+  const itemsOf = shelfId => db.prepare("SELECT * FROM book_shelf_items WHERE shelf_id = ? AND item_type <> 'hidden' ORDER BY position IS NULL, position, added_at").all(shelfId);
+  const hiddenOf = shelfId => new Set(db.prepare("SELECT item_id FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'hidden'").all(shelfId).map(r => r.item_id));
+  // A rule shelf's books: what its rules match, with what was added by hand, less what was taken off; in its order.
+  // → { ids, byHand: Set, hidden: Set, cards() }
+  function ruleBooks(s, user, memo, lib) {
+    const m = ruleMatch(rulesOf(s), s.sort, user, memo, lib), hidden = hiddenOf(s.id), byHand = new Set();
+    for (const it of itemsOf(s.id)) { const r = resolve(it); if (!r.gone) for (const b of r.books) byHand.add(b.id); }
+    const inLib = lib ? new Set(factsFor(user, memo).filter(f => f.library === lib).map(f => f.id)) : null;
+    const ids = [...new Set([...m.ids, ...[...byHand].filter(id => !inLib || inLib.has(id))])].filter(id => !hidden.has(id));
+    const facts = factsFor(user, memo);
+    return { ids, byHand, hidden, matched: new Set(m.ids),
+      cards: () => R.orderBooks(cardsFor(ids), R.SORTS.includes(s.sort) ? s.sort : 'author', { leads: seriesLeads(memo), added: new Map(facts.map(f => [f.id, f.added])) }) };
+  }
+  // Is this book on the shelf as the shelf's page shows it (by hand, inside a series or line, or by the rules)?
+  function shelfHolds(s, bookId, user, memo) {
+    if (s.rules) return ruleBooks(s, user, memo, null).ids.includes(bookId);
+    return itemsOf(s.id).some(it => { const r = it.item_type === 'book' ? { books: [{ id: it.item_id }] } : resolve(it); return !r.gone && r.books.some(b => b.id === bookId); });
+  }
 
   // The shelf as its page shows it: single books (not inside a group on the shelf), then each group in order.
   // A series' downloader follow, as the shelf shows it.
@@ -233,10 +255,12 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   }
   function view(s, user, admin, { mayDownload = false, lib = null } = {}) {
     if (s.rules) {
-      const memo = {}, m = ruleMatch(rulesOf(s), s.sort, user, memo, lib);
+      const memo = {}, m = ruleBooks(s, user, memo, lib);
       const done = finishedOf(user, m.ids);
-      return { shelf: summary(s, user, admin, { memo, lib }), books: m.cards().map(c => ({ ...c, finished: done.has(c.id) })), groups: [], canDownload: false, gone: [],
-        rules: rulesOf(s), sort: s.sort || 'author', lib: !!lib };
+      // byHand: added by hand (and not matched by the rules); hidden: taken off though the rules match it.
+      const hidden = [...m.hidden].map(id => db.prepare('SELECT id, title FROM books WHERE id = ?').get(id)).filter(Boolean);
+      return { shelf: summary(s, user, admin, { memo, lib }), books: m.cards().map(c => ({ ...c, finished: done.has(c.id), ...(m.byHand.has(c.id) && !m.matched.has(c.id) ? { byHand: true } : {}) })),
+        groups: [], canDownload: false, gone: [], rules: rulesOf(s), sort: s.sort || 'author', lib: !!lib, hidden };
     }
     const resolved = itemsOf(s.id).map(resolve);
     const inGroups = new Set(resolved.filter(r => !r.gone && r.item.item_type !== 'book').flatMap(r => r.books.map(b => b.id)));
@@ -262,7 +286,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   // A shelf on a list: its name, who it is from, how many books (and finished), covers for the card.
   function summary(s, user, admin, { memo = {}, lib = null } = {}) {
     const items = s.rules ? [] : itemsOf(s.id);
-    const ids = s.rules ? ruleMatch(rulesOf(s), s.sort, user, memo, lib).ids : [];
+    const ids = s.rules ? [...ruleBooks(s, user, memo, lib).ids] : [];
     for (const it of items) { const r = it.item_type === 'book' ? { books: [{ id: it.item_id }] } : resolve(it); for (const b of r.books || []) if (!ids.includes(b.id)) ids.push(b.id); }
     const existing = ids.length ? new Set(db.prepare('SELECT id FROM books WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)).map(r => r.id)) : new Set();
     const live = ids.filter(id => existing.has(id));
@@ -357,7 +381,6 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   // Add a book, a whole series or a publisher's line (id: the book id, the series id, or the line's name).
   app.post('/api/bookshelf/shelves/:id/items', requireAuth, send(async req => {
     const s = shelfFor(req, req.params.id, { edit: true }), b = req.body || {};
-    if (s.rules) throw fail('This shelf fills itself from its rules; change its rules instead.');
     const type = String(b.type || '');
     if (!TYPES.has(type)) throw fail('A book, a series or a line.');
     let id = String(b.id || ''), label = null, snapshot = null, lastIds = null;
@@ -378,6 +401,9 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const pos = (db.prepare('SELECT MAX(position) AS p FROM book_shelf_items WHERE shelf_id = ?').get(s.id).p ?? 0) + 1;
     const added = db.prepare('INSERT OR IGNORE INTO book_shelf_items (shelf_id, item_type, item_id, label, position, snapshot, last_ids) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(s.id, type, id, label, pos, snapshot, lastIds).changes > 0;
+    // Added by hand: a book taken off this shelf earlier comes back (the book, or the series' or line's books).
+    const back = type === 'book' ? [id] : parse(lastIds, []);
+    if (back.length) db.prepare("DELETE FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'hidden' AND item_id IN (SELECT value FROM json_each(?))").run(s.id, JSON.stringify(back));
     touch(s.id);
     // A series put on the Nightstand by a reader who may download: the downloader follows it, new books only (user).
     const follow = added && type === 'series' && s.kind === 'nightstand' && monitor && canDownload(req) ? await followSeries(id) : null;
@@ -385,9 +411,22 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   }));
   app.delete('/api/bookshelf/shelves/:id/items/:type/:itemId', requireAuth, send(req => {
     const s = shelfFor(req, req.params.id, { edit: true });
-    const n = db.prepare('DELETE FROM book_shelf_items WHERE shelf_id = ? AND item_type = ? AND item_id = ?').run(s.id, req.params.type, req.params.itemId).changes;
+    let n = db.prepare('DELETE FROM book_shelf_items WHERE shelf_id = ? AND item_type = ? AND item_id = ?').run(s.id, req.params.type, req.params.itemId).changes;
+    // A rule shelf: a book its rules (or a series added by hand) still put there is taken off and stays off.
+    let hidden = false;
+    if (s.rules && req.params.type === 'book' && shelfHolds(s, req.params.itemId, userOf(req), {})) {
+      const b = db.prepare('SELECT title FROM books WHERE id = ?').get(req.params.itemId);
+      if (b) { db.prepare("INSERT OR IGNORE INTO book_shelf_items (shelf_id, item_type, item_id, label) VALUES (?, 'hidden', ?, ?)").run(s.id, req.params.itemId, b.title); hidden = true; n = n || 1; }
+    }
     if (n) touch(s.id);
-    return { ok: true, removed: n > 0 };
+    return { ok: true, removed: n > 0, hidden };
+  }));
+  // Put back a book taken off a rule shelf.
+  app.delete('/api/bookshelf/shelves/:id/hidden/:bookId', requireAuth, send(req => {
+    const s = shelfFor(req, req.params.id, { edit: true });
+    const n = db.prepare("DELETE FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'hidden' AND item_id = ?").run(s.id, req.params.bookId).changes;
+    if (n) touch(s.id);
+    return { ok: true, restored: n > 0 };
   }));
   // The order of the shelf's items (single books by hand; groups in the order given). items: [{ type, id }].
   app.put('/api/bookshelf/shelves/:id/order', requireAuth, send(req => {
@@ -435,18 +474,22 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       .map(s => ({ id: s.id, name: s.name, position: s.position, main: !!s.main, books: s.books }));
     const line = book.line ? { id: N.titleKey(book.line), name: book.line } : null;
     nightstandOf(user);
-    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE ((owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''}) AND rules IS NULL
+    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE ((owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''})
       ORDER BY kind = 'nightstand' DESC, visibility = 'library', updated_at DESC`).all(user);
     const has = db.prepare('SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = ? AND item_id = ?');
+    // onShelf: the book is on the shelf as its page shows it (by hand, in a series or line there, or by its rules).
+    // A rule shelf's hasBook is onShelf, so Remove takes the book off even when its rules put it there.
+    const memo = {};
     return { book: { id: book.id, title: book.title }, series, line,
-      shelves: shelves.map(s => ({ id: s.id, name: s.name, kind: s.kind, visibility: s.visibility, hasBook: !!has.get(s.id, 'book', bookId),
-        series: series.filter(x => has.get(s.id, 'series', x.id)).map(x => x.id), hasLine: !!(line && has.get(s.id, 'line', line.id)) })) };
+      shelves: shelves.map(s => { const on = shelfHolds(s, bookId, user, memo); return { id: s.id, name: s.name, kind: s.kind, visibility: s.visibility, ruled: !!s.rules,
+        hasBook: s.rules ? on : !!has.get(s.id, 'book', bookId), onShelf: on,
+        series: series.filter(x => has.get(s.id, 'series', x.id)).map(x => x.id), hasLine: !!(line && has.get(s.id, 'line', line.id)) }; }) };
   }));
   // Which of a series' shelves hold it (the series page's button).
   app.get('/api/bookshelf/series/:id/shelves', requireAuth, send(req => {
     const user = userOf(req), admin = isAdmin(req);
     nightstandOf(user);
-    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE ((owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''}) AND rules IS NULL
+    const shelves = db.prepare(`SELECT * FROM book_shelves WHERE ((owner_id = ? AND visibility <> 'library') ${admin ? "OR visibility = 'library'" : ''})
       ORDER BY kind = 'nightstand' DESC, visibility = 'library', updated_at DESC`).all(user);
     const has = db.prepare("SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'series' AND item_id = ?");
     return { series: { id: req.params.id, name: seriesName(req.params.id) }, shelves: shelves.map(s => ({ id: s.id, name: s.name, kind: s.kind, visibility: s.visibility, hasSeries: !!has.get(s.id, req.params.id) })) };
@@ -482,6 +525,34 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     if (!external) return followSeries(req.params.id);
     const f = monitor.followHit('series', external);
     return { status: 'followed', name: f.name };
+  }));
+  // What comes after this book (2026-12-02; the book page and the reader's end card): its main series' next number,
+  // whether the library has it, and, when the downloader follows the series, that book as the downloader lists it
+  // (to want it). Read locally only; nothing asks Hardcover here. Also whether the book is on the reader's
+  // Nightstand, by itself or with its series.
+  app.get('/api/bookshelf/books/:id/next', requireAuth, send(req => {
+    const user = userOf(req), id = req.params.id;
+    if (!db.prepare('SELECT 1 FROM books WHERE id = ?').get(id)) throw fail('Book not found', 404);
+    const s = db.prepare('SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC, s.name LIMIT 1').get(id);
+    const ns = nightstandOf(user, false), on = (type, item) => !!(ns && db.prepare('SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = ? AND item_id = ?').get(ns.id, type, item));
+    const nightstand = { book: on('book', id), series: !!s && on('series', s.id) };
+    const pos = s && s.position != null && String(s.position).trim() !== '' ? Number(s.position) : NaN;
+    if (!s || !Number.isFinite(pos)) return { series: s ? { id: s.id, name: s.name } : null, nightstand };
+    const number = Math.floor(pos) + 1;
+    const have = seriesBooks.all(s.id).find(b => b.position != null && String(b.position).trim() !== '' && Number(b.position) === number);
+    const author = db.prepare("SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role = 'author' ORDER BY c.position LIMIT 1").get(id)?.name || null;
+    const mayGet = !!monitor && canDownload(req);
+    let followed = false, member = null;
+    const f = mayGet ? monitor.followOf(s.name) : null;
+    if (f?.checked) {
+      followed = true;
+      try {
+        const m = monitor.membersOf(f.id).find(x => !x.extra && x.position != null && Number(x.position) === number);
+        if (m) member = { title: m.title, work: m.work, followId: f.id, wanted: m.status || null, owned: m.owned || null, released: m.released || null, upcoming: !!m.upcoming };
+      } catch (e) { logger?.warn?.('books-shelves', 'Could not list a followed series', e.message); }
+    }
+    return { series: { id: s.id, name: s.name, author }, number, inLibrary: have ? { id: have.id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(have.id)?.title || null } : null,
+      canDownload: mayGet, followed, member, nightstand };
   }));
   // Get one missing book of a followed series (it goes to Wanted).
   app.post('/api/bookshelf/missing/get', requireAuth, send(req => {
@@ -540,7 +611,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const out = [];
     for (const s of db.prepare("SELECT * FROM book_shelves WHERE visibility = 'library' AND on_home = 1 ORDER BY home_order IS NULL, home_order, name COLLATE NOCASE").all()) {
       let books;
-      if (s.rules) books = ruleMatch(rulesOf(s), s.sort, user, memo, lib).cards();
+      if (s.rules) books = ruleBooks(s, user, memo, lib).cards();
       else { const v = view(s, user, admin); books = [...v.books, ...v.groups.flatMap(g => g.books)].filter(b => !inLib || inLib.has(b.id)); }
       if (!books.length) continue;
       const done = finishedOf(user, books.map(b => b.id));

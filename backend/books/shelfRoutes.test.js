@@ -170,7 +170,7 @@ test('New in your series: a book that joined a Nightstand series after it was ad
   assert.deepEqual((await call('bob', '/shelves/nightstand/new')).body.books, []);
 });
 
-test('rule shelves (stage 3): fill themselves, per reader\'s own state; no hand-adding; copy keeps the rules; library ones on Books Home', async t => {
+test('rule shelves (stage 3): fill themselves, per reader\'s own state; copy keeps the rules; library ones on Books Home', async t => {
   const { db, call } = setup(t);
   db.exec(`UPDATE books SET genres = '["Fantasy"]' WHERE id IN ('p1', 'p2', 'p3'); UPDATE books SET genres = '["Science Fiction"]', first_published = '1965' WHERE id = 'solo';`);
   const rules = { op: 'and', rules: [{ field: 'author', operator: 'is', value: 'anne mccaffrey' }, { field: 'status', operator: 'is_not', value: 'finished' }] };
@@ -182,8 +182,6 @@ test('rule shelves (stage 3): fill themselves, per reader\'s own state; no hand-
   assert.equal(r.body.rules.rules[0].value, 'anne mccaffrey'); assert.equal(r.body.sort, 'author');
   await call('ann', `/shelves/${shelf.id}`, 'PUT', { visibility: 'shared' });
   assert.deepEqual((await call('bob', `/shelves/${shelf.id}`)).body.books.map(b => b.id), ['p1', 'p3'], 'Bob sees his own unfinished ones');
-  assert.equal((await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'book', id: 'solo' })).status, 400, 'nothing is added by hand');
-  assert.equal((await call('ann', '/books/solo/shelves')).body.shelves.some(s => s.id === shelf.id), false, 'not offered in Add to a shelf');
   await call('ann', `/shelves/${shelf.id}`, 'PUT', { rules: { op: 'or', rules: [{ field: 'genre', operator: 'is', value: 'Science Fiction' }, { field: 'year', operator: 'before', value: '1970' }] }, sort: 'title' });
   assert.deepEqual((await call('ann', `/shelves/${shelf.id}`)).body.books.map(b => b.id), ['solo']);
   const { body: { shelf: copy } } = await call('bob', `/shelves/${shelf.id}/copy`, 'POST');
@@ -208,4 +206,62 @@ test('rule shelves (stage 3): fill themselves, per reader\'s own state; no hand-
   assert.deepEqual(r.body.shelves.map(s => [s.name, s.books.map(b => b.id)]), [['Classics', ['solo']], ['Fantasy', ['p1', 'p2', 'p3']]]);
   assert.equal(r.body.shelves[1].books[0].finished, true);
   assert.equal((await call('ann', '/home/order', 'PUT', { ids: [] })).status, 403);
+});
+
+// User, 2026-12-02: "personal shelves made with rules can also have books manually added to them. rules still apply
+// for automated adding"; and a book the rules put there can be taken off and stays off.
+test('a rule shelf takes books by hand and keeps them in its order; a book taken off stays off until put back', async t => {
+  const { db, call } = setup(t);
+  db.exec(`UPDATE books SET genres = '["Fantasy"]' WHERE id IN ('p1', 'p2', 'p3')`);
+  const { body: { shelf } } = await call('ann', '/shelves', 'POST', { name: 'Dragons', rules: { rules: [{ field: 'genre', operator: 'is', value: 'Fantasy' }] }, sort: 'title' });
+  const books = async () => (await call('ann', `/shelves/${shelf.id}`)).body;
+  assert.deepEqual((await books()).books.map(b => b.id), ['p1', 'p2', 'p3']);
+  // Dune by hand: on the shelf with the rest, in the shelf's own order (by title), marked as added by hand.
+  assert.equal((await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'book', id: 'solo' })).status, 200);
+  let v = await books();
+  assert.deepEqual(v.books.map(b => [b.id, !!b.byHand]), [['p1', false], ['p2', false], ['solo', true], ['p3', false]]);
+  assert.equal((await call('ann', '/shelves')).body.mine.find(s => s.id === shelf.id).books, 4);
+  // Offered in Add to a shelf, with what the shelf shows.
+  let dialog = (await call('ann', '/books/p2/shelves')).body.shelves.find(s => s.id === shelf.id);
+  assert.deepEqual([dialog.ruled, dialog.hasBook, dialog.onShelf], [true, true, true]);
+  // Taking off a book the rules put there: it stays off, listed as taken off; the rules are unchanged.
+  let r = await call('ann', `/shelves/${shelf.id}/items/book/p2`, 'DELETE');
+  assert.deepEqual([r.body.removed, r.body.hidden], [true, true]);
+  v = await books();
+  assert.deepEqual(v.books.map(b => b.id), ['p1', 'solo', 'p3']);
+  assert.deepEqual(v.hidden, [{ id: 'p2', title: 'Dragonquest' }]);
+  assert.deepEqual((await call('ann', '/books/p2/shelves')).body.shelves.find(s => s.id === shelf.id).onShelf, false);
+  // Put back from the shelf's page, or by adding it again.
+  await call('ann', `/shelves/${shelf.id}/hidden/p2`, 'DELETE');
+  assert.deepEqual((await books()).books.map(b => b.id), ['p1', 'p2', 'solo', 'p3']);
+  await call('ann', `/shelves/${shelf.id}/items/book/p2`, 'DELETE');
+  await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'book', id: 'p2' });
+  assert.deepEqual((await books()).hidden, []);
+  // Taking off a book only added by hand: just gone, nothing hidden.
+  r = await call('ann', `/shelves/${shelf.id}/items/book/solo`, 'DELETE');
+  assert.deepEqual([r.body.removed, r.body.hidden], [true, false]);
+  assert.deepEqual((await books()).books.map(b => b.id), ['p1', 'p2', 'p3']);
+  // Someone else's shelf cannot be changed; the hand order of a rule shelf stays its sort.
+  assert.equal((await call('bob', `/shelves/${shelf.id}/items`, 'POST', { type: 'book', id: 'solo' })).status, 404);
+  assert.equal((await call('ann', `/shelves/${shelf.id}/order`, 'PUT', { items: [] })).status, 400);
+});
+
+test('what comes next: the series\' next number, in the library or as the downloader lists it; the Nightstand, by book or series', async t => {
+  const monitor = { followOf: name => (name === 'Pern' ? { id: 'f1', name: 'Pern', checked: 1 } : null),
+    membersOf: () => [{ title: 'Dragonsinger (extra)', position: 4, work: 'w-x', extra: 'Other edition or translation' }, { title: 'Dragonsong', position: 4, work: 'w4', status: null, released: '1976-03-01' }],
+    fillOne() {}, searchGroups: async () => [] };
+  const { call } = setup(t, { monitor, canDownload: () => true });
+  let r = (await call('ann', '/books/p2/next')).body;
+  assert.deepEqual([r.series.name, r.series.author, r.number, r.inLibrary], ['Pern', 'Anne McCaffrey', 3, { id: 'p3', title: 'The White Dragon' }]);
+  r = (await call('ann', '/books/p3/next')).body;
+  assert.deepEqual([r.number, r.inLibrary, r.followed, r.member], [4, null, true, { title: 'Dragonsong', work: 'w4', followId: 'f1', wanted: null, owned: null, released: '1976-03-01', upcoming: false }]);
+  assert.deepEqual(r.nightstand, { book: false, series: false });
+  await call('ann', '/shelves/nightstand/items', 'POST', { type: 'book', id: 'p3' });
+  assert.deepEqual((await call('ann', '/books/p3/next')).body.nightstand, { book: true, series: false });
+  // A book in no series, and a reader who may not download.
+  assert.deepEqual((await call('ann', '/books/solo/next')).body, { series: null, nightstand: { book: false, series: false } });
+  const plain = setup(t, { monitor, canDownload: () => false });
+  r = (await plain.call('ann', '/books/p3/next')).body;
+  assert.deepEqual([r.canDownload, r.followed, r.member], [false, false, null]);
+  assert.equal((await call('ann', '/books/nope/next')).status, 404);
 });

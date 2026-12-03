@@ -13,12 +13,14 @@ import { reportProblem } from '../../components/ReportProblem';
 import { getJson, coverUrl } from './booksApi';
 import { savedMeta, offlineSupported, whyUnsupported, removeBook } from './reader/offlineBooks';
 import { saveForOffline } from './reader/offlineSave';
-import AddToShelf from './shelf/AddToShelf';
+import AddToShelf, { SHELVES_CHANGED } from './shelf/AddToShelf';
+import NightstandButton from './shelf/NightstandButton';
+import WantNext from './shelf/WantNext';
 import { setFinished } from './shelf/readState';
 
 // Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
 const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];
-function ReadButton({ book, revision = 0 }) {
+function ReadButton({ book, revision = 0, children = null }) {
   const navigate = useNavigate();
   const [place, setPlace] = useState(undefined), [onDevice, setOnDevice] = useState(false);
   useEffect(() => {
@@ -30,6 +32,7 @@ function ReadButton({ book, revision = 0 }) {
   const label = place?.finished ? 'Read again' : place?.fraction > 0 ? `Continue reading · ${Math.round(place.fraction * 100)}%` : 'Read';
   return <>
     <button type="button" className="bks-btn bks-btn-primary bks-read-btn" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>{label}</button>
+    {children}
     {place?.chapter && !place.finished && <span className="bks-read-where">{place.chapter}</span>}
     {onDevice && <span className="bks-read-device" title="Opens without a connection">On this device</span>}
   </>;
@@ -61,6 +64,10 @@ function BookPage({ id, toolsOpen }) {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)
+  // The reader's shelves and what of this book they hold (2026-12-02): the Nightstand button and "On your shelves".
+  const [onShelves, setOnShelves] = useState(null);
+  const loadShelves = useCallback(() => getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/shelves`).then(setOnShelves, () => setOnShelves(null)), [id]);
+  useEffect(() => { loadShelves(); window.addEventListener(SHELVES_CHANGED, loadShelves); return () => window.removeEventListener(SHELVES_CHANGED, loadShelves); }, [loadShelves]);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const base = `/books/book/${encodeURIComponent(id)}`;
   // Back from a book: to the library page it was opened from, with that page's search and filters. Opened from anywhere
@@ -148,6 +155,8 @@ function BookPage({ id, toolsOpen }) {
   const firstSentences = opening.match(/^(.{80,234}[.!?])\s/u)?.[1];
   const preview = hasMore ? firstSentences || opening.replace(/\s+\S*$/u, '') + '…' : summary;
   const readable = book.copies.some(c => READABLE.includes(String(c.format).toLowerCase()));
+  // The reader's own shelves this book is on (the library's shelves are not "yours"), the Nightstand first.
+  const myShelves = (onShelves?.shelves || []).filter(s => s.onShelf && s.visibility !== 'library');
   const tint = book.hasCover ? { '--bks-hero-img': `url("${coverUrl(book.id)}")` } : { '--bks-hero-tint': clothFor(book.title)[0] };
   return (
     <>
@@ -163,6 +172,8 @@ function BookPage({ id, toolsOpen }) {
               {book.authors.length > 0 && (
                 <p className="bks-detail-authors">by {book.authors.map((a, i) => <React.Fragment key={a.id}>{i > 0 && ', '}<Link to={`/books/author/${a.id}`}>{a.name}</Link></React.Fragment>)}</p>
               )}
+              {myShelves.length > 0 && <p className="bks-on-shelves"><span>On your shelves</span>{myShelves.map(s =>
+                <Link key={s.id} to={`/books/shelves/${encodeURIComponent(s.id)}`} className={s.kind === 'nightstand' ? 'is-nightstand' : undefined}>{s.name}</Link>)}</p>}
             </div>
             <div className="bks-detail-meta">
               {tab === 'overview' && preview && <div className="bks-detail-preview">
@@ -176,11 +187,13 @@ function BookPage({ id, toolsOpen }) {
                   {(book.tags || []).map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}
                 </div>
               )}
-              {formats.length > 0 && <div className="bks-read-row">
-                {formats.some(format => READABLE.includes(format.toLowerCase())) && <ReadButton book={book} revision={revision} />}
-                <Link className="bks-read-formats" to={base + '?tab=files'} state={location.state}
-                  aria-label={'View library files: ' + formats.join(', ')}>{formats.join(' · ')}</Link>
-              </div>}
+              <div className="bks-read-row">
+                {formats.some(format => READABLE.includes(format.toLowerCase()))
+                  ? <ReadButton book={book} revision={revision}><NightstandButton bookId={book.id} info={onShelves} onChanged={loadShelves} /></ReadButton>
+                  : <NightstandButton bookId={book.id} info={onShelves} onChanged={loadShelves} />}
+                {formats.length > 0 && <Link className="bks-read-formats" to={base + '?tab=files'} state={location.state}
+                  aria-label={'View library files: ' + formats.join(', ')}>{formats.join(' · ')}</Link>}
+              </div>
             </div>
           </div>
           <div className="bks-detail-rail">
@@ -214,7 +227,7 @@ function BookPage({ id, toolsOpen }) {
       </section>
       <div className="bks-wrap bks-book-body">
         {error && <BkError>{error}</BkError>}
-        {shelving && <AddToShelf bookId={id} title={book.title} onClose={() => setShelving(false)} />}
+        {shelving && <AddToShelf bookId={id} title={book.title} onClose={() => { setShelving(false); loadShelves(); }} />}
         {notice && <p className="bks-dev-note" role="status">{notice}{onDevice && !saving && <Link to="/books/offline">See what is on this device</Link>}</p>}
         {tab === 'overview' && <>
           {book.series.map(s => (
@@ -225,6 +238,7 @@ function BookPage({ id, toolsOpen }) {
               </span>}
               books={shelves[s.id] || []} tags currentId={book.id} label={`${s.name}, in reading order`} />
           ))}
+          {book.series.length > 0 && <WantNext bookId={book.id} />}
           {!!book.lineBooks?.length && <SignShelf small as="h2" id="book-line" className="bks-book-series" name={`More in ${book.line.name}`}
             books={book.lineBooks} tags label={`Other books in the ${book.line.name} publishing line`} />}
           {book.recommendations?.length

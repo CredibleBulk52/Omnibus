@@ -130,3 +130,23 @@ test('opening a publishing-line book replaces the recommendations with that book
     vi.unstubAllGlobals();
   }
 });
+
+// User, 2026-12-02: Put on Nightstand beside Read, before Manage book; the reader's own shelves under the authors.
+test('the book page has the Nightstand beside Read and names the reader\'s own shelves the book is on', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const book = { id: 'gate', title: 'Gate', kind: 'fiction', description: '', authors: [{ id: 'a1', name: 'Ann Writer' }], genres: [], sources: [], series: [], copies: [{ id: 'ep', file: 'Gate.epub', format: 'epub', size: 1000 }] };
+  const shelves = { series: [], line: null, shelves: [{ id: 'ns1', name: 'My Nightstand', kind: 'nightstand', visibility: 'private', hasBook: true, onShelf: true, series: [] },
+    { id: 'sh2', name: 'Climbing', kind: 'shelf', visibility: 'private', hasBook: false, onShelf: true, ruled: true, series: [] },
+    { id: 'sh3', name: 'Unread', kind: 'shelf', visibility: 'private', hasBook: false, onShelf: false, series: [] },
+    { id: 'lib', name: 'Staff picks', kind: 'shelf', visibility: 'library', hasBook: true, onShelf: true, series: [] }] };
+  vi.stubGlobal('fetch', async url => ({ ok: true, json: async () => (url.endsWith('/gate/shelves') ? shelves : url.includes('/gate/') ? {} : book) }));
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/books/book/gate']}><Routes><Route path="/books/book/:id" element={<BookDetail />} /></Routes></MemoryRouter>));
+    await act(async () => {});
+    const row = host.querySelector('.bks-read-row');
+    expect([...row.querySelectorAll('button, a')].map(e => e.textContent).slice(0, 2)).toEqual(['Read', '✓ On your Nightstand']);
+    expect([...host.querySelectorAll('.bks-on-shelves a')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([['My Nightstand', '/books/shelves/ns1'], ['Climbing', '/books/shelves/sh2']]);
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

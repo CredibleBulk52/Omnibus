@@ -116,7 +116,7 @@ export default function ShelfPage() {
     await getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/items/${type}/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
     await load();
   }, [shelf?.id, load]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, canDownload: !!data.canDownload, singles: new Set(shelf.ruled ? [] : (data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
+  const context = useMemo(() => (shelf ? { shelfId: shelf.id, canEdit: shelf.canEdit, canDownload: !!data.canDownload, singles: new Set((data.books || []).map(b => b.id)), remove: b => remove('book', b.id) } : null), [shelf, data, remove]);
   const back = <BkBack to="/books/shelves" label="My Shelves" />;
   if (error) return <div className="bks-wrap">{back}<BkError onRetry={load}>{error}</BkError></div>;
   if (!data) return <div className="bks-wrap">{back}<BkLoading /></div>;
@@ -135,11 +135,14 @@ export default function ShelfPage() {
   const eyebrow = shelf.kind === 'nightstand' ? (shelf.mine ? 'Yours' : `${shelf.owner?.name || 'A reader'}'s Nightstand`)
     : shelf.visibility === 'library' ? 'Library shelf' : shelf.mine ? (shelf.visibility === 'shared' ? 'Yours · shared' : 'Yours · private') : `${shelf.owner?.name || 'A reader'}'s shelf`;
   const empty = !data.books.length && !data.groups.length;
+  // A rule shelf (2026-12-02): books added by hand join its rules' books; a book taken off stays off until put back.
+  const byHand = (data.books || []).filter(b => b.byHand).length;
+  const restore = bookId => act(() => getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/hidden/${encodeURIComponent(bookId)}`, { method: 'DELETE' }));
   return (
     <ShelfContext.Provider value={context}>
       <div className="bks-wrap bks-shelf-page">
         <BkTitle icon="shelves" eyebrow={eyebrow} back={back} title={shelf.name}
-          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}{shelf.ruled && <> · fills itself from its rules · {(SORT_LABELS[data.sort] || SORT_LABELS.author).toLowerCase()}</>}</>}>
+          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}{shelf.ruled && <> · fills itself from its rules{byHand ? `, ${byHand} added by hand` : ''} · {(SORT_LABELS[data.sort] || SORT_LABELS.author).toLowerCase()}</>}</>}>
           <div className="bks-title-actions">
             {shelf.canEdit && <button type="button" className="bks-btn" onClick={() => setEditing(true)}>{shelf.ruled ? 'Edit rules' : 'Edit'}</button>}
             {shelf.canEdit && !shelf.ruled && data.books.length > 1 &&<button type="button" className="bks-btn" onClick={() => setArranging(a => !a)} aria-pressed={arranging}>Arrange</button>}
@@ -153,7 +156,7 @@ export default function ShelfPage() {
         {note && <p className="bks-dev-note" role="status">{note}</p>}
         {empty && shelf.ruled && <div className="bks-dev-empty">
           <p>No books match these rules{data.lib ? ' in this library' : ''} right now.</p>
-          <p className="bks-muted">Books that join the library and match will appear here by themselves.{shelf.canEdit ? ' Or change the rules with Edit rules.' : ''}</p>
+          <p className="bks-muted">Books that join the library and match will appear here by themselves.{shelf.canEdit ? ' Or change the rules with Edit rules, or add a book by hand with Add to a shelf.' : ''}</p>
         </div>}
         {empty && !shelf.ruled && <div className="bks-dev-empty">
           <p>{shelf.canEdit ? 'Nothing on this shelf yet.' : 'This shelf is empty.'}</p>
@@ -178,6 +181,12 @@ export default function ShelfPage() {
               books={showMissing ? withMissing(g) : g.books} tags label={`${g.name}, in reading order`} />
           ))}
         </div>}
+        {shelf.canEdit && data.hidden?.length > 0 && <section className="bks-shelf-gone" aria-label="Taken off this shelf">
+          <h2 className="bks-h2">Taken off this shelf</h2>
+          <p className="bks-note">The rules match these books, but you took them off. They stay off until you put them back.</p>
+          <ul>{data.hidden.map(b => <li key={b.id}><Link to={`/books/book/${encodeURIComponent(b.id)}`}>{b.title}</Link>
+            <button type="button" className="bks-linkbtn" onClick={() => restore(b.id)}>Put back</button></li>)}</ul>
+        </section>}
         {data.gone.length > 0 && <section className="bks-shelf-gone" aria-label="Not in the library any more">
           <h2 className="bks-h2">Not found in the library</h2>
           <p className="bks-note">These were on the shelf but are no longer in the library (deleted, or renamed outside Omnibus).</p>

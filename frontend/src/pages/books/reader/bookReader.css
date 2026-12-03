@@ -125,4 +125,8 @@
 .bkr-end-done { display: flex; justify-content: center; align-items: center; gap: 6px; }
 .bkr-end-next { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 16px 0 4px; padding: 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--bkr-fg) 14%, transparent); }
 .bkr-end-next strong { font-family: Georgia, serif; font-size: 17px; }
+.bkr-want-next { text-align: center; }   /* the next book when the library lacks it (WantNext) */
+.bkr-want-next a { color: var(--bkr-link); }
+.bkr-want-next-error, .bkr-end-next .bks-want-next-error { font-size: 13px; opacity: .8; }
+.bkr-end-stand { margin: 10px 0 0; text-align: center; font-size: 14px; opacity: .85; }
 .bkr-end .bkr-pop-actions { justify-content: center; margin-top: 14px; }

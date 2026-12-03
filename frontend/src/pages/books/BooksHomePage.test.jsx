@@ -17,7 +17,7 @@ const authors = [['a-smith', 'Alex Smith', 5], ['a-jones', 'Jo Jones', 1], ...Ar
 const series = [{ id: 's-moon', name: 'Moon Cycle', books: 3, authors: [author('a-smith', 'Alex Smith')], entries: [moon(1), moon(2), moon(3)] }];
 const coming = [{ id: 'w1', title: 'Moon 4', authors: ['Alex Smith'], cover: null, released: '2099-03-01', upcoming: true, follow: { id: 'f1', name: 'Moon Cycle', kind: 'series' }, status: null }];
 
-async function show({ mayDownload = true } = {}) {
+async function show({ mayDownload = true, fresh = [] } = {}) {
   settings = mayDownload ? {} : { download_manager_admin_only: 'true' };
   const asked = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -26,7 +26,7 @@ async function show({ mayDownload = true } = {}) {
     asked.push(url);
     const values = { '/api/bookshelf/summary': { books: books.length, authors: 8, series: 1, scanning: false, rootFound: true }, '/api/bookshelf/books?sort=recent&meta=1': { books },
       '/api/bookshelf/series': { series }, '/api/bookshelf/authors': { authors },
-      '/api/bookshelf/reading': { books: [] }, '/api/bookshelf/shelves/nightstand/new': { books: [] }, '/api/bookshelf/home': { shelves: [] }, '/api/bookshelf/me/finished': { ids: ['moon1'] },
+      '/api/bookshelf/reading': { books: [] }, '/api/bookshelf/shelves/nightstand/new': { books: fresh }, '/api/bookshelf/home': { shelves: [] }, '/api/bookshelf/me/finished': { ids: ['moon1'] },
       '/api/book-downloads/monitor/coming': coming };
     return { ok: true, json: async () => values[url] ?? {} };
   }));
@@ -79,5 +79,20 @@ test('a reader who may not download sees no Coming soon and no Following panel',
     expect([...host.querySelectorAll('.bks-release-list h3')].map(h => h.textContent)).toEqual(['Recently released']);
     expect(host.querySelector('.bks-releases-foot')).toBe(null);
     expect([...host.querySelectorAll('.bks-promos.has-3 .bks-promo')].map(p => p.getAttribute('href'))).toEqual(['/books/series', '/books/shelves', '/books/top-shelf']);
+  } finally { done(); }
+});
+
+// User, 2026-12-02: new books of the series on the reader's Nightstand go to the top of Recently released.
+test('new books of a Nightstand series lead Recently released, stamped, and are not listed twice', async () => {
+  const { host, done } = await show({ fresh: [{ ...moon(2), newIn: 'Moon Cycle' }] });
+  try {
+    const out = [...host.querySelectorAll('section[aria-labelledby="bks-out"] .bks-release')];
+    expect(out.slice(0, 3).map(e => `${e.querySelector('strong').textContent} | ${e.querySelector('.bks-release-date').textContent}`))
+      .toEqual(['Moon 2 | New in your series', 'By Jones | 2026', 'Moon 3 | 2023']);
+    expect(out[0].classList.contains('is-fresh')).toBe(true);
+    expect(out[0].getAttribute('title')).toBe('New in Moon Cycle, a series on your Nightstand');
+    expect(out.filter(e => e.querySelector('strong').textContent === 'Moon 2').length).toBe(1);
+    // The shelf of its own stays too.
+    expect(host.querySelector('section[aria-labelledby="bks-fresh"]')).not.toBe(null);
   } finally { done(); }
 });

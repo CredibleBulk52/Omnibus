@@ -789,7 +789,27 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   font: 700 11px/20px var(--bk-sans); text-align: center; }
 /* Read / Continue reading on a book's page (2026-12-01, the reader) */
 .bks-read-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 22px; }
-.bks-read-btn { font-size: 15px; padding: 10px 22px; }
+/* The Read button, large (user, 2026-12-02: "much larger"); the Nightstand beside it, second only to it. */
+.bks-read-btn { min-height: 56px; padding: 14px 40px; border-radius: 10px; font-size: 19px; letter-spacing: .01em; box-shadow: 0 6px 18px #0006; }
+.bks-btn.bks-nightstand-btn { min-height: 56px; padding: 12px 22px; border-radius: 10px; border-color: var(--bk-gilt, var(--bk-line-strong)); background: #0000002e; font-size: 16px; font-weight: 600; }
+.bks-btn.bks-nightstand-btn.is-on { border-color: var(--bk-accent); color: var(--bk-accent); background: #00000038; }
+.bks-shell a.bks-nightstand-btn.is-on { color: var(--bk-accent); }
+.bks-nightstand-series { font-size: 13px; }
+.bks-nightstand-note { flex-basis: 100%; color: var(--bk-soft); font-size: 13px; }
+@media (max-width: 640px) {
+  .bks-read-btn { flex: 1 1 100%; justify-content: center; min-height: 52px; font-size: 18px; }
+  .bks-btn.bks-nightstand-btn { min-height: 46px; font-size: 15px; }
+}
+/* The reader's own shelves this book is on (2026-12-02), under the authors. */
+.bks-on-shelves { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; font-size: 13px; }
+.bks-on-shelves > span { color: var(--bk-soft); letter-spacing: .08em; text-transform: uppercase; font-size: 11px; font-weight: 600; }
+.bks-shell .bks-on-shelves a { padding: 2px 10px; border: 1px solid var(--bk-line-strong); border-radius: 999px; color: var(--bk-text); text-decoration: none; }
+.bks-shell .bks-on-shelves a.is-nightstand { border-color: var(--bk-accent); color: var(--bk-accent); }
+.bks-shell .bks-on-shelves a:hover { border-color: var(--bk-accent); }
+/* The next book in the series, when the library does not have it (2026-12-02). */
+.bks-want-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -8px 0 8px; padding: 10px 14px; border-left: 3px solid var(--bk-accent); background: #ffffff08; color: var(--bk-soft); font-size: 14px; }
+.bks-want-next .bks-btn { padding: 6px 14px; font-size: 13px; }
+.bks-want-next-error { flex-basis: 100%; color: var(--bk-danger, #e08a7a); }
 .bks-read-where { color: var(--bk-soft); font-size: 13px; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bks-read-device { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); }
 /* Continue reading on Books home (2026-12-01) */
