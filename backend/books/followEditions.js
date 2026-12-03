@@ -24,7 +24,9 @@ const median = list => (list.length ? list[Math.floor(list.length / 2)] : null);
 // Words that name an edition of a book, not a book.
 const EDITION = /\b(?:(?:library|large[- ]print|audio(?:book)?|unabridged|abridged|special|collector'?s|deluxe|anniversary|illustrated|kindle|e-?book|digital|international|movie tie[- ]in|tie[- ]in|mass[- ]market|paperback|hardcover|\d+(?:st|nd|rd|th)) edition|large print|unabridged|audiobook)\b/i;
 const WELL_READ = 500;
-const LONG_SUBTITLE = 60;   // a publisher's selling line ("A Witchy Urban Fantasy with a Twist of Mystery, Perfect for …")
+const LONG_SUBTITLE = 60;
+// A part or volume of a book cut in two ("Part 1 of 2", "(2 of 2)", "Parte I", "Teil 1", "Tome 2", "Volume One").
+const SPLIT = /\b(?:part|parte|partie|teil|tome|tomo|vol(?:ume)?|libro|livre)\.?\s*(?:\d+|[ivx]+|one|two|three)\b|\(\s*\d+\s*(?:of|de|von|di|z|av)\s*\d+\s*\)|\b\d+\s+of\s+\d+\b/i;   // a publisher's selling line ("A Witchy Urban Fantasy with a Twist of Mystery, Perfect for …")
 const OTHER = 'Other edition or translation', EDITION_OF = 'Another edition', SAME_NUMBER = 'Other record at this number';
 // A day of the year, not a year alone: Hardcover gives a book known only by its year the first of January.
 const exactDate = h => /^\d{4}-\d\d-\d\d$/.test(h.releaseDate || '') && !/-01-01$/.test(h.releaseDate);
@@ -52,9 +54,11 @@ function extras(hits, { kind, since = null, name = '', skip = () => false } = {}
   const mark = (h, why) => { if (!marks.has(h)) marks.set(h, why); };
 
   // 1. A series: a stray book by none of the series' authors (Lisa Unger's "Gnade Deiner Seele" at The Hollows' #2).
-  //    The series' authors are those of most of its records. Another author's book is a stray when that author has no
-  //    other record in the list, or when its number belongs to a book by the series' authors. Others who write many of
-  //    the series' books stay (user, Dune: Brian Herbert and Kevin J. Anderson's books after Frank Herbert's).
+  //    The series' authors are those of most of its records. Another author's book is a stray when its number belongs
+  //    to a book by the series' authors, or when that author has no other record in the list and the book has no whole
+  //    number of its own (John Skipp's "Demons" at #6.1). Others who write many of the series' books stay (user, Dune:
+  //    Brian Herbert and Kevin J. Anderson's sequels), and so does one book by another hand at a whole number of its own
+  //    (a series finished by someone else, as Eoin Colfer's sixth Hitchhiker book).
   if (kind === 'series') {
     const authorsOf = h => (h.authors || []).filter(a => !a.role || a.role === 'author').map(a => flat(a.name)).filter(Boolean);
     const list = live(), count = new Map();
@@ -64,7 +68,7 @@ function extras(hits, { kind, since = null, name = '', skip = () => false } = {}
     if (main.size) for (const h of list) {
       const own = authorsOf(h);
       if (!own.length || own.some(a => main.has(a))) continue;
-      const alone = own.every(a => (count.get(a) || 0) <= 1), taken = num(h.position) != null && theirs.has(num(h.position));
+      const p = num(h.position), alone = own.every(a => (count.get(a) || 0) <= 1) && !(p != null && Number.isInteger(p)), taken = p != null && theirs.has(p);
       if (alone || taken) mark(h, 'Not by the series’ author');
     }
   }
@@ -105,6 +109,26 @@ function extras(hits, { kind, since = null, name = '', skip = () => false } = {}
       if (left.length < 2 || !Number.isInteger(num(group[0].position))) continue;
       const rank = b => (b.keep.coverUrl ? 2 : 0) + (exactDate(b.keep) ? 1 : 0), top = Math.max(...left.map(rank));
       if (left.filter(b => rank(b) === top).length === 1) for (const b of left) if (rank(b) !== top) mark(b.keep, SAME_NUMBER);
+    }
+  }
+
+  // 3b. A series: a novel cut in two volumes, listed between the series' numbers (user, Dune: "#1.1 Dune: Part 1 of
+  //    2", "#1.2 Dune: Parte I", "#2.1 Dune Messiah (1 of 2)", "#1.3 The Prophet"). A record at x.1, x.2 … is a split
+  //    edition of book x when its title is book x's with a part or volume ("Part 1 of 2", "(2 of 2)", "Parte I",
+  //    "Teil 1", "Tome 2"), or when it came out before book x did (a story between books comes after it): a year
+  //    before, or the same year with hardly any readers beside book x (under a fiftieth). A date known only by its year
+  //    (Hardcover gives it 1 January) is not taken as earlier than a full date in the same year.
+  if (kind === 'series') {
+    const whole = new Map();
+    for (const h of live()) { const p = num(h.position); if (p != null && Number.isInteger(p) && !whole.has(p)) whole.set(p, h); }
+    for (const h of live()) {
+      const p = num(h.position), book = p != null && !Number.isInteger(p) ? whole.get(Math.floor(p)) : null;
+      if (!book) continue;
+      const named = SPLIT.test(h.title) && (short(h.title) === short(book.title) || flat(h.title).startsWith(short(book.title) + ' '));
+      const year = d => String(d || '').slice(0, 4), a = readersOf(h), b = readersOf(book);
+      const earlier = !!(h.releaseDate && book.releaseDate) && (year(h.releaseDate) < year(book.releaseDate)
+        || (year(h.releaseDate) === year(book.releaseDate) && h.releaseDate < book.releaseDate && a != null && b > 0 && a < b / 50));
+      if (named || earlier) mark(h, 'Split edition');
     }
   }
 

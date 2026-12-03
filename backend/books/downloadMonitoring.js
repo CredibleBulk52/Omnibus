@@ -133,6 +133,11 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         const context = { usual: followEditions.usualReaders(hits, current.kind), english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2 };
         // What each record is by itself (a box set, a companion, a duplicate, another language), then what the list
         // shows (followEditions.js): several records of one book, another author's book, a record hardly anyone reads.
+        // A book Hardcover lists without a number takes the number its own duplicate records carry (user, Dune: the
+        // main "Hunters of Dune" had none; its duplicate and its translations were #7).
+        const byCanon = new Map();
+        for (const h of hits) if (h.duplicateOf != null && h.position != null && h.position !== '' && !byCanon.has(String(h.duplicateOf))) byCanon.set(String(h.duplicateOf), h.position);
+        for (const h of hits) if ((h.position == null || h.position === '') && byCanon.has(String(h.sourceId))) h.position = byCanon.get(String(h.sourceId));
         const own = new Map(hits.map(hit => [hit, extraOf(hit, current, context)]));
         const listed = followEditions.extras(hits, { kind: current.kind, since: current.since, name: current.name, skip: hit => !!own.get(hit) });
         const handled = db.prepare('SELECT handled FROM book_download_members WHERE follow=? AND work=?');

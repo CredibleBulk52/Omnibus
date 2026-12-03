@@ -106,6 +106,31 @@ test('Shadows of Fire: a working title\'s record at the book\'s whole number giv
   assert.deepEqual(named(alike, { name: 'Shadows of Fire' }), {});
 });
 
+// User, 2026-12-03: Dune listed each novel cut in two as books between the numbers.
+test('split editions between the numbers are set aside; a novella between books is not', () => {
+  const fh = (...a) => by('Frank Herbert', ...a);
+  const dune = () => [fh('Dune', 1, 9000, '1965-06-01'), fh('Dune: Part 1 of 2', 1.1, 30, '1987-01-01'), fh('Dune: Parte I', 1.2, 20, '2018-01-01'), fh('The Prophet', 1.3, 10, '1965-01-01'),
+    fh('Dune Messiah', 2, 7000, '1969-01-01'), fh('Dune Messiah (1 of 2)', 2.1, 12, '1999-01-01'), fh('Dune Messiah (2 of 2)', 2.2, 11, '1992-01-01'), fh('Children of Dune', 3, 6000, '1976-04-01'),
+    fh('Children of Dune (2 of 2)', 3.2, 9, '1976-01-01'), fh('God Emperor of Dune', 4, 5000, '1981-05-01'), fh('God Emperor of Dune: Volume Two', 4.2, 9, '1996-01-01')];
+  const marks = named(dune(), { name: 'Dune' });
+  assert.deepEqual(Object.entries(marks).filter(([, why]) => why === 'Split edition').map(([t]) => t).sort(),
+    ['Children of Dune (2 of 2)', 'Dune Messiah (1 of 2)', 'Dune Messiah (2 of 2)', 'Dune: Part 1 of 2', 'Dune: Parte I', 'God Emperor of Dune: Volume Two', 'The Prophet']);
+  for (const t of ['Dune', 'Dune Messiah', 'Children of Dune', 'God Emperor of Dune']) assert.equal(marks[t], undefined, t);
+  // A story between books, out after book x (Last Christmas, #1.5, the same year as Sabotage), stays; so does one
+  // with "Part" in its own title when it is not book x's title.
+  const sk = (...a) => by('Sherrilyn Kenyon', ...a);
+  // A novella known only by its year, the same year as a book with a full date and well read: not "earlier".
+  assert.deepEqual(named([by('A', 'One', 1, 900, '2012-06-26'), by('A', 'One and a Half', 1.5, 200, '2012-01-01'), by('A', 'Two', 2, 800, '2013-05-01')]), {});
+  // A book by another hand at a whole number of its own (a series finished by someone else) stays; at a taken number it goes.
+  const da = (...a) => by('Douglas Adams', ...a);
+  const hh = [da('The Hitchhiker\'s Guide to the Galaxy', 1, 9000), da('The Restaurant at the End of the Universe', 2, 7000), da('Life, the Universe and Everything', 3, 6000),
+    da('So Long, and Thanks for All the Fish', 4, 5000), da('Mostly Harmless', 5, 4000), by('Eoin Colfer', 'And Another Thing...', 6, 2000)];
+  assert.deepEqual(named(hh), {});
+  assert.deepEqual(named([...hh, by('Someone Else', 'Guide Notes', 3, 30)]), { 'Guide Notes': 'Not by the series’ author' });
+  assert.deepEqual(named([sk('Sabotage', 1, 300, '2023-01-01'), sk('Last Christmas: A Shadow of Fire Holiday Novella', 1.5, 80, '2023-01-01'), sk('Savage', 2, 250, '2024-06-25'),
+    sk('Part of the Night', 2.5, 60, '2024-09-01')], { name: 'Shadows of Fire' }), {});
+});
+
 test('"die" is an English word too: Die Trying is English, Die Stadt der Träumenden Bücher is not', () => {
   assert.deepEqual(['Die Trying', 'Die Hard', 'Dead Witch Walking', 'Big Sur'].map(looksForeign), [false, false, false, false]);
   assert.deepEqual(['Die Stadt der Träumenden Bücher', 'Bruja mala nunca muere', 'Il bacio di mezzanotte', 'Der Herr der Ringe'].map(looksForeign), [true, true, true, true]);

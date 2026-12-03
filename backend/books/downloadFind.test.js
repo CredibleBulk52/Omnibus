@@ -195,7 +195,7 @@ test('a reading order or a universe is a list of its own: not joined to the seri
   const b = (id, title, position, authors = fh, readers = 5000) => ({ source: 'hardcover', sourceId: String(id), title, authors, isbns: [], position, releaseDate: '1990-01-01', readers });
   const records = {
     '1': [b(1, 'Dune', 1), b(2, 'Dune Messiah', 2), b(3, 'Children of Dune', 3), b(4, 'God Emperor of Dune', 4), b(5, 'Heretics of Dune', 5), b(6, 'Chapterhouse: Dune', 6),
-      b(7, 'Hunters of Dune', 7, bk, 900), b(8, 'Sandworms of Dune', 8, bk, 800), b(9, 'Dune: A Graphic Novel', 3, [{ name: 'Raúl Allén', role: 'author' }], 40)],
+      b(7, 'Hunters of Dune', null, bk, 900), { ...b(70, 'Łowcy Diuny', 7, bk, 3), duplicateOf: 7 }, { ...b(71, 'Hunters Of Dune', 7, bk, 2), duplicateOf: 7 }, b(8, 'Sandworms of Dune', 8, bk, 800), b(9, 'Dune: A Graphic Novel', 3, [{ name: 'Raúl Allén', role: 'author' }], 40)],
     '2': [b(1, 'Dune', 1), b(10, 'Dune: House Atreides', 7, bk), b(11, 'Dune: House Harkonnen', 8, bk), b(12, 'Dune: House Corrino', 9, bk)],
     '3': [b(1, 'Dune', 1), b(2, 'Dune Messiah', 2)],
   };
@@ -219,6 +219,7 @@ test('a reading order or a universe is a list of its own: not joined to the seri
   // Brian Herbert and Kevin J. Anderson's sequels stay; a stray by another author at a Frank Herbert number does not.
   assert.deepEqual(books.filter(x => !x.extra).map(x => `${x.position} ${x.title}`), ['1 Dune', '2 Dune Messiah', '3 Children of Dune', '4 God Emperor of Dune', '5 Heretics of Dune', '6 Chapterhouse: Dune', '7 Hunters of Dune', '8 Sandworms of Dune']);
   assert.equal(books.find(x => x.title === 'Dune: A Graphic Novel').extra, 'Not by the series’ author');
+  // (the unnumbered main record of a book takes the number its duplicates carry: below, Hunters of Dune)
   // A follow made before this change, with the publication order joined to it: let go at the next check, its books gone.
   db.prepare('INSERT INTO book_download_follow_aliases VALUES (?,?,?)').run(follow.id, '2', 'Dune Universe (Publication Order)');
   await call('/monitor/' + follow.id + '/refresh', {});
