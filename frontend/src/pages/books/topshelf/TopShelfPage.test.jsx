@@ -7,9 +7,9 @@ import sample from './topShelf.sample.json';
 
 vi.mock('../../../App', () => ({ isAdmin: () => false }));
 let root;
-async function render(data, props = {}) {
+async function render(data, props = {}, description = 'A catalogue synopsis.') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', vi.fn(async url => ({ok:true, json:async () => url.includes('/top-shelf') ? data : url.includes('/series/') ? {books:[{id:'member',title:'Series member'}]} : {description:'A catalogue synopsis.'}})));
+  vi.stubGlobal('fetch', vi.fn(async url => ({ok:true, json:async () => url.includes('/top-shelf') ? data : url.includes('/series/') ? {books:[{id:'member',title:'Series member'}]} : {description}})));
   const host = document.createElement('div');
   root = createRoot(host);
   await act(async () => root.render(<MemoryRouter><TopShelfPage {...props} /></MemoryRouter>));
@@ -58,4 +58,18 @@ test('the category bookcase expands series into individual library books and ded
   const bookcase = host.querySelector('.bks-bookcase');
   expect(bookcase.querySelectorAll('a[href="/books/book/member"]')).toHaveLength(1);
   expect(bookcase.querySelector('a[href^="/books/series/"]')).toBeNull();
+});
+
+test('shows distinct series jackets and expands the complete catalogue synopsis', async () => {
+  const description = 'On the desert planet Arrakis, water is precious. '.repeat(16) + 'The final line.';
+  const host = await render(sample, {}, description);
+  expect(host.querySelectorAll('.hr-gallery .hr-volume')).toHaveLength(3);
+  const button = host.querySelector('.hr-read-more');
+  expect(button.textContent).toBe('Read full summary');
+  expect(host.querySelector('.hr-synopsis').textContent).not.toContain('The final line.');
+  await act(async () => button.click());
+  expect(host.querySelector('.hr-synopsis').textContent).toContain('The final line.');
+  await act(async () => host.querySelector('[aria-label="Show The Handmaid\'s Tale"]').click());
+  expect(host.querySelectorAll('.hr-gallery .hr-volume')).toHaveLength(1);
+  expect(host.querySelector('.hr-read-more').getAttribute('aria-expanded')).toBe('false');
 });

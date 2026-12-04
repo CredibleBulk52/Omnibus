@@ -18,6 +18,7 @@ const hrefOf = entry => entry.series ? '/books/series/' + entry.series.id : '/bo
 
 function Synopsis({ entry }) {
   const [summary, setSummary] = useState(null);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const opts = { signal: controller.signal };
@@ -37,30 +38,40 @@ function Synopsis({ entry }) {
     }, () => { if (!controller.signal.aborted) setSummary(''); });
     return () => controller.abort();
   }, [entry]);
-  const text = summary?.length > 540 ? summary.slice(0,535).replace(/\s+\S*$/, '') + '…' : summary;
-  return <p className="hr-synopsis">{text || (summary === null ? 'Loading synopsis…' : 'No synopsis in your library yet.')}</p>;
+  const long = summary?.length > 340;
+  const text = long && !expanded ? summary.slice(0, 335).replace(/\s+\S*$/, '') + '…' : summary;
+  return <>
+    <p className="hr-synopsis">{text || (summary === null ? 'Loading synopsis…' : 'No synopsis in your library yet.')}</p>
+    {long && <button className="hr-read-more" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? 'Show less' : 'Read full summary'}
+    </button>}
+  </>;
 }
-
 function Spotlight({ entry, group, index }) {
   const awards = entry.awards.filter(a => group.key === 'other' || a.group === group.key);
   const first = awards[0];
+  const volumes = [coverOf(entry), ...(entry.series?.stack || [])]
+    .filter((book, i, all) => book && all.findIndex(b => b?.id === book.id) === i)
+    .slice(0, 3);
   return <div className="hr-spread">
     <div className="hr-mount"><div className="hr-mat">
-      <Link className="hr-portrait" to={hrefOf(entry)} aria-label={'Open ' + entry.title}>
-        <div className="bks-ts-jackets">
-          {entry.series?.stack.slice(0,2).map(b => <BookCover key={b.id} book={b} className="bks-ts-back" />)}
-          <BookCover book={coverOf(entry)} className="bks-ts-front" />
-          {first && <span className={'bks-ts-seal ' + first.result}>{first.result === 'won' ? 'Winner' : first.result}<b>{first.year}</b></span>}
-        </div>
+      <Link className={'hr-gallery hr-volumes-' + volumes.length} to={hrefOf(entry)} aria-label={'Open ' + entry.title}>
+        {volumes.map((book, i) => <span className="hr-volume" key={book.id} title={book.title}>
+          <BookCover book={book} />
+          {i === 0 && first && <span className={'bks-ts-seal ' + first.result}>{first.result === 'won' ? 'Winner' : first.result}<b>{first.year}</b></span>}
+        </span>)}
       </Link>
     </div></div>
     <div className="hr-paper"><i className="hr-ribbon" aria-hidden="true" />
       <small className="hr-chapter">{group.label}</small><h3><Link className="hr-title" to={hrefOf(entry)}>{entry.title}</Link></h3>
-      <p className="hr-by">{entry.author?.name}</p><Synopsis key={entry.key} entry={entry} />
-      {awards.length > 0 && <details key={'awards-' + entry.key} className="hr-register"><summary>Awards &amp; sources</summary>
+      <p className="hr-by">{entry.author?.name}</p>
+      <div key={entry.key} className="hr-reading" tabIndex={0} role="region" aria-label="Synopsis and awards">
+        <Synopsis entry={entry} />
+      {awards.length > 0 && <details className="hr-register"><summary>Awards &amp; sources</summary>
         <ul className="hr-roll">{awards.map((a,i) => <li key={i}><small>{a.result === 'won' ? 'Winner' : a.result}</small>
           <span>{/^https?:\/\//i.test(a.source) ? <a href={a.source} target="_blank" rel="noreferrer">{awardText(a,entry.series)}</a> : awardText(a,entry.series)}</span></li>)}</ul>
       </details>}
+      </div>
       <div className="hr-foot"><span>Folio {String(index+1).padStart(2,'0')}</span></div>
     </div>
   </div>;
@@ -111,6 +122,7 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
       sheet.inert = true;
       host.append(sheet);
       sheet.scrollTop = paper.scrollTop;
+      sheet.querySelector('.hr-reading').scrollTop = paper.querySelector('.hr-reading').scrollTop;
       sheet.addEventListener('animationend', () => sheet.remove(), {once:true});
     }
     stage.current.querySelector('.hr-paper').scrollTop = 0;
@@ -180,5 +192,6 @@ export function CategoryBookcase({ group }) {
       books.length ? <Bookcase books={books} label={group.label} showTitles /> : <BkEmpty title="No books on this shelf" />}
   </section>;
 }
+
 
 
