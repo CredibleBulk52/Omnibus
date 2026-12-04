@@ -107,12 +107,9 @@ function Lectern({ entry, selected, choose }) {
   </button>;
 }
 
-export function HonoursAlbum({ groups, featured, group, selectGroup }) {
-  const [chosen, setChosen] = useState(featured?.key);
-  const index = Math.max(0, group.entries.findIndex(e => e.key === chosen));
+export function LecternShelf({ group, index, choose }) {
   const entry = group.entries[index];
   const strip = useRef(null), touch = useRef(null), lastWheel = useRef(-Infinity);
-  const stage = useRef(null), leafHost = useRef(null);
   const [slots, setSlots] = useState(6);
   useLayoutEffect(() => {
     const measure = () => {
@@ -126,6 +123,47 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
     return () => ro.disconnect();
   }, []);
   const start = Math.floor(index / slots) * slots;
+  function turn(direction) {
+    choose(group.entries[start + direction * slots]);
+  }
+  useEffect(() => {
+    const el = strip.current;
+    function wheel(e) {
+      const delta = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
+      if (!delta || (!e.shiftKey && Math.abs(delta) < Math.abs(e.deltaY))) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheel.current > 180) turn(Math.sign(delta));
+      lastWheel.current = now;
+    }
+    el.addEventListener('wheel', wheel, {passive:false});
+    return () => el.removeEventListener('wheel', wheel);
+  }, [choose, group, start, slots]);
+  return <nav className="hr-index" aria-label={'Books in ' + group.label}>
+      <div className="dt-furniture" aria-hidden="true">{['leg left','leg rear','leg right','surface','apron','end'].map(part => <i key={part} className={'dt-'+part} />)}</div>
+      <button className="hr-step" aria-label="Previous books" disabled={!start} onClick={() => turn(-1)}>‹</button>
+      <div className="hr-mini" ref={strip} style={{'--slots':slots}}
+        onTouchStart={e => {touch.current = e.touches[0];}}
+        onTouchEnd={e => {
+          if (!touch.current) return;
+          const dx = e.changedTouches[0].clientX - touch.current.clientX;
+          const dy = e.changedTouches[0].clientY - touch.current.clientY;
+          if (Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy)) turn(dx < 0 ? 1 : -1);
+          touch.current = null;
+        }}>
+        {group.entries.slice(start,start+slots).map(item => <Lectern key={item.key} entry={item} selected={item.key === entry.key} choose={() => choose(item)} />)}
+      </div>
+      <button className="hr-step" aria-label="Next books" disabled={start+slots >= group.entries.length} onClick={() => turn(1)}>›</button>
+      <Link className="bks-banner-plaque lectern-category" aria-label={'Open the full ' + group.label + ' bookcase'}
+        to={'?case=' + encodeURIComponent(group.key)}>{group.label} ›</Link>
+    </nav>;
+}
+
+export function HonoursAlbum({ groups, featured, group, selectGroup }) {
+  const [chosen, setChosen] = useState(featured?.key);
+  const index = Math.max(0, group.entries.findIndex(e => e.key === chosen));
+  const entry = group.entries[index];
+  const stage = useRef(null), leafHost = useRef(null);
   function choose(next) {
     if (!next || next.key === entry.key) return;
     const host = leafHost.current;
@@ -149,22 +187,6 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
     stage.current.querySelector('.hr-paper').scrollTop = 0;
     setChosen(next.key);
   }
-  function turn(direction) {
-    choose(group.entries[start + direction * slots]);
-  }
-  useEffect(() => {
-    const el = strip.current;
-    function wheel(e) {
-      const delta = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
-      if (!delta || (!e.shiftKey && Math.abs(delta) < Math.abs(e.deltaY))) return;
-      e.preventDefault();
-      const now = performance.now();
-      if (now - lastWheel.current > 180) turn(Math.sign(delta));
-      lastWheel.current = now;
-    }
-    el.addEventListener('wheel', wheel, {passive:false});
-    return () => el.removeEventListener('wheel', wheel);
-  }, [entry, group, slots]);
   return <section className="hr-album" aria-label="The honours album" style={{'--chapter-fabric':fabric(group.key)[0]}}>
     <nav className="hr-tabs" aria-label="Prize chapters">{groups.map(g =>
       <button type="button" key={g.key} style={{'--tab-fabric':fabric(g.key)[0]}} aria-pressed={g.key === group.key}
@@ -172,24 +194,7 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
         <i className="hr-mark" aria-hidden="true">{fabric(g.key)[1]}</i>{g.label}
       </button>)}</nav>
     <div className="hr-stage" ref={stage}><Spotlight entry={entry} group={group} index={index} /><div className="hr-leaf-host" ref={leafHost} aria-hidden="true" /></div>
-    <nav className="hr-index" aria-label={'Books in ' + group.label}>
-      <div className="dt-furniture" aria-hidden="true">{['leg left','leg rear','leg right','surface','apron','end'].map(part => <i key={part} className={'dt-'+part} />)}</div>
-      <button className="hr-step" aria-label="Previous books" disabled={!start} onClick={() => turn(-1)}>‹</button>
-      <div className="hr-mini" ref={strip} style={{'--slots':slots}}
-        onTouchStart={e => {touch.current = e.touches[0];}}
-        onTouchEnd={e => {
-          if (!touch.current) return;
-          const dx = e.changedTouches[0].clientX - touch.current.clientX;
-          const dy = e.changedTouches[0].clientY - touch.current.clientY;
-          if (Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy)) turn(dx < 0 ? 1 : -1);
-          touch.current = null;
-        }}>
-        {group.entries.slice(start,start+slots).map(item => <Lectern key={item.key} entry={item} selected={item.key === entry.key} choose={() => choose(item)} />)}
-      </div>
-      <button className="hr-step" aria-label="Next books" disabled={start+slots >= group.entries.length} onClick={() => turn(1)}>›</button>
-      <Link className="bks-banner-plaque lectern-category" aria-label={'Open the full ' + group.label + ' bookcase'}
-        to={'?case=' + encodeURIComponent(group.key)}>{group.label} ›</Link>
-    </nav>
+    <LecternShelf group={group} index={index} choose={choose} />
   </section>;
 }
 

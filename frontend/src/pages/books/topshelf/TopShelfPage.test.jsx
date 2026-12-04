@@ -23,24 +23,21 @@ test('spotlights the selected entry and pages through whole lecterns', async () 
   expect(host.querySelector('.hr-synopsis').textContent).toContain('A catalogue synopsis.');
   expect(host.querySelector('.hr-register').open).toBe(false);
   expect(host.querySelector('.hr-register').textContent).toContain('Hugo');
-  const names = () => [...host.querySelectorAll('.lectern-plate')].map(el => el.textContent);
+  const names = () => [...host.querySelectorAll('[aria-label="The honours album"] .lectern-plate')].map(el => el.textContent);
   const first = names();
   expect(first).toHaveLength(6);
   await act(async () => host.querySelector('[aria-label="Next books"]').click());
   expect(names()).toHaveLength(6);
   expect(names().some(name => first.includes(name))).toBe(false);
-});test('empty library links to browsing and shows suggestion actions only for admins', async () => {
+});
+
+test('empty library links to browsing and omits the screening room', async () => {
   const empty = {library:null,stats:{winners:0,shortlisted:0,awards:0},featured:null,groups:[],authors:[],adapted:{entries:[],coming:[]},acclaimed:{entries:[]}};
   const host = await render(empty);
   expect(host.textContent).toContain('Your hall of honours awaits');
   expect(host.querySelector('a[href="/books/library"]')).toBeTruthy();
   expect(host.textContent).not.toContain('Suggest more');
-  const onSuggest = vi.fn();
-  await act(async () => root.render(<MemoryRouter><TopShelfPage isAdmin onSuggest={onSuggest} /></MemoryRouter>));
-  const buttons = [...host.querySelectorAll('button')].filter(b => b.textContent === 'Suggest more with AI');
-  expect(buttons).toHaveLength(2);
-  await act(async () => buttons[0].click());
-  expect(onSuggest).toHaveBeenCalledWith('adapted');
+  expect(host.querySelector('.screen-room')).toBeNull();
 });
 test('opens the shared genre bookcase and returns to the selected chapter', async () => {
   const host = await render(sample);
@@ -90,4 +87,22 @@ test('the spotlight resumes the displayed volume and adds that book to the Night
   await act(async () => host.querySelector('.bks-nightstand-btn').click());
   expect(added).toEqual({type:'book',id:'31'});
   expect(host.querySelector('.bks-nightstand-btn').getAttribute('aria-pressed')).toBe('true');
+});
+
+test('screening room switches programs, links volume credits and closes earlier credits on selection', async () => {
+  const series = sample.adapted.entries[0];
+  const credit = {title:'Film of volume two', kind:'film', year:null, book:{id:'two',title:'Second volume'}, source:'https://www.wikidata.org/wiki/Q123'};
+  const book = {key:'book:test',title:'Another book',book:{id:'test',title:'Another book'},adaptation:{title:'Solo film',kind:'film',year:2015}};
+  const host = await render({...sample, adapted:{entries:[{...series,adaptations:[credit,series.adaptation,{...credit,title:'Earlier film',source:null}]},book]}});
+  const room = host.querySelector('.screen-room');
+  expect(room.querySelector('.screen-paper a[href="/books/book/two"]').textContent).toBe('Second volume');
+  expect(room.querySelector('.screen-credit a[target="_blank"]').getAttribute('href')).toBe(credit.source);
+  const earlier = room.querySelector('details');
+  earlier.open = true;
+  expect(earlier.textContent).toContain('Earlier film');
+  await act(async () => room.querySelector('[aria-label="Show Another book"]').click());
+  expect(room.querySelector('.screen-paper').textContent).toContain('Solo film');
+  expect(room.querySelector('details')).toBeNull();
+  expect(room.querySelector('.screen-open').getAttribute('href')).toBe('/books/book/test');
+  expect(host.textContent).not.toContain('Critically acclaimed');
 });
