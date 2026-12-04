@@ -4,7 +4,7 @@
 // synopsis and series, awards and screen adaptations, its length and reading time, and Read / Nightstand / shelf
 // actions. One request for a shelf's worth of books: GET /api/bookshelf/cards?ids=a,b,c (up to 60) →
 // { cards: { [id]: card } }. A card:
-//   { id, title, authors: [name], series: { id, name, position } | null, synopsis (≤ 520 characters, plain text),
+//   { id, title, authors: [name], series: { id, name, position } | null, synopsis (the whole description as plain text, up to 4,000 characters; the card scrolls it: user, 2026-12-04),
 //     pages, words, minutes (reading time at 250 words a minute; from pages × 275 words when the words are not
 //     counted yet: estimate 'pages'), estimate: 'words' | 'pages' | null, readable (an EPUB, Kindle or PDF file),
 //     progress: { fraction, finished, minutesLeft } | null (this reader's), awards: { total, won, list: [3] },
@@ -17,7 +17,7 @@ const READABLE = new Set(['epub', 'azw3', 'mobi', 'pdf']);
 const plain = html => String(html || '').replace(/<br\s*\/?>|<\/p>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
 // The first sentences, to about `max` characters, ending at a sentence when one ends late enough.
-function synopsisOf(html, max = 520) {
+function synopsisOf(html, max = 4000) {
   const t = plain(html);
   if (t.length <= max) return t || null;
   const cut = t.slice(0, max), end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
