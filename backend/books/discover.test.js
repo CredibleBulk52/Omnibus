@@ -156,3 +156,11 @@ test('the lookup lane does not keep a Hardcover search that failed, and asks aga
   assert.equal((await H.search({ title: 'Network Effect', author: 'Martha Wells' }))[0].title, 'Network Effect');
   assert.equal(calls, 3);
 });
+
+test('Wikidata\'s note after a title is dropped; a real parenthesis stays', () => {
+  const { plainTitle } = require('./discover');
+  assert.equal(plainTitle('La bola negra (play)'), 'La bola negra');
+  assert.equal(plainTitle('Dune (1965 novel)'), 'Dune');
+  assert.equal(plainTitle('Shōgun'), 'Shōgun');
+  assert.equal(plainTitle('Ender\'s Game (Ender Quintet)'), 'Ender\'s Game (Ender Quintet)');
+});

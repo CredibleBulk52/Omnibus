@@ -15,7 +15,9 @@ const norm = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[Ì€-Í
 const mainPart = s => String(s || '').split(/\s*[:(]\s*/)[0];
 const KIND = { film: 'Film', tv: 'TV series' };
 const kindName = k => KIND[k] || 'Screen';
-const POLLS = 6;
+// Covers still coming: ask again every 20 s while the count of books waiting goes down; stop after 3 asks with no
+// progress (Hardcover down, or only books it cannot find left).
+const STALE_POLLS = 3, MAX_POLLS = 60;
 
 function Jacket({ item }) {
   const [failed, setFailed] = useState(false);
@@ -126,7 +128,7 @@ const SECTIONS = [['prizes', 'Prize winners'], ['screen', 'On screen'], ['bestse
 export default function DiscoverPage({ canDownload = false }) {
   const [data, setData] = useState(null), [error, setError] = useState(''), [open, setOpen] = useState(null);
   const [requested, setRequested] = useState(() => new Set());
-  const polls = useRef(0);
+  const polls = useRef({ n: 0, stale: 0, last: null });
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setError('');
     try {
@@ -137,10 +139,12 @@ export default function DiscoverPage({ canDownload = false }) {
     } catch (e) { if (!quiet) setError(e.message); return null; }
   }, []);
   useEffect(() => { load(); }, [load]);
-  // Covers still being looked up: ask again in a little while (a few times).
+  // Covers still being looked up: ask again while they keep coming.
   useEffect(() => {
-    if (!data?.pending || polls.current >= POLLS) return undefined;
-    const t = setTimeout(() => { polls.current++; load(true); }, 20000);
+    const p = polls.current;
+    if (data?.pending != null) { p.stale = p.last != null && data.pending >= p.last ? p.stale + 1 : 0; p.last = data.pending; }
+    if (!data?.pending || p.n >= MAX_POLLS || p.stale >= STALE_POLLS) return undefined;
+    const t = setTimeout(() => { p.n++; load(true); }, 20000);
     return () => clearTimeout(t);
   }, [data, load]);
 

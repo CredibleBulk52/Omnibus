@@ -13,7 +13,7 @@
 // Covers and blurbs (user: from Hardcover, cached): each book is looked up once on Hardcover by title and author (the
 // same source and token as the lookups; the lookup lane spaces the requests) and the answer kept in
 // book_discover_meta — found for 60 days, not found for 14. Books not looked up yet are named in `pending`; a slow
-// background pass asks for up to 30 of them each time the page is opened, so covers fill in over a minute or two.
+// background pass asks for up to 30 of them each time the page is opened and every 5 minutes on its own.
 // Until then the page draws a cloth binding.
 //
 // GET /api/bookshelf/discover → { library, sections: { prizes: [{ key, label, items }], screen: [items],
@@ -24,7 +24,10 @@ const { titleKey, surname, mainPart } = require('./topShelf');
 const { synopsisOf } = require('./bookCards');
 const { isBook } = require('./adaptations');
 
-const PER_SHELF = 24, SCREEN_YEARS = 4, ASK_EACH_VISIT = 30;
+const PER_SHELF = 24, SCREEN_YEARS = 4, ASK_EACH_VISIT = 30, FILL_MINUTES = 5;
+// Wikidata's disambiguation after a title ("La bola negra (play)", "Dune (novel)"): not part of the book's name, and it
+// keeps Hardcover from finding the book.
+const plainTitle = t => String(t || '').replace(/\s*\((?:[^()]*\b(?:novel|novella|novels|play|book|books|story|stories|poem|memoir|series|trilogy|comic|short story collection)\b[^()]*)\)\s*$/i, '').trim() || String(t || '');
 const FOUND_DAYS = 60, MISSING_DAYS = 14, FAILED_DAYS = 1, MAX_FAILS = 3;
 // Errors that stop a pass (nothing would work until they clear): no token, a refused token, Hardcover down or limiting.
 const STOPS = /token|answered (?:401|403|429|5\d\d)|Could not reach/i;
@@ -127,9 +130,10 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const since = now().getUTCFullYear() - SCREEN_YEARS;
     const screenBy = new Map();
     for (const a of adaptations?.current() || []) {
-      if (!a.year || a.year < since || !(a.authors || []).length || isBook(a.book.types) === false || owns(idx, a.book.title, a.authors)) continue;
-      const k = keyOf(a.book.title, a.authors);
-      const it = screenBy.get(k) || screenBy.set(k, { key: k, title: a.book.title, authors: a.authors, year: a.year, wikis: 0, adaptations: [] }).get(k);
+      const title = plainTitle(a.book.title);
+      if (!a.year || a.year < since || !(a.authors || []).length || isBook(a.book.types) === false || owns(idx, title, a.authors)) continue;
+      const k = keyOf(title, a.authors);
+      const it = screenBy.get(k) || screenBy.set(k, { key: k, title, authors: a.authors, year: a.year, wikis: 0, adaptations: [] }).get(k);
       it.adaptations.push({ title: a.title, kind: a.kind, year: a.year });
       it.year = Math.max(it.year, a.year); it.wikis = Math.max(it.wikis, a.wikis || 0);
     }
@@ -150,11 +154,19 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     if (auto && missing.length) ask(missing).catch(() => {});
     return { library: library ? { id: library.id, name: library.name } : null, sections: { prizes, screen, bestsellers: best }, pending: missing.length, requested };
   }
-  return { page, ask, keyOf };
+  // Covers fill in without anyone visiting (2026-12-04, user: coverage): every few minutes the books still to look up
+  // are asked about, 30 at a time through the lookup lane. All libraries' books are in the unfiltered page.
+  function startTimer() {
+    const tick = () => { try { page(null, null); } catch (e) { logger?.warn?.('books-discover', 'Cover pass failed', { error: e.message }); } };
+    const first = setTimeout(tick, 3 * 60 * 1000); first.unref?.();
+    const t = setInterval(tick, FILL_MINUTES * 60 * 1000); t.unref?.();
+  }
+  return { page, ask, keyOf, startTimer };
 }
 
 function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover, logger }) {
   const D = createDiscover({ db, topShelf, adaptations, bestsellers, hardcover, logger });
+  if (process.env.NODE_ENV !== 'test') D.startTimer();
   app.get('/api/bookshelf/discover', requireAuth, (req, res) => {
     try { res.json(D.page(libOf(req), req.user?.sub || req.user?.id)); }
     catch (e) { logger?.error?.('books-discover', 'Discover failed', { error: e.message }); res.status(500).json({ error: 'Discover could not be built' }); }
@@ -162,4 +174,4 @@ function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, 
   return D;
 }
 
-module.exports = { registerDiscover, createDiscover };
+module.exports = { registerDiscover, createDiscover, plainTitle };
