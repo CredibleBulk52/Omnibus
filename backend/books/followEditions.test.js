@@ -36,8 +36,8 @@ test('The Hollows: translations, another edition, a selling-line title and anoth
   assert.equal(marks['White Witch, Black Curse: Library Edition'], 'Another edition');
   assert.equal(Object.entries(marks).find(([t]) => t.startsWith('The Witch with No Name:'))[1], 'Another edition');
   assert.equal(marks.Blutmagie, 'Little-read record');                              // alone at its number, unreadable, hardly read, undated
-  // The usual readers are those of the series' books, not of everything listed.
-  assert.equal(usualReaders(hits, 'series'), 3800);
+  // The usual readers are those of the series' books (the better-read half of the numbers), not of everything listed.
+  assert.equal(usualReaders(hits, 'series'), 4500);
 });
 
 test('without reader counts the list still tells: same title, edition words, another language at a taken number, another author', () => {
@@ -70,7 +70,8 @@ test('an author\'s list: the same book twice is one, by title; the series rules 
     kh('The Witch with No Name: A Witchy Urban Fantasy with a Twist of Mystery, Perfect for Fall Spooky Season 2024', null, 30, '2014-01-01'),
     kh('Bruja mala nunca muere', null, 6), by('Someone Else', 'Shared Anthology', null, 50)];
   const marks = Object.fromEntries([...extras(hits, { kind: 'author' })].map(([h, why]) => [`${h.title.slice(0, 24)}|${h.readers}`, why]));
-  assert.deepEqual(marks, { 'Dead Witch Walking|3': 'Another edition', 'The Witch with No Name: |30': 'Another edition' });
+  assert.deepEqual(marks, { 'Dead Witch Walking|3': 'Another edition', 'The Witch with No Name: |30': 'Another edition',
+    'Bruja mala nunca muere|6': 'Other-language title' });
 });
 
 test('Chronicles of Nick: the series\' name as a subtitle is the same book; a one-word Polish title reads as another language', () => {
@@ -153,3 +154,38 @@ test('The Wheel of Time: Finnish volumes numbered after the last book but publis
   const reissue = [...books, rj('Book Fifteen', 15, '2001-01-01', 25000)];
   assert.equal(named(reissue, { name: 'The Wheel of Time' })['Book Fifteen'], undefined);
 });
+
+test('Mario Puzo: same-day records are one book, a translation beside the English book of its year, an anthology, records with no date or jacket; his own books stay', () => {
+  const mp = (title, readers, releaseDate, extra = {}) => ({ ...by('Mario Puzo', title, null, readers, releaseDate), coverUrl: 'https://x/c.jpg', ...extra });
+  const hits = [
+    mp('The Godfather', 40000, '1969-03-10'), mp('Kummisetä', null, '1969-03-10'),
+    mp('The Sicilian', 6000, '1984-11-01'), mp('O Siciliano', 3, '1984-11-01'),
+    mp('The Godfather Papers and Other Confessions', 300, '1972-01-01'), mp('Los documentos de "El Padrino" y otras confesiones', 1, '1972-01-01'),
+    mp('The Dark Arena', 900, '1955-01-01'), mp('The Fortunate Pilgrim', 1500, '1965-01-01'), mp('Fools Die', 3000, '1978-10-01'),
+    mp('The Last Don', 2500, '1996-01-01'), mp('Omertà', 2000, '0020-01-01'), mp('The Family', 700, '2001-10-02'),
+    { ...mp('Weasels Ripped My Flesh!', 40, '2013-01-01'), authors: [{ name: 'Robert Deis', role: 'author' }, { name: 'Wyatt Doyle', role: 'author' }, { name: 'Mario Puzo', role: 'author' }] },
+    mp('The Godfather @Crime', null, null, { coverUrl: null }),
+  ];
+  const marks = Object.fromEntries([...extras(hits, { kind: 'author', name: 'Mario Puzo' })].map(([h, why]) => [h.title, why]));
+  assert.deepEqual(marks, {
+    'Kummisetä': 'Other edition or translation', 'O Siciliano': 'Other edition or translation',
+    'Los documentos de "El Padrino" y otras confesiones': 'Other-language title',
+    'Weasels Ripped My Flesh!': 'Anthology or another writer’s book', 'The Godfather @Crime': 'Incomplete record (no date or jacket)' });
+  // Without reader counts the same-day pair still keeps the English title.
+  const bare = extras(hits.map(h => ({ ...h, readers: null })), { kind: 'author', name: 'Mario Puzo' });
+  assert.equal([...bare].find(([h]) => h.title === 'Kummisetä')?.[1], 'Other edition or translation');
+  assert.equal([...bare].some(([h]) => h.title === 'The Godfather'), false);
+});
+
+test('The Wheel of Time as Hardcover lists it: German, Swedish and Finnish volumes up to #36 do not pull the usual readers down', () => {
+  const rj = (title, position, releaseDate, readers) => by('Robert Jordan', title, position, readers, releaseDate);
+  const english = ['The Eye of the World', 'The Great Hunt', 'The Dragon Reborn', 'The Shadow Rising', 'The Fires of Heaven', 'Lord of Chaos', 'A Crown of Swords',
+    'The Path of Daggers', "Winter's Heart", 'Crossroads of Twilight', 'Knife of Dreams', 'The Gathering Storm', 'Towers of Midnight', 'A Memory of Light']
+    .map((t, i) => rj(t, i + 1, `${1990 + i}-06-01`, 30000 - i * 1000));
+  const foreign = Array.from({ length: 22 }, (_, i) => rj(`Band ${i + 15}`, i + 15, `${1993 + (i % 12)}-01-01`, i % 3));   // a reader or two each
+  const hits = [...english, ...foreign];
+  assert.ok(usualReaders(hits, 'series') >= 17000);
+  const marks = named(hits, { name: 'The Wheel of Time' });
+  assert.deepEqual(Object.keys(marks).sort(), foreign.map(h => h.title).sort());
+});
+

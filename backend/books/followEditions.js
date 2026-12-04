@@ -21,6 +21,10 @@ const short = t => flat(String(t || '').split(/\s*[:(]\s*/)[0]);
 const num = p => (p == null || p === '' || !Number.isFinite(Number(p)) ? null : Number(p));
 const readersOf = h => (h.readers == null ? null : Number(h.readers));
 const median = list => (list.length ? list[Math.floor(list.length / 2)] : null);   // list sorted, most first
+// The better-read half of a list (at least three, at most ten), sorted most first: the main books, so that dozens of
+// translations, each with a handful of readers, do not pull the "usual" count down (user, 2026-12-04: The Wheel of
+// Time on Hardcover has German, Swedish and Finnish volumes numbered up to #40, beside the 14 English books).
+const betterHalf = list => list.slice(0, Math.max(3, Math.min(10, Math.ceil(list.length / 2))));
 // Words that name an edition of a book, not a book.
 const EDITION = /\b(?:(?:library|large[- ]print|audio(?:book)?|unabridged|abridged|special|collector'?s|deluxe|anniversary|illustrated|kindle|e-?book|digital|international|movie tie[- ]in|tie[- ]in|mass[- ]market|paperback|hardcover|\d+(?:st|nd|rd|th)) edition|large print|unabridged|audiobook)\b/i;
 const WELL_READ = 500;
@@ -29,7 +33,12 @@ const LONG_SUBTITLE = 60;
 const SPLIT = /\b(?:part|parte|partie|teil|tome|tomo|vol(?:ume)?|libro|livre)\.?\s*(?:\d+|[ivx]+|one|two|three)\b|\(\s*\d+\s*(?:of|de|von|di|z|av)\s*\d+\s*\)|\b\d+\s+of\s+\d+\b/i;   // a publisher's selling line ("A Witchy Urban Fantasy with a Twist of Mystery, Perfect for …")
 const OTHER = 'Other edition or translation', EDITION_OF = 'Another edition', SAME_NUMBER = 'Other record at this number';
 // A day of the year, not a year alone: Hardcover gives a book known only by its year the first of January.
-const exactDate = h => /^\d{4}-\d\d-\d\d$/.test(h.releaseDate || '') && !/-01-01$/.test(h.releaseDate);
+const exactDate = h => /^\d{4}-\d\d-\d\d$/.test(h.releaseDate || '') && !/-01-01$/.test(h.releaseDate) && realYear(h.releaseDate);
+// A year a printed book could have (user, Mario Puzo: "Omertà" dated 0020-01-01 on Hardcover).
+const realYear = d => { const y = Number(String(d || '').slice(0, 4)); return y >= 1450 && y <= 2200 ? y : null; };
+// How English a title reads: its common English words (to keep "The Godfather" over "Kummisetä", both one-wordish).
+const ENGLISH_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'in', 'to', 'for', 'on', 'at', 'with', 'from', 'by', 'my', 'his', 'her', 'last', 'other']);
+const englishness = t => flat(t).split(' ').filter(w => ENGLISH_WORDS.has(w)).length;
 
 // The record to keep of one book's records: the plain title (no edition words, the shortest), then the most read.
 const keeperOf = list => [...list].sort((a, b) => EDITION.test(a.title) - EDITION.test(b.title) || String(a.title || '').length - String(b.title || '').length ||
@@ -41,11 +50,11 @@ const mostRead = list => Math.max(-1, ...list.map(h => readersOf(h) ?? -1));
 // at each number, so translations and editions (dozens, each with a handful of readers) do not pull it down.
 function usualReaders(hits, kind) {
   const all = hits.map(readersOf).filter(n => n > 0).sort((a, b) => b - a);
-  if (kind !== 'series') return all.length >= 3 ? median(all) : null;
+  if (kind !== 'series') return all.length >= 3 ? median(betterHalf(all)) : null;
   const best = new Map();
   for (const h of hits) { const p = num(h.position), n = readersOf(h); if (p != null && n > 0) best.set(p, Math.max(best.get(p) || 0, n)); }
   const leaders = [...best.values()].sort((a, b) => b - a);
-  return leaders.length >= 3 ? median(leaders) : all.length >= 3 ? median(all) : null;
+  return leaders.length >= 3 ? median(betterHalf(leaders)) : all.length >= 3 ? median(betterHalf(all)) : null;
 }
 
 function extras(hits, { kind, since = null, name = '', skip = () => false } = {}) {
@@ -150,6 +159,40 @@ function extras(hits, { kind, since = null, name = '', skip = () => false } = {}
       if (before && y < before - 1 && !wellRead) { mark(h, 'Out of order (older than the books before it)'); continue; }
       if (!latest || y > latest.year) latest = { year: y, position: p };
     }
+  }
+
+  // 5. An author's list (2026-12-04, user: Mario Puzo — "Kummisetä" and "The Godfather", both 1969-03-10; "O Siciliano"
+  //    and "The Sicilian", both 1984-11-01; "Los documentos de "El Padrino" y otras confesiones" beside "The Godfather
+  //    Papers and Other Confessions", 1972; an anthology of men's-magazine stories he is one of many in; Hardcover
+  //    records with neither a date nor a jacket):
+  //    a. records out the same day (a full date, not a year alone) are one book: the most read, else the one that
+  //       reads as English, stays; the others are its editions or translations;
+  //    b. a title that reads as another language, in a year that has a record of the author's reading as English, is a
+  //       translation;
+  //    c. a record of three or more names where the author is not the first (an anthology, a book edited by someone
+  //       else) is not one of the author's own books;
+  //    d. a record with no date and no jacket is too thin to want.
+  if (kind === 'author') {
+    const byDay = new Map();
+    for (const h of live()) if (exactDate(h)) (byDay.get(h.releaseDate) || byDay.set(h.releaseDate, []).get(h.releaseDate)).push(h);
+    for (const group of byDay.values()) {
+      if (group.length < 2) continue;
+      const keep = [...group].sort((a, b) => (readersOf(b) ?? -1) - (readersOf(a) ?? -1) || looksForeign(a.title) - looksForeign(b.title) ||
+        englishness(b.title) - englishness(a.title) || String(a.title).length - String(b.title).length)[0];
+      for (const h of group) if (h !== keep && !(readersOf(h) > 0 && readersOf(keep) > 0 && readersOf(h) * 5 > readersOf(keep))) mark(h, OTHER);
+    }
+    // (b) not for a record read like the author's main books (a tenth of the median of the better-read half, at most ten): a book known
+    //     by its own foreign title, as Le Morte d'Arthur, stays.
+    const counted = live().map(readersOf).filter(n => n > 0).sort((a, b) => b - a);
+    const usual = counted.length >= 3 ? median(betterHalf(counted)) : null;
+    const englishYears = new Set(live().filter(h => !looksForeign(h.title) && realYear(h.releaseDate)).map(h => realYear(h.releaseDate)));
+    for (const h of live()) if (looksForeign(h.title) && englishYears.has(realYear(h.releaseDate)) && !(usual && readersOf(h) >= usual / 10)) mark(h, 'Other-language title');
+    const me = flat(name), mine = n => { const f = flat(n); return !!me && (f === me || f.split(' ').pop() === me.split(' ').pop()); };
+    for (const h of live()) {
+      const people = (h.authors || []).filter(a => a.name);
+      if (me && people.length >= 3 && !mine(people[0].name)) mark(h, 'Anthology or another writer’s book');
+    }
+    for (const h of live()) if (!realYear(h.releaseDate) && !h.coverUrl) mark(h, 'Incomplete record (no date or jacket)');
   }
 
   // 4. A series: a record hardly anyone reads beside the series' books (a translation the rules above cannot read,

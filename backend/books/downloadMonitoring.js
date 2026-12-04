@@ -63,7 +63,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (!group) throw fault('This follow no longer exists.',404);
     return group;
   };
-  const COLLECTION = /\b(box(ed)?\s?set|boxset|omnibus|bundle|anthology|collection|collected|complete (series|novels|works|saga|trilogy)|trilogy|quartet|books?\s*\d+\s*(-|–|to|&|and)\s*\d+|\d+[- ]book)\b/i;
+  const COLLECTION = /\b(box(ed)?\s?set|boxset|omnibus|bundle|anthology|collection|collected|stories (?:from|of the)|complete (series|novels|works|saga|trilogy)|trilogy|quartet|books?\s*\d+\s*(-|–|to|&|and)\s*\d+|\d+[- ]book)\b/i;
   const COMPANION = /\b(companion|guide to|world of|atlas|encyclop(a)?edia|cookbook|colou?ring|calendar|journal|notebook|summary|study guide|analysis|cliffs ?notes|sparknotes|quiz|unofficial|trivia|workbook|annotated)\b/i;
   const latin = v => /^[\p{Script=Latin}\p{N}\p{P}\p{S}\p{Zs}]+$/u.test(String(v || ''));
   // context.usual: the usual readers of the list's books (followEditions.usualReaders; null when not known);
@@ -134,7 +134,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         const upsert = db.prepare(`INSERT INTO book_download_members(follow,work,position,released,extra) VALUES (?,?,?,?,?)
           ON CONFLICT(follow,work) DO UPDATE SET position=excluded.position,released=excluded.released,extra=excluded.extra`);
         // Little-read records: an author's book nobody on Hardcover reads while the author's main books have readers.
-        const read = hits.map(h => h.readers).filter(n => n > 0).sort((a,b) => b - a);
+        // The usual readers of an author's main books: the median of the ten most read (an author with dozens of
+        // translations, each with a few readers, no longer drags it down: user, Mario Puzo, 2026-12-04).
+        const read = hits.map(h => h.readers).filter(n => n > 0).sort((a,b) => b - a).slice(0, 10);
         const quiet = current.kind === 'author' && read.length >= 3 ? Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 50)) : 0;
         const context = { usual: followEditions.usualReaders(hits, current.kind), english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2,
           want: current.language || defaultLanguage() };
@@ -154,7 +156,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
           const book = catalog.record('hardcover',named);
           if (!book) continue;
           seen.add(book.id);
-          const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) ? hit.releaseDate : null;
+          // A date in a year no printed book has (Hardcover: "Omertà", 0020-01-01) is no date.
+          const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) && Number(hit.releaseDate.slice(0, 4)) >= 1450 ? hit.releaseDate : null;
           const extra = own.get(hit) || listed.get(hit) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
           upsert.run(id,book.id,hit.position ?? null,date,extra);
           if (!extra && current.future && date && date >= current.since && date <= today() && !handled.get(id,book.id).handled) enqueue(current,book,date);
