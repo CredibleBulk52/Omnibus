@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import { BkTitle, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookTile, BookCard, Jacket, tagOf, useCoverCheck, useRequested } from './discoverParts';
@@ -83,6 +83,7 @@ function BookshopWindow({ lists, onOpen }) {
 
 export default function DiscoverPage({ canDownload = false }) {
   const [data, setData] = useState(null), [error, setError] = useState(''), [open, setOpen] = useState(null);
+  const [params, setParams] = useSearchParams();
   const [requested, addRequested] = useRequested(data?.requested);
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setError('');
@@ -98,27 +99,40 @@ export default function DiscoverPage({ canDownload = false }) {
   const counts = { prizes: (s.prizes || []).reduce((n, g) => n + g.items.length, 0), screen: (s.screen || []).length,
     bestsellers: (s.bestsellers?.fiction || []).length + (s.bestsellers?.nonfiction || []).length };
   const none = !counts.prizes && !counts.screen && !counts.bestsellers;
+  const category = params.get('category');
+  const available = SECTIONS.filter(([key]) => counts[key]);
+  const active = available.some(([key]) => key === category) ? category : 'all';
+  const includes = key => active === 'all' || active === key;
+  const prizes = includes('prizes') ? (s.prizes || []).map(group => group.items) : [];
+  const best = includes('bestsellers') ? [s.bestsellers?.fiction || [], s.bestsellers?.nonfiction || []] : [];
+  const lists = [prizes[0] || [], includes('screen') ? s.screen || [] : [], ...best, ...prizes.slice(1)];
+  function filter(key) {
+    const next = new URLSearchParams(params);
+    if (key === 'all') next.delete('category');
+    else next.set('category', key);
+    setParams(next, {replace:true, preventScrollReset:true});
+  }
   return (
     <div className="bks-wrap bks-dc">
-      <BookshopWindow lists={[s.prizes?.[0]?.items || [], s.screen || [], s.bestsellers?.fiction || [],
-        s.bestsellers?.nonfiction || [], ...(s.prizes || []).slice(1).map(group => group.items)]} onOpen={setOpen} />
-      <nav className="bks-dc-jump" aria-label="Discover sections">
-        {SECTIONS.filter(([k]) => counts[k]).map(([k, label]) => <a key={k} href={`#dc-${k}`}>{label}</a>)}
+      <BookshopWindow lists={lists} onOpen={setOpen} />
+      {!none && <div className="bks-dc-categories" role="group" aria-label="Filter Discover">
+        {[['all','All'], ...available].map(([key,label]) =>
+          <button type="button" key={key} aria-pressed={active === key} onClick={() => filter(key)}>{label}</button>)}
         {data.pending > 0 && <span className="bks-dc-pending" role="status">Fetching covers…</span>}
-      </nav>
+      </div>}
       {none && <BkEmpty title="Nothing to suggest">The library has every book Discover knows about.</BkEmpty>}
 
-      {counts.prizes > 0 && <section id="dc-prizes" className="bks-dc-section">
+      {includes('prizes') && counts.prizes > 0 && <section id="dc-prizes" className="bks-dc-section">
         <h2 className="bks-dc-banner"><span>Prize winners</span></h2>
         {s.prizes.map(g => <Shelf key={g.key} id={g.id} total={g.total} title={g.label} items={g.items} onOpen={setOpen} flavour="prize" />)}
       </section>}
 
-      {counts.screen > 0 && <section id="dc-screen" className="bks-dc-section">
+      {includes('screen') && counts.screen > 0 && <section id="dc-screen" className="bks-dc-section">
         <h2 className="bks-dc-banner"><span>On screen</span></h2>
         <Shelf id="screen" total={totals.screen} title="Read it before (or after) you watch" note="Films and series of the last few years" items={s.screen} onOpen={setOpen} flavour="screen" />
       </section>}
 
-      {counts.bestsellers > 0 && <section id="dc-bestsellers" className="bks-dc-section">
+      {includes('bestsellers') && counts.bestsellers > 0 && <section id="dc-bestsellers" className="bks-dc-section">
         <h2 className="bks-dc-banner"><span>Best sellers</span></h2>
         <Shelf id="best-fiction" total={totals['best-fiction']} title="Fiction number ones" note="The New York Times list, newest first" items={s.bestsellers.fiction} onOpen={setOpen} flavour="best" />
         <Shelf id="best-nonfiction" total={totals['best-nonfiction']} title="Non-fiction number ones" note="The New York Times list, newest first" items={s.bestsellers.nonfiction} onOpen={setOpen} flavour="best" />

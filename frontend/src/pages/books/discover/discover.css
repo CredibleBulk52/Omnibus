@@ -1,9 +1,6 @@
 /* Discover (2026-12-04): shelves of books the library lacks, each section under a wooden banner like the sidebar's. */
 .bks-dc { min-width: 0; }
 .bks-dc-section, .bks-dc-shelf { min-width: 0; }
-.bks-dc-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 6px; }
-.bks-dc-jump a { padding: 6px 14px; border: 1px solid var(--bk-line-strong); border-radius: 999px; color: var(--bk-soft); text-decoration: none; font-size: 13px; }
-.bks-dc-jump a:hover { color: var(--bk-head); border-color: var(--bk-muted); }
 .bks-dc-pending { margin-left: auto; color: var(--bk-muted); font-size: 12px; font-style: italic; }
 .bks-dc-section { margin-top: 34px; scroll-margin-top: 70px; }
 
@@ -28,7 +25,7 @@
   overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--bk-line-strong) transparent; }
 .bks-dc-row > li { scroll-snap-align: start; }
 .bks-dc-ledge { height: 12px; margin: -6px 0 0; border-radius: 2px; border-top: 1px solid #f5d5a52a;
-  background: var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) 0 0 / 600px; box-shadow: 0 6px 12px #0009; }
+  background:var(--dc-wood); box-shadow: 0 6px 12px #0009; }
 
 .bks-dc-book { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bks-dc-img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px 4px 4px 2px;
@@ -107,8 +104,6 @@
 .bks-dc-pick-actions button { padding:.55em .9em;background:#293f32;color:var(--bk-paper);border:1px solid #283e30;border-radius:4px;font:600 .85rem var(--bk-sans);cursor:pointer; }
 .bks-dc-pick-actions button+button { color:#493c2b;background:none;border-color:transparent;padding-inline:0; }
 .bks-dc-pick-actions button:hover { text-decoration:underline; }
-.bks-dc-jump { border-block-end:1px solid var(--bk-line-strong);padding-bottom:8px; }
-.bks-dc-jump a { border:0;border-radius:0;font-weight:600; }
 .bks-dc-section { --display-cloth:#354939; }
 #dc-screen { --display-cloth:#4d2e37; }
 #dc-bestsellers { --display-cloth:#293e49; }
@@ -116,7 +111,7 @@
 .bks-dc-banner::before,.bks-dc-banner span::before { display:none; }
 .bks-dc-banner::after { margin:0;background:linear-gradient(90deg,var(--bk-gilt),transparent); }
 .bks-dc-banner span { padding:0;border:none;background:none;box-shadow:none;font:500 clamp(1.7rem,2.5vw,2.8rem)/1.25 var(--bk-serif);letter-spacing:-.035em;text-transform:none; }
-.bks-dc-shelf { background:linear-gradient(160deg,var(--display-cloth),#191b1a 82%);border:1px solid #82705360;border-radius:5px;overflow:hidden;margin-block:14px 22px; }
+.bks-dc-shelf { --dc-wood:var(--bk-cherry-glaze),var(--bk-cherry-stain),var(--bk-wood) 0 0 / 600px,#38231e; background:linear-gradient(160deg,var(--display-cloth),#191b1a 82%);border:1px solid #82705360;border-radius:5px;overflow:hidden;margin-block:14px 22px; }
 .bks-dc-shelf-head { margin:0;padding:14px clamp(14px,1.8vw,28px);border-bottom:1px solid #e7cda723; }
 .bks-dc-shelf-head h3 { font-size:clamp(1.05rem,1.4vw,1.5rem); }
 .bks-dc-row { padding:18px clamp(14px,1.8vw,28px);grid-auto-columns:clamp(110px,9vw,164px);gap:clamp(14px,1.6vw,26px); }
@@ -133,3 +128,11 @@
 @media(prefers-reduced-motion:reduce) {
   .bks-dc-book .bks-dc-img { transition:none; }
 }
+
+.bks-dc-categories { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:18px 0 6px; border-bottom:1px solid var(--bk-line-strong); }
+.bks-dc-categories button { padding:10px 14px; border:0; border-bottom:3px solid transparent; background:none; color:var(--bk-soft); font:600 .9rem var(--bk-sans); cursor:pointer; }
+.bks-dc-categories button:hover { color:var(--bk-head); }
+.bks-dc-categories button[aria-pressed="true"] { color:var(--bk-paper); border-bottom-color:var(--bk-accent); background:var(--bk-binding); border-radius:4px 4px 0 0; }
+.bks-dc-shelf-head { background:var(--dc-wood); box-shadow:inset 0 1px #f4d3a74a,inset 0 -2px #23150f; }
+.bks-dc-shelf-head h3 { color:#ebc889; font-weight:650; text-shadow:0 -1px #fff1bd,0 1px #805a29,0 2px #44301b,1px 3px 3px #130b09; }
+.bks-dc-shelf-head p { color:#e2d4c0; }

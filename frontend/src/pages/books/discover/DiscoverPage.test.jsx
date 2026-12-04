@@ -105,3 +105,17 @@ test('the window draws across sections and opens the displayed book', async () =
   await press(button('Book details'));
   expect(host.querySelector('[role="dialog"] h2').textContent).toBe('Shōgun');
 });
+
+test('category filters limit the shelves and the window, and All restores browsing', async () => {
+  stub({ '/api/bookshelf/discover': page });
+  await show(<DiscoverPage />);
+  const filter = label => [...host.querySelectorAll('[aria-label="Filter Discover"] button')].find(b => b.textContent === label);
+  for (const [label,id,title] of [['On screen','screen','Shōgun'], ['Best sellers','bestsellers','Onyx Storm'], ['Prize winners','prizes','Network Effect']]) {
+    await press(filter(label));
+    expect(filter(label).getAttribute('aria-pressed')).toBe('true');
+    expect([...host.querySelectorAll('.bks-dc-section')].map(section => section.id)).toEqual(['dc-' + id]);
+    expect(host.querySelector('.bks-dc-pick h2').textContent).toBe(title);
+  }
+  await press(filter('All'));
+  expect(host.querySelectorAll('.bks-dc-section')).toHaveLength(3);
+});
