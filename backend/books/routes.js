@@ -113,6 +113,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const libsOf = () => { try { return db.prepare('SELECT id, name, folder, kind FROM book_libraries ORDER BY position, name').all(); } catch { return []; } };
   const libOf = req => { const id = String(req.query.library || ''); return id && id !== 'all' && libsOf().some(l => l.id === id) ? id : null; };
   const inLib = (req, rows) => { const l = libOf(req); return l ? rows.filter(b => b.library_id === l) : rows; };
+  // Top Shelf (topShelf.js, 2026-12-03): award winners and shortlisted books in the library, from data/book_awards.json.
+  require('./topShelf').registerTopShelf({ app, db, requireAuth, libOf, logger });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
     res.json({ libraries: libsOf().map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare('SELECT COUNT(*) AS n FROM books').get().n });

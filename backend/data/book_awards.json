@@ -1,6 +1,6 @@
 {
  "about": "Book award winners and shortlists for Top Shelf, assembled 2026-12-03. Base: each award's English Wikipedia list (source per row), cross-checked against Wikidata (CC0) and the Post45 Data Collective prize datasets (CC BY 4.0). year = the year as the award names it (Hugo, Clarke, World Fantasy: year given; Nebula: the eligibility year, as SFWA names its early awards). result: won, shortlisted (finalists, nominees; Arthur Ross silver medal and honourable mention) or longlisted (Booker, Cundill). Locus lists winners only. Hugo Best Series names a series.",
- "version": "2026-12-03.1",
+ "version": "2026-12-03.2",
  "credits": [
   {
    "name": "Wikipedia",
@@ -589,7 +589,7 @@
    "result": "shortlisted",
    "title": "Sylva",
    "authors": [
-    "Jean Bruller (French)"
+    "Jean Bruller"
    ],
    "wikidata": "Q1292989",
    "source": "https://en.wikipedia.org/wiki/Hugo_Award_for_Best_Novel"
@@ -4261,7 +4261,7 @@
    "result": "won",
    "title": "The Three-Body Problem",
    "authors": [
-    "Cixin Liu (Chinese)"
+    "Cixin Liu"
    ],
    "wikidata": "Q607112",
    "openlibrary": "OL17267881W",
@@ -4458,7 +4458,7 @@
    "result": "shortlisted",
    "title": "Death's End",
    "authors": [
-    "Cixin Liu (Chinese)"
+    "Cixin Liu"
    ],
    "wikidata": "Q607511",
    "openlibrary": "OL19347908W",
@@ -4955,7 +4955,8 @@
    "result": "won",
    "title": "Nettle & Bone",
    "authors": [
-    "Ursula Vernon (as T. Kingfisher)"
+    "Ursula Vernon",
+    "T. Kingfisher"
    ],
    "wikidata": "Q122238085",
    "openlibrary": "OL24510090W",
@@ -5117,7 +5118,8 @@
    "result": "shortlisted",
    "title": "A Sorceress Comes to Call",
    "authors": [
-    "Ursula Vernon (as T. Kingfisher)"
+    "Ursula Vernon",
+    "T. Kingfisher"
    ],
    "wikidata": "Q133842905",
    "source": "https://en.wikipedia.org/wiki/Hugo_Award_for_Best_Novel"
@@ -5270,9 +5272,9 @@
    "result": "shortlisted",
    "title": "The Expanse",
    "authors": [
-    "James S. A. Corey (pen&nbsp",
-    "name of Daniel Abraham",
-    "Ty Franck)"
+    "James S. A. Corey",
+    "Daniel Abraham",
+    "Ty Franck"
    ],
    "wikidata": "Q19610143",
    "source": "https://en.wikipedia.org/wiki/Hugo_Award_for_Best_Series"
@@ -5443,9 +5445,9 @@
    "result": "won",
    "title": "The Expanse",
    "authors": [
-    "James S. A. Corey (pen&nbsp",
-    "name of Daniel Abraham",
-    "Ty Franck)"
+    "James S. A. Corey",
+    "Daniel Abraham",
+    "Ty Franck"
    ],
    "wikidata": "Q19610143",
    "source": "https://en.wikipedia.org/wiki/Hugo_Award_for_Best_Series"
@@ -6001,7 +6003,8 @@
    "result": "won",
    "title": "Beyond This Horizon",
    "authors": [
-    "Robert A. Heinlein (as Anson MacDonald)"
+    "Robert A. Heinlein",
+    "Anson MacDonald"
    ],
    "source": "https://en.wikipedia.org/wiki/Hugo_Award_for_Best_Novel"
   },
@@ -6204,7 +6207,8 @@
     "Danger Planet"
    ],
    "authors": [
-    "Edmond Hamilton (as Brett Sterling)"
+    "Edmond Hamilton",
+    "Brett Sterling"
    ],
    "source": "https://en.wikipedia.org/wiki/Hugo_Award_for_Best_Novel"
   },
@@ -51606,7 +51610,7 @@
    "result": "won",
    "title": "The Republican Era: 1869–1901",
    "authors": [
-    "Leonard D. White†",
+    "Leonard D. White",
     "Jean Schneider"
    ],
    "source": "https://en.wikipedia.org/wiki/Pulitzer_Prize_for_History"
@@ -51795,8 +51799,8 @@
    "result": "won",
    "title": "The Impending Crisis, 1848–1861",
    "authors": [
-    "David M. Potter† (Completed",
-    "edited by Don E. Fehrenbacher)"
+    "David M. Potter",
+    "Don E. Fehrenbacher"
    ],
    "source": "https://en.wikipedia.org/wiki/Pulitzer_Prize_for_History"
   },
@@ -53760,7 +53764,7 @@
    "result": "won",
    "title": "George Washington, vols. I-VII",
    "authors": [
-    "Douglas Southall Freeman†"
+    "Douglas Southall Freeman"
    ],
    "source": "https://en.wikipedia.org/wiki/Pulitzer_Prize_for_Biography"
   },
@@ -55276,7 +55280,7 @@
    "result": "won",
    "title": "The Dead Are Arising: The Life of Malcolm X",
    "authors": [
-    "Les Payne†",
+    "Les Payne",
     "Tamara Payne"
    ],
    "wikidata": "Q102253420",
@@ -55310,7 +55314,7 @@
    "result": "won",
    "title": "Chasing Me to My Grave: An Artist's Memoir of the Jim Crow South",
    "authors": [
-    "Winfred Rembert†",
+    "Winfred Rembert",
     "Erin I. Kelly"
    ],
    "source": "https://en.wikipedia.org/wiki/Pulitzer_Prize_for_Biography"
@@ -62258,7 +62262,7 @@
    "authors": [
     "Frederic M. Kaplan",
     "Julian M. Sopin",
-    "Stephen Andors (eds.)"
+    "Stephen Andors"
    ],
    "category": "General reference",
    "source": "https://en.wikipedia.org/wiki/National_Book_Award_for_Nonfiction"
@@ -62336,7 +62340,7 @@
    "title": "Index to Children's Songs",
    "authors": [
     "Carolyn Sue Peterson",
-    "Ann D. Fenton (eds.)"
+    "Ann D. Fenton"
    ],
    "category": "General reference",
    "source": "https://en.wikipedia.org/wiki/National_Book_Award_for_Nonfiction"
