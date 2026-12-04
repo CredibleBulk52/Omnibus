@@ -56,8 +56,8 @@ function Spotlight({ entry, group, index }) {
     </div></div>
     <div className="hr-paper"><i className="hr-ribbon" aria-hidden="true" />
       <small className="hr-chapter">{group.label}</small><h3><Link className="hr-title" to={hrefOf(entry)}>{entry.title}</Link></h3>
-      <p className="hr-by">{entry.author?.name}</p><Synopsis entry={entry} />
-      {awards.length > 0 && <details className="hr-register"><summary>Awards &amp; sources</summary>
+      <p className="hr-by">{entry.author?.name}</p><Synopsis key={entry.key} entry={entry} />
+      {awards.length > 0 && <details key={'awards-' + entry.key} className="hr-register"><summary>Awards &amp; sources</summary>
         <ul className="hr-roll">{awards.map((a,i) => <li key={i}><small>{a.result === 'won' ? 'Winner' : a.result}</small>
           <span>{/^https?:\/\//i.test(a.source) ? <a href={a.source} target="_blank" rel="noreferrer">{awardText(a,entry.series)}</a> : awardText(a,entry.series)}</span></li>)}</ul>
       </details>}
@@ -80,11 +80,12 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
   const index = Math.max(0, group.entries.findIndex(e => e.key === chosen));
   const entry = group.entries[index];
   const strip = useRef(null), touch = useRef(null), lastWheel = useRef(-Infinity);
+  const stage = useRef(null), leafHost = useRef(null);
   const [slots, setSlots] = useState(6);
   useLayoutEffect(() => {
     const measure = () => {
       const w = strip.current.clientWidth;
-      if (w) setSlots(Math.max(1, Math.floor(w / (w < 550 ? 82 : 115))));
+      if (w) setSlots(Math.max(1, Math.floor(w / Math.min(245, Math.max(108, w * .16)))));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -93,28 +94,55 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
     return () => ro.disconnect();
   }, []);
   const start = Math.floor(index / slots) * slots;
-  function turn(direction) {
-    const next = group.entries[start + direction * slots];
-    if (next) setChosen(next.key);
+  function choose(next) {
+    if (!next || next.key === entry.key) return;
+    const host = leafHost.current;
+    host.replaceChildren();
+    if (window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+      const paper = stage.current.querySelector('.hr-paper');
+      const sheet = paper.cloneNode(true);
+      const bounds = paper.getBoundingClientRect();
+      const frame = stage.current.getBoundingClientRect();
+      sheet.classList.add('hr-turning-leaf');
+      Object.assign(sheet.style, {
+        left: (bounds.left - frame.left) + 'px', top: (bounds.top - frame.top) + 'px',
+        width: bounds.width + 'px', height: bounds.height + 'px'
+      });
+      sheet.inert = true;
+      host.append(sheet);
+      sheet.scrollTop = paper.scrollTop;
+      sheet.addEventListener('animationend', () => sheet.remove(), {once:true});
+    }
+    stage.current.querySelector('.hr-paper').scrollTop = 0;
+    setChosen(next.key);
   }
+  function turn(direction) {
+    choose(group.entries[start + direction * slots]);
+  }
+  useEffect(() => {
+    const el = strip.current;
+    function wheel(e) {
+      const delta = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
+      if (!delta || (!e.shiftKey && Math.abs(delta) < Math.abs(e.deltaY))) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheel.current > 180) turn(Math.sign(delta));
+      lastWheel.current = now;
+    }
+    el.addEventListener('wheel', wheel, {passive:false});
+    return () => el.removeEventListener('wheel', wheel);
+  }, [entry, group, slots]);
   return <section className="hr-album" aria-label="The honours album" style={{'--chapter-fabric':fabric(group.key)[0]}}>
     <nav className="hr-tabs" aria-label="Prize chapters">{groups.map(g =>
       <button type="button" key={g.key} style={{'--tab-fabric':fabric(g.key)[0]}} aria-pressed={g.key === group.key}
         onClick={() => { setChosen(g.entries[0].key); selectGroup(g.key); }}>
         <i className="hr-mark" aria-hidden="true">{fabric(g.key)[1]}</i>{g.label}
       </button>)}</nav>
-    <Spotlight key={entry.key} entry={entry} group={group} index={index} />
+    <div className="hr-stage" ref={stage}><Spotlight entry={entry} group={group} index={index} /><div className="hr-leaf-host" ref={leafHost} aria-hidden="true" /></div>
     <nav className="hr-index" aria-label={'Books in ' + group.label}>
       <div className="dt-furniture" aria-hidden="true">{['leg left','leg rear','leg right','surface','apron','end'].map(part => <i key={part} className={'dt-'+part} />)}</div>
       <button className="hr-step" aria-label="Previous books" disabled={!start} onClick={() => turn(-1)}>‹</button>
       <div className="hr-mini" ref={strip} style={{'--slots':slots}}
-        onWheel={e => {
-          const d = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
-          if (!d || (!e.shiftKey && Math.abs(d) < Math.abs(e.deltaY))) return;
-          const now = performance.now();
-          if (now - lastWheel.current > 180) turn(Math.sign(d));
-          lastWheel.current = now;
-        }}
         onTouchStart={e => {touch.current = e.touches[0];}}
         onTouchEnd={e => {
           if (!touch.current) return;
@@ -123,7 +151,7 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
           if (Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy)) turn(dx < 0 ? 1 : -1);
           touch.current = null;
         }}>
-        {group.entries.slice(start,start+slots).map(item => <Lectern key={item.key} entry={item} selected={item.key === entry.key} choose={() => setChosen(item.key)} />)}
+        {group.entries.slice(start,start+slots).map(item => <Lectern key={item.key} entry={item} selected={item.key === entry.key} choose={() => choose(item)} />)}
       </div>
       <button className="hr-step" aria-label="Next books" disabled={start+slots >= group.entries.length} onClick={() => turn(1)}>›</button>
       <Link className="bks-banner-plaque lectern-category" aria-label={'Open the full ' + group.label + ' bookcase'}
@@ -152,3 +180,5 @@ export function CategoryBookcase({ group }) {
       books.length ? <Bookcase books={books} label={group.label} showTitles /> : <BkEmpty title="No books on this shelf" />}
   </section>;
 }
+
+
