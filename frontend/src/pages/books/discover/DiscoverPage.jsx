@@ -14,8 +14,9 @@ import './discover.css';
 // Hardcover Most Read and Gutenberg Classics. Search: titles, authors and Hardcover's genres and moods, with the most
 // common moods and genres in two drop-downs (user, 2026-12-04: not long rows of chips); the words live in the address (?q=).
 
-// A shelf: its heading (or its tabs), Shuffle / Newest, See all, and the row of books on a wooden ledge.
-function Shelf({ id, title, note, items, total, onOpen, flavour, tabs = null, onTab = null }) {
+// A shelf: its heading, Shuffle / Newest, See all, and the row of books on a wooden ledge. onMore (a section's combined
+// shelf): the heading and "See the shelves" open the section's own shelves.
+function Shelf({ id, title, note, items, total, onOpen, flavour, onMore = null, moreLabel = 'See the shelves' }) {
   const [draw, setDraw] = useState(null);   // { seed, data } while shuffled
   const shuffle = useCallback(async (seed = Math.floor(Math.random() * 2 ** 31) + 1) => {
     try { setDraw({ seed, data: await getJson(`/api/bookshelf/discover/shelf/${encodeURIComponent(id)}?order=shuffle&seed=${seed}&limit=24`) }); } catch { /* keep the shelf as it is */ }
@@ -27,15 +28,14 @@ function Shelf({ id, title, note, items, total, onOpen, flavour, tabs = null, on
   return (
     <section className={`bks-dc-shelf bks-dc-${flavour}`} aria-label={title}>
       <header className="bks-dc-shelf-head">
-        {tabs ? <div className="bks-dc-tabs" role="tablist" aria-label={tabs.label}>
-          {tabs.list.map(t => <button key={t.id} type="button" role="tab" aria-selected={t.id === id} onClick={() => onTab(t.id)}>{t.tab}</button>)}
-        </div> : <h3>{title}</h3>}
+        <h3>{onMore ? <button type="button" className="bks-dc-shelf-title" onClick={onMore}>{title}</button> : title}</h3>
         {note && <p>{draw ? 'A random draw from the whole list' : note}</p>}
         {id && <span className="bks-dc-shelf-tools">
           <button type="button" className="bks-dc-tool" onClick={() => shuffle()} aria-label={`Shuffle ${title}`}>⤮ Shuffle</button>
           {draw && <button type="button" className="bks-dc-tool" onClick={() => setDraw(null)}>Newest</button>}
           <Link className="bks-dc-tool" to={`/books/discover/${encodeURIComponent(id)}`}>See all{total ? ` ${total}` : ''} →</Link>
         </span>}
+        {!id && onMore && <span className="bks-dc-shelf-tools"><button type="button" className="bks-dc-tool bks-dc-more-shelves" onClick={onMore}>{moreLabel} →</button></span>}
       </header>
       <ol className="bks-dc-row">
         {shown.map(item => <li key={item.key}><BookTile item={item} onOpen={onOpen} /></li>)}
@@ -45,19 +45,17 @@ function Shelf({ id, title, note, items, total, onOpen, flavour, tabs = null, on
   );
 }
 
-// One shelf per section with tabs on its wooden header (user, 2026-12-04: ten full-width shelves made a long page).
-// The tab chosen lives in the address (?prizes=…, ?reads=…), so coming back from See all keeps it.
-function TabbedShelf({ name, label, list, onOpen, params, setParams }) {
-  const chosen = list.find(t => t.id === params.get(name)) || list[0];
-  if (!chosen) return null;
-  const choose = id => { const p = new URLSearchParams(params); if (id === list[0].id) p.delete(name); else p.set(name, id); setParams(p, { replace: true, preventScrollReset: true }); };
-  return <Shelf key={chosen.id} id={chosen.id} total={chosen.total} title={chosen.label} note={chosen.note} items={chosen.items} onOpen={onOpen} flavour={chosen.flavour}
-    tabs={list.length > 1 ? { label, list } : null} onTab={choose} />;
+// A section's books on one shelf (user, 2026-12-04: one shelf per category on the first view): its shelves' books in
+// turn, so each kind of prize or list shows near the front.
+function together(lists, n = 30) {
+  const out = new Map();
+  for (let i = 0; out.size < n && lists.some(list => i < list.length); i++) {
+    for (const list of lists) { const b = list[i]; if (b && !out.has(b.key) && out.size < n) out.set(b.key, b); }
+  }
+  return [...out.values()];
 }
 
 const SECTIONS = [['prizes', 'Prize winners'], ['screen', 'On screen'], ['reads', 'Widely read']];
-const PRIZE_TAB = { sf_fantasy: 'Sci-fi & fantasy', literary: 'Literary', crime: 'Crime & mystery', horror: 'Horror', nonfiction: 'Non-fiction' };
-const READ_TAB = { 'best-fiction': 'NYT Fiction', 'best-nonfiction': 'NYT Non-fiction', 'hc-most-read': 'Hardcover Most Read', gutenberg: 'Gutenberg Classics' };
 const FLAVOUR = { 'best-fiction': 'best', 'best-nonfiction': 'best', 'hc-most-read': 'popular', gutenberg: 'classic' };
 
 function BookshopWindow({ lists, onOpen }) {
@@ -178,6 +176,11 @@ export default function DiscoverPage({ canDownload = false }) {
     else next.set('category', key);
     setParams(next, {replace:true, preventScrollReset:true});
   }
+  // From a combined shelf: that category, from the top of its shelves.
+  function openCategory(key) {
+    filter(key);
+    requestAnimationFrame(() => document.querySelector('.bks-dc-categories')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+  }
   return (
     <div className="bks-wrap bks-dc">
       <BookshopWindow lists={lists} onOpen={setOpen} />
@@ -190,21 +193,32 @@ export default function DiscoverPage({ canDownload = false }) {
         </div>}
         {none && <BkEmpty title="Nothing to suggest">The library has every book Discover knows about.</BkEmpty>}
 
-        {includes('prizes') && counts.prizes > 0 && <section id="dc-prizes" className="bks-dc-section">
+        {/* All: one shelf per category, named for it; its name (or the category above) opens that category's own shelves. */}
+        {active === 'all' && <>
+          {counts.prizes > 0 && <section id="dc-prizes" className="bks-dc-section">
+            <Shelf title="Prize winners" note="Winners of the big book prizes, newest first" items={together(s.prizes.map(g => g.items))} onOpen={setOpen} flavour="prize" onMore={() => openCategory('prizes')} moreLabel="A shelf for each prize" />
+          </section>}
+          {counts.screen > 0 && <section id="dc-screen" className="bks-dc-section">
+            <Shelf id="screen" total={totals.screen} title="On screen" note="Read it before (or after) you watch: films and series of the last few years" items={s.screen} onOpen={setOpen} flavour="screen" />
+          </section>}
+          {counts.reads > 0 && <section id="dc-reads" className="bks-dc-section">
+            <Shelf title="Widely read" note="NYT number ones, Hardcover's most read and free classics" items={together(reads.map(r => r.items))} onOpen={setOpen} flavour="reads" onMore={() => openCategory('reads')} moreLabel="A shelf for each list" />
+          </section>}
+        </>}
+
+        {active === 'prizes' && <section id="dc-prizes" className="bks-dc-section">
           <h2 className="bks-dc-banner"><span>Prize winners</span></h2>
-          <TabbedShelf name="prizes" label="Kind of prize" params={params} setParams={setParams} onOpen={setOpen}
-            list={s.prizes.map(g => ({ id: g.id, tab: PRIZE_TAB[g.key] || g.label, label: g.label, total: g.total, items: g.items, flavour: 'prize' }))} />
+          {s.prizes.map(g => <Shelf key={g.key} id={g.id} total={g.total} title={g.label} items={g.items} onOpen={setOpen} flavour="prize" />)}
         </section>}
 
-        {includes('screen') && counts.screen > 0 && <section id="dc-screen" className="bks-dc-section">
+        {active === 'screen' && <section id="dc-screen" className="bks-dc-section">
           <h2 className="bks-dc-banner"><span>On screen</span></h2>
           <Shelf id="screen" total={totals.screen} title="Read it before (or after) you watch" note="Films and series of the last few years" items={s.screen} onOpen={setOpen} flavour="screen" />
         </section>}
 
-        {includes('reads') && counts.reads > 0 && <section id="dc-reads" className="bks-dc-section">
+        {active === 'reads' && <section id="dc-reads" className="bks-dc-section">
           <h2 className="bks-dc-banner"><span>Widely read</span></h2>
-          <TabbedShelf name="reads" label="Widely read lists" params={params} setParams={setParams} onOpen={setOpen}
-            list={reads.map(r => ({ id: r.id, tab: READ_TAB[r.id] || r.label, label: r.label, note: r.note, total: r.total, items: r.items, flavour: FLAVOUR[r.id] || 'best' }))} />
+          {reads.map(r => <Shelf key={r.id} id={r.id} total={r.total} title={r.label} note={r.note} items={r.items} onOpen={setOpen} flavour={FLAVOUR[r.id] || 'best'} />)}
         </section>}
       </>}
 
