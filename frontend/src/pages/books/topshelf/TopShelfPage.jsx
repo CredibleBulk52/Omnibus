@@ -1,13 +1,12 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { BookCover } from '../BookCard';
 import { Motif } from '../shelfMotifs';
 import { BkEmpty, BkError, BkLoading, BkTitle } from '../ui';
 import { EntryCard, Suggest } from './EntryCard';
 import { useTopShelf } from './useTopShelf';
 import './topShelf.css';
-
-const emblems = { sf_fantasy: 'rocket', horror: 'bat', crime: 'magnifier', literary: 'quill', nonfiction: 'temple', other: 'book' };
+import { CategoryBookcase, HonoursAlbum } from './HonoursAlbum';
 
 function Group({ label, emblem, children, treatment = '' }) {
   return <section className={'bks-ts-group ' + treatment}>
@@ -27,51 +26,29 @@ function Tickets({ entries, coming }) {
 
 export function TopShelfPage({ isAdmin = false, onSuggest }) {
   const { data, loading, error, reload } = useTopShelf();
-  const [show, setShow] = useState('all');
-  const [unread, setUnread] = useState(false);
+  const [params, setParams] = useSearchParams();
   const heading = <BkTitle eyebrow="Discover" title="Top Shelf" icon="top"
     note={'Prize winners, screen adaptations and critical favourites in ' + (data?.library?.name || 'your library') + '.'} />;
   if (!data) return <div className="bks-wrap bks-top-shelf">{heading}
     {loading ? <BkLoading /> : <BkError onRetry={reload}>{error}</BkError>}</div>;
 
-  const { stats, featured, groups, authors, adapted, acclaimed } = data;
-  const suggests = isAdmin && !!onSuggest;   // the AI suggestions come with the Adapted and Acclaimed backends
-  const filtered = unread || show !== 'all';
-  const result = show === 'winners' ? 'won' : 'shortlisted';
-  const known = new Map();
-  for (const group of groups) for (const entry of group.entries) {
-    known.set(entry.key, [...(known.get(entry.key) || []), ...entry.awards]);
-  }
-  function matches(entry, awards = known.get(entry.key) || entry.awards) {
-    if (unread && (entry.series ? entry.series.read >= entry.series.count : entry.book.finished)) return false;
-    return show === 'all' || awards.some(a => a.result === result) || (show === 'winners' && entry.wins > 0 && !awards.length);
-  }
-  const sections = groups.map(g => ({ ...g, entries: g.entries.map(entry => ({
-    entry, awards: entry.awards.filter(a => (g.key === 'other' || a.group === g.key) && (show === 'all' || a.result === result))
-  })).filter(({ entry, awards }) => matches(entry, awards) && (show === 'all' || awards.length)) })).filter(g => g.entries.length);
-  const screen = adapted.entries.filter(e => matches(e)), coming = adapted.coming.filter(e => matches(e));
-  const reviews = acclaimed.entries.filter(e => matches(e));
-  const spotlight = featured && matches(featured) ? featured : null;
-  const names = authors.filter(a => (!unread || sections.some(g => g.entries.some(({ entry }) => entry.author?.id === a.id)))
-    && (show === 'all' || (show === 'winners' ? a.wins : a.shortlisted) > 0));
-  const noAwards = !featured && groups.every(group => !group.entries.length);
-  const noMatches = !spotlight && !sections.length && !names.length && !screen.length && !coming.length && !reviews.length;
+  const { featured, groups, authors: names, adapted, acclaimed } = data;
+  const chapters = groups.filter(g => g.entries.length);
+  const caseKey = params.get('case');
+  const selected = chapters.find(g => g.key === caseKey);
+  if (caseKey) return <div className="bks-wrap bks-top-shelf">{heading}
+    {selected ? <CategoryBookcase key={caseKey} group={selected} /> :
+      <BkEmpty title="This shelf is empty"><Link to="/books/top-shelf">Return to Top Shelf</Link></BkEmpty>}
+  </div>;
+  const chapter = chapters.find(g => g.key === params.get('chapter'))
+    || chapters.find(g => g.entries.some(e => e.key === featured?.key)) || chapters[0];
+  const screen = adapted.entries, coming = adapted.coming, reviews = acclaimed.entries;
+  const suggests = isAdmin && !!onSuggest;
   return <div className="bks-wrap bks-top-shelf">
     {heading}
-    <div className="bks-ts-toolbar">
-      <div className="bks-ts-stats">{stats.winners} winners · {stats.shortlisted} shortlisted · {stats.awards} awards</div>
-      <div role="group" aria-label="Award result" className="bks-ts-filters">
-        {['all','winners','shortlisted'].map(value => <button key={value} type="button" aria-pressed={show === value}
-          onClick={() => setShow(value)}>{value}</button>)}
-      </div>
-      <label><input type="checkbox" checked={unread} onChange={e => setUnread(e.target.checked)} /> Unread only</label>
-    </div>
-    {spotlight && <EntryCard entry={spotlight} hero />}
-    {((!filtered && noAwards) || (filtered && noMatches)) && (filtered ? <BkEmpty title="No matching honours"><button className="bks-btn" onClick={() => {setUnread(false); setShow('all');}}>Clear filters</button></BkEmpty>
-      : <BkEmpty title="Your hall of honours awaits">Explore the books in <Link to="/books/library">your library</Link>.</BkEmpty>)}
-    {sections.map(g => <Group key={g.key} label={g.label} emblem={emblems[g.key]}>
-      <div className="bks-ts-grid">{g.entries.map(({ entry, awards }) => <EntryCard key={entry.key} entry={entry} awards={awards} />)}</div>
-    </Group>)}
+    {chapter ? <HonoursAlbum groups={chapters} group={chapter} featured={featured}
+      selectGroup={key => setParams({chapter:key}, {replace:true})} /> :
+      <BkEmpty title="Your hall of honours awaits">Explore the books in <Link to="/books/library">your library</Link>.</BkEmpty>}
     {names.length > 0 && <Group label="Acclaimed authors" emblem="quill"><div className="bks-ts-grid">{names.map(a =>
       <Link className="bks-ts-author" key={a.id} to={'/books/author/' + a.id}>
         <div className="bks-ts-fan" aria-hidden="true">{a.books.slice(0,4).map(b => <BookCover key={b.id} book={b} />)}</div>
@@ -90,3 +67,4 @@ export function TopShelfPage({ isAdmin = false, onSuggest }) {
   </div>;
 }
 export default TopShelfPage;
+

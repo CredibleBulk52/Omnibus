@@ -9,7 +9,7 @@ vi.mock('../../../App', () => ({ isAdmin: () => false }));
 let root;
 async function render(data, props = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => data })));
+  vi.stubGlobal('fetch', vi.fn(async url => ({ok:true, json:async () => url.includes('/top-shelf') ? data : url.includes('/series/') ? {books:[{id:'member',title:'Series member'}]} : {description:'A catalogue synopsis.'}})));
   const host = document.createElement('div');
   root = createRoot(host);
   await act(async () => root.render(<MemoryRouter><TopShelfPage {...props} /></MemoryRouter>));
@@ -17,22 +17,19 @@ async function render(data, props = {}) {
 }
 afterEach(() => { act(() => root?.unmount()); vi.unstubAllGlobals(); });
 
-test('renders a series as a single award entry with book-specific and series honours', async () => {
+test('spotlights the selected entry and pages through whole lecterns', async () => {
   const host = await render(sample);
-  const entries = host.querySelector('.bks-ts-group').querySelectorAll('.bks-ts-entry');
-  expect(entries.length).toBe(21);
-  expect(entries[0].textContent).toContain('Series · 6 books');
-  expect(entries[0].textContent).toContain('2 of 6 read');
-  expect(entries[0].getAttribute('aria-label')).toContain('Hugo Award for Best Novel');
-  expect(entries[1].textContent).toContain('Series honour');
-  expect(host.querySelector('.bks-ts-feature').getAttribute('href')).toBe('/books/series/4');
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'shortlisted').click());
-  await act(async () => host.querySelector('input').click());
-  expect(host.querySelector('.bks-ts-feature')).toBeNull();
-  expect(host.querySelector('.bks-ts-group a[href="/books/series/9"]')).toBeNull();
-  expect(host.querySelector('.bks-ts-group a[href="/books/book/55"]')).toBeTruthy();
-});
-test('empty library links to browsing and shows suggestion actions only for admins', async () => {
+  expect(host.querySelector('.hr-title').getAttribute('href')).toBe('/books/series/4');
+  expect(host.querySelector('.hr-synopsis').textContent).toContain('A catalogue synopsis.');
+  expect(host.querySelector('.hr-register').open).toBe(false);
+  expect(host.querySelector('.hr-register').textContent).toContain('Hugo');
+  const names = () => [...host.querySelectorAll('.lectern-plate')].map(el => el.textContent);
+  const first = names();
+  expect(first).toHaveLength(6);
+  await act(async () => host.querySelector('[aria-label="Next books"]').click());
+  expect(names()).toHaveLength(6);
+  expect(names().some(name => first.includes(name))).toBe(false);
+});test('empty library links to browsing and shows suggestion actions only for admins', async () => {
   const empty = {library:null,stats:{winners:0,shortlisted:0,awards:0},featured:null,groups:[],authors:[],adapted:{entries:[],coming:[]},acclaimed:{entries:[]}};
   const host = await render(empty);
   expect(host.textContent).toContain('Your hall of honours awaits');
@@ -45,13 +42,20 @@ test('empty library links to browsing and shows suggestion actions only for admi
   await act(async () => buttons[0].click());
   expect(onSuggest).toHaveBeenCalledWith('adapted');
 });
-test('mixed prizes retain their original categories, sources and filtered entries', async () => {
+test('opens the shared genre bookcase and returns to the selected chapter', async () => {
   const host = await render(sample);
-  const section = [...host.querySelectorAll('section')].find(s => s.querySelector('h2')?.textContent === 'More Prize Winners');
-  expect(section.querySelectorAll('.bks-ts-entry')).toHaveLength(2);
-  expect(section.querySelector('.bks-ts-entry').getAttribute('aria-label')).toContain('Sample Silver Medal');
-  expect(section.querySelector('details a').getAttribute('href')).toBe('https://example.org/sample-awards');
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'shortlisted').click());
-  expect(section.querySelectorAll('.bks-ts-entry')).toHaveLength(1);
-  expect(section.querySelector('.bks-ts-honours').textContent).toContain('shortlisted');
+  await act(async () => [...host.querySelectorAll('.hr-tabs button')].find(b => b.textContent.includes('More Prize Winners')).click());
+  expect(host.querySelector('.hr-register a').getAttribute('href')).toBe('https://example.org/sample-awards');
+  await act(async () => host.querySelector('.lectern-category').click());
+  expect(host.querySelector('.bks-bookcase-titled').getAttribute('aria-label')).toBe('More Prize Winners');
+  await act(async () => host.querySelector('.case-back').click());
+  expect(host.querySelector('.hr-tabs [aria-pressed=true]').textContent).toContain('More Prize Winners');
+});
+test('the category bookcase expands series into individual library books and deduplicates them', async () => {
+  const host = await render(sample);
+  const placard = host.querySelector('.lectern-category');
+  await act(async () => placard.click());
+  const bookcase = host.querySelector('.bks-bookcase');
+  expect(bookcase.querySelectorAll('a[href="/books/book/member"]')).toHaveLength(1);
+  expect(bookcase.querySelector('a[href^="/books/series/"]')).toBeNull();
 });
