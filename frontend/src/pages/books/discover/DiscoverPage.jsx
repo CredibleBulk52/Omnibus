@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import { BkTitle, BkLoading, BkError, BkEmpty } from '../ui';
-import { BookTile, BookCard, useCoverCheck, useRequested } from './discoverParts';
+import { BookTile, BookCard, Jacket, tagOf, useCoverCheck, useRequested } from './discoverParts';
 import './discover.css';
 
 // ─── Discover (2026-12-04; claude/BOOKS_DISCOVER.md) ───
@@ -42,6 +42,45 @@ function Shelf({ id, title, note, items, total, onOpen, flavour }) {
 
 const SECTIONS = [['prizes', 'Prize winners'], ['screen', 'On screen'], ['bestsellers', 'Best sellers']];
 
+
+function BookshopWindow({ lists, onOpen }) {
+  const [chosen, setChosen] = useState(null);
+  // Rotate across shelves so that a large prize list cannot crowd out film or best sellers.
+  const picks = new Map();
+  for (let i = 0; lists.some(list => i < list.length); i++) {
+    for (const list of lists) {
+      const book = list[i];
+      if (book && !picks.has(book.key)) picks.set(book.key, book);
+    }
+  }
+  const books = [...picks.values()];
+  const index = Math.max(0, books.findIndex(book => book.key === chosen));
+  const book = books[index];
+  return <header className="bks-dc-window">
+    <div className="bks-dc-sign">
+      <h1>Discover</h1>
+      <p>Find your next book beyond the library.</p>
+    </div>
+    {book && <div className="bks-dc-pick">
+      <button className="bks-dc-window-cover" aria-label={'View details for ' + book.title} onClick={() => onOpen(book)}>
+        <Jacket key={book.key} item={book} />
+      </button>
+      <div className="bks-dc-pick-copy">
+        <div aria-live="polite">
+          <small>{tagOf(book)}</small>
+          <h2>{book.title}</h2>
+          <p>{book.authors?.join(', ')}</p>
+          {book.blurb && <p className="bks-dc-excerpt">{book.blurb}</p>}
+        </div>
+        <div className="bks-dc-pick-actions">
+          <button onClick={() => onOpen(book)}>Book details</button>
+          {books.length > 1 && <button onClick={() => setChosen(books[(index + 1) % books.length].key)}>Another pick <span aria-hidden="true">→</span></button>}
+        </div>
+      </div>
+    </div>}
+  </header>;
+}
+
 export default function DiscoverPage({ canDownload = false }) {
   const [data, setData] = useState(null), [error, setError] = useState(''), [open, setOpen] = useState(null);
   const [requested, addRequested] = useRequested(data?.requested);
@@ -61,8 +100,8 @@ export default function DiscoverPage({ canDownload = false }) {
   const none = !counts.prizes && !counts.screen && !counts.bestsellers;
   return (
     <div className="bks-wrap bks-dc">
-      <BkTitle title="Discover" eyebrow={data.library?.name || null} icon="compass"
-        note="Books the library does not have yet: prize winners, stories on screen, and the best sellers." />
+      <BookshopWindow lists={[s.prizes?.[0]?.items || [], s.screen || [], s.bestsellers?.fiction || [],
+        s.bestsellers?.nonfiction || [], ...(s.prizes || []).slice(1).map(group => group.items)]} onOpen={setOpen} />
       <nav className="bks-dc-jump" aria-label="Discover sections">
         {SECTIONS.filter(([k]) => counts[k]).map(([k, label]) => <a key={k} href={`#dc-${k}`}>{label}</a>)}
         {data.pending > 0 && <span className="bks-dc-pending" role="status">Fetching covers…</span>}
@@ -70,7 +109,7 @@ export default function DiscoverPage({ canDownload = false }) {
       {none && <BkEmpty title="Nothing to suggest">The library has every book Discover knows about.</BkEmpty>}
 
       {counts.prizes > 0 && <section id="dc-prizes" className="bks-dc-section">
-        <h2 className="bks-dc-banner"><span>Prize winners you don't have</span></h2>
+        <h2 className="bks-dc-banner"><span>Prize winners</span></h2>
         {s.prizes.map(g => <Shelf key={g.key} id={g.id} total={g.total} title={g.label} items={g.items} onOpen={setOpen} flavour="prize" />)}
       </section>}
 

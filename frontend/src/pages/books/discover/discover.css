@@ -88,3 +88,48 @@
   .bks-dc-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 20px 12px; }
   .bks-dc-count { margin-left: 0; width: 100%; }
 }
+
+/* The shop window pairs a cloth sign with a jacket and its catalogue slip. */
+.bks-dc-window { display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1.35fr); border:1px solid var(--bk-gilt); border-radius:7px; overflow:hidden; box-shadow:0 6px 16px #0005; }
+.bks-dc-sign { position:relative; display:grid; align-content:center; padding:clamp(26px,4vw,72px); color:var(--bk-paper); background:radial-gradient(ellipse at 15% 0%,#dacb8630,transparent 65%),var(--bk-binding); }
+.bks-dc-sign::before { content:""; position:absolute; inset:8px; border:1px solid #cfb77564; pointer-events:none; }
+.bks-dc-sign h1 { margin:0; font:normal clamp(3.1rem,5.3vw,6.7rem)/1 var(--bk-serif); letter-spacing:-.055em; }
+.bks-dc-sign p { margin:1rem 0 0; font:italic clamp(1rem,1.15vw,1.32rem)/1.45 var(--bk-serif); }
+.bks-dc-sign:only-child { grid-column:1/-1; }
+.bks-dc-pick { display:grid; grid-template-columns:clamp(90px,9vw,156px) minmax(0,1fr); align-items:center; gap:clamp(16px,2.5vw,54px); padding:clamp(24px,2.7vw,52px); background:linear-gradient(105deg,#ceb998,#f5ecda 18%,#e7d9bc);color:var(--bk-paper-ink); }
+.bks-dc-window-cover { display:block;width:100%;padding:0;border:0;background:none;cursor:pointer;transform:rotate(-4deg);box-shadow:3px 2px #baa681,8px 10px 12px #48332045; }
+.bks-dc-pick-copy { min-width:0;overflow-wrap:anywhere; }
+.bks-dc-pick-copy small { color:#6f4c2e;font:650 .75rem/1.4 var(--bk-sans);letter-spacing:.075em; }
+.bks-dc-pick-copy h2 { margin:.14em 0;font:500 clamp(1.55rem,2.4vw,3rem)/1.08 var(--bk-serif);letter-spacing:-.035em; }
+.bks-dc-pick-copy p { margin:.35em 0;font:italic 1rem/1.45 var(--bk-serif); }
+.bks-dc-pick-copy .bks-dc-excerpt { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font:normal .9rem/1.5 var(--bk-sans); }
+.bks-dc-pick-actions { display:flex;flex-wrap:wrap;gap:.4rem .9rem;align-items:center;margin-top:.9rem; }
+.bks-dc-pick-actions button { padding:.55em .9em;background:#293f32;color:var(--bk-paper);border:1px solid #283e30;border-radius:4px;font:600 .85rem var(--bk-sans);cursor:pointer; }
+.bks-dc-pick-actions button+button { color:#493c2b;background:none;border-color:transparent;padding-inline:0; }
+.bks-dc-pick-actions button:hover { text-decoration:underline; }
+.bks-dc-jump { border-block-end:1px solid var(--bk-line-strong);padding-bottom:8px; }
+.bks-dc-jump a { border:0;border-radius:0;font-weight:600; }
+.bks-dc-section { --display-cloth:#354939; }
+#dc-screen { --display-cloth:#4d2e37; }
+#dc-bestsellers { --display-cloth:#293e49; }
+.bks-dc-banner { justify-content:start;align-items:center;gap:1em; }
+.bks-dc-banner::before,.bks-dc-banner span::before { display:none; }
+.bks-dc-banner::after { margin:0;background:linear-gradient(90deg,var(--bk-gilt),transparent); }
+.bks-dc-banner span { padding:0;border:none;background:none;box-shadow:none;font:500 clamp(1.7rem,2.5vw,2.8rem)/1.25 var(--bk-serif);letter-spacing:-.035em;text-transform:none; }
+.bks-dc-shelf { background:linear-gradient(160deg,var(--display-cloth),#191b1a 82%);border:1px solid #82705360;border-radius:5px;overflow:hidden;margin-block:14px 22px; }
+.bks-dc-shelf-head { margin:0;padding:14px clamp(14px,1.8vw,28px);border-bottom:1px solid #e7cda723; }
+.bks-dc-shelf-head h3 { font-size:clamp(1.05rem,1.4vw,1.5rem); }
+.bks-dc-row { padding:18px clamp(14px,1.8vw,28px);grid-auto-columns:clamp(110px,9vw,164px);gap:clamp(14px,1.6vw,26px); }
+.bks-dc-ledge { margin:0; }
+.bks-dc-shelf-tools .bks-dc-tool { color:var(--bk-paper);border-color:#aa936a78;background:#14181666; }
+@media(max-width:760px) {
+  .bks-dc-window { grid-template-columns:minmax(0,1fr); }
+  .bks-dc-sign { padding:22px 24px; }
+  .bks-dc-sign h1 { font-size:3.1rem; }
+  .bks-dc-sign p { margin-top:.35rem; }
+  .bks-dc-pick { padding:20px; }
+  .bks-dc-row { grid-auto-columns:110px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .bks-dc-book .bks-dc-img { transition:none; }
+}

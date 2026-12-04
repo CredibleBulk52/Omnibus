@@ -31,7 +31,7 @@ test('shelves under banners; a card says why; Want it finds the same title in Do
   stub({ '/api/bookshelf/discover': page,
     '/api/book-downloads/find': { books: [{ id: 'hc-9', title: 'Network Effect: A Murderbot Novel', owned: false, wanted: false }, { id: 'hc-1', title: 'Network Effects', owned: false }] } });
   await show(<DiscoverPage canDownload />);
-  expect([...host.querySelectorAll('.bks-dc-banner')].map(b => b.textContent)).toEqual(["Prize winners you don't have", 'On screen', 'Best sellers']);
+  expect([...host.querySelectorAll('.bks-dc-banner')].map(b => b.textContent)).toEqual(["Prize winners", 'On screen', 'Best sellers']);
   expect([...host.querySelectorAll('.bks-dc-tag')].map(t => t.textContent)).toEqual(['Hugo 2021 +1', 'TV series 2024', '#1 · 5 weeks']);
   expect(host.querySelector('.bks-dc-img').getAttribute('referrerpolicy')).toBe('no-referrer');
   expect(host.querySelector('.bks-cover-none .bks-cn-title').textContent).toBe('Shōgun');
@@ -93,4 +93,15 @@ test('See all: the shelf in full with its filters in the address, Load more, and
   const decade = host.querySelector('select[aria-label="Decade"]');
   await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(decade, '2020'); decade.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(urls.at(-1)).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?result=all&decade=2020&offset=0&limit=60');
+});
+
+test('the window draws across sections and opens the displayed book', async () => {
+  stub({ '/api/bookshelf/discover': page });
+  await show(<DiscoverPage />);
+  const pick = host.querySelector('.bks-dc-pick');
+  expect(pick.querySelector('h2').textContent).toBe('Network Effect');
+  await press(button('Another pick'));
+  expect(pick.querySelector('h2').textContent).toBe('Shōgun');
+  await press(button('Book details'));
+  expect(host.querySelector('[role="dialog"] h2').textContent).toBe('Shōgun');
 });
