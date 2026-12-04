@@ -130,26 +130,27 @@ test('Gutenberg\'s card links to the free copy; search by the Mood drop-down sho
   expect(host.querySelector('select[aria-label="Mood"]').value).toBe('cozy');
 });
 
-test('the window draws across sections and opens the displayed book', async () => {
+test('the window: a book with a cover and description first, the day\'s draw after it; it opens the displayed book', async () => {
   stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': page });
   await show(<DiscoverPage />);
   const pick = host.querySelector('.bks-dc-pick');
-  expect(pick.querySelector('h2').textContent).toBe('Network Effect');
-  await press(button('Another pick'));
-  expect(pick.querySelector('h2').textContent).toBe('Shōgun');
+  expect(pick.querySelector('h2').textContent).toBe('Network Effect');   // the only one dressed
+  const seen = ['Network Effect'];
+  for (let i = 0; i < 3; i++) { await press(button('Another pick')); seen.push(pick.querySelector('h2').textContent); }
+  expect([...seen].sort()).toEqual(['Moby-Dick', 'Network Effect', 'Onyx Storm', 'Shōgun']);
   await press(button('Book details'));
-  expect(host.querySelector('[role="dialog"] h2').textContent).toBe('Shōgun');
+  expect(host.querySelector('[role="dialog"] h2').textContent).toBe(seen[3]);
 });
 
 test('category filters limit the shelves and the window, and All restores browsing', async () => {
   stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': page });
   await show(<DiscoverPage />);
   const filter = label => [...host.querySelectorAll('[aria-label="Filter Discover"] button')].find(b => b.textContent === label);
-  for (const [label,id,title] of [['On screen','screen','Shōgun'], ['Widely read','reads','Onyx Storm'], ['Prize winners','prizes','Network Effect']]) {
+  for (const [label,id,titles] of [['On screen','screen',['Shōgun']], ['Widely read','reads',['Onyx Storm', 'Moby-Dick']], ['Prize winners','prizes',['Network Effect']]]) {
     await press(filter(label));
     expect(filter(label).getAttribute('aria-pressed')).toBe('true');
     expect([...host.querySelectorAll('.bks-dc-section')].map(section => section.id)).toEqual(['dc-' + id]);
-    expect(host.querySelector('.bks-dc-pick h2').textContent).toBe(title);
+    expect(titles).toContain(host.querySelector('.bks-dc-pick h2').textContent);
   }
   await press(filter('All'));
   expect(host.querySelectorAll('.bks-dc-section')).toHaveLength(3);

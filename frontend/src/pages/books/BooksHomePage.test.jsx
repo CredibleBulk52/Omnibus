@@ -27,7 +27,10 @@ async function show({ mayDownload = true, fresh = [] } = {}) {
     const values = { '/api/bookshelf/summary': { books: books.length, authors: 8, series: 1, scanning: false, rootFound: true }, '/api/bookshelf/books?sort=recent&meta=1': { books },
       '/api/bookshelf/series': { series }, '/api/bookshelf/authors': { authors },
       '/api/bookshelf/reading': { books: [] }, '/api/bookshelf/shelves/nightstand/new': { books: fresh }, '/api/bookshelf/home': { shelves: [] }, '/api/bookshelf/me/finished': { ids: ['moon1'] },
-      '/api/book-downloads/monitor/coming': coming };
+      '/api/book-downloads/monitor/coming': coming,
+      '/api/bookshelf/discover': { sections: { prizes: [{ items: [{ key: 'ne', title: 'Network Effect', cover: 'https://img/ne.jpg' }, { key: 'x', title: 'No Cover', cover: null }] }], screen: [], reads: [] } },
+      '/api/bookshelf/top-shelf': { groups: [{ entries: [{ type: 'book', book: { id: 'solo1', title: 'Solo One', hasCover: true } }, { type: 'series', series: { coverBook: { id: 'moon1', title: 'Moon 1', hasCover: true } } }] }],
+        adapted: { entries: [{ type: 'book', book: { id: 'jones', title: 'By Jones', hasCover: false } }] } } };
     return { ok: true, json: async () => values[url] ?? {} };
   }));
   const host = document.createElement('div'), root = createRoot(host);
@@ -55,9 +58,12 @@ test('the home page opens both Libraries, lists new books beside the shelves, an
     expect(list.querySelector('.bks-releases-foot').getAttribute('href')).toBe('/books/downloads?tab=series');
     // The shelves and panels stand in the column beside it.
     expect(host.querySelector('.bks-home-main section[aria-labelledby="bks-new"]')).not.toBe(null);
-    // Feature panels, Top Shelf marked as coming.
-    expect([...host.querySelectorAll('.bks-home-main .bks-promos.has-4 .bks-promo')].map(p => p.getAttribute('href'))).toEqual(['/books/series', '/books/shelves', '/books/downloads?tab=series', '/books/top-shelf']);
-    expect(host.querySelector('.bks-promo[href="/books/top-shelf"] .bks-promo-soon').textContent).toBe('Coming soon');
+    // Feature panels: Discover in Downloads' place, with covers of books the library does not have; the Top Shelf's
+    // covers are the library's books on the Top Shelf (2026-12-04).
+    expect([...host.querySelectorAll('.bks-home-main .bks-promos.has-4 .bks-promo')].map(p => p.getAttribute('href'))).toEqual(['/books/series', '/books/shelves', '/books/discover', '/books/top-shelf']);
+    expect([...host.querySelectorAll('.bks-promo[href="/books/discover"] img')].map(i => i.getAttribute('src'))).toEqual(['https://img/ne.jpg']);
+    expect([...host.querySelectorAll('.bks-promo[href="/books/top-shelf"] img')].map(i => i.getAttribute('src')).sort()).toEqual(['/api/bookshelf/covers/moon1', '/api/bookshelf/covers/solo1']);
+    expect(host.querySelector('.bks-promo-soon')).toBe(null);
     // A series begun and not finished; two shelves of five books or more from the Non-fiction Library, from two subjects.
     expect(host.querySelector('section[aria-labelledby="bks-series"] .bks-kicker').textContent).toBe('Where you left off, and more');
     const shelves = [...host.querySelectorAll('section[aria-labelledby="bks-subjects"] .bks-display-shelf')].map(e => [e.querySelector('.bks-banner-plaque').getAttribute('href'), e.querySelector('.bks-banner-sub').textContent]);
@@ -72,13 +78,13 @@ test('the home page opens both Libraries, lists new books beside the shelves, an
   } finally { done(); }
 });
 
-test('a reader who may not download sees no Coming soon and no Following panel', async () => {
+test('a reader who may not download sees no Coming soon; Discover is still offered', async () => {
   const { host, asked, done } = await show({ mayDownload: false });
   try {
     expect(asked).not.toContain('/api/book-downloads/monitor/coming');
     expect([...host.querySelectorAll('.bks-release-list h3')].map(h => h.textContent)).toEqual(['Recently released']);
     expect(host.querySelector('.bks-releases-foot')).toBe(null);
-    expect([...host.querySelectorAll('.bks-promos.has-3 .bks-promo')].map(p => p.getAttribute('href'))).toEqual(['/books/series', '/books/shelves', '/books/top-shelf']);
+    expect([...host.querySelectorAll('.bks-promos.has-4 .bks-promo')].map(p => p.getAttribute('href'))).toEqual(['/books/series', '/books/shelves', '/books/discover', '/books/top-shelf']);
   } finally { done(); }
 });
 

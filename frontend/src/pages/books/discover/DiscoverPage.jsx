@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import { BkTitle, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookTile, BookCard, Jacket, tagOf, useCoverCheck, useRequested } from './discoverParts';
+import { dailyOrder } from '../shelfDisplay';
 import './discover.css';
 
 // ─── Discover (2026-12-04; claude/BOOKS_DISCOVER.md) ───
@@ -68,7 +69,11 @@ function BookshopWindow({ lists, onOpen }) {
       if (book && !picks.has(book.key)) picks.set(book.key, book);
     }
   }
-  const books = [...picks.values()];
+  // A new pick each day, drawn at random rather than down the list (user, 2026-12-04), books with a cover and a
+  // description first; Another pick goes on through the same day's draw.
+  const all = [...picks.values()];
+  const dressed = all.filter(b => b.cover && b.blurb);
+  const books = [...dailyOrder(dressed, 'discover-window', { idOf: b => b.key }), ...dailyOrder(all.filter(b => !(b.cover && b.blurb)), 'discover-window', { idOf: b => b.key })];
   const index = Math.max(0, books.findIndex(book => book.key === chosen));
   const book = books[index];
   return <header className="bks-dc-window">

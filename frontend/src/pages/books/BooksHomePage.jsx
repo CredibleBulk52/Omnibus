@@ -16,7 +16,7 @@ import './booksHome.css';
 //   then two columns, as on the comics home (user, later that day): at the left New books, a list (Coming soon from
 //   followed series and authors, then Recently released, the library's newest publications); at the right
 //   New on the shelves (one book per series or author, so one import does not fill it), the feature panels
-//   (Series in order, My Shelves, Following, Top Shelf), the library's own shelves, two Series to pick up (the ones
+//   (Series in order, My Shelves, Discover, Top Shelf), the library's own shelves, two Series to pick up (the ones
 //   begun first) and two shelves from the Non-fiction Library, new each day;
 //   Authors, as a card drawer, across the page.
 // A narrow screen has one column, and New books is a rail.
@@ -50,6 +50,21 @@ export default function BooksHomePage() {
   // New in your series (2026-12-01): books that joined a series on this reader's Nightstand.
   const [fresh, setFresh] = useState([]);
   useEffect(() => { getJson('/api/bookshelf/shelves/nightstand/new').then(d => setFresh(d.books || []), () => {}); }, []);
+  // The Discover and Top Shelf panels' covers (2026-12-04, user): books the library does not have, from Discover; the
+  // library's own books that are on the Top Shelf (award winners and books on screen).
+  const [discoverArt, setDiscoverArt] = useState([]), [topArt, setTopArt] = useState([]);
+  useEffect(() => {
+    getJson('/api/bookshelf/discover').then(d => {
+      const s = d.sections || {};
+      const all = [...(s.prizes || []).flatMap(g => g.items), ...(s.screen || []), ...(s.reads || []).flatMap(r => r.items)].filter(b => /^https:\/\//.test(b.cover || ''));
+      setDiscoverArt(dailyOrder([...new Map(all.map(b => [b.key, b])).values()], 'promo-discover', { idOf: b => b.key }).slice(0, 3));
+    }, () => {});
+    getJson('/api/bookshelf/top-shelf').then(d => {
+      const entries = [...(d.groups || []).flatMap(g => g.entries || []), ...(d.adapted?.entries || [])];
+      const covers = entries.map(e => e.book || e.series?.coverBook).filter(b => b?.hasCover);
+      setTopArt(dailyOrder([...new Map(covers.map(b => [b.id, b])).values()], 'promo-top').slice(0, 3));
+    }, () => {});
+  }, []);
   // Library shelves an admin put on Home (2026-12-01, shelves stage 3), each a row, in the admin's order.
   const [libShelves, setLibShelves] = useState([]);
   const loadLibShelves = useCallback(() => getJson('/api/bookshelf/home').then(d => setLibShelves(d.shelves || []), () => {}), []);
@@ -119,10 +134,11 @@ export default function BooksHomePage() {
       art: (dailyOrder(withArt, 'promo-series')[0]?.entries || []).filter(b => b.hasCover).slice(0, 3) },
     { key: 'shelves', tone: 'oxblood', to: '/books/shelves', kicker: 'My Shelves', title: 'Keep the next one close.', text: 'Your Nightstand, shelves you make and share, and the library’s own.', cta: 'Open My Shelves',
       art: reading.filter(b => b.hasCover !== false).length >= 2 ? reading.slice(0, 3).map(b => ({ ...b, hasCover: b.hasCover ?? true })) : art('promo-shelves') },
-    canDownload && { key: 'follow', tone: 'navy', to: '/books/downloads?tab=series', kicker: 'Downloads', title: 'Never miss the next book.', text: 'Follow a series or an author and new books arrive on their own.', cta: 'Follow a series',
-      art: art('promo-follow', covered.filter(b => b.series)) },
-    { key: 'top', tone: 'umber', to: '/books/top-shelf', kicker: 'Top Shelf', soon: true, title: 'The best of the stacks.', text: 'Award winners, essentials and picks for this library.', cta: 'See what is planned',
-      art: art('promo-top') },
+    // Discover in Downloads' place (2026-12-04, user), for every reader: covers of books the library does not have.
+    { key: 'discover', tone: 'navy', to: '/books/discover', kicker: 'Discover', title: 'Find your next book.', text: 'Prize winners, stories on screen and widely read books the library does not have yet.', cta: 'Open Discover',
+      art: discoverArt },
+    { key: 'top', tone: 'umber', to: '/books/top-shelf', kicker: 'Top Shelf', title: 'The best of the stacks.', text: 'The award winners and books on screen already in this library.', cta: 'Open the Top Shelf',
+      art: topArt },
   ].filter(Boolean);
   return (
     <>
@@ -185,7 +201,9 @@ export default function BooksHomePage() {
                   <span>{p.text}</span>
                   <span className="bks-promo-cta">{p.cta}<span aria-hidden="true"> ›</span></span>
                 </span>
-                {p.art.length > 0 && <span className={`bks-promo-art has-${Math.min(3, p.art.length)}`} aria-hidden="true">{p.art.slice(0, 3).map(b => <BookCover key={b.id} book={b} />)}</span>}
+                {p.art.length > 0 && <span className={`bks-promo-art has-${Math.min(3, p.art.length)}`} aria-hidden="true">{p.art.slice(0, 3).map(b => (b.key && b.cover
+                  ? <img key={b.key} className="bks-cover" src={b.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />
+                  : <BookCover key={b.id} book={b} />))}</span>}
               </Link>)}
             </section>
 
