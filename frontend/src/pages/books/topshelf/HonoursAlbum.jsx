@@ -19,7 +19,7 @@ const fabric = key => fabrics[key] || fabrics.other;
 const coverOf = entry => entry.series?.coverBook || entry.book;
 const hrefOf = entry => entry.series ? '/books/series/' + entry.series.id : '/books/book/' + entry.book.id;
 
-function SpotlightReading({ entry }) {
+export function SpotlightReading({ entry, awards = [] }) {
   const volume = coverOf(entry);
   const [metadata, setMetadata] = useState(null);
   const [seriesDescription, setSeriesDescription] = useState('');
@@ -66,6 +66,10 @@ function SpotlightReading({ entry }) {
     {long && <button className="hr-read-more" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? 'Show less' : 'Read full summary'}
     </button>}
+      {awards.length > 0 && <details className="hr-register"><summary>Awards &amp; sources</summary>
+        <ul className="hr-roll">{awards.map((a,i) => <li key={i}><small>{a.result === 'won' ? 'Winner' : a.result}</small>
+          <span>{/^https?:\/\//i.test(a.source) ? <a href={a.source} target="_blank" rel="noreferrer">{awardText(a,entry.series)}</a> : awardText(a,entry.series)}</span></li>)}</ul>
+      </details>}
   </>;
 }
 function Spotlight({ entry, group, index }) {
@@ -87,11 +91,7 @@ function Spotlight({ entry, group, index }) {
       <small className="hr-chapter">{group.label}</small><h3><Link className="hr-title" to={hrefOf(entry)}>{entry.title}</Link></h3>
       <p className="hr-by">{entry.author?.name}</p>
       <div key={entry.key} className="hr-reading" tabIndex={0} role="region" aria-label="Synopsis and awards">
-        <SpotlightReading entry={entry} />
-      {awards.length > 0 && <details className="hr-register"><summary>Awards &amp; sources</summary>
-        <ul className="hr-roll">{awards.map((a,i) => <li key={i}><small>{a.result === 'won' ? 'Winner' : a.result}</small>
-          <span>{/^https?:\/\//i.test(a.source) ? <a href={a.source} target="_blank" rel="noreferrer">{awardText(a,entry.series)}</a> : awardText(a,entry.series)}</span></li>)}</ul>
-      </details>}
+        <SpotlightReading entry={entry} awards={awards} />
       </div>
       <div className="hr-foot"><span>Folio {String(index+1).padStart(2,'0')}</span></div>
     </div>

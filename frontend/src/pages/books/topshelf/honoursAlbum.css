@@ -17,7 +17,7 @@
 .hr-tabs button{position:relative;display:inline-flex;align-items:center;gap:8px;border:1px solid #75634e;border-bottom:0;color:#ecdfcb;background:linear-gradient(100deg,#0002,transparent 50%),var(--tab-fabric);box-shadow:inset 0 1px #fff2;transform:translateY(3px);padding:8px 14px 10px}
 .hr-tabs [aria-pressed=true]{background:linear-gradient(110deg,#ffffff0c,#ffffff13),var(--tab-fabric);border-color:#c2a36d;box-shadow:inset 0 3px #d0b27a;transform:none;padding:13px 17px 11px;color:#ffefc7}
 .hr-mark{font:22px Georgia;color:#ecd198}
-.hr-paper .hr-synopsis{font:clamp(15px,1.55cqi,21px)/1.5 var(--bk-serif);max-width:48ch;color:#473729;margin:10px 0 20px}
+:is(.hr-paper, .screen-paper) .hr-synopsis{font:clamp(15px,1.55cqi,21px)/1.5 var(--bk-serif);max-width:48ch;color:#473729;margin:10px 0 20px}
 .hr-register{border-block:1px solid #b5a282;padding:9px 0;color:#4a3728;font:500 14px var(--bk-sans)}
 .hr-register summary{cursor:pointer}
 .hr-foot{justify-content:end;margin-top:16px}
@@ -71,7 +71,7 @@
 .hr-mat { min-height: 0; }
 .hr-paper { overflow: auto; min-height: 0; scrollbar-gutter: stable; }
 .hr-paper > * { flex-shrink: 0; }
-.hr-paper .hr-synopsis { max-width: 62ch; }
+:is(.hr-paper, .screen-paper) .hr-synopsis { max-width: 62ch; }
 .hr-leaf-host { position:absolute; inset:0; overflow:clip; pointer-events:none; }
 .hr-turning-leaf {
   position:absolute; margin:0; box-sizing:border-box; transform-origin:left center;
@@ -123,3 +123,5 @@
 .hr-book-actions .bks-btn.bks-nightstand-btn { background:transparent; color:#4a3520; border-color:#a5844f; }
 .hr-book-actions .bks-btn.bks-nightstand-btn.is-on, .bks-shell .hr-book-actions a.bks-nightstand-btn.is-on { background:#e0b46a33; color:#5b3f1c; border-color:#a5844f; }
 .hr-book-actions :is(.bks-read-where,.bks-read-device,.bks-nightstand-note,.bks-nightstand-series) { color:#67492c; }
+
+.screen-reading { margin-top:1rem; }

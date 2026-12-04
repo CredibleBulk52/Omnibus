@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BookCover } from '../BookCard';
-import { LecternShelf } from './HonoursAlbum';
+import { LecternShelf, SpotlightReading } from './HonoursAlbum';
 import './screeningRoom.css';
 
 function Credit({ credit }) {
@@ -40,6 +40,9 @@ export default function ScreeningRoom({ group }) {
           <small>Screening program · {entry.series ? 'Series' : 'Book'}</small>
           <h3>{entry.title}</h3>
           {entry.author?.id ? <Link to={'/books/author/' + entry.author.id}>{entry.author.name}</Link> : entry.author?.name}
+          <div className="hr-reading screen-reading">
+            <SpotlightReading entry={entry} awards={entry.awards} />
+          </div>
           <Credits credits={credits.slice(0,2)} />
           {credits.length > 2 && <details><summary>Earlier adaptations ({credits.length - 2})</summary>
             <Credits credits={credits.slice(2)} /></details>}

@@ -97,7 +97,7 @@ test('screening room switches programs, links volume credits and closes earlier 
   const room = host.querySelector('.screen-room');
   expect(room.querySelector('.screen-paper a[href="/books/book/two"]').textContent).toBe('Second volume');
   expect(room.querySelector('.screen-credit a[target="_blank"]').getAttribute('href')).toBe(credit.source);
-  const earlier = room.querySelector('details');
+  const earlier = room.querySelector('.screen-paper > details');
   earlier.open = true;
   expect(earlier.textContent).toContain('Earlier film');
   await act(async () => room.querySelector('[aria-label="Show Another book"]').click());
@@ -105,4 +105,29 @@ test('screening room switches programs, links volume credits and closes earlier 
   expect(room.querySelector('details')).toBeNull();
   expect(room.querySelector('.screen-open').getAttribute('href')).toBe('/books/book/test');
   expect(host.textContent).not.toContain('Critically acclaimed');
+});
+
+test('cinema shows the selected series synopsis, prizes and reading actions for its displayed volume', async () => {
+  const entry = sample.adapted.entries[0];
+  const id = entry.series.coverBook.id;
+  const seriesSummary = 'A tale of the outer planets. '.repeat(18) + 'Last sentence.';
+  let added;
+  const host = await render(sample, {}, '', (url, opts) => {
+    if (url === '/api/bookshelf/series/' + entry.series.id) return {description:seriesSummary};
+    if (url.endsWith('/books/' + id)) return {copies:[{format:'epub'}]};
+    if (url.endsWith('/' + id + '/reading')) return {place:{fraction:.25}};
+    if (url.endsWith('/' + id + '/shelves')) return {shelves:[{kind:'nightstand',hasBook:!!added}]};
+    if (url.endsWith('/nightstand/items')) {
+      added = JSON.parse(opts.body);
+      return {added:true};
+    }
+  });
+  const paper = host.querySelector('.screen-paper');
+  expect(paper.querySelector('.bks-read-btn').textContent).toContain('Continue reading · 25%');
+  expect(paper.querySelector('.hr-synopsis').textContent).not.toContain('Last sentence.');
+  await act(async () => paper.querySelector('.hr-read-more').click());
+  expect(paper.querySelector('.hr-synopsis').textContent).toContain('Last sentence.');
+  await act(async () => paper.querySelector('.bks-nightstand-btn').click());
+  expect(added).toEqual({type:'book',id});
+  expect(paper.querySelector('.screen-credit')).toBeTruthy();
 });
