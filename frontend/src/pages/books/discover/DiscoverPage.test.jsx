@@ -98,7 +98,7 @@ test('See all: the shelf in full with its filters in the address, Load more, and
   expect(urls.at(-1)).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?result=all&decade=2020&offset=0&limit=60');
 });
 
-test('Gutenberg\'s card links to the free copy; search by a mood chip shows what matched', async () => {
+test('Gutenberg\'s card links to the free copy; search by the Mood drop-down shows what matched', async () => {
   const urls = [];
   stub({ '/api/bookshelf/discover/search': url => { urls.push(url); return /q=/.test(url)
     ? { q: 'cozy', total: 1, offset: 0, items: [{ key: 'h', title: 'The Hobbit', authors: ['J. R. R. Tolkien'], readers: 80000, matched: ['Mood: cozy'], moods: ['cozy'], genres: ['Fantasy'], cover: null }] }
@@ -109,12 +109,15 @@ test('Gutenberg\'s card links to the free copy; search by a mood chip shows what
   const free = [...host.querySelectorAll('.bks-dc-hc')].find(a => a.textContent.startsWith('Free at Project Gutenberg'));
   expect(free.getAttribute('href')).toBe('https://www.gutenberg.org/ebooks/2701');
   await press(host.querySelector('.bks-dc-close'));
-  expect([...host.querySelectorAll('.bks-dc-chips button')].map(b => b.textContent)).toEqual(['cozy', 'dark', 'Fantasy']);
-  await press(button('cozy'));
+  const mood = host.querySelector('select[aria-label="Mood"]');
+  expect([...mood.options].map(o => o.textContent)).toEqual(['Mood', 'cozy (40)', 'dark (30)']);
+  expect([...host.querySelector('select[aria-label="Genre"]').options].map(o => o.textContent)).toEqual(['Genre', 'Fantasy (90)']);
+  await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(mood, 'cozy'); mood.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(urls.at(-1)).toBe('/api/bookshelf/discover/search?q=mood%3Acozy');
   expect(host.querySelector('.bks-dc-search .bks-dc-tag').textContent).toBe('cozy');
   expect(host.querySelector('.bks-dc-search .bks-dc-count').textContent).toBe('1 book for “cozy”');
   expect(host.querySelector('.bks-dc-banner')).toBeNull();
+  expect(host.querySelector('select[aria-label="Mood"]').value).toBe('cozy');
 });
 
 test('the window draws across sections and opens the displayed book', async () => {

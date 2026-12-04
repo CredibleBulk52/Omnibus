@@ -363,7 +363,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const phrase = fold(q).trim();
     const tally = (pick, n) => [...all.reduce((m, i) => { for (const v of pick(i) || []) m.set(v, (m.get(v) || 0) + 1); return m; }, new Map())]
       .filter(([v]) => v.length <= 30).sort((a, b) => b[1] - a[1]).slice(0, n).map(([value, n2]) => ({ value, n: n2 }));
-    const suggestions = { moods: tally(i => i.moods, 14), genres: tally(i => i.genres, 18) };
+    const suggestions = { moods: tally(i => i.moods, 40), genres: tally(i => i.genres, 60) };   // drop-downs, most common first
     // "mood:dark", "genre:space opera" (the chips): that mood or genre only.
     const only = /^\s*(mood|genre)\s*:\s*(.+?)\s*$/i.exec(String(q));
     if (only) {

@@ -12,7 +12,7 @@ import './discover.css';
 // Want it (readers who may download) or Request it. Each shelf has Shuffle (a random draw from the shelf's full list)
 // and See all (the full list with filters: DiscoverShelfPage). Widely read (2026-12-04): NYT number ones since 1950,
 // Hardcover Most Read and Gutenberg Classics. Search: titles, authors and Hardcover's genres and moods, with the most
-// common moods and genres as chips; the words live in the address (?q=).
+// common moods and genres in two drop-downs (user, 2026-12-04: not long rows of chips); the words live in the address (?q=).
 
 // A shelf: its heading, Shuffle / Newest, See all, and the row of books on a wooden ledge.
 function Shelf({ id, title, note, items, total, onOpen, flavour }) {
@@ -83,7 +83,7 @@ function BookshopWindow({ lists, onOpen }) {
   </header>;
 }
 
-// The search: a box, chips of moods and genres, and the books found (60 at a time).
+// The search: a box, a Mood and a Genre drop-down, and the books found (60 at a time).
 function DiscoverSearch({ q, setQ, onOpen }) {
   const [text, setText] = useState(q);
   const [found, setFound] = useState(null), [chips, setChips] = useState(null), [more, setMore] = useState(false);
@@ -102,18 +102,23 @@ function DiscoverSearch({ q, setQ, onOpen }) {
     try { const d = await getJson(`/api/bookshelf/discover/search?q=${encodeURIComponent(q)}&offset=${found.items.length}`); setFound(cur => ({ ...d, items: [...cur.items, ...d.items] })); } catch { /* try again */ }
     setMore(false);
   }
-  // A chip searches that mood or genre only ("mood:dark"); typed words also search titles and authors.
-  const chip = (field, v) => { const term = `${field}:${v}`; return <button key={term} type="button" className="bks-dc-chip" aria-pressed={q.toLowerCase() === term.toLowerCase()} onClick={() => { setText(term); setQ(term); }}>{v}</button>; };
+  // A drop-down searches that mood or genre only ("mood:dark"); typed words also search titles and authors.
+  const pick = (field, v) => { const term = v ? `${field}:${v}` : ''; setText(term); setQ(term); };
+  const chosen = field => { const m = new RegExp(`^${field}:(.+)$`, 'i').exec(q); return m ? m[1] : ''; };
+  const menu = (field, label, list) => (list?.length > 0 || chosen(field)) && (
+    <select aria-label={label} value={chosen(field)} onChange={e => pick(field, e.target.value)}>
+      <option value="">{label}</option>
+      {chosen(field) && !(list || []).some(x => x.value === chosen(field)) && <option value={chosen(field)}>{chosen(field)}</option>}
+      {(list || []).map(x => <option key={x.value} value={x.value}>{x.value} ({x.n})</option>)}
+    </select>);
   return (
     <section className="bks-dc-search" aria-label="Search Discover">
       <div className="bks-dc-searchbox">
         <input type="search" value={text} onChange={e => setText(e.target.value)} placeholder="Search moods, genres, titles, authors…" aria-label="Search Discover" />
+        {menu('mood', 'Mood', chips?.moods)}
+        {menu('genre', 'Genre', chips?.genres)}
         {text && <button type="button" className="bks-dc-tool" onClick={() => { setText(''); setQ(''); }}>Clear</button>}
       </div>
-      {chips && !q && (chips.moods.length > 0 || chips.genres.length > 0) && <div className="bks-dc-chips">
-        {chips.moods.length > 0 && <p><span>Moods</span>{chips.moods.map(m => chip('mood', m.value))}</p>}
-        {chips.genres.length > 0 && <p><span>Genres</span>{chips.genres.map(g => chip('genre', g.value))}</p>}
-      </div>}
       {q && (!found ? <BkLoading label="Searching…" /> : found.error ? <BkError>{found.error}</BkError> : !found.items.length
         ? <BkEmpty title="Nothing found">Moods and genres come from Hardcover and fill in as Discover looks books up.</BkEmpty>
         : <>
