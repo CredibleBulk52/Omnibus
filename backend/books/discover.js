@@ -10,17 +10,23 @@
 // A book counts as in the library when a book there has the same title (or the part before a subtitle) and an author
 // with the same surname — the same test as Top Shelf's.
 //
-// Covers and blurbs (user: from Hardcover, cached): each book is looked up once on Hardcover by title and author (the
-// same source and token as the lookups; the lookup lane spaces the requests) and the answer kept in
-// book_discover_meta — found for 60 days, not found for 14. Books not looked up yet are named in `pending`; a slow
-// background pass asks for up to 30 of them each time the page is opened and every 5 minutes on its own.
-// Until then the page draws a cloth binding.
+// Covers and blurbs (user: from Hardcover, cached): each book is looked up once (the same sources and token as the
+// lookups; the lookup lane spaces the requests within each source's limit) and the answer kept in book_discover_meta —
+// found for 60 days, not found for 14, a failed search for 1. Books not looked up yet are named in `pending`; a slow
+// background pass asks about up to 30 of them each time the page is opened and every 5 minutes on its own. Until then
+// the page draws a cloth binding. The order (user, 2026-12-04: more coverage):
+//   1. Hardcover by title and author: the same title (or the part before a subtitle), an author of the same surname.
+//   2. The title is a series' name (Wikidata's "Tales of Dunk and Egg", "Harry Potter"): a hit of that series, else
+//      Hardcover's series by that name and author → its most read book.
+//   3. Open Library, then Google Books, for whatever is still missing (cover, description), or everything when
+//      Hardcover had nothing, failed, or cannot be asked (no token, its limit, an outage).
 //
 // GET /api/bookshelf/discover → { library, sections: { prizes: [{ key, label, items }], screen: [items],
 //   bestsellers: { fiction: [items], nonfiction: [items] } }, pending, requested: [lowercased titles] }
 // item: { key, title, authors, year, cover, blurb, hardcover: url|null, awards?: [{ short, name, year }],
 //   adaptations?: [{ title, kind, year }], weeks?, firstWeek?, kind? }
-const { titleKey, surname, mainPart } = require('./topShelf');
+const { titleKey, surname, mainPart, seriesKey } = require('./topShelf');
+const { looksForeign } = require('./language');
 const { synopsisOf } = require('./bookCards');
 const { isBook } = require('./adaptations');
 
@@ -35,10 +41,12 @@ const GROUP_LABEL = { sf_fantasy: 'Science fiction & fantasy prize winners', hor
   literary: 'Literary prize winners', nonfiction: 'Non-fiction prize winners' };
 const keyOf = (title, authors) => `${titleKey(mainPart(title))}|${surname((authors || [])[0] || '')}`;
 
-function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, hardcover = null, logger = null, now = () => new Date(), auto = true }) {
+function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, hardcover = null, openlibrary = null, google = null, logger = null, now = () => new Date(), auto = true }) {
   db.exec('CREATE TABLE IF NOT EXISTS book_discover_meta (key TEXT PRIMARY KEY, data TEXT, found INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL)');
   const metaOf = db.prepare('SELECT data, found, fetched_at FROM book_discover_meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR REPLACE INTO book_discover_meta (key, data, found, fetched_at) VALUES (?, ?, ?, ?)');
+  // Books not found before the series and Open Library / Google steps (2026-12-04): asked again once.
+  if (!metaOf.get('#resolver-2')) db.transaction(() => { db.exec('DELETE FROM book_discover_meta WHERE found <= 0'); putMeta.run('#resolver-2', null, 0, Date.now()); })();
 
   // The library's books by title key → [Set of author surnames] (optionally one library).
   function libraryIndex(lib) {
@@ -61,40 +69,79 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const row = metaOf.get(item.key);
     if (!fresh(row)) pending.push(item);
     const m = row?.found > 0 ? JSON.parse(row.data) : null;
-    return { ...item, cover: m?.cover || null, blurb: m?.blurb || null, hardcover: m?.url || null, readers: m?.readers ?? null };
+    return { ...item, cover: m?.cover || null, blurb: m?.blurb || null, link: m?.url || null, linkSource: m?.url ? m.source || 'hardcover' : null, readers: m?.readers ?? null };
+  }
+
+  const https = u => (/^https:\/\//.test(u || '') ? u : null);
+  const pop = h => Number(h.popularity || h.readers || 0);
+  // The most read, one with a cover first.
+  // The same series, or one name the other's start ("The Enola Holmes Mysteries" and Hardcover's "Enola Holmes").
+  const sameSeries = (a, b) => { const x = seriesKey(a), y = seriesKey(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(`${y} `) || y.startsWith(`${x} `)))); };
+  const best = list => [...list].sort((a, b) => (!!https(b.coverUrl) - !!https(a.coverUrl)) || pop(b) - pop(a))[0] || null;
+
+  // One book → { data, failed }: data { cover, blurb, url, source, readers, year } or null; failed when a source
+  // could not answer (the book is asked about again the next day). state.hardcoverDown: stop asking Hardcover this pass.
+  async function resolve(it, state) {
+    const author = (it.authors || [])[0] || '';
+    const sn = new Set((it.authors || []).map(surname));
+    const want = new Set([titleKey(it.title), titleKey(mainPart(it.title))]);
+    const sameTitle = h => want.has(titleKey(h.title)) || want.has(titleKey(mainPart(h.title)));
+    const byAuthor = h => (h.authors || []).some(a => sn.has(surname(a.name)));
+    let got = null, failed = false;
+    if (hardcover && !state.hardcoverDown) {
+      try {
+        const hits = await hardcover.search({ title: it.title, author, limit: 5 });
+        const err = hits.find(h => h.error);
+        if (err) throw new Error(err.error);
+        const mine = hits.filter(byAuthor);
+        got = best(mine.filter(sameTitle));
+        if (!got) got = best(mine.filter(h => (h.series || []).some(x => sameSeries(x.name, it.title))));
+        if (!got && hardcover.findGroups) {
+          const groups = (await hardcover.findGroups('series', mainPart(it.title))).filter(g => !g.foreign && sameSeries(g.name, it.title) && (!g.author || sn.has(surname(g.author))));
+          const g = groups.sort((a, b) => b.readers - a.readers)[0];
+          if (g) got = best((await hardcover.groupBooks('series', g.id)).filter(b => byAuthor(b) && !b.compilation && !b.duplicateOf && !looksForeign(b.title)));
+        }
+      } catch (e) {
+        if (STOPS.test(e.message)) { state.hardcoverDown = e.message; logger?.warn?.('books-discover', 'Hardcover could not be asked; trying Open Library and Google Books', { error: e.message }); }
+        else failed = true;
+      }
+    }
+    let data = got ? { cover: https(got.coverUrl), blurb: synopsisOf(got.description, 900), url: got.url || null, source: 'hardcover', readers: pop(got) || null, year: got.firstPublished || null } : null;
+    // Open Library, then Google Books, for what is still missing.
+    for (const [source, src] of [['openlibrary', openlibrary], ['google', google]]) {
+      if (!src || (data?.cover && data?.blurb)) continue;
+      try {
+        let h = best((await src.search({ title: mainPart(it.title), author, limit: 5 })).filter(x => sameTitle(x) && byAuthor(x)));
+        if (!h) continue;
+        if (!h.description && !data?.blurb && src.details) { try { h = await src.details(h); } catch { /* the cover alone */ } }
+        data ||= { cover: null, blurb: null, url: null, source, readers: null, year: null };
+        if (!data.cover && https(h.coverUrl)) data.cover = https(h.coverUrl);
+        if (!data.blurb && h.description) data.blurb = synopsisOf(h.description, 900);
+        if (!data.url && h.url) { data.url = h.url; data.source = source; }
+        if (!data.year && h.firstPublished) data.year = Number(String(h.firstPublished).slice(0, 4)) || null;
+      } catch { failed = true; }
+    }
+    if (data && !got && !data.cover && !data.blurb) data = null;
+    return { data, failed: !data && (failed || !!state.hardcoverDown) };
   }
 
   let asking = false;
-  // Hardcover by title and author → the record with the same title (or the part before a subtitle) and an author of
-  // the same surname, the most read of those.
   async function ask(items) {
-    if (asking || !hardcover) return;
+    if (asking || !(hardcover || openlibrary || google)) return;
     asking = true;
     let fails = 0;
+    const state = {};
     try {
       for (const it of items.slice(0, ASK_EACH_VISIT)) {
-        let hits = [];
-        try {
-          hits = await hardcover.search({ title: it.title, author: (it.authors || [])[0] || '', limit: 5 });
-          const err = hits.find(h => h.error);
-          if (err) throw new Error(err.error);
-        } catch (e) {
-          // No token, a limit or an outage: stop, and remember nothing (the books are asked about next time).
-          if (STOPS.test(e.message)) { logger?.warn?.('books-discover', 'Hardcover could not be asked; covers wait', { error: e.message }); break; }
-          // One book's search failed (Hardcover: "Search failed. Please try again."): that book again tomorrow, the
-          // rest now; a few in a row and the pass stops.
-          putMeta.run(it.key, null, -1, Date.now());
-          if (++fails >= MAX_FAILS) { logger?.warn?.('books-discover', `Hardcover's search failed for ${fails} books in a row; covers wait`, { error: e.message, title: it.title }); break; }
-          continue;
-        }
-        fails = 0;
-        const sn = new Set((it.authors || []).map(surname));
-        const want = new Set([titleKey(it.title), titleKey(mainPart(it.title))]);
-        const best = hits.filter(h => (want.has(titleKey(h.title)) || want.has(titleKey(mainPart(h.title)))) && (h.authors || []).some(a => sn.has(surname(a.name))))
-          .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
-        const data = best ? { cover: /^https:\/\//.test(best.coverUrl || '') ? best.coverUrl : null, blurb: synopsisOf(best.description, 900), url: best.url || null,
-          readers: best.popularity || null, year: best.firstPublished || null } : null;
-        putMeta.run(it.key, data ? JSON.stringify(data) : null, data ? 1 : 0, Date.now());
+        // Hardcover out and nothing else to ask: stop, and remember nothing (the books are asked about next time).
+        if (state.hardcoverDown && !openlibrary && !google) break;
+        const { data, failed } = await resolve(it, state);
+        if (state.hardcoverDown && !openlibrary && !google) break;
+        if (data) { putMeta.run(it.key, JSON.stringify(data), 1, Date.now()); fails = 0; continue; }
+        // Not found anywhere: again in 14 days. A source failed: again tomorrow, the rest now; a few in a row stop the pass.
+        putMeta.run(it.key, null, failed ? -1 : 0, Date.now());
+        if (!failed) { fails = 0; continue; }
+        if (++fails >= MAX_FAILS) { logger?.warn?.('books-discover', `Covers could not be looked up for ${fails} books in a row; they wait`, { title: it.title }); break; }
       }
     } finally { asking = false; }
   }
@@ -164,8 +211,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   return { page, ask, keyOf, startTimer };
 }
 
-function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover, logger }) {
-  const D = createDiscover({ db, topShelf, adaptations, bestsellers, hardcover, logger });
+function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover, openlibrary = null, google = null, logger }) {
+  const D = createDiscover({ db, topShelf, adaptations, bestsellers, hardcover, openlibrary, google, logger });
   if (process.env.NODE_ENV !== 'test') D.startTimer();
   app.get('/api/bookshelf/discover', requireAuth, (req, res) => {
     try { res.json(D.page(libOf(req), req.user?.sub || req.user?.id)); }

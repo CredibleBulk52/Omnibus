@@ -77,7 +77,7 @@ test('covers and blurbs come from Hardcover once and are kept; a Hardcover error
   fail = false;
   await D.ask(items.sections.prizes.flatMap(g => g.items));
   const ne = D.page(null, 'ann').sections.prizes.find(g => g.key === 'sf_fantasy').items[0];
-  assert.deepEqual([ne.cover, ne.blurb, ne.hardcover], ['https://x/ne.jpg', 'Murderbot is back.', 'https://hardcover.app/books/network-effect']);
+  assert.deepEqual([ne.cover, ne.blurb, ne.link, ne.linkSource], ['https://x/ne.jpg', 'Murderbot is back.', 'https://hardcover.app/books/network-effect', 'hardcover']);
   const g = D.page(null, 'ann').sections.prizes.find(x => x.key === 'nonfiction').items[0];
   assert.equal(g.cover, null, 'not found: no cover');
   assert.equal(D.page(null, 'ann').pending, 3, 'both remembered, found or not');
@@ -163,4 +163,75 @@ test('Wikidata\'s note after a title is dropped; a real parenthesis stays', () =
   assert.equal(plainTitle('Dune (1965 novel)'), 'Dune');
   assert.equal(plainTitle('Shōgun'), 'Shōgun');
   assert.equal(plainTitle('Ender\'s Game (Ender Quintet)'), 'Ender\'s Game (Ender Quintet)');
+});
+
+test('a series name finds the series\' most read book; Open Library and Google Books fill what Hardcover lacks or when it is out', async () => {
+  const s = setup();
+  // A book named after its series, as Wikidata has it.
+  s.adaptations.current = () => [{ title: 'A Knight of the Seven Kingdoms', kind: 'tv', year: 2026, wikis: 30, book: { title: 'Tales of Dunk and Egg' }, authors: ['George R. R. Martin'] }];
+  const calls = [];
+  let down = false;
+  const hardcover = {
+    search: async ({ title }) => {
+      calls.push(`hc:${title}`);
+      if (down) return [{ error: 'No Hardcover token saved (Settings › Connections)' }];
+      if (title === 'Network Effect') return [{ title: 'Network Effect', authors: [{ name: 'Martha Wells' }], popularity: 5, coverUrl: null, description: null, url: 'https://hardcover.app/books/ne' }];
+      return [];
+    },
+    findGroups: async (kind, q) => { calls.push(`series:${q}`); return [{ id: '7', name: 'Tales of Dunk and Egg', author: 'George R.R. Martin', readers: 900 }, { id: '8', name: 'Tales of Dunk and Egg', author: 'Someone Else', readers: 9000 }]; },
+    groupBooks: async (kind, id) => { calls.push(`books:${id}`); return [
+      { title: 'The Hedge Knight', authors: [{ name: 'George R. R. Martin' }], readers: 400, coverUrl: 'https://x/hk.jpg', description: 'Dunk.', url: 'https://hardcover.app/books/hk' },
+      { title: 'A Knight of the Seven Kingdoms', authors: [{ name: 'George R. R. Martin' }], readers: 3000, coverUrl: 'https://x/k7.jpg', description: 'Dunk and Egg.', url: 'https://hardcover.app/books/k7' },
+      { title: 'El caballero de los Siete Reinos', authors: [{ name: 'George R. R. Martin' }], readers: 9000, coverUrl: 'https://x/es.jpg', compilation: true }] },
+  };
+  const openlibrary = { search: async ({ title }) => { calls.push(`ol:${title}`); return title === 'Network Effect'
+    ? [{ title: 'Network Effect', authors: [{ name: 'Martha Wells' }], coverUrl: 'https://covers.openlibrary.org/b/id/1-L.jpg', url: 'https://openlibrary.org/works/OL1W', popularity: 3 }] : []; },
+    details: async h => ({ ...h, description: 'Murderbot again.' }) };
+  const google = { search: async ({ title }) => { calls.push(`g:${title}`); return title === 'Onyx Storm'
+    ? [{ title: 'Onyx Storm', authors: [{ name: 'Rebecca Yarros' }], coverUrl: 'https://books.google.com/x.jpg', description: 'Dragons.', url: 'https://books.google.com/books?id=1' }] : []; } };
+  const D = createDiscover({ ...s, hardcover, openlibrary, google, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  const items = () => { const p = D.page(null, 'ann').sections; return [...p.prizes.flatMap(g => g.items), ...p.screen, ...p.bestsellers.fiction, ...p.bestsellers.nonfiction]; };
+  await D.ask(items());
+  const sec = D.page(null, 'ann').sections;
+  const dunk = sec.screen[0];
+  assert.equal(dunk.title, 'Tales of Dunk and Egg');
+  assert.deepEqual([dunk.cover, dunk.blurb, dunk.link], ['https://x/k7.jpg', 'Dunk and Egg.', 'https://hardcover.app/books/k7'], 'the series\' most read book, not a compilation or another author\'s series');
+  assert.ok(calls.includes('books:7') && !calls.includes('books:8'));
+  const ne = sec.prizes.find(g => g.key === 'sf_fantasy').items[0];
+  assert.deepEqual([ne.cover, ne.blurb, ne.link, ne.linkSource], ['https://covers.openlibrary.org/b/id/1-L.jpg', 'Murderbot again.', 'https://hardcover.app/books/ne', 'hardcover'],
+    'Hardcover\'s record, its cover and description from Open Library');
+  const onyx = sec.bestsellers.fiction[0];
+  assert.deepEqual([onyx.cover, onyx.link, onyx.linkSource], ['https://books.google.com/x.jpg', 'https://books.google.com/books?id=1', 'google']);
+
+  // Hardcover out: Hardcover asked once, the rest from Open Library and Google; found nowhere → again tomorrow.
+  s.db.exec("DELETE FROM book_discover_meta WHERE key NOT LIKE '#%'"); calls.length = 0; down = true;
+  await D.ask(items());
+  assert.equal(calls.filter(c => c.startsWith('hc:')).length, 1);
+  assert.equal(D.page(null, 'ann').sections.bestsellers.fiction[0].cover, 'https://books.google.com/x.jpg');
+  assert.equal(s.db.prepare('SELECT found FROM book_discover_meta WHERE key = ?').get(D.keyOf('Abundance', ['Ezra Klein'])).found, -1);
+});
+
+test('books not found before the series and fallback steps are asked again once', () => {
+  const s = setup();
+  s.db.exec('CREATE TABLE book_discover_meta (key TEXT PRIMARY KEY, data TEXT, found INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL)');
+  s.db.prepare('INSERT INTO book_discover_meta VALUES (?, NULL, 0, ?), (?, ?, 1, ?)').run('a|b', Date.now(), 'c|d', '{"cover":"https://x"}', Date.now());
+  createDiscover({ ...s, auto: false });
+  assert.deepEqual(s.db.prepare("SELECT key FROM book_discover_meta WHERE key NOT LIKE '#%'").all().map(r => r.key), ['c|d']);
+  s.db.prepare('INSERT INTO book_discover_meta VALUES (?, NULL, 0, ?)').run('e|f', Date.now());
+  createDiscover({ ...s, auto: false });
+  assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM book_discover_meta WHERE key NOT LIKE '#%'").get().n, 2, 'once only');
+});
+
+test('series names match exactly, or when one is the other\'s start (long enough)', async () => {
+  const s = setup();
+  s.adaptations.current = () => [{ title: 'Enola Holmes 3', kind: 'film', year: 2026, wikis: 30, book: { title: 'The Enola Holmes Mysteries' }, authors: ['Nancy Springer'] },
+    { title: 'X', kind: 'film', year: 2026, wikis: 20, book: { title: 'Dune Messiah' }, authors: ['Frank Herbert'] }];
+  const hardcover = { search: async ({ title }) => (title === 'The Enola Holmes Mysteries'
+    ? [{ title: 'The Case of the Missing Marquess', authors: [{ name: 'Nancy Springer' }], series: [{ name: 'Enola Holmes', position: '1' }], popularity: 50, coverUrl: 'https://x/e1.jpg' }]
+    : title === 'Dune Messiah' ? [{ title: 'Dune', authors: [{ name: 'Frank Herbert' }], series: [{ name: 'Dune', position: '1' }], popularity: 99, coverUrl: 'https://x/d.jpg' }] : []) };
+  const D = createDiscover({ ...s, hardcover, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  await D.ask(D.page(null, 'ann').sections.screen);
+  const screen = D.page(null, 'ann').sections.screen;
+  assert.equal(screen.find(i => i.title === 'The Enola Holmes Mysteries').cover, 'https://x/e1.jpg');
+  assert.equal(screen.find(i => i.title === 'Dune Messiah').cover, null, 'Dune Messiah is not the series Dune');
 });

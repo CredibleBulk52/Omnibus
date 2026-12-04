@@ -17,6 +17,7 @@ const KIND = { film: 'Film', tv: 'TV series' };
 const kindName = k => KIND[k] || 'Screen';
 // Covers still coming: ask again every 20 s while the count of books waiting goes down; stop after 3 asks with no
 // progress (Hardcover down, or only books it cannot find left).
+const SOURCE = { hardcover: 'Hardcover', openlibrary: 'Open Library', google: 'Google Books' };
 const STALE_POLLS = 3, MAX_POLLS = 60;
 
 function Jacket({ item }) {
@@ -116,7 +117,7 @@ function BookCard({ item, onClose, canDownload, requested, onRequested }) {
           </ul>
           {item.blurb ? <p className="bks-dc-blurb">{item.blurb}</p> : <p className="bks-dc-blurb is-empty">No description yet.</p>}
           <GetIt item={item} canDownload={canDownload} requested={requested} onRequested={onRequested} />
-          {item.hardcover && <a className="bks-dc-hc" href={item.hardcover} target="_blank" rel="noreferrer noopener">On Hardcover ↗</a>}
+          {item.link && <a className="bks-dc-hc" href={item.link} target="_blank" rel="noreferrer noopener">On {SOURCE[item.linkSource] || 'Hardcover'} ↗</a>}
         </div>
       </article>
     </div>

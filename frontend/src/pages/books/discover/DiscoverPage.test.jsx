@@ -20,8 +20,8 @@ const page = {
   sections: {
     prizes: [{ key: 'sf_fantasy', label: 'Science fiction & fantasy prize winners', items: [
       { key: 'ne', title: 'Network Effect', authors: ['Martha Wells'], year: 2021, cover: 'https://img/ne.jpg', blurb: 'Murderbot is back.',
-        hardcover: 'https://hardcover.app/books/network-effect', awards: [{ award: 'hugo', short: 'Hugo', name: 'Hugo Award for Best Novel', year: 2021 }, { award: 'nebula', short: 'Nebula', name: 'Nebula Award for Best Novel', year: 2020 }] }] }],
-    screen: [{ key: 'sh', title: 'Shōgun', authors: ['James Clavell'], year: 2024, cover: null, blurb: null, hardcover: null, adaptations: [{ title: 'Shōgun', kind: 'tv', year: 2024 }] }],
+        link: 'https://hardcover.app/books/network-effect', linkSource: 'hardcover', awards: [{ award: 'hugo', short: 'Hugo', name: 'Hugo Award for Best Novel', year: 2021 }, { award: 'nebula', short: 'Nebula', name: 'Nebula Award for Best Novel', year: 2020 }] }] }],
+    screen: [{ key: 'sh', title: 'Shōgun', authors: ['James Clavell'], year: 2024, cover: null, blurb: null, link: null, adaptations: [{ title: 'Shōgun', kind: 'tv', year: 2024 }] }],
     bestsellers: { fiction: [{ key: 'os', title: 'Onyx Storm', authors: ['Rebecca Yarros'], weeks: 5, firstWeek: '2025-02-09', kind: 'fiction', cover: null }], nonfiction: [] },
   },
 };
@@ -38,6 +38,7 @@ test('shelves under banners; a card says why; Want it finds the same title in Do
   const card = host.querySelector('[role="dialog"]');
   expect(card.textContent).toContain('Hugo Award for Best Novel, 2021');
   expect(card.textContent).toContain('Murderbot is back.');
+  expect(card.querySelector('.bks-dc-hc').textContent).toBe('On Hardcover ↗');
   await press(button('Want it'));
   expect(posts).toEqual([['POST', '/api/book-downloads/hc-9/want', {}]]);
   expect(host.textContent).toContain('On Wanted.');

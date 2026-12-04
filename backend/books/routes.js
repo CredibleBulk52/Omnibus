@@ -130,7 +130,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // covers and blurbs from Hardcover, cached. The best sellers come from Wikipedia once a month (bestsellers.js).
   const bestsellers = require('./bestsellers').createBestsellers({ dataDir: dbDir, getSetting, logger });
   if (process.env.NODE_ENV !== 'test') bestsellers.startTimer();
-  require('./discover').registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover: metadata.lookup.sources.hardcover, logger });
+  require('./discover').registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover: metadata.lookup.sources.hardcover,
+    openlibrary: metadata.lookup.sources.openlibrary, google: metadata.lookup.sources.google, logger });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
     res.json({ libraries: libsOf().map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare('SELECT COUNT(*) AS n FROM books').get().n });
