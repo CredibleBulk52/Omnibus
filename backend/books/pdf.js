@@ -74,4 +74,15 @@ async function pdfText(file, { pages = 8, maxChars = 8000 } = {}) {
   return String(text || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxChars);
 }
 
-module.exports = { readPdf, firstPageImage, available, pdfText, pdfProblem };
+// All of a PDF's text, counted (2026-12-04, reading times). A scan with no text layer gives 0: the caller then uses
+// the page count. → a number, or null when pdftotext is missing or fails.
+async function pdfWordCount(file) {
+  const t = await available();
+  if (!t.text) return null;
+  const text = await new Promise(resolve => execFile('pdftotext', ['-q', '-enc', 'UTF-8', file, '-'],
+    { timeout: 90000, maxBuffer: 128 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (err, out) => resolve(err ? null : out)));
+  if (text == null) return null;
+  return (String(text).match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
+}
+
+module.exports = { readPdf, firstPageImage, available, pdfText, pdfProblem, pdfWordCount };

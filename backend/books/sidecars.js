@@ -213,4 +213,34 @@ async function epubText(file, { maxChars = 8000, maxDocs = 12 } = {}) {
   } catch { return ''; } finally { zip.close(); }
 }
 
-module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText, epubText };
+// Words in a text: runs of letters or digits (with inner apostrophes and hyphens). Used for reading times.
+const countWords = t => (String(t || '').match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
+// Every word in an EPUB's reading order (2026-12-04, hover cards: a reading time from the words, not the pages).
+// → a number, or null when the file has no reading order. Documents over 2 MB are skipped.
+async function epubWordCount(file) {
+  const zip = await openZip(file);
+  try {
+    const entries = await listEntries(zip);
+    const container = entries.get('META-INF/container.xml');
+    if (!container) return null;
+    const c = await xml2js.parseStringPromise((await readEntry(zip, container, MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] });
+    const opfPath = c?.container?.rootfiles?.[0]?.rootfile?.[0]?.$?.['full-path'];
+    if (!opfPath || !entries.get(opfPath)) return null;
+    const pkg = (await xml2js.parseStringPromise((await readEntry(zip, entries.get(opfPath), MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] })).package || {};
+    const items = new Map(((pkg.manifest || [])[0]?.item || []).map(i => i.$ || {}).map(i => [i.id, i]));
+    const order = ((pkg.spine || [])[0]?.itemref || []).map(r => r.$?.idref).filter(Boolean);
+    if (!order.length) return null;
+    let words = 0;
+    for (const id of new Set(order)) {
+      const item = items.get(id);
+      const name = item?.href && resolveIn(opfPath, decodeURIComponent(item.href));
+      const e = name && entries.get(name);
+      if (!e || e.uncompressedSize > MAX_XML) continue;
+      const html = (await readEntry(zip, e, MAX_XML)).toString('utf8').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
+      words += countWords(htmlToText(html.replace(/<\/(h\d|p|div|li|tr|td|blockquote)>|<br\s*\/?>/gi, '\n')).replace(/&#?\w+;/g, ' '));   // blocks apart: "One</h1><p>It" is two words
+    }
+    return words;
+  } finally { zip.close(); }
+}
+
+module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText, epubText, epubWordCount, countWords };

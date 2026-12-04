@@ -122,6 +122,10 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const awardUpdates = require('./awardUpdates').createAwardUpdates({ dataDir: dbDir, getSetting, logger, latest: () => topShelf.latestYears() });
   topShelf = require('./topShelf').registerTopShelf({ app, db, requireAuth, requireAdmin, libOf, logger, adaptations, awardUpdates });
   if (process.env.NODE_ENV !== 'test') awardUpdates.startTimer();
+  // Hover cards (bookCards.js, 2026-12-04): a shelf's books in one request; reading times from counted words (wordCount.js).
+  const words = require('./wordCount').createWordCounter({ db, logger, getRoot });
+  if (process.env.NODE_ENV !== 'test') words.startTimer();
+  require('./bookCards').registerBookCards({ app, db, requireAuth, topShelf });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
     res.json({ libraries: libsOf().map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare('SELECT COUNT(*) AS n FROM books').get().n });

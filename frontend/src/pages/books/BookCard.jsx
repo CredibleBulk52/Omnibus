@@ -4,6 +4,7 @@ import { coverUrl, authorLine } from './booksApi';
 import BookMenu from './shelf/BookMenu';
 import { useFinished } from './shelf/readState';
 import { useSelect } from './shelf/selectContext';
+import { useBookPeek } from './shelf/BookPeek';
 
 // Cloth bindings for books with no cover art (2026-11-25 visual pass): one colour per title, so the same
 // book always looks the same, with a gilt frame, the title and the author. Used everywhere a cover is shown.
@@ -53,6 +54,8 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
   const labels = book.matchLabels || [];
   const reason = [book.matchReason, ...labels].filter(Boolean).join(', ');
   const caption = [book.matchReason === 'Same author' && book.matchReason, ...labels].filter(Boolean);
+  // The hover card (2026-12-04): not while picking books for a shelf.
+  const peek = useBookPeek(book, { disabled: !!select });
   const jacket = (
     <>
       <BookCover book={book} />
@@ -63,11 +66,11 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
     </>
   );
   return (
-    <div className={`bks-shelf-slot${current ? ' is-current' : ''}${select ? ' is-selecting' : ''}${picked ? ' is-picked' : ''}`}>
+    <div className={`bks-shelf-slot${current ? ' is-current' : ''}${select ? ' is-selecting' : ''}${picked ? ' is-picked' : ''}`} {...peek.slot}>
       <Link to={`/books/book/${book.id}`} state={{ librarySearch, libraryPath }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
         aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, finished && 'finished', book.also && `also here; its home is ${book.also}`, reason].filter(Boolean).join(', ')}
         aria-current={current ? 'page' : undefined} aria-pressed={select ? picked : undefined}
-        onClick={select ? e => { e.preventDefault(); select.toggle(book.id); } : undefined}>
+        onClick={select ? e => { e.preventDefault(); select.toggle(book.id); } : e => { if (peek.wasPress()) e.preventDefault(); }}>
         {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
         {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
         {book.matchReason && <span className="bks-match-label" aria-hidden="true">{caption.slice(0, 2).join(' · ') || book.matchReason}{caption.length > 2 && ` +${caption.length - 2}`}</span>}
@@ -75,6 +78,7 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
       {marker && <span className="bks-letter-tab" id={`bks-letter-${marker}`} aria-hidden="true">{marker}</span>}
       {finished && <span className="bks-finished" title="Finished" aria-hidden="true">✓</span>}
       {select ? <span className="bks-pick" aria-hidden="true">{picked ? '✓' : ''}</span> : <BookMenu book={book} finished={finished} />}
+      {peek.card}
     </div>
   );
 }
