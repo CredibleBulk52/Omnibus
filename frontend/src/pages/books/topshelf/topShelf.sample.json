@@ -1,0 +1,1216 @@
+{
+  "library": {
+    "id": "1",
+    "name": "Fiction"
+  },
+  "stats": {
+    "winners": 13,
+    "shortlisted": 12,
+    "awards": 9
+  },
+  "featured": {
+    "type": "series",
+    "key": "series:4",
+    "title": "Dune",
+    "author": {
+      "id": "7",
+      "name": "Frank Herbert"
+    },
+    "wins": 2,
+    "awards": [
+      {
+        "award": "hugo_novel",
+        "short": "Hugo",
+        "name": "Hugo Award for Best Novel",
+        "group": "sf_fantasy",
+        "year": 1966,
+        "result": "won",
+        "book": {
+          "id": "31",
+          "title": "Dune",
+          "position": "1"
+        },
+        "source": "https://www.thehugoawards.org/"
+      },
+      {
+        "award": "nebula_novel",
+        "short": "Nebula",
+        "name": "Nebula Award for Best Novel",
+        "group": "sf_fantasy",
+        "year": 1965,
+        "result": "won",
+        "book": {
+          "id": "31",
+          "title": "Dune",
+          "position": "1"
+        },
+        "source": "https://nebulas.sfwa.org/"
+      }
+    ],
+    "series": {
+      "id": "4",
+      "name": "Dune",
+      "count": 6,
+      "read": 2,
+      "coverBook": {
+        "id": "31",
+        "title": "Dune",
+        "hasCover": true,
+        "author": "Frank Herbert"
+      },
+      "stack": [
+        {
+          "id": "32",
+          "title": "Dune Messiah",
+          "hasCover": true,
+          "author": "Frank Herbert"
+        },
+        {
+          "id": "33",
+          "title": "Children of Dune",
+          "hasCover": true,
+          "author": "Frank Herbert"
+        }
+      ]
+    }
+  },
+  "groups": [
+    {
+      "key": "sf_fantasy",
+      "label": "Science Fiction & Fantasy",
+      "entries": [
+        {
+          "type": "series",
+          "key": "series:4",
+          "title": "Dune",
+          "author": {
+            "id": "7",
+            "name": "Frank Herbert"
+          },
+          "wins": 2,
+          "awards": [
+            {
+              "award": "hugo_novel",
+              "short": "Hugo",
+              "name": "Hugo Award for Best Novel",
+              "group": "sf_fantasy",
+              "year": 1966,
+              "result": "won",
+              "book": {
+                "id": "31",
+                "title": "Dune",
+                "position": "1"
+              },
+              "source": "https://www.thehugoawards.org/"
+            },
+            {
+              "award": "nebula_novel",
+              "short": "Nebula",
+              "name": "Nebula Award for Best Novel",
+              "group": "sf_fantasy",
+              "year": 1965,
+              "result": "won",
+              "book": {
+                "id": "31",
+                "title": "Dune",
+                "position": "1"
+              },
+              "source": "https://nebulas.sfwa.org/"
+            }
+          ],
+          "series": {
+            "id": "4",
+            "name": "Dune",
+            "count": 6,
+            "read": 2,
+            "coverBook": {
+              "id": "31",
+              "title": "Dune",
+              "hasCover": true,
+              "author": "Frank Herbert"
+            },
+            "stack": [
+              {
+                "id": "32",
+                "title": "Dune Messiah",
+                "hasCover": true,
+                "author": "Frank Herbert"
+              },
+              {
+                "id": "33",
+                "title": "Children of Dune",
+                "hasCover": true,
+                "author": "Frank Herbert"
+              }
+            ]
+          }
+        },
+        {
+          "type": "series",
+          "key": "series:9",
+          "title": "The Expanse",
+          "author": {
+            "id": "12",
+            "name": "James S. A. Corey"
+          },
+          "wins": 1,
+          "awards": [
+            {
+              "award": "hugo_series",
+              "short": "Hugo (Series)",
+              "name": "Hugo Award for Best Series",
+              "group": "sf_fantasy",
+              "year": 2020,
+              "result": "won",
+              "source": "https://www.thehugoawards.org/"
+            },
+            {
+              "award": "hugo_novel",
+              "short": "Hugo",
+              "name": "Hugo Award for Best Novel",
+              "group": "sf_fantasy",
+              "year": 2012,
+              "result": "shortlisted",
+              "book": {
+                "id": "40",
+                "title": "Leviathan Wakes",
+                "position": "1"
+              },
+              "source": "https://www.thehugoawards.org/"
+            }
+          ],
+          "series": {
+            "id": "9",
+            "name": "The Expanse",
+            "count": 3,
+            "read": 3,
+            "coverBook": {
+              "id": "40",
+              "title": "Leviathan Wakes",
+              "hasCover": true,
+              "author": "James S. A. Corey"
+            },
+            "stack": [
+              {
+                "id": "41",
+                "title": "Caliban's War",
+                "hasCover": true,
+                "author": "James S. A. Corey"
+              },
+              {
+                "id": "42",
+                "title": "Abaddon's Gate",
+                "hasCover": false,
+                "author": "James S. A. Corey"
+              }
+            ]
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:55",
+          "title": "The Handmaid's Tale",
+          "author": {
+            "id": "20",
+            "name": "Margaret Atwood"
+          },
+          "wins": 1,
+          "awards": [
+            {
+              "award": "clarke",
+              "short": "Clarke",
+              "name": "Arthur C. Clarke Award",
+              "group": "sf_fantasy",
+              "year": 1987,
+              "result": "won",
+              "source": "https://www.clarkeaward.com/"
+            },
+            {
+              "award": "nebula_novel",
+              "short": "Nebula",
+              "name": "Nebula Award for Best Novel",
+              "group": "sf_fantasy",
+              "year": 1986,
+              "result": "shortlisted",
+              "source": "https://nebulas.sfwa.org/"
+            }
+          ],
+          "book": {
+            "id": "55",
+            "title": "The Handmaid's Tale",
+            "hasCover": true,
+            "author": "Margaret Atwood",
+            "year": 1985,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:201",
+          "title": "Sample Book 201",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2010,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "201",
+            "title": "Sample Book 201",
+            "author": "Sample Author",
+            "year": 2010,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:202",
+          "title": "Sample Book 202",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2011,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "202",
+            "title": "Sample Book 202",
+            "author": "Sample Author",
+            "year": 2011,
+            "hasCover": false,
+            "finished": true
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:203",
+          "title": "Sample Book 203",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2012,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "203",
+            "title": "Sample Book 203",
+            "author": "Sample Author",
+            "year": 2012,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:204",
+          "title": "Sample Book 204",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2013,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "204",
+            "title": "Sample Book 204",
+            "author": "Sample Author",
+            "year": 2013,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:205",
+          "title": "Sample Book 205 — A Very Long Title from the Imaginary Catalogue of Impossible Voyages",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2014,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "205",
+            "title": "Sample Book 205 — A Very Long Title from the Imaginary Catalogue of Impossible Voyages",
+            "author": "Sample Author",
+            "year": 2014,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:206",
+          "title": "Sample Book 206",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2015,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "206",
+            "title": "Sample Book 206",
+            "author": "Sample Author",
+            "year": 2015,
+            "hasCover": false,
+            "finished": true
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:207",
+          "title": "Sample Book 207",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2016,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "207",
+            "title": "Sample Book 207",
+            "author": "Sample Author",
+            "year": 2016,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:208",
+          "title": "Sample Book 208",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2017,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "208",
+            "title": "Sample Book 208",
+            "author": "Sample Author",
+            "year": 2017,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:209",
+          "title": "Sample Book 209",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2018,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "209",
+            "title": "Sample Book 209",
+            "author": "Sample Author",
+            "year": 2018,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:210",
+          "title": "Sample Book 210",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2019,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "210",
+            "title": "Sample Book 210",
+            "author": "Sample Author",
+            "year": 2019,
+            "hasCover": false,
+            "finished": true
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:211",
+          "title": "Sample Book 211",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2020,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "211",
+            "title": "Sample Book 211",
+            "author": "Sample Author",
+            "year": 2020,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:212",
+          "title": "Sample Book 212",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2021,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "212",
+            "title": "Sample Book 212",
+            "author": "Sample Author",
+            "year": 2021,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:213",
+          "title": "Sample Book 213",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2010,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "213",
+            "title": "Sample Book 213",
+            "author": "Sample Author",
+            "year": 2010,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:214",
+          "title": "Sample Book 214",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2011,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "214",
+            "title": "Sample Book 214",
+            "author": "Sample Author",
+            "year": 2011,
+            "hasCover": false,
+            "finished": true
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:215",
+          "title": "Sample Book 215",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2012,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "215",
+            "title": "Sample Book 215",
+            "author": "Sample Author",
+            "year": 2012,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:216",
+          "title": "Sample Book 216",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2013,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "216",
+            "title": "Sample Book 216",
+            "author": "Sample Author",
+            "year": 2013,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:217",
+          "title": "Sample Book 217",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2014,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "217",
+            "title": "Sample Book 217",
+            "author": "Sample Author",
+            "year": 2014,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:218",
+          "title": "Sample Book 218",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_sf_fantasy",
+              "short": "Sample Prize",
+              "name": "Sample Speculative Prize",
+              "group": "sf_fantasy",
+              "year": 2015,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "218",
+            "title": "Sample Book 218",
+            "author": "Sample Author",
+            "year": 2015,
+            "hasCover": false,
+            "finished": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "crime",
+      "label": "Crime & Mystery",
+      "entries": [
+        {
+          "type": "book",
+          "key": "book:219",
+          "title": "Sample Book 219",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_crime",
+              "short": "Sample Prize",
+              "name": "Sample Crime & Mystery Prize",
+              "group": "crime",
+              "year": 2010,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "219",
+            "title": "Sample Book 219",
+            "author": "Sample Author",
+            "year": 2010,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:220",
+          "title": "Sample Book 220",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_crime",
+              "short": "Sample Prize",
+              "name": "Sample Crime & Mystery Prize",
+              "group": "crime",
+              "year": 2011,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "220",
+            "title": "Sample Book 220",
+            "author": "Sample Author",
+            "year": 2011,
+            "hasCover": false,
+            "finished": true
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:221",
+          "title": "Sample Book 221",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_crime",
+              "short": "Sample Prize",
+              "name": "Sample Crime & Mystery Prize",
+              "group": "crime",
+              "year": 2012,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "221",
+            "title": "Sample Book 221",
+            "author": "Sample Author",
+            "year": 2012,
+            "hasCover": false,
+            "finished": false
+          }
+        }
+      ]
+    },
+    {
+      "key": "other",
+      "label": "More Prize Winners",
+      "entries": [
+        {
+          "type": "book",
+          "key": "book:222",
+          "title": "Sample Book 222",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_horror",
+              "short": "Sample Prize",
+              "name": "Sample Horror Prize",
+              "group": "horror",
+              "year": 2010,
+              "result": "won",
+              "category": "Sample Silver Medal",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "222",
+            "title": "Sample Book 222",
+            "author": "Sample Author",
+            "year": 2010,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:223",
+          "title": "Sample Book 223",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_horror",
+              "short": "Sample Prize",
+              "name": "Sample Horror Prize",
+              "group": "crime",
+              "year": 2011,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "223",
+            "title": "Sample Book 223",
+            "author": "Sample Author",
+            "year": 2011,
+            "hasCover": false,
+            "finished": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "literary",
+      "label": "Literary Prizes",
+      "entries": [
+        {
+          "type": "book",
+          "key": "book:224",
+          "title": "Sample Book 224",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_literary",
+              "short": "Sample Prize",
+              "name": "Sample Literary Prizes Prize",
+              "group": "literary",
+              "year": 2010,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "224",
+            "title": "Sample Book 224",
+            "author": "Sample Author",
+            "year": 2010,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:225",
+          "title": "Sample Book 225",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_literary",
+              "short": "Sample Prize",
+              "name": "Sample Literary Prizes Prize",
+              "group": "literary",
+              "year": 2011,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "225",
+            "title": "Sample Book 225",
+            "author": "Sample Author",
+            "year": 2011,
+            "hasCover": false,
+            "finished": true
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:226",
+          "title": "Sample Book 226",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_literary",
+              "short": "Sample Prize",
+              "name": "Sample Literary Prizes Prize",
+              "group": "literary",
+              "year": 2012,
+              "result": "longlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "226",
+            "title": "Sample Book 226",
+            "author": "Sample Author",
+            "year": 2012,
+            "hasCover": false,
+            "finished": false
+          }
+        }
+      ]
+    },
+    {
+      "key": "nonfiction",
+      "label": "Non-fiction Prizes",
+      "entries": [
+        {
+          "type": "book",
+          "key": "book:227",
+          "title": "Sample Book 227",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_nonfiction",
+              "short": "Sample Prize",
+              "name": "Sample Non-fiction Prizes Prize",
+              "group": "nonfiction",
+              "year": 2010,
+              "result": "won",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 1,
+          "book": {
+            "id": "227",
+            "title": "Sample Book 227",
+            "author": "Sample Author",
+            "year": 2010,
+            "hasCover": false,
+            "finished": false
+          }
+        },
+        {
+          "type": "book",
+          "key": "book:228",
+          "title": "Sample Book 228",
+          "author": {
+            "id": "81",
+            "name": "Sample Author"
+          },
+          "awards": [
+            {
+              "award": "sample_nonfiction",
+              "short": "Sample Prize",
+              "name": "Sample Non-fiction Prizes Prize",
+              "group": "nonfiction",
+              "year": 2011,
+              "result": "shortlisted",
+              "source": "https://example.org/sample-awards"
+            }
+          ],
+          "wins": 0,
+          "book": {
+            "id": "228",
+            "title": "Sample Book 228",
+            "author": "Sample Author",
+            "year": 2011,
+            "hasCover": false,
+            "finished": true
+          }
+        }
+      ]
+    }
+  ],
+  "authors": [
+    {
+      "id": "7",
+      "name": "Frank Herbert",
+      "wins": 2,
+      "shortlisted": 1,
+      "books": [
+        {
+          "id": "31",
+          "title": "Dune",
+          "hasCover": true,
+          "author": "Frank Herbert"
+        }
+      ]
+    }
+  ],
+  "adapted": {
+    "entries": [
+      {
+        "type": "series",
+        "key": "series:9",
+        "title": "The Expanse",
+        "author": {
+          "id": "12",
+          "name": "James S. A. Corey"
+        },
+        "wins": 1,
+        "awards": [],
+        "series": {
+          "id": "9",
+          "name": "The Expanse",
+          "count": 3,
+          "read": 3,
+          "coverBook": {
+            "id": "40",
+            "title": "Leviathan Wakes",
+            "hasCover": true,
+            "author": "James S. A. Corey"
+          },
+          "stack": []
+        },
+        "adaptation": {
+          "title": "The Expanse",
+          "kind": "tv",
+          "year": 2015,
+          "upcoming": false
+        }
+      }
+    ],
+    "coming": [
+      {
+        "type": "book",
+        "key": "book:219",
+        "title": "Sample Book 219",
+        "author": {
+          "id": "81",
+          "name": "Sample Author"
+        },
+        "awards": [
+          {
+            "award": "sample_crime",
+            "short": "Sample Prize",
+            "name": "Sample Crime & Mystery Prize",
+            "group": "crime",
+            "year": 2010,
+            "result": "won",
+            "source": "https://example.org/sample-awards"
+          }
+        ],
+        "wins": 1,
+        "book": {
+          "id": "219",
+          "title": "Sample Book 219",
+          "author": "Sample Author",
+          "year": 2010,
+          "hasCover": false,
+          "finished": false
+        },
+        "adaptation": {
+          "title": "Sample Screen Adaptation",
+          "kind": "film",
+          "year": null,
+          "upcoming": true
+        }
+      }
+    ]
+  },
+  "acclaimed": {
+    "entries": [
+      {
+        "type": "book",
+        "key": "book:219",
+        "title": "Sample Book 219",
+        "author": {
+          "id": "81",
+          "name": "Sample Author"
+        },
+        "awards": [
+          {
+            "award": "sample_crime",
+            "short": "Sample Prize",
+            "name": "Sample Crime & Mystery Prize",
+            "group": "crime",
+            "year": 2010,
+            "result": "won",
+            "source": "https://example.org/sample-awards"
+          }
+        ],
+        "wins": 1,
+        "book": {
+          "id": "219",
+          "title": "Sample Book 219",
+          "author": "Sample Author",
+          "year": 2010,
+          "hasCover": false,
+          "finished": false
+        },
+        "acclaim": {
+          "note": "A sample review of a mystery told through the notes a reader leaves in the margins.",
+          "sources": [
+            {
+              "name": "Sample Review",
+              "url": "https://example.org/"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
