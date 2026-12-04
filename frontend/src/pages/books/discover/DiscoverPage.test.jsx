@@ -23,16 +23,19 @@ const page = {
       { key: 'ne', title: 'Network Effect', authors: ['Martha Wells'], year: 2021, cover: 'https://img/ne.jpg', blurb: 'Murderbot is back.',
         link: 'https://hardcover.app/books/network-effect', linkSource: 'hardcover', awards: [{ award: 'hugo', short: 'Hugo', name: 'Hugo Award for Best Novel', year: 2021 }, { award: 'nebula', short: 'Nebula', name: 'Nebula Award for Best Novel', year: 2020 }] }] }],
     screen: [{ key: 'sh', title: 'Shōgun', authors: ['James Clavell'], year: 2024, cover: null, blurb: null, link: null, adaptations: [{ title: 'Shōgun', kind: 'tv', year: 2024 }] }],
-    bestsellers: { fiction: [{ key: 'os', title: 'Onyx Storm', authors: ['Rebecca Yarros'], weeks: 5, firstWeek: '2025-02-09', kind: 'fiction', cover: null }], nonfiction: [] },
+    reads: [{ id: 'best-fiction', label: 'NYT number ones · Fiction', note: 'New York Times number-one fiction, newest first', total: 900,
+      items: [{ key: 'os', title: 'Onyx Storm', authors: ['Rebecca Yarros'], weeks: 5, firstWeek: '2025-02-09', kind: 'fiction', cover: null }] },
+    { id: 'gutenberg', label: 'Gutenberg Classics', total: 400, items: [{ key: 'md', title: 'Moby-Dick', authors: ['Herman Melville'], free: { url: 'https://www.gutenberg.org/ebooks/2701', search: false } }] }],
   },
 };
 
 test('shelves under banners; a card says why; Want it finds the same title in Downloads and puts it on Wanted', async () => {
-  stub({ '/api/bookshelf/discover': page,
+  stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': page,
     '/api/book-downloads/find': { books: [{ id: 'hc-9', title: 'Network Effect: A Murderbot Novel', owned: false, wanted: false }, { id: 'hc-1', title: 'Network Effects', owned: false }] } });
   await show(<DiscoverPage canDownload />);
-  expect([...host.querySelectorAll('.bks-dc-banner')].map(b => b.textContent)).toEqual(["Prize winners", 'On screen', 'Best sellers']);
-  expect([...host.querySelectorAll('.bks-dc-tag')].map(t => t.textContent)).toEqual(['Hugo 2021 +1', 'TV series 2024', '#1 · 5 weeks']);
+  expect([...host.querySelectorAll('.bks-dc-banner')].map(b => b.textContent)).toEqual(['Prize winners', 'On screen', 'Widely read']);
+  expect([...host.querySelectorAll('.bks-dc-shelf h3')].map(b => b.textContent)).toEqual(['Science fiction & fantasy prize winners', 'Read it before (or after) you watch', 'NYT number ones · Fiction', 'Gutenberg Classics']);
+  expect([...host.querySelectorAll('.bks-dc-tag')].map(t => t.textContent)).toEqual(['Hugo 2021 +1', 'TV series 2024', '#1 · 5 weeks', 'Free ebook']);
   expect(host.querySelector('.bks-dc-img').getAttribute('referrerpolicy')).toBe('no-referrer');
   expect(host.querySelector('.bks-cover-none .bks-cn-title').textContent).toBe('Shōgun');
   await press(button('Network Effect'));
@@ -46,7 +49,7 @@ test('shelves under banners; a card says why; Want it finds the same title in Do
 });
 
 test('a reader who may not download requests the book instead; an earlier request shows', async () => {
-  stub({ '/api/bookshelf/discover': { ...page, requested: ['onyx storm'] } });
+  stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': { ...page, requested: ['onyx storm'] } });
   await show(<DiscoverPage canDownload={false} />);
   await press(button('Shōgun'));
   await press(button('Request it'));
@@ -62,7 +65,7 @@ test('Shuffle draws from the shelf\'s full list and Newest puts the shelf back; 
   const urls = [];
   stub({ '/api/bookshelf/discover/shelf/': url => { urls.push(url); return { id: 'prize-sf_fantasy', kind: 'prize', total: 275, pending: 0, requested: [],
     items: [{ key: 'ab', title: 'Annie Bot', authors: ['Sierra Greer'], year: 2025, awards: [{ award: 'clarke', short: 'Clarke', name: 'Arthur C. Clarke Award', year: 2025, result: 'won' }] }] }; },
-  '/api/bookshelf/discover': page });
+  '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': page });
   await show(<DiscoverPage />);
   const shelf = host.querySelector('section.bks-dc-prize');
   expect(shelf.querySelector('a').getAttribute('href')).toBe('/books/discover/prize-sf_fantasy');
@@ -95,8 +98,27 @@ test('See all: the shelf in full with its filters in the address, Load more, and
   expect(urls.at(-1)).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?result=all&decade=2020&offset=0&limit=60');
 });
 
+test('Gutenberg\'s card links to the free copy; search by a mood chip shows what matched', async () => {
+  const urls = [];
+  stub({ '/api/bookshelf/discover/search': url => { urls.push(url); return /q=/.test(url)
+    ? { q: 'cozy', total: 1, offset: 0, items: [{ key: 'h', title: 'The Hobbit', authors: ['J. R. R. Tolkien'], readers: 80000, matched: ['Mood: cozy'], moods: ['cozy'], genres: ['Fantasy'], cover: null }] }
+    : { suggestions: { moods: [{ value: 'cozy', n: 40 }, { value: 'dark', n: 30 }], genres: [{ value: 'Fantasy', n: 90 }] } }; },
+  '/api/bookshelf/discover': page });
+  await show(<DiscoverPage />);
+  await press(button('Moby-Dick'));
+  const free = [...host.querySelectorAll('.bks-dc-hc')].find(a => a.textContent.startsWith('Free at Project Gutenberg'));
+  expect(free.getAttribute('href')).toBe('https://www.gutenberg.org/ebooks/2701');
+  await press(host.querySelector('.bks-dc-close'));
+  expect([...host.querySelectorAll('.bks-dc-chips button')].map(b => b.textContent)).toEqual(['cozy', 'dark', 'Fantasy']);
+  await press(button('cozy'));
+  expect(urls.at(-1)).toBe('/api/bookshelf/discover/search?q=mood%3Acozy');
+  expect(host.querySelector('.bks-dc-search .bks-dc-tag').textContent).toBe('cozy');
+  expect(host.querySelector('.bks-dc-search .bks-dc-count').textContent).toBe('1 book for “cozy”');
+  expect(host.querySelector('.bks-dc-banner')).toBeNull();
+});
+
 test('the window draws across sections and opens the displayed book', async () => {
-  stub({ '/api/bookshelf/discover': page });
+  stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': page });
   await show(<DiscoverPage />);
   const pick = host.querySelector('.bks-dc-pick');
   expect(pick.querySelector('h2').textContent).toBe('Network Effect');
@@ -107,10 +129,10 @@ test('the window draws across sections and opens the displayed book', async () =
 });
 
 test('category filters limit the shelves and the window, and All restores browsing', async () => {
-  stub({ '/api/bookshelf/discover': page });
+  stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': page });
   await show(<DiscoverPage />);
   const filter = label => [...host.querySelectorAll('[aria-label="Filter Discover"] button')].find(b => b.textContent === label);
-  for (const [label,id,title] of [['On screen','screen','Shōgun'], ['Best sellers','bestsellers','Onyx Storm'], ['Prize winners','prizes','Network Effect']]) {
+  for (const [label,id,title] of [['On screen','screen','Shōgun'], ['Widely read','reads','Onyx Storm'], ['Prize winners','prizes','Network Effect']]) {
     await press(filter(label));
     expect(filter(label).getAttribute('aria-pressed')).toBe('true');
     expect([...host.querySelectorAll('.bks-dc-section')].map(section => section.id)).toEqual(['dc-' + id]);

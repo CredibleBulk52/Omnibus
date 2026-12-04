@@ -132,4 +132,4 @@ function createAdaptations({ dataDir, getSetting = () => null, logger = null, fe
   return { current, refresh, status: () => (current(), status), startTimer, due };
 }
 
-module.exports = { createAdaptations, fromBindings, query, KINDS, isBook, typesQuery, TYPED_YEARS };
+module.exports = { createAdaptations, fromBindings, query, KINDS, isBook, typesQuery, TYPED_YEARS, BOOK_TYPES };

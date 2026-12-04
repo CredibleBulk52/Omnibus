@@ -6,6 +6,7 @@ const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { createDiscover } = require('./discover');
 const { parseYear } = require('./bestsellers');
+const readsOf = (sections, id) => (sections.reads.find(r => r.id === id) || { items: [] }).items;
 
 function setup() {
   const db = new Database(':memory:'); initBooksSchema(db);
@@ -44,15 +45,15 @@ test('Discover lists winners, screen books and best sellers that are not in the 
   assert.deepEqual(sf[0].awards.map(a => a.short).sort(), ['Hugo', 'Nebula'], 'a book\'s awards together');
   assert.deepEqual(all.sections.screen.map(i => i.title), ['Shōgun'], 'Dune is owned; the 1980 series is too old on its own');
   assert.deepEqual(all.sections.screen[0].adaptations.map(a => a.year), [2024], 'recent adaptations only');
-  assert.deepEqual([all.sections.bestsellers.fiction[0].weeks, all.sections.bestsellers.nonfiction[0].title], [5, 'Abundance']);
+  assert.deepEqual([readsOf(all.sections, 'best-fiction')[0].weeks, readsOf(all.sections, 'best-nonfiction')[0].title], [5, 'Abundance']);
   assert.equal(all.pending, 5, 'nothing looked up yet');
 
   const fic = D.page('f', 'ann');
   assert.deepEqual(fic.sections.prizes.map(g => g.key), ['sf_fantasy']);
-  assert.equal(fic.sections.bestsellers.nonfiction.length, 0);
+  assert.equal(readsOf(fic.sections, 'best-nonfiction').length, 0);
   const non = D.page('n', 'ann');
   assert.deepEqual(non.sections.prizes.map(g => g.key), ['nonfiction']);
-  assert.equal(non.sections.bestsellers.fiction.length, 0);
+  assert.equal(readsOf(non.sections, 'best-fiction').length, 0);
 });
 
 test('covers and blurbs come from Hardcover once and are kept; a Hardcover error keeps nothing', async () => {
@@ -125,7 +126,7 @@ test('one book\'s failed search skips that book (asked again tomorrow) and the r
   let failing = new Set(['Network Effect']);
   const hardcover = { search: async ({ title }) => { asked.push(title); return failing.has(title) || failing.has('*') ? [{ error: 'Search failed. Please try again.' }] : []; } };
   const D = createDiscover({ ...s, hardcover, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
-  const all = () => { const p = D.page(null, 'ann').sections; return [...p.prizes.flatMap(g => g.items), ...p.screen, ...p.bestsellers.fiction, ...p.bestsellers.nonfiction]; };
+  const all = () => { const p = D.page(null, 'ann').sections; return [...p.prizes.flatMap(g => g.items), ...p.screen, ...p.reads.flatMap(r => r.items)]; };
   await D.ask(all());
   assert.equal(asked.length, 5, 'the failed book did not stop the others');
   assert.equal(D.page(null, 'ann').pending, 0, 'all five remembered, the failed one for a day');
@@ -190,7 +191,7 @@ test('a series name finds the series\' most read book; Open Library and Google B
   const google = { search: async ({ title }) => { calls.push(`g:${title}`); return title === 'Onyx Storm'
     ? [{ title: 'Onyx Storm', authors: [{ name: 'Rebecca Yarros' }], coverUrl: 'https://books.google.com/x.jpg', description: 'Dragons.', url: 'https://books.google.com/books?id=1' }] : []; } };
   const D = createDiscover({ ...s, hardcover, openlibrary, google, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
-  const items = () => { const p = D.page(null, 'ann').sections; return [...p.prizes.flatMap(g => g.items), ...p.screen, ...p.bestsellers.fiction, ...p.bestsellers.nonfiction]; };
+  const items = () => { const p = D.page(null, 'ann').sections; return [...p.prizes.flatMap(g => g.items), ...p.screen, ...p.reads.flatMap(r => r.items)]; };
   await D.ask(items());
   const sec = D.page(null, 'ann').sections;
   const dunk = sec.screen[0];
@@ -200,14 +201,14 @@ test('a series name finds the series\' most read book; Open Library and Google B
   const ne = sec.prizes.find(g => g.key === 'sf_fantasy').items[0];
   assert.deepEqual([ne.cover, ne.blurb, ne.link, ne.linkSource], ['https://covers.openlibrary.org/b/id/1-L.jpg', 'Murderbot again.', 'https://hardcover.app/books/ne', 'hardcover'],
     'Hardcover\'s record, its cover and description from Open Library');
-  const onyx = sec.bestsellers.fiction[0];
+  const onyx = readsOf(sec, 'best-fiction')[0];
   assert.deepEqual([onyx.cover, onyx.link, onyx.linkSource], ['https://books.google.com/x.jpg', 'https://books.google.com/books?id=1', 'google']);
 
   // Hardcover out: Hardcover asked once, the rest from Open Library and Google; found nowhere → again tomorrow.
   s.db.exec("DELETE FROM book_discover_meta WHERE key NOT LIKE '#%'"); calls.length = 0; down = true;
   await D.ask(items());
   assert.equal(calls.filter(c => c.startsWith('hc:')).length, 1);
-  assert.equal(D.page(null, 'ann').sections.bestsellers.fiction[0].cover, 'https://books.google.com/x.jpg');
+  assert.equal(readsOf(D.page(null, 'ann').sections, 'best-fiction')[0].cover, 'https://books.google.com/x.jpg');
   assert.equal(s.db.prepare('SELECT found FROM book_discover_meta WHERE key = ?').get(D.keyOf('Abundance', ['Ezra Klein'])).found, -1);
 });
 
@@ -276,4 +277,65 @@ test('See all: a shelf in full with its filters and counts; Shuffle: a seeded dr
   assert.equal(new Set(a.items.map(i => i.title)).size, 24);
   const next = D.shelf(null, 'ann', 'best-fiction', { order: 'shuffle', seed: '7', limit: '24', offset: '24' });
   assert.equal(next.items.filter(i => a.items.some(x => x.title === i.title)).length, 0, 'Load more continues the same draw');
+});
+
+test('widely read: number ones merged across years with a decade filter, Hardcover Most Read with its own data, Gutenberg Classics with the free copy', () => {
+  const s = setup();
+  s.bestsellers.current = () => [
+    { kind: 'fiction', title: 'The Help', authors: ['Kathryn Stockett'], firstWeek: '2010-01-24', weeks: 13, year: 2010 },
+    { kind: 'fiction', title: 'The Help', authors: ['Kathryn Stockett'], firstWeek: '2011-03-06', weeks: 4, year: 2011 },
+    { kind: 'fiction', title: 'Hawaii', authors: ['James A. Michener'], firstWeek: '1960-01-03', weeks: 20, year: 1960 }];
+  const mostRead = { current: () => [
+    { id: '1', title: 'Dune', authors: ['Frank Herbert'], readers: 90000, genres: ['Science fiction'], moods: ['adventurous'] },
+    { id: '2', title: 'Sapiens', authors: ['Yuval Noah Harari'], readers: 50000, cover: 'https://img/s.jpg', description: '<p>Humankind.</p>', url: 'https://hardcover.app/books/sapiens', genres: ['Nonfiction', 'History'], moods: ['informative'] },
+    { id: '3', title: 'The Hobbit', authors: ['J. R. R. Tolkien'], readers: 80000, cover: 'https://img/h.jpg', url: 'https://hardcover.app/books/hobbit', genres: ['Fantasy', 'Fiction'], moods: ['adventurous', 'cozy'] }] };
+  const gutenberg = { current: () => [{ id: 'Q1', title: 'Moby-Dick', authors: ['Herman Melville'], pg: '2701', wikis: 90 }, { id: 'Q2', title: 'Faust', authors: ['Johann Wolfgang von Goethe'], pg: null, search: true, wikis: 80 }] };
+  const D = createDiscover({ ...s, mostRead, gutenberg, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  const p = D.page(null, 'ann');
+  assert.deepEqual(p.sections.reads.map(r => r.label), ['NYT number ones · Fiction', 'Hardcover Most Read', 'Gutenberg Classics'], 'an empty shelf is left out');
+  const help = readsOf(p.sections, 'best-fiction')[0];
+  assert.deepEqual([help.title, help.weeks, help.firstWeek, help.years], ['The Help', 17, '2010-01-24', [2010, 2011]]);
+  assert.deepEqual(readsOf(p.sections, 'hc-most-read').map(i => i.title), ['Sapiens', 'The Hobbit'], 'Dune is owned');
+  const sap = readsOf(p.sections, 'hc-most-read')[0];
+  assert.deepEqual([sap.cover, sap.blurb, sap.link, sap.readers, sap.moods], ['https://img/s.jpg', 'Humankind.', 'https://hardcover.app/books/sapiens', 50000, ['informative']]);
+  const moby = readsOf(p.sections, 'gutenberg')[0];
+  assert.deepEqual(moby.free, { url: 'https://www.gutenberg.org/ebooks/2701', search: false });
+  assert.deepEqual(D.shelf(null, 'ann', 'best-fiction', { decade: '1960' }).items.map(i => i.title), ['Hawaii']);
+  assert.deepEqual(D.shelf(null, 'ann', 'best-fiction').facets.decades.map(d => d.value), [2010, 1960]);
+  assert.deepEqual(readsOf(D.page('n', 'ann').sections, 'hc-most-read').map(i => i.title), ['Sapiens'], 'the Non-fiction library: Hardcover\'s non-fiction');
+  assert.ok(!D.waiting().some(i => i.title === 'Sapiens'), 'Hardcover Most Read is not looked up');
+});
+
+test('lookups keep Hardcover\'s genres, moods and tags; search finds by mood, genre, title or author, and suggests moods and genres', async () => {
+  const s = setup();
+  const hardcover = { search: async ({ title }) => (title === 'Network Effect'
+    ? [{ title: 'Network Effect', authors: [{ name: 'Martha Wells' }], popularity: 500, coverUrl: 'https://x/ne.jpg', subjects: ['Science fiction'],
+      raw: { search: { genres: ['Science fiction', 'Space Opera'], moods: ['funny', 'adventurous'], tags: ['Murderbot', 'to-read'] } } }]
+    : title === 'Shōgun' ? [{ title: 'Shōgun', authors: [{ name: 'James Clavell' }], popularity: 90, coverUrl: 'https://x/sh.jpg', raw: { search: { genres: ['Historical Fiction'], moods: ['adventurous', 'tense'] } } }] : []) };
+  const D = createDiscover({ ...s, hardcover, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  await D.ask(D.waiting());
+  const ne = D.page(null, 'ann').sections.prizes.find(g => g.key === 'sf_fantasy').items[0];
+  assert.deepEqual([ne.genres, ne.moods], [['Science fiction', 'Space Opera'], ['funny', 'adventurous']]);
+  const adv = D.search(null, 'ann', 'adventurous');
+  assert.deepEqual(adv.items.map(i => [i.title, i.matched]), [['Network Effect', ['Mood: adventurous']], ['Shōgun', ['Mood: adventurous']]]);
+  assert.deepEqual(D.search(null, 'ann', 'space opera').items.map(i => i.title), ['Network Effect']);
+  assert.deepEqual(D.search(null, 'ann', 'clavell').items.map(i => i.title), ['Shōgun']);
+  assert.deepEqual(D.search(null, 'ann', 'funny tense').items, [], 'every word must match');
+  assert.deepEqual(D.search(null, 'ann', 'mood:tense').items.map(i => [i.title, i.matched]), [['Shōgun', ['Mood: tense']]], 'a mood chip: that mood only');
+  assert.deepEqual(D.search(null, 'ann', 'genre: Space Opera').items.map(i => i.title), ['Network Effect']);
+  const empty = D.search(null, 'ann', '');
+  assert.deepEqual([empty.total, empty.suggestions.moods[0]], [0, { value: 'adventurous', n: 2 }]);
+});
+
+test('a book found before genres were kept is looked up again once; nothing new keeps its cover', async () => {
+  const s = setup();
+  const D0 = createDiscover({ ...s, auto: false });
+  const key = D0.keyOf('Network Effect', ['Martha Wells']);
+  s.db.prepare('INSERT OR REPLACE INTO book_discover_meta VALUES (?, ?, 1, ?)').run(key, JSON.stringify({ cover: 'https://x/old.jpg', url: 'https://hardcover.app/books/ne' }), Date.now());
+  const hardcover = { search: async () => [] };
+  const D = createDiscover({ ...s, hardcover, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  assert.ok(D.waiting().some(i => i.key === key), 'asked again for its genres');
+  await D.ask(D.waiting());
+  assert.equal(D.page(null, 'ann').sections.prizes.find(g => g.key === 'sf_fantasy').items[0].cover, 'https://x/old.jpg');
+  assert.ok(!D.waiting().some(i => i.key === key), 'once');
 });

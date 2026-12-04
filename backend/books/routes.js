@@ -129,8 +129,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // Discover (discover.js, 2026-12-04): prize winners, books on screen and NYT number ones that are not in the library;
   // covers and blurbs from Hardcover, cached. The best sellers come from Wikipedia once a month (bestsellers.js).
   const bestsellers = require('./bestsellers').createBestsellers({ dataDir: dbDir, getSetting, logger });
-  if (process.env.NODE_ENV !== 'test') bestsellers.startTimer();
-  require('./discover').registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover: metadata.lookup.sources.hardcover,
+  // Hardcover Most Read (hardcoverPopular.js) and Gutenberg Classics (gutenberg.js, from Wikidata), monthly (2026-12-04).
+  const mostRead = require('./hardcoverPopular').createHardcoverPopular({ dataDir: dbDir, hardcover: metadata.lookup.sources.hardcover, getSetting, logger });
+  const gutenberg = require('./gutenberg').createGutenberg({ dataDir: dbDir, getSetting, logger });
+  if (process.env.NODE_ENV !== 'test') { bestsellers.startTimer(); mostRead.startTimer(); gutenberg.startTimer(); }
+  require('./discover').registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, mostRead, gutenberg, hardcover: metadata.lookup.sources.hardcover,
     openlibrary: metadata.lookup.sources.openlibrary, google: metadata.lookup.sources.google, logger });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');

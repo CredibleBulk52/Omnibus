@@ -148,7 +148,18 @@ function createHardcover({ lane, token = () => '' }) {
       publisher: e.publisher?.name || null, date: e.release_date || null, format: e.edition_format || null, readers: e.users_count ?? null,
       language: e.language?.code2 || e.language?.language || null }));
   }
-  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo, editionCovers };
+  // Hardcover's most read books (Discover's "Hardcover Most Read", 2026-12-04): a page of books by how many readers
+  // marked them read, with what a card needs. Not kept in the lookup cache (the list is pulled again each month).
+  async function mostRead({ limit = 100, offset = 0, min = 1000 } = {}) {
+    const base = 'id title subtitle slug description release_year users_read_count cached_contributors image { url } book_series { position series { name } }';
+    const q = f => 'query($n:Int!,$o:Int!,$min:Int!){books(where:{users_read_count:{_gte:$min}},order_by:{users_read_count:desc},limit:$n,offset:$o){' + f + '}}';
+    let r = await gql(q(base + ' cached_tags compilation'), { n: limit, o: offset, min }, null, true);
+    if (r.error && !/token|No Hardcover|401|403/.test(r.error)) { problems.push('most-read: ' + r.error); r = await gql(q(base), { n: limit, o: offset, min }, null, true); }
+    if (r.error) throw Error(r.error);
+    if (!Array.isArray(r.data?.books)) throw Error('Hardcover returned an incomplete list.');
+    return r.data.books.map(b => ({ ...fromHardcover(b, null), readers: Number(b.users_read_count) || 0, moods: moodsOf(b), compilation: b.compilation === true }));
+  }
+  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo, editionCovers, mostRead };
 }
 
 const ROLE = c => { const s = String(c || '').toLowerCase(); return !s || s === 'author' ? 'author' : /editor/.test(s) ? 'editor' : /translat/.test(s) ? 'translator' : /illustrat/.test(s) ? 'illustrator' : /narrat|reader/.test(s) ? 'narrator' : 'other'; };
@@ -164,6 +175,12 @@ function peopleOf(b) {
 function tagsOf(b) {
   const t = parseJson(b.cached_tags) || {};
   return [...new Set((t.Genre || t.genre || []).map(x => x.tag || x).filter(x => typeof x === 'string'))].slice(0, 20);
+}
+
+// cached_tags' Mood group ("dark", "hopeful", "adventurous"): Discover's search (2026-12-04).
+function moodsOf(b) {
+  const t = parseJson(b.cached_tags) || {};
+  return [...new Set((t.Mood || t.mood || []).map(x => x.tag || x).filter(x => typeof x === 'string'))].slice(0, 12);
 }
 
 function fromHardcover(b, edition) {
@@ -192,4 +209,4 @@ function fromSearchHit(d) {
   };
 }
 
-module.exports = { createHardcover, fromHardcover, fromSearchHit, peopleOf, tagsOf };
+module.exports = { createHardcover, fromHardcover, fromSearchHit, peopleOf, tagsOf, moodsOf };

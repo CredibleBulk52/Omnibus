@@ -7,14 +7,16 @@ import './discover.css';
 
 // ─── Discover › See all (2026-12-04; claude/BOOKS_DISCOVER.md) ───
 // One Discover shelf in full: every prize book of that kind (winners, shortlists or both; by prize and decade), every
-// book adapted to screen in the last six years (film or TV; by year), or every number-one best seller (by year). Newest
+// book adapted to screen in the last six years (film or TV; by year), every New York Times number one since 1950 (by
+// decade and year), Hardcover's most read books, or the Gutenberg classics. Newest
 // first or shuffled; 60 at a time with Load more. The filters live in the address, so a filtered list can be shared.
 // Covers are looked up for the books shown, and the page checks back while they come in.
 const PAGE = 60;
 const RESULTS = [['won', 'Winners'], ['shortlisted', 'Shortlisted'], ['all', 'Both']];
 const KINDS = [['', 'Film and TV'], ['film', 'Films'], ['tv', 'TV series']];
 const NOTES = { prize: 'Every prize book of this kind the library does not have.', screen: 'Books adapted for film or TV in the last six years.',
-  best: 'Every New York Times number one of this year and last.' };
+  best: 'Every New York Times number one since 1950, newest first.', popular: 'The books the most Hardcover readers have read.',
+  classic: 'Well-known books with a free ebook at Project Gutenberg.' };
 
 export default function DiscoverShelfPage({ canDownload = false }) {
   const { shelf } = useParams();
@@ -65,6 +67,9 @@ export default function DiscoverShelfPage({ canDownload = false }) {
         {data.kind === 'screen' && <span className="bks-dc-seg" role="group" aria-label="Film or TV">
           {KINDS.map(([v, label]) => <button key={v || 'all'} type="button" aria-pressed={filters.kind === v} onClick={() => set('kind', v)}>{label}</button>)}
         </span>}
+        {data.kind === 'best' && <select aria-label="Decade" value={filters.decade} onChange={e => { const p = new URLSearchParams(params); if (e.target.value) p.set('decade', e.target.value); else p.delete('decade'); p.delete('year'); setParams(p, { replace: true }); }}>
+          <option value="">Any decade</option>{option(f.decades, x => `${x.value}s`)}
+        </select>}
         {(data.kind === 'screen' || data.kind === 'best') && <select aria-label="Year" value={filters.year} onChange={e => set('year', e.target.value)}>
           <option value="">Any year</option>{option(f.years)}
         </select>}

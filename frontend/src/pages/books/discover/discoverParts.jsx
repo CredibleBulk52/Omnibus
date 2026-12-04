@@ -26,14 +26,20 @@ export function Jacket({ item }) {
   );
 }
 
-// The short line under a cover: the newest prize (a shortlist said so), the newest adaptation, or the weeks at number one.
+// "152,300" → "152k".
+const short = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+// The short line under a cover: what a search matched, the newest prize (a shortlist said so), the newest adaptation,
+// the weeks at number one, Hardcover's readers, or a free ebook.
 export function tagOf(item) {
+  if (item.matched?.length) return item.matched[0].replace(/^(Mood|Genre|Tag): /, '');
   if (item.awards?.length) {
     const a = [...item.awards].sort((x, y) => y.year - x.year)[0];
     return `${a.short} ${a.year}${a.result === 'shortlisted' ? ' · shortlist' : ''}${item.awards.length > 1 ? ` +${item.awards.length - 1}` : ''}`;
   }
   if (item.adaptations?.length) { const a = item.adaptations[0]; return `${kindName(a.kind)} ${a.year || ''}`.trim(); }
   if (item.weeks) return `#1 · ${item.weeks} week${item.weeks === 1 ? '' : 's'}`;
+  if (item.free) return 'Free ebook';
+  if (item.readers) return `${short(item.readers)} readers`;
   return '';
 }
 
@@ -100,11 +106,20 @@ export function BookCard({ item, onClose, canDownload, requested, onRequested })
           <ul className="bks-dc-why">
             {(item.awards || []).map(a => <li key={`${a.award}-${a.year}`}><span className="bks-dc-seal" aria-hidden="true">★</span>{a.name}, {a.year}{a.result === 'shortlisted' ? ' (shortlisted)' : ''}</li>)}
             {(item.adaptations || []).map(a => <li key={`${a.title}-${a.year}`}><span className="bks-dc-seal" aria-hidden="true">▶</span>{kindName(a.kind)}: {a.title}{a.year ? ` (${a.year})` : ''}</li>)}
+            {item.free ? <li><span className="bks-dc-seal" aria-hidden="true">✓</span>Public domain: free from Project Gutenberg</li> : null}
+            {item.readers >= 1000 ? <li><span className="bks-dc-seal" aria-hidden="true">♥</span>Read by {item.readers.toLocaleString()} Hardcover readers</li> : null}
             {item.weeks ? <li><span className="bks-dc-seal" aria-hidden="true">#1</span>New York Times {item.kind === 'nonfiction' ? 'nonfiction' : 'fiction'} number one for {item.weeks} week{item.weeks === 1 ? '' : 's'}{item.firstWeek ? `, from ${new Date(`${item.firstWeek}T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : ''}</li> : null}
           </ul>
+          {(item.moods?.length > 0 || item.genres?.length > 0) && <p className="bks-dc-feel" aria-label="Genres and moods">
+            {(item.genres || []).slice(0, 4).map(g => <span key={`g-${g}`} className="bks-dc-chip">{g}</span>)}
+            {(item.moods || []).slice(0, 4).map(m => <span key={`m-${m}`} className="bks-dc-chip is-mood">{m}</span>)}
+          </p>}
           {item.blurb ? <p className="bks-dc-blurb">{item.blurb}</p> : <p className="bks-dc-blurb is-empty">No description yet.</p>}
           <GetIt item={item} canDownload={canDownload} requested={requested} onRequested={onRequested} />
-          {item.link && <a className="bks-dc-hc" href={item.link} target="_blank" rel="noreferrer noopener">On {SOURCE[item.linkSource] || 'Hardcover'} ↗</a>}
+          <p className="bks-dc-links">
+            {item.free && <a className="bks-dc-hc" href={item.free.url} target="_blank" rel="noreferrer noopener">{item.free.search ? 'Find it at Project Gutenberg' : 'Free at Project Gutenberg'} ↗</a>}
+            {item.link && <a className="bks-dc-hc" href={item.link} target="_blank" rel="noreferrer noopener">On {SOURCE[item.linkSource] || 'Hardcover'} ↗</a>}
+          </p>
         </div>
       </article>
     </div>

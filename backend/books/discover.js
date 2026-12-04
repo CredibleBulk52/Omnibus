@@ -5,8 +5,11 @@
 //              the library already holds most winners of first; newest first; a book's awards together.
 //   screen     films and TV of the last few years (the weekly Wikidata list) based on books not in the library (not
 //              comics, manga, games or legends: adaptations.js isBook).
-//   bestsellers New York Times number-one books of this year and last (bestsellers.js), fiction and nonfiction.
-// The Fiction library shows fiction, the Non-fiction library non-fiction (prizes by group, best sellers by list).
+//   reads      widely read: New York Times number ones since 1950 (bestsellers.js, fiction and nonfiction),
+//              Hardcover Most Read (hardcoverPopular.js: the books the most Hardcover readers have read) and
+//              Gutenberg Classics (gutenberg.js: well-known works with a free Project Gutenberg ebook).
+// The Fiction library shows fiction, the Non-fiction library non-fiction (prizes by group, number ones by list,
+// Hardcover's by its genres).
 // A book counts as in the library when a book there has the same title (or the part before a subtitle) and an author
 // with the same surname — the same test as Top Shelf's.
 //
@@ -21,16 +24,27 @@
 //   3. Open Library, then Google Books, for whatever is still missing (cover, description), or everything when
 //      Hardcover had nothing, failed, or cannot be asked (no token, its limit, an outage).
 //
-// GET /api/bookshelf/discover → { library, sections: { prizes: [{ key, label, items }], screen: [items],
-//   bestsellers: { fiction: [items], nonfiction: [items] } }, pending, requested: [lowercased titles] }
-// item: { key, title, authors, year, cover, blurb, hardcover: url|null, awards?: [{ short, name, year }],
-//   adaptations?: [{ title, kind, year }], weeks?, firstWeek?, kind? }
+// Search (user, 2026-12-04: Hardcover's genres and moods, for Discover only): each lookup keeps the Hardcover record's
+// genres, moods and tags; a background pass looks up every book Discover knows (not only the shelves' first 24), and
+// GET /api/bookshelf/discover/search finds books by those, or by title and author, in what is kept (no request per
+// search).
+//
+// GET /api/bookshelf/discover → { library, sections: { prizes: [{ id, key, label, total, items }], screen: [items],
+//   reads: [{ id, label, note, total, items }] }, totals, pending, requested: [lowercased titles] }
+// item: { key, title, authors, year, cover, blurb, link, linkSource, genres, moods, awards?: [{ short, name, year,
+//   result }], adaptations?: [{ title, kind, year }], weeks?, firstWeek?, kind?, readers?, free?: { url, search } }
 const { titleKey, surname, mainPart, seriesKey } = require('./topShelf');
 const { looksForeign } = require('./language');
 const { synopsisOf } = require('./bookCards');
 const { isBook, TYPED_YEARS } = require('./adaptations');
+const { bookUrl } = require('./gutenberg');
 
-const PER_SHELF = 24, SCREEN_YEARS = 4, ASK_EACH_VISIT = 30, FILL_MINUTES = 5;
+const PER_SHELF = 24, SCREEN_YEARS = 4, ASK_EACH_VISIT = 30, FILL_MINUTES = 2;
+const READS = [['best-fiction', 'NYT number ones · Fiction', 'New York Times number-one fiction, newest first'],
+  ['best-nonfiction', 'NYT number ones · Non-fiction', 'New York Times number-one non-fiction, newest first'],
+  ['hc-most-read', 'Hardcover Most Read', 'The books the most Hardcover readers have read'],
+  ['gutenberg', 'Gutenberg Classics', 'Well-known books, free from Project Gutenberg']];
+const NONFICTION_GENRES = /^(non-?fiction|history|biography|memoir|autobiography|science|philosophy|self[- ]help|true crime|politics|economics|business|psychology|essays?)$/i;
 // Wikidata's disambiguation after a title ("La bola negra (play)", "Dune (novel)"): not part of the book's name, and it
 // keeps Hardcover from finding the book.
 const plainTitle = t => String(t || '').replace(/\s*\((?:[^()]*\b(?:novel|novella|novels|play|book|books|story|stories|poem|memoir|series|trilogy|comic|short story collection)\b[^()]*)\)\s*$/i, '').trim() || String(t || '');
@@ -55,7 +69,7 @@ function nearName(a, b) {
 const UNFINISHED = 'Q108419088';
 const keyOf = (title, authors) => `${titleKey(mainPart(title))}|${surname((authors || [])[0] || '')}`;
 
-function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, hardcover = null, openlibrary = null, google = null, logger = null, now = () => new Date(), auto = true }) {
+function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, mostRead = null, gutenberg = null, hardcover = null, openlibrary = null, google = null, logger = null, now = () => new Date(), auto = true }) {
   db.exec('CREATE TABLE IF NOT EXISTS book_discover_meta (key TEXT PRIMARY KEY, data TEXT, found INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL)');
   const metaOf = db.prepare('SELECT data, found, fetched_at FROM book_discover_meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR REPLACE INTO book_discover_meta (key, data, found, fetched_at) VALUES (?, ?, ?, ?)');
@@ -79,13 +93,19 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const sn = (authors || []).map(surname).filter(Boolean);
     return [titleKey(title), titleKey(mainPart(title))].some(k => (idx.get(k) || []).some(set => sn.some(n => set.has(n))));
   };
-  // found: 1 found, 0 not found, -1 the search failed for this book (asked again the next day).
-  const fresh = row => row && Date.now() - row.fetched_at < (row.found > 0 ? FOUND_DAYS : row.found < 0 ? FAILED_DAYS : MISSING_DAYS) * 86400000;
+  // found: 1 found, 0 not found, -1 the search failed for this book (asked again the next day). A book found before
+  // genres and moods were kept (2026-12-04) is looked up again once, when Hardcover can be asked.
+  const fresh = row => row && Date.now() - row.fetched_at < (row.found > 0 ? FOUND_DAYS : row.found < 0 ? FAILED_DAYS : MISSING_DAYS) * 86400000
+    && !(row.found > 0 && hardcover && !String(row.data).includes('"genres"'));
+  const metaData = row => { try { return row?.found > 0 ? JSON.parse(row.data) : null; } catch { return null; } };
+  // An item with what its card shows: from the lookups' cache, or its own (Hardcover Most Read carries its own).
   function withMeta(item, pending) {
+    if (item.own) { const { own, ...rest } = item; return { ...rest, ...own }; }
     const row = metaOf.get(item.key);
-    if (!fresh(row)) pending.push(item);
-    const m = row?.found > 0 ? JSON.parse(row.data) : null;
-    return { ...item, cover: m?.cover || null, blurb: m?.blurb || null, link: m?.url || null, linkSource: m?.url ? m.source || 'hardcover' : null, readers: m?.readers ?? null };
+    if (pending && !fresh(row)) pending.push(item);
+    const m = metaData(row);
+    return { ...item, cover: m?.cover || null, blurb: m?.blurb || null, link: m?.url || null, linkSource: m?.url ? m.source || 'hardcover' : null,
+      readers: item.readers ?? m?.readers ?? null, genres: m?.genres || [], moods: m?.moods || [], tags: m?.tags || [] };
   }
 
   const https = u => (/^https:\/\//.test(u || '') ? u : null);
@@ -124,7 +144,11 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
         else failed = true;
       }
     }
-    let data = got ? { cover: https(got.coverUrl), blurb: synopsisOf(got.description, 900), url: got.url || null, source: 'hardcover', readers: pop(got) || null, year: got.firstPublished || null } : null;
+    // Hardcover's genres, moods and tags (a search hit's own lists; a series' book: its Genre tags).
+    const doc = got?.raw?.search || {};
+    const list = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.length <= 60).slice(0, 12) : []);
+    let data = got ? { cover: https(got.coverUrl), blurb: synopsisOf(got.description, 900), url: got.url || null, source: 'hardcover', readers: pop(got) || null, year: got.firstPublished || null,
+      genres: list(doc.genres || got.subjects), moods: list(doc.moods || got.moods), tags: list(doc.tags) } : null;
     // Open Library, then Google Books, for what is still missing.
     for (const [source, src] of [['openlibrary', openlibrary], ['google', google]]) {
       if (!src || (data?.cover && data?.blurb)) continue;
@@ -132,7 +156,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
         let h = best((await src.search({ title: mainPart(it.title), author, limit: 5 })).filter(x => sameTitle(x) && nearAuthor(x)));
         if (!h) continue;
         if (!h.description && !data?.blurb && src.details) { try { h = await src.details(h); } catch { /* the cover alone */ } }
-        data ||= { cover: null, blurb: null, url: null, source, readers: null, year: null };
+        data ||= { cover: null, blurb: null, url: null, source, readers: null, year: null, genres: [], moods: [], tags: [] };
         if (!data.cover && https(h.coverUrl)) data.cover = https(h.coverUrl);
         if (!data.blurb && h.description) data.blurb = synopsisOf(h.description, 900);
         if (!data.url && h.url) { data.url = h.url; data.source = source; }
@@ -156,6 +180,9 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
         const { data, failed } = await resolve(it, state);
         if (state.hardcoverDown && !openlibrary && !google) break;
         if (data) { putMeta.run(it.key, JSON.stringify(data), 1, Date.now()); fails = 0; continue; }
+        // Looked up again (for genres and moods) and nothing this time: the cover and description found before stay.
+        const prev = metaData(metaOf.get(it.key));
+        if (prev) { putMeta.run(it.key, JSON.stringify({ genres: [], moods: [], tags: [], ...prev }), 1, Date.now()); continue; }
         // Not found anywhere: again in 14 days. A source failed: again tomorrow, the rest now; a few in a row stop the pass.
         putMeta.run(it.key, null, failed ? -1 : 0, Date.now());
         if (!failed) { fails = 0; continue; }
@@ -166,7 +193,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
 
   // Everything Discover could show a reader, by shelf, before covers: 'prize-<group>' (every award row of a book, won
   // or not), 'screen' (adaptations of the last TYPED_YEARS years: the years whose books are known to be books),
-  // 'best-fiction' and 'best-nonfiction'. Books in the library are left out; a library's kind narrows them.
+  // 'best-fiction' and 'best-nonfiction' (a book's years at number one together), 'hc-most-read' and 'gutenberg'.
+  // Books in the library are left out; a library's kind narrows them.
   function pools(lib) {
     const library = lib ? db.prepare('SELECT id, name, kind FROM book_libraries WHERE id = ?').get(lib) || null : null;
     const kind = library?.kind === 'fiction' || library?.kind === 'nonfiction' ? library.kind : null;
@@ -197,23 +225,42 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     shelves.set('screen', { id: 'screen', kind: 'screen', label: 'On screen', items: [...screenBy.values()].map(i => ({ ...i, adaptations: i.adaptations.sort((x, y) => (y.year || 0) - (x.year || 0)) }))
       .sort((a, b) => b.year - a.year || b.wikis - a.wikis) });
 
-    const best = { fiction: [], nonfiction: [] };
-    for (const b of [...(bestsellers?.current() || [])].sort((x, y) => String(y.firstWeek).localeCompare(String(x.firstWeek)))) {
-      if ((kind && b.kind !== kind) || !best[b.kind] || owns(idx, b.title, b.authors)) continue;
-      best[b.kind].push({ key: keyOf(b.title, b.authors), title: b.title, authors: b.authors, year: Number(String(b.firstWeek).slice(0, 4)) || b.year, weeks: b.weeks, firstWeek: b.firstWeek, kind: b.kind });
+    // Number ones: a book at number one in several years is one book, its weeks added up; newest last week first.
+    const best = { fiction: new Map(), nonfiction: new Map() };
+    for (const b of bestsellers?.current() || []) {
+      if ((kind && b.kind !== kind) || !best[b.kind] || !b.title || !(b.authors || []).length || owns(idx, b.title, b.authors)) continue;
+      const k = keyOf(b.title, b.authors);
+      const year = Number(String(b.firstWeek).slice(0, 4)) || b.year;
+      const it = best[b.kind].get(k) || best[b.kind].set(k, { key: k, title: b.title, authors: b.authors, year, weeks: 0, firstWeek: b.firstWeek, kind: b.kind, years: [], last: '' }).get(k);
+      it.weeks += b.weeks || 0;
+      if (String(b.firstWeek) < String(it.firstWeek)) { it.firstWeek = b.firstWeek; it.year = year; }
+      if (String(b.firstWeek) > it.last) it.last = String(b.firstWeek);
+      if (!it.years.includes(year)) it.years.push(year);
     }
-    shelves.set('best-fiction', { id: 'best-fiction', kind: 'best', label: 'Fiction number ones', items: best.fiction });
-    shelves.set('best-nonfiction', { id: 'best-nonfiction', kind: 'best', label: 'Non-fiction number ones', items: best.nonfiction });
+    const bestList = m => [...m.values()].sort((a, b) => b.last.localeCompare(a.last)).map(({ last, ...i }) => i);
+    // Hardcover Most Read: its own cover, description, genres and moods; by Hardcover's genres for a library's kind.
+    const kindOf = genres => ((genres || []).some(g => NONFICTION_GENRES.test(g)) ? 'nonfiction' : (genres || []).some(g => /^fiction$/i.test(g)) ? 'fiction' : null);
+    const popular = (mostRead?.current() || []).filter(b => !owns(idx, b.title, b.authors) && (!kind || !kindOf(b.genres) || kindOf(b.genres) === kind))
+      .map(b => ({ key: keyOf(b.title, b.authors), title: b.title, authors: b.authors, year: b.year, readers: b.readers,
+        own: { cover: b.cover, blurb: synopsisOf(b.description, 900), link: b.url, linkSource: b.url ? 'hardcover' : null, genres: b.genres || [], moods: b.moods || [] } }));
+    // Gutenberg Classics: the card's free copy is Project Gutenberg's page for the book (or a search there).
+    const classics = (gutenberg?.current() || []).filter(b => !owns(idx, b.title, b.authors))
+      .map(b => ({ key: keyOf(b.title, b.authors), title: b.title, authors: b.authors, wikis: b.wikis, free: { url: bookUrl(b), search: !!b.search } }));
+    const [bf, bn, hc, gb] = READS;
+    shelves.set(bf[0], { id: bf[0], kind: 'best', label: bf[1], note: bf[2], items: bestList(best.fiction) });
+    shelves.set(bn[0], { id: bn[0], kind: 'best', label: bn[1], note: bn[2], items: bestList(best.nonfiction) });
+    shelves.set(hc[0], { id: hc[0], kind: 'popular', label: hc[1], note: hc[2], items: popular });
+    shelves.set(gb[0], { id: gb[0], kind: 'classic', label: gb[1], note: gb[2], items: classics });
     return { library, shelves };
   }
 
   // A shelf's books for the filters: prizes by result (won | shortlisted | all; shortlisted takes in longlists), award
-  // and decade; on screen by kind (film | tv) and year; best sellers by year. Prize books carry the awards that match,
-  // newest first, and the year of the newest.
+  // and decade; on screen by kind (film | tv) and year; number ones by decade and year. Prize books carry the awards
+  // that match, newest first, and the year of the newest.
   function filtered(shelf, f = {}) {
+    const decade = Number(f.decade) || null, year = Number(f.year) || null;
     if (shelf.kind === 'prize') {
       const result = ['won', 'shortlisted', 'all'].includes(f.result) ? f.result : 'won';
-      const decade = Number(f.decade) || null;
       const out = [];
       for (const it of shelf.items) {
         const awards = it.all.filter(a => (result === 'all' || a.result === result) && (!f.award || a.award === f.award) && (!decade || (a.year >= decade && a.year < decade + 10)))
@@ -222,10 +269,11 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
       }
       return out.sort((a, b) => b.year - a.year || b.awards.length - a.awards.length || a.title.localeCompare(b.title));
     }
-    const year = Number(f.year) || null;
     if (shelf.kind === 'screen') return shelf.items.filter(i => (!f.kind || i.adaptations.some(a => a.kind === f.kind)) && (!year || i.adaptations.some(a => a.year === year)))
       .map(({ wikis, ...i }) => i);
-    return shelf.items.filter(i => !year || i.year === year);
+    if (shelf.kind === 'best') return shelf.items.filter(i => (!year || i.years.includes(year)) && (!decade || i.years.some(y => y >= decade && y < decade + 10)));
+    if (shelf.kind === 'classic') return shelf.items.map(({ wikis, ...i }) => i);
+    return shelf.items;
   }
   // The choices a shelf's filters offer, with counts.
   function facets(shelf, f = {}) {
@@ -238,7 +286,12 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
         decades: count(rows.map(a => Math.floor(a.year / 10) * 10)).sort((a, b) => b.value - a.value) };
     }
     if (shelf.kind === 'screen') return { kinds: count(shelf.items.flatMap(i => [...new Set(i.adaptations.map(a => a.kind))])), years: count(shelf.items.flatMap(i => [...new Set(i.adaptations.map(a => a.year))])).sort((a, b) => b.value - a.value) };
-    return { years: count(shelf.items.map(i => i.year)).sort((a, b) => b.value - a.value) };
+    if (shelf.kind === 'best') {
+      const decade = Number(f.decade) || null;
+      return { decades: count(shelf.items.flatMap(i => [...new Set(i.years.map(y => Math.floor(y / 10) * 10))])).sort((a, b) => b.value - a.value),
+        years: count(shelf.items.flatMap(i => i.years).filter(y => !decade || (y >= decade && y < decade + 10))).sort((a, b) => b.value - a.value) };
+    }
+    return {};
   }
   // A seeded shuffle (the same seed, the same order: "Shuffle" then "Load more" pages through one draw).
   function shuffled(list, seed) {
@@ -264,9 +317,9 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const since = now().getUTCFullYear() - SCREEN_YEARS;
     const screenAll = shelves.get('screen');
     const screen = filtered(screenAll).filter(i => i.year >= since).slice(0, 36).map(i => withMeta(i, pending));
-    const best = { fiction: top('best-fiction', PER_SHELF), nonfiction: top('best-nonfiction', PER_SHELF) };
-    const totals = { screen: screenAll.items.length, 'best-fiction': shelves.get('best-fiction').items.length, 'best-nonfiction': shelves.get('best-nonfiction').items.length };
-    return { library: library ? { id: library.id, name: library.name } : null, sections: { prizes, screen, bestsellers: best }, totals, pending: lookUp(pending), requested: requestedBy(userId) };
+    const reads = READS.map(([id]) => { const sh = shelves.get(id); return { id, label: sh.label, note: sh.note, total: sh.items.length, items: top(id, PER_SHELF) }; }).filter(r => r.items.length);
+    const totals = Object.fromEntries([...shelves.values()].map(sh => [sh.id, sh.kind === 'prize' ? filtered(sh).length : sh.items.length]));
+    return { library: library ? { id: library.id, name: library.name } : null, sections: { prizes, screen, reads }, totals, pending: lookUp(pending), requested: requestedBy(userId) };
   }
 
   // One shelf in full (See all) or a shuffled draw of it (Shuffle). f: the filters above, order 'newest' | 'shuffle',
@@ -280,21 +333,96 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const offset = Math.max(0, Number(f.offset) || 0), limit = Math.min(120, Math.max(1, Number(f.limit) || 60));
     const pending = [];
     const items = list.slice(offset, offset + limit).map(i => withMeta(i, pending));
-    return { library: library ? { id: library.id, name: library.name } : null, id, kind: s.kind, label: s.label, total: all.length, offset, items,
+    return { library: library ? { id: library.id, name: library.name } : null, id, kind: s.kind, label: s.label, note: s.note || null, total: all.length, offset, items,
       facets: facets(s, f), pending: lookUp(pending), requested: requestedBy(userId) };
   }
-  // Covers fill in without anyone visiting (2026-12-04, user: coverage): every few minutes the books still to look up
-  // are asked about, 30 at a time through the lookup lane. All libraries' books are in the unfiltered page.
+
+  // Every book Discover knows, once each (prize books with all their awards; a book on several shelves with all it is).
+  function everything(shelves) {
+    const by = new Map();
+    for (const sh of shelves.values()) {
+      const list = sh.kind === 'prize' ? filtered(sh, { result: 'all' }) : sh.kind === 'best' || sh.kind === 'classic' || sh.kind === 'screen' ? filtered(sh) : sh.items;
+      for (const it of list) {
+        const cur = by.get(it.key);
+        if (!cur) { by.set(it.key, { ...it }); continue; }
+        if (it.awards) cur.awards = [...(cur.awards || []), ...it.awards.filter(a => !(cur.awards || []).some(x => x.award === a.award && x.year === a.year))];
+        for (const k of ['adaptations', 'weeks', 'firstWeek', 'kind', 'readers', 'own', 'free']) if (it[k] != null && cur[k] == null) cur[k] = it[k];
+      }
+    }
+    return [...by.values()];
+  }
+
+  // Search (2026-12-04): every word of q in a book's title, authors, Hardcover genres, moods or tags (what is kept;
+  // nothing is asked). A mood or genre named in full counts most, then the title, then the author. → { total, items
+  // (each with matched: ['Mood: dark']), suggestions: { moods, genres } (the most common, for chips) }.
+  function search(lib, userId, q, f = {}) {
+    const { library, shelves } = pools(lib);
+    const all = everything(shelves).map(i => withMeta(i, null));
+    const fold = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+    const words = fold(q).split(/[^a-z0-9'-]+/).filter(w => w.length >= 2).slice(0, 8);
+    const phrase = fold(q).trim();
+    const tally = (pick, n) => [...all.reduce((m, i) => { for (const v of pick(i) || []) m.set(v, (m.get(v) || 0) + 1); return m; }, new Map())]
+      .filter(([v]) => v.length <= 30).sort((a, b) => b[1] - a[1]).slice(0, n).map(([value, n2]) => ({ value, n: n2 }));
+    const suggestions = { moods: tally(i => i.moods, 14), genres: tally(i => i.genres, 18) };
+    // "mood:dark", "genre:space opera" (the chips): that mood or genre only.
+    const only = /^\s*(mood|genre)\s*:\s*(.+?)\s*$/i.exec(String(q));
+    if (only) {
+      const field = only[1].toLowerCase() === 'mood' ? 'moods' : 'genres', want = fold(only[2]);
+      const items = all.filter(i => (i[field] || []).some(v => fold(v) === want))
+        .sort((a, b) => (b.readers || 0) - (a.readers || 0) || (b.awards?.length || 0) - (a.awards?.length || 0) || a.title.localeCompare(b.title));
+      const offset = Math.max(0, Number(f.offset) || 0), limit = Math.min(120, Math.max(1, Number(f.limit) || 60));
+      const label = `${field === 'moods' ? 'Mood' : 'Genre'}: ${only[2]}`;
+      return { library: library ? { id: library.id, name: library.name } : null, q: String(q), total: items.length, offset,
+        items: items.slice(offset, offset + limit).map(i => ({ ...i, matched: [label] })), suggestions, requested: requestedBy(userId) };
+    }
+    if (!words.length) return { library: library ? { id: library.id, name: library.name } : null, q: '', total: 0, items: [], suggestions, requested: requestedBy(userId) };
+    const hits = [];
+    for (const it of all) {
+      const meta = [...(it.moods || []).map(v => ['Mood', v]), ...(it.genres || []).map(v => ['Genre', v]), ...(it.tags || []).map(v => ['Tag', v])];
+      const title = fold(it.title), by = fold((it.authors || []).join(' '));
+      let score = 0;
+      const matched = [];
+      for (const [label, v] of meta) if (fold(v) === phrase) { score += label === 'Tag' ? 6 : 10; matched.push(`${label}: ${v}`); }
+      const ok = words.every(w => {
+        const m = meta.find(([, v]) => fold(v).split(/[^a-z0-9'-]+/).includes(w));
+        if (m) { score += m[0] === 'Tag' ? 2 : 4; if (!matched.includes(`${m[0]}: ${m[1]}`)) matched.push(`${m[0]}: ${m[1]}`); return true; }
+        if (title.split(/[^a-z0-9'-]+/).includes(w)) { score += 3; return true; }
+        if (by.split(/[^a-z0-9'-]+/).includes(w)) { score += 3; return true; }
+        if (title.includes(w) || by.includes(w)) { score += 1; return true; }
+        return false;
+      });
+      if (ok) hits.push({ it, score, matched: matched.slice(0, 3) });
+    }
+    hits.sort((a, b) => b.score - a.score || (b.it.readers || 0) - (a.it.readers || 0) || (b.it.awards?.length || 0) - (a.it.awards?.length || 0) || a.it.title.localeCompare(b.it.title));
+    const offset = Math.max(0, Number(f.offset) || 0), limit = Math.min(120, Math.max(1, Number(f.limit) || 60));
+    return { library: library ? { id: library.id, name: library.name } : null, q: String(q), total: hits.length, offset,
+      items: hits.slice(offset, offset + limit).map(h => ({ ...h.it, matched: h.matched })), suggestions, requested: requestedBy(userId) };
+  }
+
+  // Covers, genres and moods fill in without anyone visiting (2026-12-04, user: coverage, then search): every 2
+  // minutes the next 30 books still to look up — the shelves' first, then every book Discover knows — are asked
+  // about through the lookup lane (about 15 a minute: a quarter of Hardcover's limit).
+  function waiting() {
+    const { shelves } = pools(null);
+    const pending = [];
+    const firsts = [...shelves.values()].flatMap(sh => filtered(sh).slice(0, sh.id === 'screen' ? 36 : PER_SHELF));
+    for (const it of [...firsts, ...everything(shelves)]) {
+      if (it.own || pending.some(p => p.key === it.key)) continue;
+      if (!fresh(metaOf.get(it.key))) pending.push(it);
+      if (pending.length >= ASK_EACH_VISIT) break;
+    }
+    return pending;
+  }
   function startTimer() {
-    const tick = () => { try { page(null, null); } catch (e) { logger?.warn?.('books-discover', 'Cover pass failed', { error: e.message }); } };
+    const tick = () => { try { const p = waiting(); if (p.length) ask(p).catch(() => {}); } catch (e) { logger?.warn?.('books-discover', 'Cover pass failed', { error: e.message }); } };
     const first = setTimeout(tick, 3 * 60 * 1000); first.unref?.();
     const t = setInterval(tick, FILL_MINUTES * 60 * 1000); t.unref?.();
   }
-  return { page, shelf, ask, keyOf, startTimer };
+  return { page, shelf, search, ask, waiting, keyOf, startTimer };
 }
 
-function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover, openlibrary = null, google = null, logger }) {
-  const D = createDiscover({ db, topShelf, adaptations, bestsellers, hardcover, openlibrary, google, logger });
+function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, mostRead = null, gutenberg = null, hardcover, openlibrary = null, google = null, logger }) {
+  const D = createDiscover({ db, topShelf, adaptations, bestsellers, mostRead, gutenberg, hardcover, openlibrary, google, logger });
   if (process.env.NODE_ENV !== 'test') D.startTimer();
   app.get('/api/bookshelf/discover', requireAuth, (req, res) => {
     try { res.json(D.page(libOf(req), req.user?.sub || req.user?.id)); }
@@ -309,6 +437,13 @@ function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, 
       if (!out) return res.status(404).json({ error: 'No such shelf' });
       res.json(out);
     } catch (e) { logger?.error?.('books-discover', 'Discover shelf failed', { error: e.message }); res.status(500).json({ error: 'The shelf could not be built' }); }
+  });
+  // Search (2026-12-04): q in titles, authors and Hardcover's genres, moods and tags; no q → the suggestions only.
+  app.get('/api/bookshelf/discover/search', requireAuth, (req, res) => {
+    try {
+      const q = req.query || {}, pick = k => (typeof q[k] === 'string' ? q[k].slice(0, 120) : undefined);
+      res.json(D.search(libOf(req), req.user?.sub || req.user?.id, pick('q') || '', { offset: pick('offset'), limit: pick('limit') }));
+    } catch (e) { logger?.error?.('books-discover', 'Discover search failed', { error: e.message }); res.status(500).json({ error: 'The search could not be run' }); }
   });
   return D;
 }
