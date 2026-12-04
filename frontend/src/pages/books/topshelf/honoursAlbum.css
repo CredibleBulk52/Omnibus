@@ -118,6 +118,8 @@
   .hr-mount { height:clamp(180px,50cqi,244px); box-sizing:border-box; }
 }
 .hr-book-actions { margin: 0 0 1rem; }
-.hr-book-actions > small { display:block; font-family:var(--bk-serif); font-style:italic; margin-bottom:.35rem; }
 .hr-book-actions .bks-read-row { margin:0; }
+/* The Nightstand button on the paper page: dark ink instead of the dark-room gold (unreadable on paper). */
+.hr-book-actions .bks-btn.bks-nightstand-btn { background:transparent; color:#4a3520; border-color:#a5844f; }
+.hr-book-actions .bks-btn.bks-nightstand-btn.is-on, .bks-shell .hr-book-actions a.bks-nightstand-btn.is-on { background:#e0b46a33; color:#5b3f1c; border-color:#a5844f; }
 .hr-book-actions :is(.bks-read-where,.bks-read-device,.bks-nightstand-note,.bks-nightstand-series) { color:#67492c; }

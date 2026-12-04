@@ -49,14 +49,15 @@ function SpotlightReading({ entry }) {
     };
   }, [url, entry.series]);
   const description = seriesDescription || metadata?.description;
-  const summary = description ? ((entry.series && !seriesDescription ? volume.title + ' — ' : '') + description)
+  // A series without its own description shows its first volume's, named only when it differs from the series name.
+  const named = entry.series && !seriesDescription && volume.title.trim().toLowerCase() !== entry.title.trim().toLowerCase();
+  const summary = description ? ((named ? volume.title + ' — ' : '') + description)
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : metadata ? '' : null;
   const nightstand = <NightstandButton bookId={volume.id} info={shelves} />;
   const long = summary?.length > 340;
   const text = long && !expanded ? summary.slice(0, 335).replace(/\s+\S*$/, '') + '…' : summary;
   return <>
     {(canReadBook(metadata) || shelves?.shelves?.some(s => s.kind === 'nightstand')) && <div className="hr-book-actions">
-      {entry.series && <small>{volume.title}</small>}
       <div className="bks-read-row">{canReadBook(metadata)
         ? <ReadButton book={volume}>{nightstand}</ReadButton>
         : nightstand}</div>

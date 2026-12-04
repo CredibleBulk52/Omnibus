@@ -85,7 +85,7 @@ test('the spotlight resumes the displayed volume and adds that book to the Night
     if (url.endsWith('/31/reading')) return {place:{fraction:0.4}};
     if (url.endsWith('/books/31')) return {copies:[{format:'epub'}]};
   });
-  expect(host.querySelector('.hr-book-actions small').textContent).toBe('Dune');
+  expect(host.querySelector('.hr-book-actions small')).toBeNull();   // no volume line above the Read button (user, 2026-12-03)
   expect(host.querySelector('.bks-read-btn').textContent).toContain('Continue reading · 40%');
   await act(async () => host.querySelector('.bks-nightstand-btn').click());
   expect(added).toEqual({type:'book',id:'31'});
