@@ -25,7 +25,9 @@ const { synopsisOf } = require('./bookCards');
 const { isBook } = require('./adaptations');
 
 const PER_SHELF = 24, SCREEN_YEARS = 4, ASK_EACH_VISIT = 30;
-const FOUND_DAYS = 60, MISSING_DAYS = 14;
+const FOUND_DAYS = 60, MISSING_DAYS = 14, FAILED_DAYS = 1, MAX_FAILS = 3;
+// Errors that stop a pass (nothing would work until they clear): no token, a refused token, Hardcover down or limiting.
+const STOPS = /token|answered (?:401|403|429|5\d\d)|Could not reach/i;
 const GROUP_LABEL = { sf_fantasy: 'Science fiction & fantasy prize winners', horror: 'Horror prize winners', crime: 'Crime & mystery prize winners',
   literary: 'Literary prize winners', nonfiction: 'Non-fiction prize winners' };
 const keyOf = (title, authors) => `${titleKey(mainPart(title))}|${surname((authors || [])[0] || '')}`;
@@ -50,11 +52,12 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const sn = (authors || []).map(surname).filter(Boolean);
     return [titleKey(title), titleKey(mainPart(title))].some(k => (idx.get(k) || []).some(set => sn.some(n => set.has(n))));
   };
-  const fresh = row => row && Date.now() - row.fetched_at < (row.found ? FOUND_DAYS : MISSING_DAYS) * 86400000;
+  // found: 1 found, 0 not found, -1 the search failed for this book (asked again the next day).
+  const fresh = row => row && Date.now() - row.fetched_at < (row.found > 0 ? FOUND_DAYS : row.found < 0 ? FAILED_DAYS : MISSING_DAYS) * 86400000;
   function withMeta(item, pending) {
     const row = metaOf.get(item.key);
     if (!fresh(row)) pending.push(item);
-    const m = row?.found ? JSON.parse(row.data) : null;
+    const m = row?.found > 0 ? JSON.parse(row.data) : null;
     return { ...item, cover: m?.cover || null, blurb: m?.blurb || null, hardcover: m?.url || null, readers: m?.readers ?? null };
   }
 
@@ -64,15 +67,24 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   async function ask(items) {
     if (asking || !hardcover) return;
     asking = true;
+    let fails = 0;
     try {
       for (const it of items.slice(0, ASK_EACH_VISIT)) {
         let hits = [];
         try {
           hits = await hardcover.search({ title: it.title, author: (it.authors || [])[0] || '', limit: 5 });
-          // No token, a limit or an outage: stop, and remember nothing (the book is asked about next time).
           const err = hits.find(h => h.error);
           if (err) throw new Error(err.error);
-        } catch (e) { logger?.warn?.('books-discover', 'Hardcover could not be asked', { title: it.title, error: e.message }); break; }
+        } catch (e) {
+          // No token, a limit or an outage: stop, and remember nothing (the books are asked about next time).
+          if (STOPS.test(e.message)) { logger?.warn?.('books-discover', 'Hardcover could not be asked; covers wait', { error: e.message }); break; }
+          // One book's search failed (Hardcover: "Search failed. Please try again."): that book again tomorrow, the
+          // rest now; a few in a row and the pass stops.
+          putMeta.run(it.key, null, -1, Date.now());
+          if (++fails >= MAX_FAILS) { logger?.warn?.('books-discover', `Hardcover's search failed for ${fails} books in a row; covers wait`, { error: e.message, title: it.title }); break; }
+          continue;
+        }
+        fails = 0;
         const sn = new Set((it.authors || []).map(surname));
         const want = new Set([titleKey(it.title), titleKey(mainPart(it.title))]);
         const best = hits.filter(h => (want.has(titleKey(h.title)) || want.has(titleKey(mainPart(h.title)))) && (h.authors || []).some(a => sn.has(surname(a.name))))

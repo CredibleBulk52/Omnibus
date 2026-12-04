@@ -18,10 +18,12 @@ const ED_SMALL = `id title pages release_date isbn_10 isbn_13 publisher { name }
 function createHardcover({ lane, token = () => '' }) {
   const auth = () => { const t = String(token() || '').trim(); return t ? (/^bearer\s/i.test(t) ? t : `Bearer ${t}`) : ''; };
   const problems = [];
+  // A failed search comes back as 200 with search.error: not kept in the lookup cache (lane.js keep).
+  const keep = body => !body?.data?.search?.error;
   async function gql(query, variables, key, noCache = false) {
     const a = auth();
     if (!a) return { error: 'No Hardcover token saved (Settings › Connections)' };
-    const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, noCache, headers: { 'Content-Type': 'application/json', authorization: a },
+    const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, noCache, keep, headers: { 'Content-Type': 'application/json', authorization: a },
       body: JSON.stringify({ query, variables }) });
     if (r.status === 401) return { error: 'Hardcover refused the token (expired or wrong)' };
     if (r.status !== 200) {

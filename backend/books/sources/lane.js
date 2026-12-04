@@ -33,8 +33,12 @@ function createLookupLane({ db, logger = null, fetchImpl = (...a) => fetch(...a)
   }
 
   // → { status, body (parsed JSON or null), cached }. `key` is what the cache remembers (the URL or the query).
-  async function request(source, { url, method = 'GET', headers = {}, body = null, key = url, gap, userAgentContact = '', noCache = false }) {
-    const hit = noCache ? null : getCache.get(source, key, `-${CACHE_DAYS} days`);
+  // keep(body): false for an answer that only looks found — Hardcover answers a failed search with 200 and
+  // { search: { error } } (2026-12-04: one such answer, kept, failed the same book for 30 days). Not kept, and a kept
+  // one is asked again.
+  async function request(source, { url, method = 'GET', headers = {}, body = null, key = url, gap, userAgentContact = '', noCache = false, keep = null }) {
+    let hit = noCache ? null : getCache.get(source, key, `-${CACHE_DAYS} days`);
+    if (hit && keep && hit.body) { try { if (!keep(JSON.parse(hit.body))) hit = null; } catch { hit = null; } }
     if (hit) { stats.cached++; of(source).cached++; return { status: hit.status, body: hit.body ? JSON.parse(hit.body) : null, cached: true }; }
     const ua = `Omnibus/${version || 'dev'} (+https://github.com/CredibleBulk52/Omnibus${userAgentContact ? `; ${userAgentContact}` : ''})`;
     const once = () => inTurn(source, gap ?? SPACING[source] ?? 1000, async () => {
@@ -55,7 +59,7 @@ function createLookupLane({ db, logger = null, fetchImpl = (...a) => fetch(...a)
       res = await once();
     }
     // Answers worth keeping: found (200) and not found (404). Errors are asked again next time.
-    if (res.status === 200 || res.status === 404) { if (!noCache) putCache.run(source, key, res.status, res.body == null ? null : JSON.stringify(res.body)); }
+    if (res.status === 200 || res.status === 404) { if (!noCache && (!keep || res.status !== 200 || keep(res.body))) putCache.run(source, key, res.status, res.body == null ? null : JSON.stringify(res.body)); }
     else { failed(source, `answered ${res.status}`); logger?.warn?.('books-lookup', `${source} answered ${res.status}`, { key: String(key).slice(0, 200) }); }
     return { status: res.status, body: res.body, cached: false };
   }

@@ -118,3 +118,41 @@ test('a year of number ones: weeks counted, a returning book merged, authors spl
   assert.deepEqual([onyx.weeks, onyx.firstWeek, onyx.authors], [3, '2025-01-05', ['Rebecca Yarros']]);
   assert.deepEqual(rows.find(r => r.kind === 'nonfiction').authors, ['Ezra Klein', 'Derek Thompson']);
 });
+
+test('one book\'s failed search skips that book (asked again tomorrow) and the rest go on; three in a row stop', async () => {
+  const s = setup();
+  const asked = [];
+  let failing = new Set(['Network Effect']);
+  const hardcover = { search: async ({ title }) => { asked.push(title); return failing.has(title) || failing.has('*') ? [{ error: 'Search failed. Please try again.' }] : []; } };
+  const D = createDiscover({ ...s, hardcover, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  const all = () => { const p = D.page(null, 'ann').sections; return [...p.prizes.flatMap(g => g.items), ...p.screen, ...p.bestsellers.fiction, ...p.bestsellers.nonfiction]; };
+  await D.ask(all());
+  assert.equal(asked.length, 5, 'the failed book did not stop the others');
+  assert.equal(D.page(null, 'ann').pending, 0, 'all five remembered, the failed one for a day');
+  const row = s.db.prepare('SELECT found FROM book_discover_meta WHERE key = ?').get(D.keyOf('Network Effect', ['Martha Wells']));
+  assert.equal(row.found, -1);
+  s.db.exec('DELETE FROM book_discover_meta'); asked.length = 0; failing = new Set(['*']);
+  await D.ask(all());
+  assert.equal(asked.length, 3, 'three failures in a row end the pass');
+});
+
+test('the lookup lane does not keep a Hardcover search that failed, and asks again over one it kept before', async () => {
+  const { createLookupLane } = require('./sources/lane');
+  const { createHardcover } = require('./sources/hardcover');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  let calls = 0, fail = true;
+  const fetchImpl = async () => { calls++; return { status: 200, headers: { get: () => null },
+    text: async () => JSON.stringify(fail ? { data: { search: { error: 'Search failed. Please try again.' } } } : { data: { search: { results: { hits: [{ document: { id: 1, title: 'Network Effect', author_names: ['Martha Wells'] } }] } } } }) }; };
+  const lane = createLookupLane({ db, fetchImpl, sleep: async () => {}, now: () => 0 });
+  const H = createHardcover({ lane, token: () => 'x' });
+  assert.match((await H.search({ title: 'Network Effect', author: 'Martha Wells' }))[0].error, /Search failed/);
+  fail = false;
+  assert.equal((await H.search({ title: 'Network Effect', author: 'Martha Wells' }))[0].title, 'Network Effect');
+  assert.equal(calls, 2, 'asked again, not answered from the cache');
+  await H.search({ title: 'Network Effect', author: 'Martha Wells' });
+  assert.equal(calls, 2, 'a good answer is kept');
+  // An old failed answer already in the cache (from before this fix) is asked again.
+  db.prepare("UPDATE book_lookup_cache SET body = ? WHERE source = 'hardcover'").run(JSON.stringify({ data: { search: { error: 'Search failed. Please try again.' } } }));
+  assert.equal((await H.search({ title: 'Network Effect', author: 'Martha Wells' }))[0].title, 'Network Effect');
+  assert.equal(calls, 3);
+});
