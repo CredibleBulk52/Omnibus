@@ -10,6 +10,9 @@
 // English only hid Dune, Oppenheimer and The Martian). Kept: items with a page on 5+ Wikipedias, a real title, not a
 // documentary or fan film, not dated in the future. Year: a film's release (P577), else a series' start (P580). A failed or much smaller pull keeps the last good list. A starter list ships
 // in data/book_adaptations.json; the latest pull is saved in <data>/book-adaptations.json.
+// Discover (2026-12-04) shows recent adaptations of books the library lacks, and "based on" also links to comics, manga,
+// games and internet legends. So the books behind the last few years' adaptations get their Wikidata kinds (P31) as
+// book.types, and isBook() says which are books (a novel, a series of novels, non-fiction…) and which are not.
 const fs = require('fs');
 const path = require('path');
 
@@ -17,6 +20,23 @@ const KINDS = [['Q11424', 'film'], ['Q506240', 'film'], ['Q202866', 'film'], ['Q
 const MIN_WIKIS = 5;
 const WEEK = 7 * 86400000;
 const { askWikidata, qid, isQid } = require('./wikidata');
+const TYPED_YEARS = 6, TYPE_BATCH = 300;
+
+// Kinds of item that are books (plays, editions and audiobooks too), and kinds that are not (comics of every sort,
+// manga and webtoons, games, toys, films, internet legends), which win over them. Checked on the 2022–2026 list: 530 books, 72 not.
+const BOOK_TYPES = new Set(['Q7725634', 'Q47461344', 'Q8261', 'Q571', 'Q1667921', 'Q277759', 'Q13593966', 'Q47068459', 'Q614101', 'Q52269333',
+  'Q2617970', 'Q867335', 'Q1347298', 'Q27888335', 'Q254554', 'Q20540385', 'Q3056541', 'Q20669574', 'Q21615367', 'Q108419088', 'Q149537',
+  'Q49084', 'Q1279564', 'Q699', 'Q1521512', 'Q37484', 'Q5185279', 'Q7725310', 'Q116476516', 'Q25379', 'Q3331189', 'Q106833']);
+const NOT_BOOK_TYPES = new Set(['Q1004', 'Q14406742', 'Q1760610', 'Q725377', 'Q2831984', 'Q56855534', 'Q213369', 'Q7978994', 'Q838795', 'Q21191134',
+  'Q8274', 'Q21198342', 'Q21202185', 'Q74262765', 'Q562214', 'Q754669', 'Q137637896', 'Q11424', 'Q5398426', 'Q7889', 'Q7058673', 'Q1643932',
+  'Q57663626', 'Q2927074', 'Q189349', 'Q115470079']);
+// true: a book; false: not a book; null: not known (not typed).
+function isBook(types) {
+  if (!Array.isArray(types) || !types.length) return null;
+  if (types.some(t => NOT_BOOK_TYPES.has(t))) return false;
+  return types.some(t => BOOK_TYPES.has(t));
+}
+const typesQuery = ids => `SELECT ?book ?t WHERE { VALUES ?book { ${ids.map(i => `wd:${i}`).join(' ')} } ?book wdt:P31 ?t . }`;
 
 const query = type => `SELECT ?a ?aLabel ?date ?start ?book ?bookLabel ?authorLabel ?links WHERE {
   ?a wdt:P31 wd:${type} ; wdt:P144 ?book ; wikibase:sitelinks ?links .
@@ -66,7 +86,21 @@ function createAdaptations({ dataDir, getSetting = () => null, logger = null, fe
     const skip = new Set((await ask(SKIP, 'documentaries')).map(b => qid(b.a?.value)));
     const rows = [];
     for (const [type, kind] of KINDS) rows.push(...fromBindings(kind, await ask(query(type), type), now()).filter(r => !skip.has(r.id)));
+    // The recent books' kinds, for Discover; when this fails the list is kept without them.
+    try { await typeBooks(rows); } catch (e) { logger?.warn?.('books-adaptations', 'The books\' kinds could not be asked', { error: e.message }); }
     return rows;
+  }
+  async function typeBooks(rows) {
+    const since = now().getUTCFullYear() - TYPED_YEARS;
+    const ids = [...new Set(rows.filter(r => r.year && r.year >= since).map(r => r.book.id))].filter(isQid);
+    const types = new Map();
+    for (let i = 0; i < ids.length; i += TYPE_BATCH) {
+      for (const b of await ask(typesQuery(ids.slice(i, i + TYPE_BATCH)), 'book kinds')) {
+        const book = qid(b.book?.value), t = qid(b.t?.value);
+        if (isQid(book) && isQid(t)) (types.get(book) || types.set(book, new Set()).get(book)).add(t);
+      }
+    }
+    for (const r of rows) { const t = types.get(r.book.id); if (t) r.book.types = [...t]; }
   }
 
   // Pull now; keep the old list when the new one fails or is much smaller (a partial answer).
@@ -98,4 +132,4 @@ function createAdaptations({ dataDir, getSetting = () => null, logger = null, fe
   return { current, refresh, status: () => (current(), status), startTimer, due };
 }
 
-module.exports = { createAdaptations, fromBindings, query, KINDS };
+module.exports = { createAdaptations, fromBindings, query, KINDS, isBook, typesQuery };

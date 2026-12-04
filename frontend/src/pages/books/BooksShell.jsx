@@ -9,6 +9,7 @@ import BookDetail from './BookDetail';
 import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
 import TopShelfPage from './topshelf/TopShelfPage';
+import DiscoverPage from './discover/DiscoverPage';
 import MyShelvesPage from './shelf/MyShelves';
 import ShelfPage from './shelf/ShelfPage';
 import { loadFinished } from './shelf/readState';
@@ -93,6 +94,7 @@ export default function BooksShell() {
             <Route path="genre/:id" element={<BookGroupPage key="genre" kind="genre" />} />
             <Route path="tag/:id" element={<BookGroupPage key="tag" kind="tag" />} />
             <Route path="top-shelf" element={<TopShelfPage isAdmin={isAdmin()} />} />
+            <Route path="discover" element={<DiscoverPage canDownload={canDownload} />} />
             {/* Reading Orders retired (user, 2026-12-01): series are in order in the Library; reading orders are shelves. */}
             <Route path="reading-orders" element={<Navigate to="/books/series" replace />} />
             <Route path="shelves" element={<MyShelvesPage />} />
@@ -120,6 +122,8 @@ const GROUPS = [
   ['Browse', [['/books', 'Home', 'home', true], ['/books/fiction', 'Fiction', 'fiction'], ['/books/nonfiction', 'Non-fiction', 'library']]],
   ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'],
     ['/books/offline', 'On this device', 'device']]],
+  // Discover (user, 2026-12-04): books not in the library, and Downloads (moved from Browse; shown to those allowed).
+  ['Discover', [['/books/discover', 'Discover', 'compass'], ['/books/downloads', 'Downloads', 'orders', false, 0, 'download']]],
 ];
 
 function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
@@ -168,7 +172,7 @@ function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
         {groups.map(([label, items]) => (
           <div className="bks-sidegroup" key={label}>
             <p className="bks-sidegroup-label">{label}</p>
-            {(label === 'Browse' && canDownload ? [...items, ['/books/downloads', 'Downloads', 'orders']] : items).map(([to, text, icon, end, badge]) => (
+            {items.filter(i => i[5] !== 'download' || canDownload).map(([to, text, icon, end, badge]) => (
               <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') || (careSection && to === '/books/admin') ? 'on' : '')}>
                 <BkIcon name={icon} /><span>{text}</span>
                 {badge > 0 && <span className="bks-badge" title={`${badge} need${badge === 1 ? 's' : ''} you (Manage library)`}>{badge > 99 ? '99+' : badge}</span>}

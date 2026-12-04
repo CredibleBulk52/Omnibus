@@ -46,15 +46,17 @@ function loadTable(file, extra = []) {
   for (const r of data.rows) latest.set(r.award, Math.max(latest.get(r.award) || 0, r.year));
   const known = new Set(data.rows.map(r => `${r.award}|${r.year}|${titleKey(r.title)}`));
   const added = extra.filter(r => r.year > (latest.get(r.award) || 0) && !known.has(`${r.award}|${r.year}|${titleKey(r.title)}`));
+  const rows = [];
   for (const r of [...data.rows, ...added]) {
     const meta = data.awards[r.award];
     if (!meta) continue;
-    const row = { ...r, short: meta.short, name: meta.name, group: meta.group, surnames: new Set((r.authors || []).map(surname).filter(Boolean)) };
+    const row = { ...r, short: meta.short, name: meta.name, group: meta.group, names: meta.names || null, surnames: new Set((r.authors || []).map(surname).filter(Boolean)) };
+    rows.push(row);
     if (meta.names === 'series') { const k = seriesKey(r.title); if (k) (bySeries.get(k) || bySeries.set(k, []).get(k)).push(row); continue; }
     const keys = new Set([r.title, ...(r.alt_titles || [])].flatMap(t => [titleKey(t), titleKey(mainPart(t))]).filter(k => k.length > 1));
     for (const k of keys) (byTitle.get(k) || byTitle.set(k, []).get(k)).push(row);
   }
-  return { version: `${data.version}+${added.length}`, byTitle, bySeries, latest, added: added.length };
+  return { version: `${data.version}+${added.length}`, byTitle, bySeries, latest, added: added.length, rows };
 }
 
 // The awards a book's record matches. book: { title, subtitle, first_published, year }, authors: [name].
@@ -330,7 +332,9 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
 
   // The bundled table's last year per award (what the monthly check asks Wikidata to go beyond).
   const latestYears = () => { try { return loadTable(file).latest; } catch { return new Map(); } };
-  return { page, bookAwards, bookAdaptations, latestYears, matchBook: (b, a) => matchBook(tableOf(), b, a), version: () => tableOf().version };
+  // Every award row (with its award's name, short name and group), for Discover.
+  const awardRows = () => tableOf().rows || [];
+  return { page, bookAwards, bookAdaptations, latestYears, awardRows, matchBook: (b, a) => matchBook(tableOf(), b, a), version: () => tableOf().version };
 }
 
 function registerTopShelf({ app, db, requireAuth, requireAdmin = null, libOf, logger = null, file, now, adaptations = null, awardUpdates = null }) {
@@ -360,4 +364,4 @@ function registerTopShelf({ app, db, requireAuth, requireAdmin = null, libOf, lo
   return ts;
 }
 
-module.exports = { registerTopShelf, createTopShelf, matchBook, loadTable, titleKey, surname, indexAdaptations, matchAdaptations };
+module.exports = { registerTopShelf, createTopShelf, matchBook, loadTable, titleKey, surname, mainPart, seriesKey, indexAdaptations, matchAdaptations };

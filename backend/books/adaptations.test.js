@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
-const { createAdaptations, fromBindings, KINDS } = require('./adaptations');
+const { createAdaptations, fromBindings, KINDS, isBook } = require('./adaptations');
 const { createTopShelf } = require('./topShelf');
 
 const lit = value => ({ value });
@@ -64,6 +64,34 @@ test('a refresh asks each kind, leaves out documentaries, and keeps the last lis
   const B = createAdaptations({ dataDir: dir, starterFile: starter, fetchImpl, now: () => new Date('2026-12-03') });
   assert.equal(B.status().source, 'refresh');
   assert.equal(B.due(), false);
+});
+
+test('the books behind recent adaptations get their kinds; comics, manga and games are not books (for Discover)', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adapt-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const starter = path.join(dir, 'starter.json');
+  fs.writeFileSync(starter, JSON.stringify({ fetchedAt: '2026-12-01T00:00:00Z', rows: [] }));
+  const kinds = { Q901: ['Q7725634'], Q902: ['Q21198342', 'Q7725634'], Q903: ['Q2927074'] };
+  const typed = [];
+  const fetchImpl = async url => {
+    const q = decodeURIComponent(url);
+    const json = bindings => ({ ok: true, status: 200, text: async () => JSON.stringify({ results: { bindings } }) });
+    if (q.includes('wd:Q93204')) return json([]);
+    if (q.includes('wdt:P31 ?t')) {
+      const ids = [...q.matchAll(/wd:(Q\w+)/g)].map(m => m[1]);
+      typed.push(...ids);
+      return json(ids.flatMap(id => (kinds[id] || []).map(t => ({ book: lit(`http://www.wikidata.org/entity/${id}`), t: lit(`http://www.wikidata.org/entity/${t}`) }))));
+    }
+    if (!q.includes('wd:Q11424')) return json([]);
+    return json([...Array.from({ length: 100 }, (_, i) => b(`Qold${i}`, `Old ${i}`, '1990-01-01T00:00:00Z', 'Qold', 'Old', 'Ann Author')),
+      b('Qf1', 'Novel Film', '2025-01-01T00:00:00Z', 'Q901', 'Novel', 'Ann Author'), b('Qf2', 'Manga Film', '2025-01-01T00:00:00Z', 'Q902', 'Manga', 'Ann Author'),
+      b('Qf3', 'Meme Film', '2026-01-01T00:00:00Z', 'Q903', 'Meme', 'Ann Author')]);
+  };
+  const A = createAdaptations({ dataDir: dir, starterFile: starter, fetchImpl, now: () => new Date('2026-12-03') });
+  const s = await A.refresh();
+  assert.equal(s.lastError, null);
+  assert.deepEqual(typed.sort(), ['Q901', 'Q902', 'Q903'], 'only the recent books are asked about');
+  const of = id => A.current().find(r => r.id === id).book.types;
+  assert.deepEqual([isBook(of('Qf1')), isBook(of('Qf2')), isBook(of('Qf3')), isBook(A.current().find(r => r.id === 'Qold0').book.types)], [true, false, false, null]);
 });
 
 test('Top Shelf lists adapted books and series once each, every adaptation newest first; a film older than the book is another work', t => {
