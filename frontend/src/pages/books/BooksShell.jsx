@@ -8,7 +8,7 @@ import BooksLibrary from './BooksHome';
 import BookDetail from './BookDetail';
 import BookGroupPage from './BookGroupPage';
 import BooksScanReport from './BooksScanReport';
-import { TopShelfPage } from './Discover';
+import TopShelfPage from './topshelf/TopShelfPage';
 import MyShelvesPage from './shelf/MyShelves';
 import ShelfPage from './shelf/ShelfPage';
 import { loadFinished } from './shelf/readState';
@@ -92,7 +92,7 @@ export default function BooksShell() {
             <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
             <Route path="genre/:id" element={<BookGroupPage key="genre" kind="genre" />} />
             <Route path="tag/:id" element={<BookGroupPage key="tag" kind="tag" />} />
-            <Route path="top-shelf" element={<TopShelfPage />} />
+            <Route path="top-shelf" element={<TopShelfPage isAdmin={isAdmin()} />} />
             {/* Reading Orders retired (user, 2026-12-01): series are in order in the Library; reading orders are shelves. */}
             <Route path="reading-orders" element={<Navigate to="/books/series" replace />} />
             <Route path="shelves" element={<MyShelvesPage />} />

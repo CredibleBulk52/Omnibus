@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { BookCover } from '../BookCard';
 
 export function awardText(award, series) {
-  const scope = award.book ? (award.book.position ? 'Book ' + award.book.position : award.book.title) : series ? 'Whole series' : '';
+  const scope = award.book ? (award.book.position && Number(award.book.position) > 0 ? 'Book ' + award.book.position : award.book.title) : series ? 'Whole series' : '';
   return [scope, award.short + ' ' + award.year, award.category].filter(Boolean).join(' · ');
 }
 
@@ -41,7 +41,7 @@ export function EntryCard({ entry, hero = false, awards = entry.awards }) {
   </Link>
     {sources.length > 0 && <details className="bks-ts-sources">
       <summary>Award sources</summary>
-      {sources.map(a => <a key={[a.award,a.year,a.result,a.category,a.book?.id].join('-')} href={a.source}>
+      {sources.map(a => <a key={[a.award,a.year,a.result,a.category,a.book?.id].join('-')} href={a.source} target="_blank" rel="noopener noreferrer">
         {awardText(a, series)} · {a.result}
       </a>)}
     </details>}

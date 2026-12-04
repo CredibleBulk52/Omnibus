@@ -35,6 +35,7 @@ export function TopShelfPage({ isAdmin = false, onSuggest }) {
     {loading ? <BkLoading /> : <BkError onRetry={reload}>{error}</BkError>}</div>;
 
   const { stats, featured, groups, authors, adapted, acclaimed } = data;
+  const suggests = isAdmin && !!onSuggest;   // the AI suggestions come with the Adapted and Acclaimed backends
   const filtered = unread || show !== 'all';
   const result = show === 'winners' ? 'won' : 'shortlisted';
   const known = new Map();
@@ -76,15 +77,15 @@ export function TopShelfPage({ isAdmin = false, onSuggest }) {
         <div className="bks-ts-fan" aria-hidden="true">{a.books.slice(0,4).map(b => <BookCover key={b.id} book={b} />)}</div>
         <h3>{a.name}</h3><small>{a.wins} wins · {a.shortlisted} shortlisted</small>
       </Link>)}</div></Group>}
-    {(screen.length > 0 || coming.length > 0 || isAdmin) && <Group label="Adapted to screen" emblem="comedy" treatment="bks-ts-marquee">
+    {(screen.length > 0 || coming.length > 0 || suggests) && <Group label="Adapted to screen" emblem="comedy" treatment="bks-ts-marquee">
       <Tickets entries={screen} /><Tickets entries={coming} coming />
-      {isAdmin && <Suggest kind="adapted" onSuggest={onSuggest} />}
+      {suggests && <Suggest kind="adapted" onSuggest={onSuggest} />}
     </Group>}
-    {(reviews.length > 0 || isAdmin) && <Group label="Critically acclaimed" emblem="book">
+    {(reviews.length > 0 || suggests) && <Group label="Critically acclaimed" emblem="book">
       <div className="bks-ts-grid">{reviews.map(e => <article className="bks-ts-review" key={e.key}><EntryCard entry={e} awards={[]} />
         <div className="bks-ts-clipping"><p>{e.acclaim.note}</p>{e.acclaim.sources.map(source =>
-          /^https?:\/\//i.test(source.url) ? <a href={source.url} key={source.url}>{source.name}</a> : <span key={source.name}>{source.name}</span>)}</div>
-      </article>)}</div>{isAdmin && <Suggest kind="acclaimed" onSuggest={onSuggest} />}
+          /^https?:\/\//i.test(source.url) ? <a href={source.url} key={source.url} target="_blank" rel="noopener noreferrer">{source.name}</a> : <span key={source.name}>{source.name}</span>)}</div>
+      </article>)}</div>{suggests && <Suggest kind="acclaimed" onSuggest={onSuggest} />}
     </Group>}
   </div>;
 }
