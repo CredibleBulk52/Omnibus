@@ -34,8 +34,9 @@ test('shelves under banners; a card says why; Want it finds the same title in Do
     '/api/book-downloads/find': { books: [{ id: 'hc-9', title: 'Network Effect: A Murderbot Novel', owned: false, wanted: false }, { id: 'hc-1', title: 'Network Effects', owned: false }] } });
   await show(<DiscoverPage canDownload />);
   expect([...host.querySelectorAll('.bks-dc-banner')].map(b => b.textContent)).toEqual(['Prize winners', 'On screen', 'Widely read']);
-  expect([...host.querySelectorAll('.bks-dc-shelf h3')].map(b => b.textContent)).toEqual(['Science fiction & fantasy prize winners', 'Read it before (or after) you watch', 'NYT number ones · Fiction', 'Gutenberg Classics']);
-  expect([...host.querySelectorAll('.bks-dc-tag')].map(t => t.textContent)).toEqual(['Hugo 2021 +1', 'TV series 2024', '#1 · 5 weeks', 'Free ebook']);
+  expect([...host.querySelectorAll('.bks-dc-shelf h3')].map(b => b.textContent)).toEqual(['Science fiction & fantasy prize winners', 'Read it before (or after) you watch']);
+  expect([...host.querySelectorAll('[role="tab"]')].map(b => [b.textContent, b.getAttribute('aria-selected')])).toEqual([['NYT Fiction', 'true'], ['Gutenberg Classics', 'false']]);
+  expect([...host.querySelectorAll('.bks-dc-tag')].map(t => t.textContent)).toEqual(['Hugo 2021 +1', 'TV series 2024', '#1 · 5 weeks']);
   expect(host.querySelector('.bks-dc-img').getAttribute('referrerpolicy')).toBe('no-referrer');
   expect(host.querySelector('.bks-cover-none .bks-cn-title').textContent).toBe('Shōgun');
   await press(button('Network Effect'));
@@ -105,6 +106,12 @@ test('Gutenberg\'s card links to the free copy; search by the Mood drop-down sho
     : { suggestions: { moods: [{ value: 'cozy', n: 40 }, { value: 'dark', n: 30 }], genres: [{ value: 'Fantasy', n: 90 }] } }; },
   '/api/bookshelf/discover': page });
   await show(<DiscoverPage />);
+  // One shelf per section: the Gutenberg tab swaps the Widely read shelf's books, its See all and its note.
+  await press([...host.querySelectorAll('[role="tab"]')].find(b => b.textContent === 'Gutenberg Classics'));
+  const reads = host.querySelector('#dc-reads');
+  expect([...reads.querySelectorAll('.bks-dc-title')].map(t => t.textContent)).toEqual(['Moby-Dick']);
+  expect(reads.querySelector('a.bks-dc-tool').getAttribute('href')).toBe('/books/discover/gutenberg');
+  expect(reads.querySelector('.bks-dc-tag').textContent).toBe('Free ebook');
   await press(button('Moby-Dick'));
   const free = [...host.querySelectorAll('.bks-dc-hc')].find(a => a.textContent.startsWith('Free at Project Gutenberg'));
   expect(free.getAttribute('href')).toBe('https://www.gutenberg.org/ebooks/2701');

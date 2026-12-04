@@ -14,8 +14,8 @@ import './discover.css';
 // Hardcover Most Read and Gutenberg Classics. Search: titles, authors and Hardcover's genres and moods, with the most
 // common moods and genres in two drop-downs (user, 2026-12-04: not long rows of chips); the words live in the address (?q=).
 
-// A shelf: its heading, Shuffle / Newest, See all, and the row of books on a wooden ledge.
-function Shelf({ id, title, note, items, total, onOpen, flavour }) {
+// A shelf: its heading (or its tabs), Shuffle / Newest, See all, and the row of books on a wooden ledge.
+function Shelf({ id, title, note, items, total, onOpen, flavour, tabs = null, onTab = null }) {
   const [draw, setDraw] = useState(null);   // { seed, data } while shuffled
   const shuffle = useCallback(async (seed = Math.floor(Math.random() * 2 ** 31) + 1) => {
     try { setDraw({ seed, data: await getJson(`/api/bookshelf/discover/shelf/${encodeURIComponent(id)}?order=shuffle&seed=${seed}&limit=24`) }); } catch { /* keep the shelf as it is */ }
@@ -27,7 +27,10 @@ function Shelf({ id, title, note, items, total, onOpen, flavour }) {
   return (
     <section className={`bks-dc-shelf bks-dc-${flavour}`} aria-label={title}>
       <header className="bks-dc-shelf-head">
-        <h3>{title}</h3>{note && <p>{draw ? 'A random draw from the whole list' : note}</p>}
+        {tabs ? <div className="bks-dc-tabs" role="tablist" aria-label={tabs.label}>
+          {tabs.list.map(t => <button key={t.id} type="button" role="tab" aria-selected={t.id === id} onClick={() => onTab(t.id)}>{t.tab}</button>)}
+        </div> : <h3>{title}</h3>}
+        {note && <p>{draw ? 'A random draw from the whole list' : note}</p>}
         {id && <span className="bks-dc-shelf-tools">
           <button type="button" className="bks-dc-tool" onClick={() => shuffle()} aria-label={`Shuffle ${title}`}>⤮ Shuffle</button>
           {draw && <button type="button" className="bks-dc-tool" onClick={() => setDraw(null)}>Newest</button>}
@@ -42,7 +45,19 @@ function Shelf({ id, title, note, items, total, onOpen, flavour }) {
   );
 }
 
+// One shelf per section with tabs on its wooden header (user, 2026-12-04: ten full-width shelves made a long page).
+// The tab chosen lives in the address (?prizes=…, ?reads=…), so coming back from See all keeps it.
+function TabbedShelf({ name, label, list, onOpen, params, setParams }) {
+  const chosen = list.find(t => t.id === params.get(name)) || list[0];
+  if (!chosen) return null;
+  const choose = id => { const p = new URLSearchParams(params); if (id === list[0].id) p.delete(name); else p.set(name, id); setParams(p, { replace: true, preventScrollReset: true }); };
+  return <Shelf key={chosen.id} id={chosen.id} total={chosen.total} title={chosen.label} note={chosen.note} items={chosen.items} onOpen={onOpen} flavour={chosen.flavour}
+    tabs={list.length > 1 ? { label, list } : null} onTab={choose} />;
+}
+
 const SECTIONS = [['prizes', 'Prize winners'], ['screen', 'On screen'], ['reads', 'Widely read']];
+const PRIZE_TAB = { sf_fantasy: 'Sci-fi & fantasy', literary: 'Literary', crime: 'Crime & mystery', horror: 'Horror', nonfiction: 'Non-fiction' };
+const READ_TAB = { 'best-fiction': 'NYT Fiction', 'best-nonfiction': 'NYT Non-fiction', 'hc-most-read': 'Hardcover Most Read', gutenberg: 'Gutenberg Classics' };
 const FLAVOUR = { 'best-fiction': 'best', 'best-nonfiction': 'best', 'hc-most-read': 'popular', gutenberg: 'classic' };
 
 function BookshopWindow({ lists, onOpen }) {
@@ -177,7 +192,8 @@ export default function DiscoverPage({ canDownload = false }) {
 
         {includes('prizes') && counts.prizes > 0 && <section id="dc-prizes" className="bks-dc-section">
           <h2 className="bks-dc-banner"><span>Prize winners</span></h2>
-          {s.prizes.map(g => <Shelf key={g.key} id={g.id} total={g.total} title={g.label} items={g.items} onOpen={setOpen} flavour="prize" />)}
+          <TabbedShelf name="prizes" label="Kind of prize" params={params} setParams={setParams} onOpen={setOpen}
+            list={s.prizes.map(g => ({ id: g.id, tab: PRIZE_TAB[g.key] || g.label, label: g.label, total: g.total, items: g.items, flavour: 'prize' }))} />
         </section>}
 
         {includes('screen') && counts.screen > 0 && <section id="dc-screen" className="bks-dc-section">
@@ -187,7 +203,8 @@ export default function DiscoverPage({ canDownload = false }) {
 
         {includes('reads') && counts.reads > 0 && <section id="dc-reads" className="bks-dc-section">
           <h2 className="bks-dc-banner"><span>Widely read</span></h2>
-          {reads.map(r => <Shelf key={r.id} id={r.id} total={r.total} title={r.label} note={r.note} items={r.items} onOpen={setOpen} flavour={FLAVOUR[r.id] || 'best'} />)}
+          <TabbedShelf name="reads" label="Widely read lists" params={params} setParams={setParams} onOpen={setOpen}
+            list={reads.map(r => ({ id: r.id, tab: READ_TAB[r.id] || r.label, label: r.label, note: r.note, total: r.total, items: r.items, flavour: FLAVOUR[r.id] || 'best' }))} />
         </section>}
       </>}
 
