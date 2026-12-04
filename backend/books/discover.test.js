@@ -235,3 +235,18 @@ test('series names match exactly, or when one is the other\'s start (long enough
   assert.equal(screen.find(i => i.title === 'The Enola Holmes Mysteries').cover, 'https://x/e1.jpg');
   assert.equal(screen.find(i => i.title === 'Dune Messiah').cover, null, 'Dune Messiah is not the series Dune');
 });
+
+test('a surname one letter off matches when the title is the same; unfinished works are not on screen', async () => {
+  const { nearName } = require('./discover');
+  assert.deepEqual([nearName('flanigan', 'flanagan'), nearName('flanigan', 'flanagann'), nearName('roper', 'ropers'), nearName('king', 'kong'), nearName('flanigan', 'finnegan')], [true, false, true, false, false], 'one letter, not two');
+  const s = setup();
+  s.adaptations.current = () => [
+    { title: 'Deer', kind: 'film', year: 2026, wikis: 9, book: { title: 'Deer Season', types: ['Q7725634'] }, authors: ['Erin Flanigan'] },
+    { title: 'La bola negra', kind: 'film', year: 2026, wikis: 25, book: { title: 'La bola negra', types: ['Q108419088'] }, authors: ['Federico García Lorca'] }];
+  const hardcover = { search: async ({ title }) => (title === 'Deer Season'
+    ? [{ title: 'Deer Season', authors: [{ name: 'Erin Flanagan' }], popularity: 40, coverUrl: 'https://x/deer.jpg' }, { title: 'Deer Season', authors: [{ name: 'Erin Finnegan' }], popularity: 400, coverUrl: 'https://x/other.jpg' }] : []) };
+  const D = createDiscover({ ...s, hardcover, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  assert.deepEqual(D.page(null, 'ann').sections.screen.map(i => i.title), ['Deer Season']);
+  await D.ask(D.page(null, 'ann').sections.screen);
+  assert.equal(D.page(null, 'ann').sections.screen[0].cover, 'https://x/deer.jpg');
+});

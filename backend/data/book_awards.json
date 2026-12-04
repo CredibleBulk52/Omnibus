@@ -1,6 +1,6 @@
 {
  "about": "Book award winners and shortlists for Top Shelf, assembled 2026-12-03. Base: each award's English Wikipedia list (source per row), cross-checked against Wikidata (CC0) and the Post45 Data Collective prize datasets (CC BY 4.0). year = the year as the award names it (Hugo, Clarke, World Fantasy: year given; Nebula: the eligibility year, as SFWA names its early awards). result: won, shortlisted (finalists, nominees; Arthur Ross silver medal and honourable mention) or longlisted (Booker, Cundill). Locus lists winners only. Hugo Best Series names a series.",
- "version": "2026-12-03.2",
+ "version": "2026-12-03.3",
  "credits": [
   {
    "name": "Wikipedia",
@@ -28670,9 +28670,10 @@
    "result": "won",
    "title": "Deer Season",
    "authors": [
-    "Erin Flanigan"
+    "Erin Flanagan"
    ],
-   "source": "https://en.wikipedia.org/wiki/Edgar_Allan_Poe_Award_for_Best_First_Novel"
+   "source": "https://en.wikipedia.org/wiki/Edgar_Allan_Poe_Award_for_Best_First_Novel",
+   "note": "Wikipedia spells the author \"Flanigan\"; the book is by Erin Flanagan (corrected 2026-12-04)."
   },
   {
    "award": "edgar_first",

@@ -39,14 +39,30 @@ const FOUND_DAYS = 60, MISSING_DAYS = 14, FAILED_DAYS = 1, MAX_FAILS = 3;
 const STOPS = /token|answered (?:401|403|429|5\d\d)|Could not reach/i;
 const GROUP_LABEL = { sf_fantasy: 'Science fiction & fantasy prize winners', horror: 'Horror prize winners', crime: 'Crime & mystery prize winners',
   literary: 'Literary prize winners', nonfiction: 'Non-fiction prize winners' };
+// Surnames one letter apart (a typo in a source: Wikipedia's "Erin Flanigan" for Flanagan), when both are 5+ letters.
+function nearName(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length < 5 || b.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+// Unfinished works (Wikidata Q108419088, e.g. Lorca's "La bola negra"): rarely a book anyone can get; not on screen.
+const UNFINISHED = 'Q108419088';
 const keyOf = (title, authors) => `${titleKey(mainPart(title))}|${surname((authors || [])[0] || '')}`;
 
 function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, hardcover = null, openlibrary = null, google = null, logger = null, now = () => new Date(), auto = true }) {
   db.exec('CREATE TABLE IF NOT EXISTS book_discover_meta (key TEXT PRIMARY KEY, data TEXT, found INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL)');
   const metaOf = db.prepare('SELECT data, found, fetched_at FROM book_discover_meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR REPLACE INTO book_discover_meta (key, data, found, fetched_at) VALUES (?, ?, ?, ?)');
-  // Books not found before the series and Open Library / Google steps (2026-12-04): asked again once.
-  if (!metaOf.get('#resolver-2')) db.transaction(() => { db.exec('DELETE FROM book_discover_meta WHERE found <= 0'); putMeta.run('#resolver-2', null, 0, Date.now()); })();
+  // Books not found before a change to how books are found (the series and fallback steps, 2026-12-04; surnames one
+  // letter off, the same day): asked again once per change.
+  const RESOLVER = '#resolver-3';
+  if (!metaOf.get(RESOLVER)) db.transaction(() => { db.exec('DELETE FROM book_discover_meta WHERE found <= 0'); putMeta.run(RESOLVER, null, 0, Date.now()); })();
 
   // The library's books by title key → [Set of author surnames] (optionally one library).
   function libraryIndex(lib) {
@@ -87,6 +103,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const want = new Set([titleKey(it.title), titleKey(mainPart(it.title))]);
     const sameTitle = h => want.has(titleKey(h.title)) || want.has(titleKey(mainPart(h.title)));
     const byAuthor = h => (h.authors || []).some(a => sn.has(surname(a.name)));
+    // With the same title, a surname one letter off is the same author.
+    const nearAuthor = h => (h.authors || []).some(a => [...sn].some(n => nearName(n, surname(a.name))));
     let got = null, failed = false;
     if (hardcover && !state.hardcoverDown) {
       try {
@@ -94,7 +112,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
         const err = hits.find(h => h.error);
         if (err) throw new Error(err.error);
         const mine = hits.filter(byAuthor);
-        got = best(mine.filter(sameTitle));
+        got = best(mine.filter(sameTitle)) || best(hits.filter(h => sameTitle(h) && nearAuthor(h)));
         if (!got) got = best(mine.filter(h => (h.series || []).some(x => sameSeries(x.name, it.title))));
         if (!got && hardcover.findGroups) {
           const groups = (await hardcover.findGroups('series', mainPart(it.title))).filter(g => !g.foreign && sameSeries(g.name, it.title) && (!g.author || sn.has(surname(g.author))));
@@ -111,7 +129,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     for (const [source, src] of [['openlibrary', openlibrary], ['google', google]]) {
       if (!src || (data?.cover && data?.blurb)) continue;
       try {
-        let h = best((await src.search({ title: mainPart(it.title), author, limit: 5 })).filter(x => sameTitle(x) && byAuthor(x)));
+        let h = best((await src.search({ title: mainPart(it.title), author, limit: 5 })).filter(x => sameTitle(x) && nearAuthor(x)));
         if (!h) continue;
         if (!h.description && !data?.blurb && src.details) { try { h = await src.details(h); } catch { /* the cover alone */ } }
         data ||= { cover: null, blurb: null, url: null, source, readers: null, year: null };
@@ -178,7 +196,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const screenBy = new Map();
     for (const a of adaptations?.current() || []) {
       const title = plainTitle(a.book.title);
-      if (!a.year || a.year < since || !(a.authors || []).length || isBook(a.book.types) === false || owns(idx, title, a.authors)) continue;
+      if (!a.year || a.year < since || !(a.authors || []).length || isBook(a.book.types) === false || (a.book.types || []).includes(UNFINISHED) || owns(idx, title, a.authors)) continue;
       const k = keyOf(title, a.authors);
       const it = screenBy.get(k) || screenBy.set(k, { key: k, title, authors: a.authors, year: a.year, wikis: 0, adaptations: [] }).get(k);
       it.adaptations.push({ title: a.title, kind: a.kind, year: a.year });
@@ -221,4 +239,4 @@ function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, 
   return D;
 }
 
-module.exports = { registerDiscover, createDiscover, plainTitle };
+module.exports = { registerDiscover, createDiscover, plainTitle, nearName };
