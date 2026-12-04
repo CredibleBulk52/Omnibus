@@ -214,6 +214,11 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   const outlander = (await get('/api/bookshelf/series')).body.series.find(s => s.name === 'Outlander');
   assert.deepEqual((await get(`/api/bookshelf/series/${outlander.id}`)).body.books.map(b => [b.position, b.title]), [['1', 'Outlander'], ['12', 'A Fugitive Green']]);
   assert.deepEqual(outlander.entries.map(e => [e.position, e.title]), [['1', 'Outlander'], ['12', 'A Fugitive Green']]);
+  // Books the series does not number come after its numbers, in publication order, not by title (2026-12-04).
+  db.exec(`INSERT INTO books (id, title, sort_title, first_published) VALUES ('un-late', 'Alpha Late', 'alpha late', 2010), ('un-early', 'Zeta Early', 'zeta early', 1990);
+    INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('un-late', '${outlander.id}', NULL, NULL, 0), ('un-early', '${outlander.id}', NULL, NULL, 0)`);
+  assert.deepEqual((await get(`/api/bookshelf/series/${outlander.id}`)).body.books.map(b => b.title), ['Outlander', 'A Fugitive Green', 'Zeta Early', 'Alpha Late']);
+  db.exec("DELETE FROM book_series_entries WHERE book_id IN ('un-late', 'un-early'); DELETE FROM books WHERE id IN ('un-late', 'un-early')");
   assert.ok(Array.isArray((await get('/api/bookshelf/authors')).body.authors[0].covers));
   const weir = (await get('/api/bookshelf/authors')).body.authors.find(a => a.name === 'Andy Weir');
   assert.equal((await get(`/api/bookshelf/authors/${weir.id}`)).body.books.length, 2);

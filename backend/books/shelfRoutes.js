@@ -156,7 +156,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
 
   // ── What an item holds (following renames) ──
   const seriesBooks = db.prepare(`SELECT e.book_id AS id, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id
-    WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`);
+    WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`);
   const seriesName = id => db.prepare('SELECT name FROM book_series WHERE id = ?').get(id)?.name || null;
   const lineBooks = key => db.prepare("SELECT id, line, line_index FROM books WHERE line IS NOT NULL AND line <> ''").all()
     .filter(b => N.titleKey(b.line) === key)

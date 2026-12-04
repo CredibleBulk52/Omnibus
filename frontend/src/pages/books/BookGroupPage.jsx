@@ -49,7 +49,7 @@ export default function BookGroupPage({ kind }) {
         {named.length > 0 && (
           <div className="bks-series-shelves">
             {named.map(sid => {
-              const books = groups.get(sid).sort((a, b) => num(a.series.position) - num(b.series.position));
+              const books = groups.get(sid).sort((a, b) => num(a.series.position) - num(b.series.position) || (a.year ?? 1e5) - (b.year ?? 1e5));   // unnumbered: by year
               return <SignShelf key={sid} small className="bks-series-shelf" name={books[0].series.name} to={`/books/series/${sid}`}
                 aside={<span className="bks-volume-count">{books.length} book{books.length === 1 ? '' : 's'} here</span>}
                 books={books} tags label={`${books[0].series.name}, in reading order`} />;

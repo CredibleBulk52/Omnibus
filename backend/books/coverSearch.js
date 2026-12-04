@@ -90,7 +90,7 @@ function createCoverSearch({ db, sources, logger = null, now = () => Date.now() 
     const main = db.prepare('SELECT s.id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC, s.name LIMIT 1').get(bookId);
     if (!main) throw Object.assign(new Error('This book is in no series.'), { status: 400 });
     const others = db.prepare(`SELECT e.book_id AS id, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id
-      WHERE e.series_id = ? AND e.book_id <> ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`).all(main.id, bookId).slice(0, 40);
+      WHERE e.series_id = ? AND e.book_id <> ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`).all(main.id, bookId).slice(0, 40);
     const out = [];
     for (const o of others) {
       const book = bookOf(o.id);

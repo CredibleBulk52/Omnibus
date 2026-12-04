@@ -83,7 +83,7 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     const e = db.prepare('SELECT e.series_id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC LIMIT 1').get(id);
     if (!e) return null;
     const list = db.prepare(`SELECT b.id, b.title, e.position, b.cover_copy_id, b.cover_file FROM book_series_entries e JOIN books b ON b.id = e.book_id
-      WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`).all(e.series_id);
+      WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`).all(e.series_id);
     const n = list[list.findIndex(x => x.id === id) + 1];
     return n ? { id: n.id, title: n.title, position: n.position, series: e.name, hasCover: !!(n.cover_copy_id || n.cover_file),
       readable: copiesOf(n.id).length > 0 } : null;

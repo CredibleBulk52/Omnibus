@@ -103,7 +103,7 @@ test('a series with two or more books is one entry with its books\' awards and i
   assert.deepEqual(body.stats, { winners: 4, shortlisted: 2, awards: 5 });
   assert.ok(body.featured && body.featured.wins >= 1, 'the featured entry is a winner');
   assert.deepEqual(body.adapted, { entries: [], coming: [] });
-  assert.deepEqual(body.acclaimed, { entries: [] });
+  assert.equal(body.acclaimed, undefined, 'Critically acclaimed was dropped');
   // Acclaimed authors: two wins, or three awards.
   assert.deepEqual(body.authors.map(a => [a.name, a.wins, a.shortlisted]), [['Frank Herbert', 2, 1]]);
 });

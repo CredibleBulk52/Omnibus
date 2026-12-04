@@ -114,7 +114,14 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const libOf = req => { const id = String(req.query.library || ''); return id && id !== 'all' && libsOf().some(l => l.id === id) ? id : null; };
   const inLib = (req, rows) => { const l = libOf(req); return l ? rows.filter(b => b.library_id === l) : rows; };
   // Top Shelf (topShelf.js, 2026-12-03): award winners and shortlisted books in the library, from data/book_awards.json.
-  require('./topShelf').registerTopShelf({ app, db, requireAuth, libOf, logger });
+  // Adapted to screen (adaptations.js): Wikidata's films and TV based on books, pulled again once a week.
+  const adaptations = require('./adaptations').createAdaptations({ dataDir: dbDir, getSetting, logger });
+  if (process.env.NODE_ENV !== 'test') adaptations.startTimer();
+  // New award winners between app updates (awardUpdates.js): Wikidata, once a month, years after the bundled table's.
+  let topShelf = null;
+  const awardUpdates = require('./awardUpdates').createAwardUpdates({ dataDir: dbDir, getSetting, logger, latest: () => topShelf.latestYears() });
+  topShelf = require('./topShelf').registerTopShelf({ app, db, requireAuth, requireAdmin, libOf, logger, adaptations, awardUpdates });
+  if (process.env.NODE_ENV !== 'test') awardUpdates.startTimer();
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
     res.json({ libraries: libsOf().map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare('SELECT COUNT(*) AS n FROM books').get().n });
@@ -175,7 +182,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const copies = db.prepare('SELECT id, format, path, size, identified_by FROM book_copies WHERE book_id = ? ORDER BY format').all(b.id)
       .map(c => ({ id: c.id, format: c.format, size: c.size, file: path.basename(c.path), folder: req.user?.role === 'admin' ? path.relative(root, path.dirname(c.path)) || '.' : undefined }));
     const series = seriesOf.all(b.id).map(s => {
-      const list = db.prepare(`SELECT b.id, b.title, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`).all(s.id);
+      const list = db.prepare(`SELECT b.id, b.title, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`).all(s.id);
       const i = list.findIndex(x => x.id === b.id);
       return { ...s, count: list.length, previous: list[i - 1] || null, next: list[i + 1] || null };
     });
@@ -247,9 +254,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     res.json({ name, genre: t?.genre || null, books });
   });
 
+  // A series' books in their numbers; books it does not number come after, in publication order, not by title (user,
+  // 2026-12-04: Mario Puzo's Mafia showed The Godfather, The Last Don, Omertà, The Sicilian).
   const entriesOf = db.prepare(`SELECT b.id, b.title, b.cover_copy_id, b.cover_file, b.library_id, e.position, (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id
       WHERE c.book_id = b.id AND c.role = 'author' ORDER BY c.position LIMIT 1) AS author
-    FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`);
+    FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`);
   app.get('/api/bookshelf/series', requireAuth, (req, res) => {
     const kindOf = SER.rules(db), ids = kindIds(req);
     res.json({ series: db.prepare(`SELECT s.id, s.name, COUNT(*) AS books FROM book_series s JOIN book_series_entries e ON e.series_id = s.id
@@ -269,7 +278,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const rule = SER.rules(db).get(req.params.id);
     const s = db.prepare('SELECT id, name FROM book_series WHERE id = ?').get(req.params.id) || (rule ? { id: rule.id, name: rule.display || rule.name } : null);
     if (!s) return res.status(404).json({ error: 'Series not found' });
-    const books = inLib(req, db.prepare(`SELECT b.*, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title`)
+    const books = inLib(req, db.prepare(`SELECT b.*, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`)
       .all(s.id)).map(b => ({ ...card(b), position: b.position }));
     // What the series is (series.js): a world lists the series inside it; a series names its world.
     res.json({ ...s, ...SER.view(db, s.id), books });

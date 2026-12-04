@@ -11,6 +11,13 @@
 // entries are gathered into "More Prize Winners", key 'other'), a featured entry, acclaimed
 // authors, and the Adapted and Acclaimed sections (empty until they are built).
 // GET /api/bookshelf/books/:id/awards: one book's awards, for its page.
+// Adapted to screen (2026-12-03): films and TV based on the library's books and series (adaptations.js, Wikidata, no
+// AI), matched like the awards: title and an author surname; a film dated before the book was first published is
+// another work. A book in a series of two or more is shown under the series. Newest adaptation first.
+// GET /api/bookshelf/books/:id/adaptations; admin GET /api/admin/bookshelf/adaptations (the list's status) and
+// POST …/adaptations/refresh (pull it again now). Award winners newer than the table: awardUpdates.js (monthly);
+// admin GET /api/admin/bookshelf/award-updates and POST …/award-updates/refresh.
+// Critically acclaimed was dropped (user, 2026-12-04: the award winners are plenty); the response has no acclaimed.
 const fs = require('fs');
 const path = require('path');
 
@@ -31,10 +38,15 @@ const surname = name => {
   return words[words.length - 1] || '';
 };
 
-function loadTable(file) {
+// extra: rows from the monthly Wikidata check (awardUpdates.js), for years after the table's last; one the table
+// already has (same award, year and title) is left out.
+function loadTable(file, extra = []) {
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const byTitle = new Map(), bySeries = new Map();
-  for (const r of data.rows) {
+  const byTitle = new Map(), bySeries = new Map(), latest = new Map();
+  for (const r of data.rows) latest.set(r.award, Math.max(latest.get(r.award) || 0, r.year));
+  const known = new Set(data.rows.map(r => `${r.award}|${r.year}|${titleKey(r.title)}`));
+  const added = extra.filter(r => r.year > (latest.get(r.award) || 0) && !known.has(`${r.award}|${r.year}|${titleKey(r.title)}`));
+  for (const r of [...data.rows, ...added]) {
     const meta = data.awards[r.award];
     if (!meta) continue;
     const row = { ...r, short: meta.short, name: meta.name, group: meta.group, surnames: new Set((r.authors || []).map(surname).filter(Boolean)) };
@@ -42,7 +54,7 @@ function loadTable(file) {
     const keys = new Set([r.title, ...(r.alt_titles || [])].flatMap(t => [titleKey(t), titleKey(mainPart(t))]).filter(k => k.length > 1));
     for (const k of keys) (byTitle.get(k) || byTitle.set(k, []).get(k)).push(row);
   }
-  return { version: data.version, byTitle, bySeries };
+  return { version: `${data.version}+${added.length}`, byTitle, bySeries, latest, added: added.length };
 }
 
 // The awards a book's record matches. book: { title, subtitle, first_published, year }, authors: [name].
@@ -65,11 +77,44 @@ const awardView = (r, book = null) => ({ award: r.award, short: r.short, name: r
   ...(r.category ? { category: r.category } : {}), source: r.source, ...(book ? { book } : {}) });
 const byRank = (a, b) => RESULT_RANK[a.result] - RESULT_RANK[b.result] || b.year - a.year || a.short.localeCompare(b.short);
 
-function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_awards.json'), logger = null, now = () => new Date() }) {
-  let table = null;
+// The adaptations list, indexed by book title and by series name (rows are { id, title, kind, year, wikis, book, authors }).
+function indexAdaptations(rows) {
+  const byTitle = new Map(), bySeries = new Map();
+  for (const r of rows) {
+    const row = { ...r, surnames: new Set((r.authors || []).map(surname).filter(Boolean)) };
+    for (const k of new Set([titleKey(r.book.title), titleKey(mainPart(r.book.title))])) if (k.length > 1) (byTitle.get(k) || byTitle.set(k, []).get(k)).push(row);
+    const sk = seriesKey(r.book.title);
+    if (sk.length > 1) (bySeries.get(sk) || bySeries.set(sk, []).get(sk)).push(row);
+  }
+  return { byTitle, bySeries };
+}
+function matchAdaptations(index, book, authors) {
+  const names = new Set(authors.map(surname).filter(Boolean));
+  if (!names.size) return [];
+  const first = Number(book.first_published) || null;
+  const out = new Map();
+  for (const k of new Set([titleKey(book.title), titleKey(mainPart(book.title))]))
+    for (const r of index.byTitle.get(k) || [])
+      if ([...r.surnames].some(n => names.has(n)) && !(first && r.year && r.year < first - 1)) out.set(r.id, r);
+  return [...out.values()];
+}
+const adaptationView = (r, book = null) => ({ title: r.title, kind: r.kind, year: r.year || null, wikidata: r.id,
+  source: `https://www.wikidata.org/wiki/${r.id}`, basedOn: r.book.title, ...(book ? { book } : {}) });
+const byNewest = (a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title);
+
+function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_awards.json'), logger = null, now = () => new Date(), adaptations = null, awardUpdates = null }) {
+  let adaptIndex = { list: null, index: { byTitle: new Map(), bySeries: new Map() } };
+  const adaptOf = () => {
+    const list = adaptations?.current() || [];
+    if (adaptIndex.list !== list) adaptIndex = { list, index: indexAdaptations(list) };
+    return adaptIndex.index;
+  };
+  let table = null, tableExtra = null;
   const tableOf = () => {
-    if (!table) {
-      try { table = loadTable(file); } catch (e) { logger?.warn?.('books-topshelf', 'Award table could not be read', { error: e.message }); table = { version: null, byTitle: new Map(), bySeries: new Map() }; }
+    const extra = awardUpdates?.current() || [];
+    if (!table || extra !== tableExtra) {
+      tableExtra = extra;
+      try { table = loadTable(file, extra); } catch (e) { logger?.warn?.('books-topshelf', 'Award table could not be read', { error: e.message }); table = { version: null, byTitle: new Map(), bySeries: new Map(), latest: new Map() }; }
     }
     return table;
   };
@@ -86,8 +131,9 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
   // Every award matched in the library (or one library), with what the page needs to build entries. Kept for a minute.
   let cache = { key: null, at: 0, value: null };
   function matched(lib) {
-    const key = `${lib || ''}|${tableOf().version}`;
-    if (cache.key === key && Date.now() - cache.at < 60000) return cache.value;
+    const AI = adaptOf();
+    const key = `${lib || ''}|${tableOf().version}|${adaptIndex.list?.length || 0}`;
+    if (cache.key === key && cache.list === adaptIndex.list && Date.now() - cache.at < 60000) return cache.value;
     const T = tableOf();
     const books = q.books(lib);
     const ids = new Set(books.map(b => b.id));
@@ -111,8 +157,27 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
         if (hit.length) seriesAwards.set(s.id, hit);
       }
     }
-    const value = { books: new Map(books.map(b => [b.id, b])), authorsBy, awards, seriesAwards };
-    cache = { key, at: Date.now(), value };
+    // Adaptations: of a book, and of a whole series (a book series on Wikidata named like the library's series).
+    const adapted = new Map(), seriesAdapted = new Map();
+    for (const b of books) {
+      const rows = matchAdaptations(AI, b, (authorsBy.get(b.id) || []).map(a => a.name));
+      if (rows.length) adapted.set(b.id, rows);
+    }
+    if (AI.bySeries.size) {
+      const members = new Map();
+      for (const e of q.entries.iterate()) if (ids.has(e.book_id)) (members.get(e.series_id) || members.set(e.series_id, []).get(e.series_id)).push(e.book_id);
+      for (const s of q.series.iterate()) {
+        const rows = AI.bySeries.get(seriesKey(s.name));
+        if (!rows || !members.has(s.id)) continue;
+        const names = new Set(members.get(s.id).flatMap(id => (authorsBy.get(id) || []).map(a => surname(a.name))));
+        // A series row only when it is not simply one of the series' own books (that one is matched as a book).
+        const own = new Set(members.get(s.id).map(id => titleKey(books.find(b => b.id === id)?.title)));
+        const hit = rows.filter(r => [...r.surnames].some(n => names.has(n)) && !own.has(titleKey(r.book.title)));
+        if (hit.length) seriesAdapted.set(s.id, hit);
+      }
+    }
+    const value = { books: new Map(books.map(b => [b.id, b])), authorsBy, awards, seriesAwards, adapted, seriesAdapted };
+    cache = { key, list: adaptIndex.list, at: Date.now(), value };
     return value;
   }
 
@@ -206,11 +271,36 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
       .sort((a, b) => b.wins - a.wins || b.shortlisted - a.shortlisted || a.name.localeCompare(b.name)).slice(0, AUTHORS)
       .map(p => ({ ...p, books: p.books.sort((a, b) => b.wins - a.wins).slice(0, 4).map(b => ref(b.id)) }));
 
+    // Adapted to screen: one entry per book or series, every adaptation listed, newest first.
+    const screen = new Map();
+    const addScreen = (key, make, view) => {
+      const e = screen.get(key) || screen.set(key, { ...make(), adaptations: [] }).get(key);
+      if (!e.adaptations.some(a => a.wikidata === view.wikidata)) e.adaptations.push(view);
+    };
+    for (const [id, rows] of M.adapted) {
+      const sid = asSeries(id);
+      for (const r of rows) {
+        if (sid) addScreen(`series:${sid}`, seriesEntry(sid, id), adaptationView(r, { id, title: M.books.get(id).title, position: mainOf.get(id)?.position ?? null }));
+        else addScreen(`book:${id}`, bookEntry(id), adaptationView(r));
+      }
+    }
+    for (const [sid, rows] of M.seriesAdapted) {
+      if (!inSeries.has(sid)) continue;
+      for (const r of rows) addScreen(`series:${sid}`, seriesEntry(sid), adaptationView(r));
+    }
+    const adaptedEntries = [...screen.values()].map(e => {
+      e.adaptations.sort(byNewest);
+      const awards = merged.get(e.key)?.awards || [];
+      const a = e.adaptations[0];
+      return { ...e, awards, wins: awards.filter(x => x.result === 'won').length,
+        adaptation: { title: a.title, kind: a.kind, year: a.year, upcoming: false } };
+    }).sort((x, y) => (y.adaptation.year || 0) - (x.adaptation.year || 0) || y.adaptations.length - x.adaptations.length || x.title.localeCompare(y.title));
+
     const winners = [...M.awards.values()].filter(rows => rows.some(r => r.result === 'won')).length;
     const awardKeys = new Set([...M.awards.values(), ...M.seriesAwards.values()].flat().map(r => r.award));
     return { library: lib ? (db.prepare('SELECT id, name FROM book_libraries WHERE id = ?').get(lib) || null) : null,
       stats: { winners, shortlisted: M.awards.size - winners, awards: awardKeys.size },
-      featured, groups, authors, adapted: { entries: [], coming: [] }, acclaimed: { entries: [] } };
+      featured, groups, authors, adapted: { entries: adaptedEntries, coming: [] } };
   }
 
   function bookAwards(id) {
@@ -225,11 +315,26 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
     return rows.sort(byRank);
   }
 
-  return { page, bookAwards, matchBook: (b, a) => matchBook(tableOf(), b, a), version: () => tableOf().version };
+  // One book's adaptations, and its series' (for the book page).
+  function bookAdaptations(id) {
+    const b = db.prepare('SELECT id, title, subtitle, first_published, year FROM books WHERE id = ?').get(id);
+    if (!b) return null;
+    const names = db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.position`).all(id).map(r => r.name);
+    const AI = adaptOf(), sn = new Set(names.map(surname));
+    const rows = matchAdaptations(AI, b, names).map(r => adaptationView(r));
+    for (const s of db.prepare('SELECT s.id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').all(id))
+      for (const r of AI.bySeries.get(seriesKey(s.name)) || [])
+        if ([...r.surnames].some(n => sn.has(n)) && titleKey(r.book.title) !== titleKey(b.title) && !rows.some(x => x.wikidata === r.id)) rows.push({ ...adaptationView(r), series: { id: s.id, name: s.name } });
+    return rows.sort(byNewest);
+  }
+
+  // The bundled table's last year per award (what the monthly check asks Wikidata to go beyond).
+  const latestYears = () => { try { return loadTable(file).latest; } catch { return new Map(); } };
+  return { page, bookAwards, bookAdaptations, latestYears, matchBook: (b, a) => matchBook(tableOf(), b, a), version: () => tableOf().version };
 }
 
-function registerTopShelf({ app, db, requireAuth, libOf, logger = null, file, now }) {
-  const ts = createTopShelf({ db, logger, ...(file ? { file } : {}), ...(now ? { now } : {}) });
+function registerTopShelf({ app, db, requireAuth, requireAdmin = null, libOf, logger = null, file, now, adaptations = null, awardUpdates = null }) {
+  const ts = createTopShelf({ db, logger, adaptations, awardUpdates, ...(file ? { file } : {}), ...(now ? { now } : {}) });
   app.get('/api/bookshelf/top-shelf', requireAuth, (req, res) => {
     try { res.json(ts.page(libOf(req), req.user?.sub || req.user?.id)); }
     catch (e) { logger?.error?.('books-topshelf', 'Top Shelf failed', { error: e.message }); res.status(500).json({ error: 'Top Shelf could not be built' }); }
@@ -239,7 +344,20 @@ function registerTopShelf({ app, db, requireAuth, libOf, logger = null, file, no
     if (!rows) return res.status(404).json({ error: 'Book not found' });
     res.json({ awards: rows });
   });
+  app.get('/api/bookshelf/books/:id/adaptations', requireAuth, (req, res) => {
+    const rows = ts.bookAdaptations(req.params.id);
+    if (!rows) return res.status(404).json({ error: 'Book not found' });
+    res.json({ adaptations: rows });
+  });
+  if (requireAdmin && adaptations) {
+    app.get('/api/admin/bookshelf/adaptations', requireAdmin, (req, res) => res.json(adaptations.status()));
+    app.post('/api/admin/bookshelf/adaptations/refresh', requireAdmin, async (req, res) => res.json(await adaptations.refresh()));
+  }
+  if (requireAdmin && awardUpdates) {
+    app.get('/api/admin/bookshelf/award-updates', requireAdmin, (req, res) => res.json({ ...awardUpdates.status(), rows: awardUpdates.current() }));
+    app.post('/api/admin/bookshelf/award-updates/refresh', requireAdmin, async (req, res) => res.json(await awardUpdates.refresh()));
+  }
   return ts;
 }
 
-module.exports = { registerTopShelf, createTopShelf, matchBook, loadTable, titleKey, surname };
+module.exports = { registerTopShelf, createTopShelf, matchBook, loadTable, titleKey, surname, indexAdaptations, matchAdaptations };

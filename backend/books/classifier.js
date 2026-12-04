@@ -180,7 +180,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return out.slice(0, 25);
   };
   const mainSeries = id => db.prepare('SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1').get(id) || null;
-  const seriesBooks = sid => db.prepare('SELECT e.book_id AS id, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, b.sort_title').all(sid);
+  const seriesBooks = sid => db.prepare('SELECT e.book_id AS id, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title').all(sid);
 
   // A book's form, by rule (a series' answer never decides it: user, 2026-12-01, Novella was on every Expanse book):
   // what the book sites say, else a short length.
