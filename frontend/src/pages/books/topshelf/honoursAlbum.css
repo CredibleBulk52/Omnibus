@@ -117,3 +117,7 @@
 @container honours (max-width:580px) {
   .hr-mount { height:clamp(180px,50cqi,244px); box-sizing:border-box; }
 }
+.hr-book-actions { margin: 0 0 1rem; }
+.hr-book-actions > small { display:block; font-family:var(--bk-serif); font-style:italic; margin-bottom:.35rem; }
+.hr-book-actions .bks-read-row { margin:0; }
+.hr-book-actions :is(.bks-read-where,.bks-read-device,.bks-nightstand-note,.bks-nightstand-series) { color:#67492c; }

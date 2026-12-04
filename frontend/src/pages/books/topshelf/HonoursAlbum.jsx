@@ -1,5 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import ReadButton, { canReadBook } from '../reader/ReadButton';
+import NightstandButton from '../shelf/NightstandButton';
+import { SHELVES_CHANGED } from '../shelf/AddToShelf';
 import { BookCover } from '../BookCard';
 import { Bookcase } from '../shelves';
 import { getJson } from '../booksApi';
@@ -16,31 +19,48 @@ const fabric = key => fabrics[key] || fabrics.other;
 const coverOf = entry => entry.series?.coverBook || entry.book;
 const hrefOf = entry => entry.series ? '/books/series/' + entry.series.id : '/books/book/' + entry.book.id;
 
-function Synopsis({ entry }) {
-  const [summary, setSummary] = useState(null);
+function SpotlightReading({ entry }) {
+  const volume = coverOf(entry);
+  const [metadata, setMetadata] = useState(null);
+  const [seriesDescription, setSeriesDescription] = useState('');
+  const [shelves, setShelves] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  const url = '/api/bookshelf/books/' + encodeURIComponent(volume.id);
   useEffect(() => {
     const controller = new AbortController();
-    const opts = { signal: controller.signal };
-    async function load() {
-      const series = entry.series;
-      if (series) {
-        const metadata = await getJson('/api/bookshelf/series/' + series.id, opts);
-        if (metadata.description) return metadata.description;
-      }
-      const book = coverOf(entry);
-      const metadata = await getJson('/api/bookshelf/books/' + book.id, opts);
-      if (metadata.description) return (series ? book.title + ' — ' : '') + metadata.description;
-      return '';
+    const opts = {signal:controller.signal};
+    getJson(url, opts).then(setMetadata, () => setMetadata({}));
+    if (entry.series) {
+      getJson('/api/bookshelf/series/' + encodeURIComponent(entry.series.id), opts)
+        .then(data => setSeriesDescription(data.description || ''), () => {});
     }
-    load().then(text => {
-      if (!controller.signal.aborted) setSummary(text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-    }, () => { if (!controller.signal.aborted) setSummary(''); });
-    return () => controller.abort();
-  }, [entry]);
+    let request = 0;
+    function loadShelves() {
+      const current = ++request;
+      getJson(url + '/shelves', opts).then(data => {
+        if (current === request && !controller.signal.aborted) setShelves(data);
+      }, () => {});
+    }
+    loadShelves();
+    window.addEventListener(SHELVES_CHANGED, loadShelves);
+    return () => {
+      controller.abort();
+      window.removeEventListener(SHELVES_CHANGED, loadShelves);
+    };
+  }, [url, entry.series]);
+  const description = seriesDescription || metadata?.description;
+  const summary = description ? ((entry.series && !seriesDescription ? volume.title + ' — ' : '') + description)
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : metadata ? '' : null;
+  const nightstand = <NightstandButton bookId={volume.id} info={shelves} />;
   const long = summary?.length > 340;
   const text = long && !expanded ? summary.slice(0, 335).replace(/\s+\S*$/, '') + '…' : summary;
   return <>
+    {(canReadBook(metadata) || shelves?.shelves?.some(s => s.kind === 'nightstand')) && <div className="hr-book-actions">
+      {entry.series && <small>{volume.title}</small>}
+      <div className="bks-read-row">{canReadBook(metadata)
+        ? <ReadButton book={volume}>{nightstand}</ReadButton>
+        : nightstand}</div>
+    </div>}
     <p className="hr-synopsis">{text || (summary === null ? 'Loading synopsis…' : 'No synopsis in your library yet.')}</p>
     {long && <button className="hr-read-more" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? 'Show less' : 'Read full summary'}
@@ -66,7 +86,7 @@ function Spotlight({ entry, group, index }) {
       <small className="hr-chapter">{group.label}</small><h3><Link className="hr-title" to={hrefOf(entry)}>{entry.title}</Link></h3>
       <p className="hr-by">{entry.author?.name}</p>
       <div key={entry.key} className="hr-reading" tabIndex={0} role="region" aria-label="Synopsis and awards">
-        <Synopsis entry={entry} />
+        <SpotlightReading entry={entry} />
       {awards.length > 0 && <details className="hr-register"><summary>Awards &amp; sources</summary>
         <ul className="hr-roll">{awards.map((a,i) => <li key={i}><small>{a.result === 'won' ? 'Winner' : a.result}</small>
           <span>{/^https?:\/\//i.test(a.source) ? <a href={a.source} target="_blank" rel="noreferrer">{awardText(a,entry.series)}</a> : awardText(a,entry.series)}</span></li>)}</ul>
@@ -192,6 +212,7 @@ export function CategoryBookcase({ group }) {
       books.length ? <Bookcase books={books} label={group.label} showTitles /> : <BkEmpty title="No books on this shelf" />}
   </section>;
 }
+
 
 
 

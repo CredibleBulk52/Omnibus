@@ -7,9 +7,9 @@ import sample from './topShelf.sample.json';
 
 vi.mock('../../../App', () => ({ isAdmin: () => false }));
 let root;
-async function render(data, props = {}, description = 'A catalogue synopsis.') {
+async function render(data, props = {}, description = 'A catalogue synopsis.', respond) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', vi.fn(async url => ({ok:true, json:async () => url.includes('/top-shelf') ? data : url.includes('/series/') ? {books:[{id:'member',title:'Series member'}]} : {description}})));
+  vi.stubGlobal('fetch', vi.fn(async (url, opts) => ({ok:true, json:async () => respond?.(url, opts) ?? (url.includes('/top-shelf') ? data : url.includes('/series/') ? {books:[{id:'member',title:'Series member'}]} : {description})})));
   const host = document.createElement('div');
   root = createRoot(host);
   await act(async () => root.render(<MemoryRouter><TopShelfPage {...props} /></MemoryRouter>));
@@ -72,4 +72,22 @@ test('shows distinct series jackets and expands the complete catalogue synopsis'
   await act(async () => host.querySelector('[aria-label="Show The Handmaid\'s Tale"]').click());
   expect(host.querySelectorAll('.hr-gallery .hr-volume')).toHaveLength(1);
   expect(host.querySelector('.hr-read-more').getAttribute('aria-expanded')).toBe('false');
+});
+
+test('the spotlight resumes the displayed volume and adds that book to the Nightstand', async () => {
+  let added;
+  const host = await render(sample, {}, '', (url, opts) => {
+    if (url === '/api/bookshelf/shelves/nightstand/items') {
+      added = JSON.parse(opts.body);
+      return {added:true};
+    }
+    if (url.endsWith('/31/shelves')) return {shelves:[{kind:'nightstand',hasBook:!!added}]};
+    if (url.endsWith('/31/reading')) return {place:{fraction:0.4}};
+    if (url.endsWith('/books/31')) return {copies:[{format:'epub'}]};
+  });
+  expect(host.querySelector('.hr-book-actions small').textContent).toBe('Dune');
+  expect(host.querySelector('.bks-read-btn').textContent).toContain('Continue reading · 40%');
+  await act(async () => host.querySelector('.bks-nightstand-btn').click());
+  expect(added).toEqual({type:'book',id:'31'});
+  expect(host.querySelector('.bks-nightstand-btn').getAttribute('aria-pressed')).toBe('true');
 });

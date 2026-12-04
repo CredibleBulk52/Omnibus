@@ -18,25 +18,7 @@ import NightstandButton from './shelf/NightstandButton';
 import WantNext from './shelf/WantNext';
 import { setFinished } from './shelf/readState';
 
-// Read, or carry on where this reader stopped (2026-12-01, the Books reader). Saved on this device: says so.
-const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];
-function ReadButton({ book, revision = 0, children = null }) {
-  const navigate = useNavigate();
-  const [place, setPlace] = useState(undefined), [onDevice, setOnDevice] = useState(false);
-  useEffect(() => {
-    let live = true;
-    getJson(`/api/bookshelf/books/${encodeURIComponent(book.id)}/reading`).then(d => { if (live) setPlace(d.place || null); }, () => { if (live) setPlace(null); });
-    if (offlineSupported()) savedMeta(book.id).then(m => { if (live) setOnDevice(!!m); }, () => {});
-    return () => { live = false; };
-  }, [book.id, revision]);
-  const label = place?.finished ? 'Read again' : place?.fraction > 0 ? `Continue reading · ${Math.round(place.fraction * 100)}%` : 'Read';
-  return <>
-    <button type="button" className="bks-btn bks-btn-primary bks-read-btn" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>{label}</button>
-    {children}
-    {place?.chapter && !place.finished && <span className="bks-read-where">{place.chapter}</span>}
-    {onDevice && <span className="bks-read-device" title="Opens without a connection">On this device</span>}
-  </>;
-}
+import ReadButton, { canReadBook } from './reader/ReadButton';
 
 export default function BookDetail({ toolsOpen = false }) {
   const { id } = useParams();
@@ -154,7 +136,7 @@ function BookPage({ id, toolsOpen }) {
   const opening = summary.slice(0, 236);
   const firstSentences = opening.match(/^(.{80,234}[.!?])\s/u)?.[1];
   const preview = hasMore ? firstSentences || opening.replace(/\s+\S*$/u, '') + '…' : summary;
-  const readable = book.copies.some(c => READABLE.includes(String(c.format).toLowerCase()));
+  const readable = canReadBook(book);
   // The reader's own shelves this book is on (the library's shelves are not "yours"), the Nightstand first.
   const myShelves = (onShelves?.shelves || []).filter(s => s.onShelf && s.visibility !== 'library');
   const tint = book.hasCover ? { '--bks-hero-img': `url("${coverUrl(book.id)}")` } : { '--bks-hero-tint': clothFor(book.title)[0] };
@@ -188,7 +170,7 @@ function BookPage({ id, toolsOpen }) {
                 </div>
               )}
               <div className="bks-read-row">
-                {formats.some(format => READABLE.includes(format.toLowerCase()))
+                {readable
                   ? <ReadButton book={book} revision={revision}><NightstandButton bookId={book.id} info={onShelves} onChanged={loadShelves} /></ReadButton>
                   : <NightstandButton bookId={book.id} info={onShelves} onChanged={loadShelves} />}
                 {formats.length > 0 && <Link className="bks-read-formats" to={base + '?tab=files'} state={location.state}
@@ -261,3 +243,4 @@ function BookPage({ id, toolsOpen }) {
     </>
   );
 }
+
