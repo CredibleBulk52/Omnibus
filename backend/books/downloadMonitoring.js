@@ -19,7 +19,7 @@ function separateLists(a, b) {
   return (LIST_WORDS.test(x) || LIST_WORDS.test(y)) && nameWords(x) !== nameWords(y);
 }
 
-function registerMonitoring({ app, access, db, handle, fault, source, catalog, owned, add, startWorker }) {
+function registerMonitoring({ app, access, db, handle, fault, source, catalog, owned, add, startWorker, defaultLanguage = () => 'en' }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_follows (
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, external TEXT NOT NULL, name TEXT NOT NULL,
@@ -74,6 +74,12 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     if (hit.compilation || title.includes(' / ') || COLLECTION.test(title)) return 'Box set or collection';
     if (COMPANION.test(title) && !(group.kind === 'series' && hit.position != null && Number.isInteger(Number(hit.position)))) return 'Companion or guide';
     if (!latin(title)) return 'Other-language title';
+    // Every edition Hardcover lists for the record names a language, and none is the one wanted (2026-12-04: Finnish
+    // volumes of The Wheel of Time, "Keulakuva", "Tikaripolku", whose titles do not read as foreign). An edition with
+    // no language, or a record read like the list's main books, keeps it in.
+    const langs = hit.editionLanguages;
+    if (context.want && context.want !== 'any' && Array.isArray(langs) && langs.length && langs.every(Boolean) && !langs.includes(context.want)
+      && !(context.usual && hit.readers >= Math.max(1, Math.floor(context.usual / 10)))) return 'Other-language edition';
     // A translation in Latin script ("Il Signore degli Anelli", "Sagan om ringen"): marked when it has few readers next
     // to the bibliography's main books, so a well-read book known by its own title (Les Misérables) stays in. With no
     // reader counts, marked when most of the list is in English.
@@ -130,7 +136,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
         // Little-read records: an author's book nobody on Hardcover reads while the author's main books have readers.
         const read = hits.map(h => h.readers).filter(n => n > 0).sort((a,b) => b - a);
         const quiet = current.kind === 'author' && read.length >= 3 ? Math.max(1, Math.floor(read[Math.floor(read.length / 2)] / 50)) : 0;
-        const context = { usual: followEditions.usualReaders(hits, current.kind), english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2 };
+        const context = { usual: followEditions.usualReaders(hits, current.kind), english: hits.filter(h => !looksForeign(h.title)).length > hits.length / 2,
+          want: current.language || defaultLanguage() };
         // What each record is by itself (a box set, a companion, a duplicate, another language), then what the list
         // shows (followEditions.js): several records of one book, another author's book, a record hardly anyone reads.
         // A book Hardcover lists without a number takes the number its own duplicate records carry (user, Dune: the

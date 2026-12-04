@@ -93,23 +93,32 @@ function createHardcover({ lane, token = () => '' }) {
     // compilation (box sets, omnibuses), canonical_id (a duplicate of another record) and users_count tell the
     // author's own books from the extras (2026-11-30); asked for when Hardcover accepts them.
     const extra = ' compilation canonical_id users_count';
+    // Each record's editions' languages (2026-12-04, user: following The Wheel of Time listed Finnish volumes as books
+    // 15–25). Hardcover keeps a translation as a book of its own; its editions say the language. Asked when accepted.
+    const langs = ' editions(limit:40){ language { code2 } }';
     const query = f => 'query($id:Int!,$after:Int!){books(where:{id:{_gt:$after},' + relation + '},limit:100,order_by:{id:asc}){' + f + '}}';
-    let rich = true;
+    // The fullest query Hardcover accepts: with languages, without, then the documented fields only.
+    const tiers = [[fields + extra + langs, 'follow-books++:'], [fields + extra, 'follow-books+:'], [fields, 'follow-books:']];
+    let tier = 0;
     const out = [];
     let after = 0;
     for (;;) {
-      let r = rich ? await gql(query(fields + extra), { id: Number(id), after }, 'follow-books+:' + kind + ':' + id + ':' + after, true) : null;
-      if (!rich || (r.error && !/token|No Hardcover|401|403/.test(r.error))) {
-        if (rich) problems.push('follow-books: ' + r.error);
-        rich = false;
-        r = await gql(query(fields), { id: Number(id), after }, 'follow-books:' + kind + ':' + id + ':' + after, true);
+      let r;
+      for (;;) {
+        const [f, key] = tiers[tier];
+        r = await gql(query(f), { id: Number(id), after }, key + kind + ':' + id + ':' + after, true);
+        if (!r.error || /token|No Hardcover|401|403/.test(r.error) || tier === tiers.length - 1) break;
+        problems.push('follow-books: ' + r.error);
+        tier++;
       }
       if (r.error) throw Error(r.error);
       const batch = r.data?.books;
       if (!Array.isArray(batch)) throw Error('Hardcover returned an incomplete bibliography.');
       for (const b of batch) out.push({ ...fromHardcover(b, null), releaseDate: b.release_date || null,
         position: b.book_series?.find(s => String(s.series_id) === String(id))?.position ?? null,
-        compilation: b.compilation === true, duplicateOf: b.canonical_id || null, readers: b.users_count == null ? null : Number(b.users_count) });
+        compilation: b.compilation === true, duplicateOf: b.canonical_id || null, readers: b.users_count == null ? null : Number(b.users_count),
+        // [code2 or null, …] of its editions (null: an edition with no language); undefined when not asked.
+        editionLanguages: Array.isArray(b.editions) ? b.editions.map(e => String(e?.language?.code2 || '').toLowerCase() || null) : undefined });
       if (batch.length < 100) return out;
       const last = Number(batch.at(-1).id);
       if (!(last > after)) throw Error('Hardcover could not finish paging through this list.');

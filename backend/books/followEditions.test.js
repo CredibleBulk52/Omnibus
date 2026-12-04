@@ -135,3 +135,21 @@ test('"die" is an English word too: Die Trying is English, Die Stadt der Träume
   assert.deepEqual(['Die Trying', 'Die Hard', 'Dead Witch Walking', 'Big Sur'].map(looksForeign), [false, false, false, false]);
   assert.deepEqual(['Die Stadt der Träumenden Bücher', 'Bruja mala nunca muere', 'Il bacio di mezzanotte', 'Der Herr der Ringe'].map(looksForeign), [true, true, true, true]);
 });
+
+test('The Wheel of Time: Finnish volumes numbered after the last book but published years before it are extras; New Spring (#0, later) and the books stay', () => {
+  const rj = (title, position, releaseDate, readers) => by('Robert Jordan', title, position, readers, releaseDate);
+  const books = [rj('New Spring', 0, '2004-01-13', 20000), rj('The Eye of the World', 1, '1990-01-15', 90000), rj('The Great Hunt', 2, '1990-11-15', 60000),
+    rj('Lord of Chaos', 6, '1994-10-15', 38000), rj('Knife of Dreams', 11, '2005-10-11', 31000), rj('The Gathering Storm', 12, '2009-11-07', 30000),
+    rj('Towers of Midnight', 13, '2010-11-02', 29000), rj('A Memory of Light', 14, '2013-01-01', 29000)];
+  const finnish = [rj('Mustan tornin miehet', 15, '1994-01-01', 3), rj('Keulakuva', 16, '1996-01-01', 2), rj('Tuulten kulho', 18, '1993-01-01', 1),
+    rj('Unten veitsi', 24, '2005-01-01', null), rj('Käsipuoli', 25, '2005-01-01', 0)];
+  for (const counts of [true, false]) {
+    const list = [...books, ...finnish].map(h => (counts ? h : { ...h, readers: null }));
+    const marks = named(list, { name: 'The Wheel of Time' });
+    assert.deepEqual(Object.keys(marks).sort(), finnish.map(h => h.title).sort(), counts ? 'with reader counts' : 'without reader counts');
+    assert.ok(Object.values(marks).every(w => w === 'Out of order (older than the books before it)'));
+  }
+  // A well-read book out of date order (a reissue's date) stays.
+  const reissue = [...books, rj('Book Fifteen', 15, '2001-01-01', 25000)];
+  assert.equal(named(reissue, { name: 'The Wheel of Time' })['Book Fifteen'], undefined);
+});

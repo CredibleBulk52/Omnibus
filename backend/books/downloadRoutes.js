@@ -438,7 +438,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     try { res.json(await fn(req)); }
     catch (e) { res.status(e.status >= 400 && e.status < 600 ? e.status : 502).json({ error: note(e, 'The provider could not complete this request. Check Connections in Settings.') }); }
   };
-  const monitor = registerMonitoring({ app,access,db,handle,fault,source:metadata.lookup.sources.hardcover,catalog,owned,add,startWorker });
+  const monitor = registerMonitoring({ app,access,db,handle,fault,source:metadata.lookup.sources.hardcover,catalog,owned,add,startWorker,defaultLanguage });
   // Find a book (2026-11-30, user: an advanced search). q alone: Hardcover and Google, as before. More options:
   // title, author, isbn, series (that series' books in order), publisher, yearFrom/yearTo, language, hideOwned, hideWanted.
   // Hardcover's search has no publisher or language, so those filters apply where a source states them.

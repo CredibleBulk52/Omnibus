@@ -132,6 +132,26 @@ function extras(hits, { kind, since = null, name = '', skip = () => false } = {}
     }
   }
 
+  // 3c. A series: a record at a whole number that came out years before a book at a lower number did (2026-12-04,
+  //    user: The Wheel of Time listed Finnish volumes — "#15 Mustan tornin miehet" 1994 … "#25 Käsipuoli" 2005 — after
+  //    "#14 A Memory of Light", 2013). A series' next book comes after the ones before it; a record that does not is
+  //    another edition numbered by a publisher's split. More than a year earlier than the latest book below it, and not
+  //    read like the series' books (under a twentieth of the usual readers; any, when the counts are not known).
+  if (kind === 'series') {
+    const usual = usualReaders(hits.filter(h => !skip(h)), 'series');
+    const yearOf = h => { const m = /^(\d{4})/.exec(h.releaseDate || ''); return m ? Number(m[1]) : null; };
+    // From book 1 on: a prequel numbered 0 often came out later (New Spring, 2004, before The Eye of the World, 1990).
+    const dated = live().filter(h => Number.isInteger(num(h.position)) && num(h.position) >= 1 && yearOf(h)).sort((a, b) => num(a.position) - num(b.position));
+    let latest = null;
+    for (const h of dated) {
+      const p = num(h.position), y = yearOf(h);
+      const before = latest && latest.position < p ? latest.year : null;
+      const wellRead = usual && readersOf(h) != null && readersOf(h) >= usual / 20;
+      if (before && y < before - 1 && !wellRead) { mark(h, 'Out of order (older than the books before it)'); continue; }
+      if (!latest || y > latest.year) latest = { year: y, position: p };
+    }
+  }
+
   // 4. A series: a record hardly anyone reads beside the series' books (a translation the rules above cannot read,
   //    alone at its number: "#0.5 Blutmagie"). Under a hundredth of the usual readers; under a twentieth when it has no
   //    release date either. Only in a series whose books are well read (WELL_READ): in a little-read series the counts

@@ -267,3 +267,28 @@ test('translations on Hardcover (J.R.R. Tolkien): left out of the samples, ranke
   assert.deepEqual(extra, { 'The Hobbit': null, 'The Fellowship of the Ring': null, 'The Silmarillion': null, 'Il Signore degli Anelli': 'Other-language title',
     'Pán prstenů': 'Other-language title', 'Sagan om ringen': 'Other-language title', "Le Morte d'Arthur": null }, 'a well-read book under its own title stays in');
 });
+
+test('a record whose every edition is in another language is an extra; one with an English edition, an untagged one, or many readers stays', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  const b = (id, title, position, readers, langs) => ({ source: 'hardcover', sourceId: String(id), title, authors: [{ name: 'Robert Jordan', role: 'author' }], isbns: [], position,
+    releaseDate: '2010-01-01', readers, editionLanguages: langs });
+  const hardcover = {
+    findGroups: async () => [{ id: '9', name: 'The Wheel of Time', books: 6, titles: [] }],
+    groupBooks: async () => [b(1, 'The Eye of the World', '1', 90000, ['en', 'en', 'fi', 'de']), b(2, 'The Great Hunt', '2', 60000, ['en', null]),
+      b(3, 'The Dragon Reborn', '3', 50000, ['fi']), b(4, 'Keulakuva', '4', 2, ['fi', 'fi']), b(5, 'Tikaripolku', '5', 1, ['fi', null]), b(6, 'Lord of Chaos', '6', 38000, undefined)],
+  };
+  const app = express(); app.use(express.json());
+  registerBookDownloads({ app, db, startWorker: false, access: (q, s, n) => n(), metadata: { lookup: { sources: { hardcover } }, afterScan() {} }, clients: {}, getSetting: () => null });
+  const server = app.listen(0); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/book-downloads`;
+  const call = async (u, body) => (await fetch(base + u, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  await call('/monitor/search?kind=series&q=wheel');
+  const follow = await call('/monitor', { kind: 'series', external: '9' });
+  await call('/monitor/' + follow.id + '/refresh', {});
+  const extra = Object.fromEntries((await call('/monitor/' + follow.id + '/books')).map(x => [x.title, x.extra]));
+  assert.equal(extra.Keulakuva, 'Other-language edition');
+  assert.equal(extra['The Dragon Reborn'], null, 'a well-read record stays even when its only tagged edition is Finnish');
+  assert.equal(extra.Tikaripolku, 'Little-read record', 'an edition without a language does not decide it; the list\'s rules still do');
+  for (const t of ['The Eye of the World', 'The Great Hunt', 'Lord of Chaos']) assert.equal(extra[t], null, t);
+});
+
