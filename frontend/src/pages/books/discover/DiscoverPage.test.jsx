@@ -1,7 +1,8 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import DiscoverPage from './DiscoverPage';
+import DiscoverShelfPage from './DiscoverShelfPage';
 
 // Discover (2026-12-04): shelves of books the library lacks; a book's card; Want it through Downloads, or Request it.
 let host, root, posts;
@@ -18,7 +19,7 @@ const stub = answers => vi.stubGlobal('fetch', vi.fn(async (url, o = {}) => {
 const page = {
   library: null, pending: 0, requested: [],
   sections: {
-    prizes: [{ key: 'sf_fantasy', label: 'Science fiction & fantasy prize winners', items: [
+    prizes: [{ id: 'prize-sf_fantasy', total: 275, key: 'sf_fantasy', label: 'Science fiction & fantasy prize winners', items: [
       { key: 'ne', title: 'Network Effect', authors: ['Martha Wells'], year: 2021, cover: 'https://img/ne.jpg', blurb: 'Murderbot is back.',
         link: 'https://hardcover.app/books/network-effect', linkSource: 'hardcover', awards: [{ award: 'hugo', short: 'Hugo', name: 'Hugo Award for Best Novel', year: 2021 }, { award: 'nebula', short: 'Nebula', name: 'Nebula Award for Best Novel', year: 2020 }] }] }],
     screen: [{ key: 'sh', title: 'Shōgun', authors: ['James Clavell'], year: 2024, cover: null, blurb: null, link: null, adaptations: [{ title: 'Shōgun', kind: 'tv', year: 2024 }] }],
@@ -55,4 +56,41 @@ test('a reader who may not download requests the book instead; an earlier reques
   await press(button('Onyx Storm'));
   expect(host.textContent).toContain('Requested.');
   expect(button('Request it')).toBeUndefined();
+});
+
+test('Shuffle draws from the shelf\'s full list and Newest puts the shelf back; See all links to the full list', async () => {
+  const urls = [];
+  stub({ '/api/bookshelf/discover/shelf/': url => { urls.push(url); return { id: 'prize-sf_fantasy', kind: 'prize', total: 275, pending: 0, requested: [],
+    items: [{ key: 'ab', title: 'Annie Bot', authors: ['Sierra Greer'], year: 2025, awards: [{ award: 'clarke', short: 'Clarke', name: 'Arthur C. Clarke Award', year: 2025, result: 'won' }] }] }; },
+  '/api/bookshelf/discover': page });
+  await show(<DiscoverPage />);
+  const shelf = host.querySelector('section.bks-dc-prize');
+  expect(shelf.querySelector('a').getAttribute('href')).toBe('/books/discover/prize-sf_fantasy');
+  expect(shelf.querySelector('a').textContent).toBe('See all 275 →');
+  await press(button('Shuffle Science fiction'));
+  expect(urls[0]).toMatch(/^\/api\/bookshelf\/discover\/shelf\/prize-sf_fantasy\?order=shuffle&seed=\d+&limit=24$/);
+  expect([...shelf.querySelectorAll('.bks-dc-title')].map(t => t.textContent)).toEqual(['Annie Bot']);
+  await press(button('Newest'));
+  expect([...shelf.querySelectorAll('.bks-dc-title')].map(t => t.textContent)).toEqual(['Network Effect']);
+});
+
+test('See all: the shelf in full with its filters in the address, Load more, and a shortlist said so', async () => {
+  const urls = [];
+  const item = i => ({ key: `k${i}`, title: `Book ${i}`, authors: ['Ann Writer'], year: 2020, awards: [{ award: 'hugo', short: 'Hugo', name: 'Hugo Award for Best Novel', year: 2020, result: i === 0 ? 'shortlisted' : 'won' }] });
+  stub({ '/api/bookshelf/discover/shelf/': url => { urls.push(url); const off = Number(/offset=(\d+)/.exec(url)[1]); return { id: 'prize-sf_fantasy', kind: 'prize', label: 'Science fiction & fantasy prize winners',
+    total: 70, offset: off, pending: 0, requested: [], items: Array.from({ length: off ? 10 : 60 }, (_, i) => item(off + i)),
+    facets: { awards: [{ value: 'hugo', label: 'Hugo', n: 70 }], decades: [{ value: 2020, n: 70 }] } }; } });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/books/discover/prize-sf_fantasy']}><Routes><Route path="/books/discover/:shelf" element={<DiscoverShelfPage />} /></Routes></MemoryRouter>));
+  expect(urls[0]).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?offset=0&limit=60');
+  expect(host.querySelectorAll('.bks-dc-grid li').length).toBe(60);
+  expect(host.querySelector('.bks-dc-tag').textContent).toBe('Hugo 2020 · shortlist');
+  await press(button('Load more'));
+  expect(urls.at(-1)).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?offset=60&limit=60');
+  expect(host.querySelectorAll('.bks-dc-grid li').length).toBe(70);
+  expect(button('Load more')).toBeUndefined();
+  await press(button('Both'));
+  expect(urls.at(-1)).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?result=all&offset=0&limit=60');
+  const decade = host.querySelector('select[aria-label="Decade"]');
+  await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(decade, '2020'); decade.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(urls.at(-1)).toBe('/api/bookshelf/discover/shelf/prize-sf_fantasy?result=all&decade=2020&offset=0&limit=60');
 });

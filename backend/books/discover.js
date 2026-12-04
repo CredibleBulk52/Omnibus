@@ -28,7 +28,7 @@
 const { titleKey, surname, mainPart, seriesKey } = require('./topShelf');
 const { looksForeign } = require('./language');
 const { synopsisOf } = require('./bookCards');
-const { isBook } = require('./adaptations');
+const { isBook, TYPED_YEARS } = require('./adaptations');
 
 const PER_SHELF = 24, SCREEN_YEARS = 4, ASK_EACH_VISIT = 30, FILL_MINUTES = 5;
 // Wikidata's disambiguation after a title ("La bola negra (play)", "Dune (novel)"): not part of the book's name, and it
@@ -164,60 +164,124 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     } finally { asking = false; }
   }
 
-  function page(lib, userId) {
+  // Everything Discover could show a reader, by shelf, before covers: 'prize-<group>' (every award row of a book, won
+  // or not), 'screen' (adaptations of the last TYPED_YEARS years: the years whose books are known to be books),
+  // 'best-fiction' and 'best-nonfiction'. Books in the library are left out; a library's kind narrows them.
+  function pools(lib) {
     const library = lib ? db.prepare('SELECT id, name, kind FROM book_libraries WHERE id = ?').get(lib) || null : null;
     const kind = library?.kind === 'fiction' || library?.kind === 'nonfiction' ? library.kind : null;
     const idx = libraryIndex(null);
-    const pending = [];
-
-    // Prize winners not in the library, merged per book.
+    const shelves = new Map();
     const byBook = new Map();
     for (const r of topShelf.awardRows()) {
-      if (r.result !== 'won' || r.names === 'series' || !r.title || !(r.authors || []).length) continue;
+      if (r.names === 'series' || !r.title || !(r.authors || []).length || !GROUP_LABEL[r.group]) continue;
       if (kind === 'fiction' && r.group === 'nonfiction') continue;
       if (kind === 'nonfiction' && r.group !== 'nonfiction') continue;
       if (owns(idx, r.title, r.authors)) continue;
-      const k = keyOf(r.title, r.authors);
-      const it = byBook.get(k) || byBook.set(k, { key: k, title: r.title, authors: r.authors, year: r.year, group: r.group, awards: [] }).get(k);
-      if (!it.awards.some(a => a.award === r.award && a.year === r.year)) it.awards.push({ award: r.award, short: r.short, name: r.name, year: r.year });
-      if (r.year > it.year) it.year = r.year;
+      const k = `${r.group}:${keyOf(r.title, r.authors)}`;
+      const it = byBook.get(k) || byBook.set(k, { key: keyOf(r.title, r.authors), title: r.title, authors: r.authors, group: r.group, all: [] }).get(k);
+      if (!it.all.some(a => a.award === r.award && a.year === r.year)) it.all.push({ award: r.award, short: r.short, name: r.name, year: r.year, result: r.result === 'won' ? 'won' : 'shortlisted' });
     }
-    // The groups the library already holds most winners of come first (Top Shelf's count), then the usual order.
-    const held = new Map();
-    try { for (const g of topShelf.page(lib, userId).groups) held.set(g.key, g.entries.length); } catch { /* none */ }
-    const order = ['sf_fantasy', 'literary', 'crime', 'horror', 'nonfiction'];
-    const prizes = order.map(key => ({ key, label: GROUP_LABEL[key],
-      items: [...byBook.values()].filter(i => i.group === key).sort((a, b) => b.year - a.year || b.awards.length - a.awards.length || a.title.localeCompare(b.title))
-        .slice(0, PER_SHELF).map(({ group, ...i }) => withMeta(i, pending)) }))
-      .filter(g => g.items.length).sort((a, b) => (held.get(b.key) || 0) - (held.get(a.key) || 0) || order.indexOf(a.key) - order.indexOf(b.key));
+    for (const key of Object.keys(GROUP_LABEL)) shelves.set(`prize-${key}`, { id: `prize-${key}`, kind: 'prize', group: key, label: GROUP_LABEL[key], items: [...byBook.values()].filter(i => i.group === key) });
 
-    // On screen: recent films and TV of books not in the library; a book once, its adaptations together.
-    const since = now().getUTCFullYear() - SCREEN_YEARS;
+    const since = now().getUTCFullYear() - TYPED_YEARS;
     const screenBy = new Map();
     for (const a of adaptations?.current() || []) {
       const title = plainTitle(a.book.title);
       if (!a.year || a.year < since || !(a.authors || []).length || isBook(a.book.types) === false || (a.book.types || []).includes(UNFINISHED) || owns(idx, title, a.authors)) continue;
       const k = keyOf(title, a.authors);
       const it = screenBy.get(k) || screenBy.set(k, { key: k, title, authors: a.authors, year: a.year, wikis: 0, adaptations: [] }).get(k);
-      it.adaptations.push({ title: a.title, kind: a.kind, year: a.year });
+      if (!it.adaptations.some(x => x.title === a.title && x.year === a.year)) it.adaptations.push({ title: a.title, kind: a.kind, year: a.year });
       it.year = Math.max(it.year, a.year); it.wikis = Math.max(it.wikis, a.wikis || 0);
     }
-    const screen = [...screenBy.values()].sort((a, b) => b.year - a.year || b.wikis - a.wikis).slice(0, 36)
-      .map(({ wikis, ...i }) => withMeta({ ...i, adaptations: i.adaptations.sort((x, y) => (y.year || 0) - (x.year || 0)) }, pending));
+    shelves.set('screen', { id: 'screen', kind: 'screen', label: 'On screen', items: [...screenBy.values()].map(i => ({ ...i, adaptations: i.adaptations.sort((x, y) => (y.year || 0) - (x.year || 0)) }))
+      .sort((a, b) => b.year - a.year || b.wikis - a.wikis) });
 
-    // Best sellers: number ones not in the library, newest first.
     const best = { fiction: [], nonfiction: [] };
     for (const b of [...(bestsellers?.current() || [])].sort((x, y) => String(y.firstWeek).localeCompare(String(x.firstWeek)))) {
-      if (kind && b.kind !== kind) continue;
-      if (owns(idx, b.title, b.authors) || best[b.kind].length >= PER_SHELF) continue;
-      best[b.kind].push(withMeta({ key: keyOf(b.title, b.authors), title: b.title, authors: b.authors, year: Number(String(b.firstWeek).slice(0, 4)) || b.year,
-        weeks: b.weeks, firstWeek: b.firstWeek, kind: b.kind }, pending));
+      if ((kind && b.kind !== kind) || !best[b.kind] || owns(idx, b.title, b.authors)) continue;
+      best[b.kind].push({ key: keyOf(b.title, b.authors), title: b.title, authors: b.authors, year: Number(String(b.firstWeek).slice(0, 4)) || b.year, weeks: b.weeks, firstWeek: b.firstWeek, kind: b.kind });
     }
+    shelves.set('best-fiction', { id: 'best-fiction', kind: 'best', label: 'Fiction number ones', items: best.fiction });
+    shelves.set('best-nonfiction', { id: 'best-nonfiction', kind: 'best', label: 'Non-fiction number ones', items: best.nonfiction });
+    return { library, shelves };
+  }
 
-    const requested = (() => { try { return db.prepare("SELECT lower(title) AS t FROM book_requests WHERE user_id = ? AND status = 'open'").all(String(userId || '')).map(r => r.t); } catch { return []; } })();
-    const missing = [...new Map(pending.map(p => [p.key, p])).values()];
-    if (auto && missing.length) ask(missing).catch(() => {});
-    return { library: library ? { id: library.id, name: library.name } : null, sections: { prizes, screen, bestsellers: best }, pending: missing.length, requested };
+  // A shelf's books for the filters: prizes by result (won | shortlisted | all; shortlisted takes in longlists), award
+  // and decade; on screen by kind (film | tv) and year; best sellers by year. Prize books carry the awards that match,
+  // newest first, and the year of the newest.
+  function filtered(shelf, f = {}) {
+    if (shelf.kind === 'prize') {
+      const result = ['won', 'shortlisted', 'all'].includes(f.result) ? f.result : 'won';
+      const decade = Number(f.decade) || null;
+      const out = [];
+      for (const it of shelf.items) {
+        const awards = it.all.filter(a => (result === 'all' || a.result === result) && (!f.award || a.award === f.award) && (!decade || (a.year >= decade && a.year < decade + 10)))
+          .sort((a, b) => b.year - a.year || (a.result === 'won' ? -1 : 1));
+        if (awards.length) out.push({ key: it.key, title: it.title, authors: it.authors, year: awards[0].year, awards });
+      }
+      return out.sort((a, b) => b.year - a.year || b.awards.length - a.awards.length || a.title.localeCompare(b.title));
+    }
+    const year = Number(f.year) || null;
+    if (shelf.kind === 'screen') return shelf.items.filter(i => (!f.kind || i.adaptations.some(a => a.kind === f.kind)) && (!year || i.adaptations.some(a => a.year === year)))
+      .map(({ wikis, ...i }) => i);
+    return shelf.items.filter(i => !year || i.year === year);
+  }
+  // The choices a shelf's filters offer, with counts.
+  function facets(shelf, f = {}) {
+    const count = list => [...list.reduce((m, v) => m.set(v, (m.get(v) || 0) + 1), new Map())].map(([value, n]) => ({ value, n }));
+    if (shelf.kind === 'prize') {
+      const result = ['won', 'shortlisted', 'all'].includes(f.result) ? f.result : 'won';
+      const rows = shelf.items.flatMap(i => i.all).filter(a => result === 'all' || a.result === result);
+      const names = new Map(rows.map(a => [a.award, a.short]));
+      return { awards: count(rows.map(a => a.award)).map(x => ({ ...x, label: names.get(x.value) })).sort((a, b) => a.label.localeCompare(b.label)),
+        decades: count(rows.map(a => Math.floor(a.year / 10) * 10)).sort((a, b) => b.value - a.value) };
+    }
+    if (shelf.kind === 'screen') return { kinds: count(shelf.items.flatMap(i => [...new Set(i.adaptations.map(a => a.kind))])), years: count(shelf.items.flatMap(i => [...new Set(i.adaptations.map(a => a.year))])).sort((a, b) => b.value - a.value) };
+    return { years: count(shelf.items.map(i => i.year)).sort((a, b) => b.value - a.value) };
+  }
+  // A seeded shuffle (the same seed, the same order: "Shuffle" then "Load more" pages through one draw).
+  function shuffled(list, seed) {
+    let t = (Number(seed) >>> 0) || 1;
+    const rnd = () => { t = (t + 0x6D2B79F5) >>> 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    const a = [...list];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  const requestedBy = userId => { try { return db.prepare("SELECT lower(title) AS t FROM book_requests WHERE user_id = ? AND status = 'open'").all(String(userId || '')).map(r => r.t); } catch { return []; } };
+  const lookUp = pending => { const missing = [...new Map(pending.map(p => [p.key, p])).values()]; if (auto && missing.length) ask(missing).catch(() => {}); return missing.length; };
+
+  function page(lib, userId) {
+    const { library, shelves } = pools(lib);
+    const pending = [];
+    const top = (id, n, f) => filtered(shelves.get(id), f).slice(0, n).map(i => withMeta(i, pending));
+    // The groups the library already holds most winners of come first (Top Shelf's count), then the usual order.
+    const held = new Map();
+    try { for (const g of topShelf.page(lib, userId).groups) held.set(g.key, g.entries.length); } catch { /* none */ }
+    const order = ['sf_fantasy', 'literary', 'crime', 'horror', 'nonfiction'];
+    const prizes = order.map(key => ({ id: `prize-${key}`, key, label: GROUP_LABEL[key], total: filtered(shelves.get(`prize-${key}`)).length, items: top(`prize-${key}`, PER_SHELF) }))
+      .filter(g => g.items.length).sort((a, b) => (held.get(b.key) || 0) - (held.get(a.key) || 0) || order.indexOf(a.key) - order.indexOf(b.key));
+    const since = now().getUTCFullYear() - SCREEN_YEARS;
+    const screenAll = shelves.get('screen');
+    const screen = filtered(screenAll).filter(i => i.year >= since).slice(0, 36).map(i => withMeta(i, pending));
+    const best = { fiction: top('best-fiction', PER_SHELF), nonfiction: top('best-nonfiction', PER_SHELF) };
+    const totals = { screen: screenAll.items.length, 'best-fiction': shelves.get('best-fiction').items.length, 'best-nonfiction': shelves.get('best-nonfiction').items.length };
+    return { library: library ? { id: library.id, name: library.name } : null, sections: { prizes, screen, bestsellers: best }, totals, pending: lookUp(pending), requested: requestedBy(userId) };
+  }
+
+  // One shelf in full (See all) or a shuffled draw of it (Shuffle). f: the filters above, order 'newest' | 'shuffle',
+  // seed, offset, limit (up to 120).
+  function shelf(lib, userId, id, f = {}) {
+    const { library, shelves } = pools(lib);
+    const s = shelves.get(id);
+    if (!s) return null;
+    const all = filtered(s, f);
+    const list = f.order === 'shuffle' ? shuffled(all, f.seed) : all;
+    const offset = Math.max(0, Number(f.offset) || 0), limit = Math.min(120, Math.max(1, Number(f.limit) || 60));
+    const pending = [];
+    const items = list.slice(offset, offset + limit).map(i => withMeta(i, pending));
+    return { library: library ? { id: library.id, name: library.name } : null, id, kind: s.kind, label: s.label, total: all.length, offset, items,
+      facets: facets(s, f), pending: lookUp(pending), requested: requestedBy(userId) };
   }
   // Covers fill in without anyone visiting (2026-12-04, user: coverage): every few minutes the books still to look up
   // are asked about, 30 at a time through the lookup lane. All libraries' books are in the unfiltered page.
@@ -226,7 +290,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const first = setTimeout(tick, 3 * 60 * 1000); first.unref?.();
     const t = setInterval(tick, FILL_MINUTES * 60 * 1000); t.unref?.();
   }
-  return { page, ask, keyOf, startTimer };
+  return { page, shelf, ask, keyOf, startTimer };
 }
 
 function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, hardcover, openlibrary = null, google = null, logger }) {
@@ -235,6 +299,16 @@ function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, 
   app.get('/api/bookshelf/discover', requireAuth, (req, res) => {
     try { res.json(D.page(libOf(req), req.user?.sub || req.user?.id)); }
     catch (e) { logger?.error?.('books-discover', 'Discover failed', { error: e.message }); res.status(500).json({ error: 'Discover could not be built' }); }
+  });
+  // See all and Shuffle (2026-12-04): one shelf, filtered, newest first or shuffled.
+  app.get('/api/bookshelf/discover/shelf/:id', requireAuth, (req, res) => {
+    try {
+      const q = req.query || {}, pick = k => (typeof q[k] === 'string' ? q[k].slice(0, 40) : undefined);
+      const out = D.shelf(libOf(req), req.user?.sub || req.user?.id, String(req.params.id).slice(0, 40),
+        { result: pick('result'), award: pick('award'), decade: pick('decade'), kind: pick('kind'), year: pick('year'), order: pick('order'), seed: pick('seed'), offset: pick('offset'), limit: pick('limit') });
+      if (!out) return res.status(404).json({ error: 'No such shelf' });
+      res.json(out);
+    } catch (e) { logger?.error?.('books-discover', 'Discover shelf failed', { error: e.message }); res.status(500).json({ error: 'The shelf could not be built' }); }
   });
   return D;
 }

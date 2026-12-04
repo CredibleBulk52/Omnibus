@@ -250,3 +250,30 @@ test('a surname one letter off matches when the title is the same; unfinished wo
   await D.ask(D.page(null, 'ann').sections.screen);
   assert.equal(D.page(null, 'ann').sections.screen[0].cover, 'https://x/deer.jpg');
 });
+
+test('See all: a shelf in full with its filters and counts; Shuffle: a seeded draw, the same for the same seed', () => {
+  const s = setup();
+  const D = createDiscover({ ...s, auto: false, now: () => new Date('2026-12-04T00:00:00Z') });
+  const sf = D.shelf(null, 'ann', 'prize-sf_fantasy');
+  assert.equal(sf.label, 'Science fiction & fantasy prize winners');
+  assert.deepEqual(sf.items.map(i => i.title), ['Network Effect']);
+  assert.deepEqual(sf.facets.awards.map(a => [a.label, a.n]), [['Hugo', 1], ['Nebula', 1]]);
+  const short = D.shelf(null, 'ann', 'prize-sf_fantasy', { result: 'shortlisted' });
+  assert.deepEqual([short.items.map(i => i.title), short.items[0].awards[0].result], [['Light from Uncommon Stars'], 'shortlisted']);
+  assert.deepEqual(D.shelf(null, 'ann', 'prize-sf_fantasy', { result: 'all', award: 'nebula' }).items.map(i => [i.title, i.year]), [['Network Effect', 2020]]);
+  assert.equal(D.shelf(null, 'ann', 'prize-sf_fantasy', { decade: '1960' }).total, 0, 'Dune is owned');
+  const screen = D.shelf(null, 'ann', 'screen', { kind: 'tv' });
+  assert.deepEqual([screen.items.map(i => i.title), screen.facets.kinds.map(k => k.value).sort()], [['Shōgun'], ['tv']]);
+  assert.equal(D.shelf(null, 'ann', 'best-fiction', { year: '2024' }).total, 0);
+  assert.equal(D.shelf(null, 'ann', 'nope'), null);
+  assert.equal(D.page(null, 'ann').sections.prizes[0].id, 'prize-nonfiction');
+  // A bigger shelf to shuffle.
+  s.bestsellers.current = () => Array.from({ length: 50 }, (_, i) => ({ kind: 'fiction', title: `Book ${i}`, authors: [`Writer Number${i}`], firstWeek: `2025-01-${String(1 + (i % 28)).padStart(2, '0')}`, weeks: 1, year: 2025 }));
+  const a = D.shelf(null, 'ann', 'best-fiction', { order: 'shuffle', seed: '7', limit: '24' }), b = D.shelf(null, 'ann', 'best-fiction', { order: 'shuffle', seed: '7', limit: '24' });
+  const c = D.shelf(null, 'ann', 'best-fiction', { order: 'shuffle', seed: '8', limit: '24' });
+  assert.deepEqual(a.items.map(i => i.title), b.items.map(i => i.title));
+  assert.notDeepEqual(a.items.map(i => i.title), c.items.map(i => i.title));
+  assert.equal(new Set(a.items.map(i => i.title)).size, 24);
+  const next = D.shelf(null, 'ann', 'best-fiction', { order: 'shuffle', seed: '7', limit: '24', offset: '24' });
+  assert.equal(next.items.filter(i => a.items.some(x => x.title === i.title)).length, 0, 'Load more continues the same draw');
+});
