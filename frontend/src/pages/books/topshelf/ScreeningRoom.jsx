@@ -36,7 +36,7 @@ export default function ScreeningRoom({ group }) {
       <header className="screen-marquee"><h2>{group.label}</h2></header>
       <div className="screen-spread">
         <div className="screen-stage"><Link to={href} aria-label={'Open ' + entry.title}><BookCover book={cover} /></Link></div>
-        <div className="screen-paper" key={entry.key} aria-live="polite">
+        <div className="screen-paper" key={entry.key} tabIndex={0} role="region" aria-label="Screening program" aria-live="polite">
           <small>Screening program · {entry.series ? 'Series' : 'Book'}</small>
           <h3>{entry.title}</h3>
           {entry.author?.id ? <Link to={'/books/author/' + entry.author.id}>{entry.author.name}</Link> : entry.author?.name}
