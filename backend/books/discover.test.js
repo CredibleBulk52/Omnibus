@@ -175,6 +175,7 @@ test('a series name finds the series\' most read book; Open Library and Google B
   const hardcover = {
     search: async ({ title }) => {
       calls.push(`hc:${title}`);
+      if (down === 'busy') return [{ error: 'Hardcover answered 429: Too Many Requests' }];
       if (down) return [{ error: 'No Hardcover token saved (Settings › Connections)' }];
       if (title === 'Network Effect') return [{ title: 'Network Effect', authors: [{ name: 'Martha Wells' }], popularity: 5, coverUrl: null, description: null, url: 'https://hardcover.app/books/ne' }];
       return [];
@@ -210,6 +211,11 @@ test('a series name finds the series\' most read book; Open Library and Google B
   assert.equal(calls.filter(c => c.startsWith('hc:')).length, 1);
   assert.equal(readsOf(D.page(null, 'ann').sections, 'best-fiction')[0].cover, 'https://books.google.com/x.jpg');
   assert.equal(s.db.prepare('SELECT found FROM book_discover_meta WHERE key = ?').get(D.keyOf('Abundance', ['Ezra Klein'])).found, -1);
+  // Hardcover refusing (429, 2026-12-05): the pass stops; nothing from Open Library or Google, nothing recorded.
+  s.db.exec("DELETE FROM book_discover_meta WHERE key NOT LIKE '#%'"); calls.length = 0; down = 'busy';
+  await D.ask(items());
+  assert.deepEqual(calls, ['hc:' + calls[0]?.slice(3)], 'only the one Hardcover question');
+  assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM book_discover_meta WHERE key NOT LIKE '#%'").get().n, 0);
 });
 
 test('books not found before the series and fallback steps are asked again once', () => {

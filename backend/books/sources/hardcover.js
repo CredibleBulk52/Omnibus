@@ -159,7 +159,8 @@ function createHardcover({ lane, token = () => '' }) {
     if (!Array.isArray(r.data?.books)) throw Error('Hardcover returned an incomplete list.');
     return r.data.books.map(b => ({ ...fromHardcover(b, null), readers: Number(b.users_read_count) || 0, moods: moodsOf(b), compilation: b.compilation === true }));
   }
-  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo, editionCovers, mostRead };
+  // resting(): Hardcover refused and Omnibus is leaving it alone for now (lane.js); background work skips its turn.
+  return { byIsbn, search, details, problems, findGroups, groupBooks, groupInfo, editionCovers, mostRead, resting: () => !!lane.isResting?.('hardcover') };
 }
 
 const ROLE = c => { const s = String(c || '').toLowerCase(); return !s || s === 'author' ? 'author' : /editor/.test(s) ? 'editor' : /translat/.test(s) ? 'translator' : /illustrat/.test(s) ? 'illustrator' : /narrat|reader/.test(s) ? 'narrator' : 'other'; };

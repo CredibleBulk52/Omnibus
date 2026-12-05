@@ -55,7 +55,8 @@ function createHardcoverPopular({ dataDir, hardcover, logger = null, getSetting 
   }
   const due = () => getSetting('books_most_read_refresh') !== '0' && (current(), !status.fetchedAt || now() - new Date(status.fetchedAt) >= MONTH);
   function startTimer() {
-    const check = () => { if (due()) refresh(); };
+    // Background work (lane.js, 2026-12-05): behind the reader's own lookups.
+    const check = () => { if (due()) require('./sources/lane').background(() => refresh()); };
     const first = setTimeout(check, 4 * 60 * 1000); first.unref?.();
     const t = setInterval(check, 6 * 3600 * 1000); t.unref?.();
   }

@@ -186,7 +186,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const row = db.prepare('SELECT id FROM book_download_follows WHERE due<=? ORDER BY due LIMIT 1').get(Date.now());
     if (row) await refresh(row.id);
   }
-  if (startWorker) setInterval(() => tick().catch(() => {}),30000).unref();
+  // The scheduled checks are background work (lane.js, 2026-12-05): a reader's own Hardcover requests go first.
+  if (startWorker) setInterval(() => require('./sources/lane').background(() => tick()).catch(() => {}),30000).unref();
   app.get(api, access, handle(() => db.prepare(`SELECT f.*,(SELECT COUNT(*) FROM book_download_members m WHERE m.follow=f.id) AS total,
     (SELECT json_group_array(COALESCE(a.name, a.external)) FROM book_download_follow_aliases a WHERE a.follow=f.id) AS aliases
     FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all().map(f => ({ ...f, aliases: JSON.parse(f.aliases || '[]') }))));

@@ -49,6 +49,10 @@ const NONFICTION_GENRES = /^(non-?fiction|history|biography|memoir|autobiography
 // keeps Hardcover from finding the book.
 const plainTitle = t => String(t || '').replace(/\s*\((?:[^()]*\b(?:novel|novella|novels|play|book|books|story|stories|poem|memoir|series|trilogy|comic|short story collection)\b[^()]*)\)\s*$/i, '').trim() || String(t || '');
 const FOUND_DAYS = 60, MISSING_DAYS = 14, FAILED_DAYS = 1, MAX_FAILS = 3;
+// Looked-up books are asked about again spread over a month, not all on one day (2026-12-05: the first fill found
+// 7,400 books in nine hours; all would have come due again together). A book's own spread, from its key.
+const spreadDays = (key, span) => { let h = 0; for (const ch of String(key)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % span; };
+const { background } = require('./sources/lane');
 // Errors that stop a pass (nothing would work until they clear): no token, a refused token, Hardcover down or limiting.
 const STOPS = /token|answered (?:401|403|429|5\d\d)|Could not reach/i;
 const GROUP_LABEL = { sf_fantasy: 'Science fiction & fantasy prize winners', horror: 'Horror prize winners', crime: 'Crime & mystery prize winners',
@@ -73,7 +77,7 @@ const keyOf = (title, authors) => `${titleKey(mainPart(title))}|${surname((autho
 
 function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, mostRead = null, gutenberg = null, hardcover = null, openlibrary = null, google = null, logger = null, now = () => new Date(), auto = true }) {
   db.exec('CREATE TABLE IF NOT EXISTS book_discover_meta (key TEXT PRIMARY KEY, data TEXT, found INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL)');
-  const metaOf = db.prepare('SELECT data, found, fetched_at FROM book_discover_meta WHERE key = ?');
+  const metaOf = db.prepare('SELECT key, data, found, fetched_at FROM book_discover_meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR REPLACE INTO book_discover_meta (key, data, found, fetched_at) VALUES (?, ?, ?, ?)');
   // Books not found before a change to how books are found (the series and fallback steps, 2026-12-04; surnames one
   // letter off, the same day): asked again once per change.
@@ -97,7 +101,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   };
   // found: 1 found, 0 not found, -1 the search failed for this book (asked again the next day). A book found before
   // genres and moods were kept (2026-12-04) is looked up again once, when Hardcover can be asked.
-  const fresh = row => row && Date.now() - row.fetched_at < (row.found > 0 ? FOUND_DAYS : row.found < 0 ? FAILED_DAYS : MISSING_DAYS) * 86400000
+  const fresh = row => row && Date.now() - row.fetched_at < (row.found > 0 ? FOUND_DAYS + spreadDays(row.key, 30) : row.found < 0 ? FAILED_DAYS : MISSING_DAYS + spreadDays(row.key, 7)) * 86400000
     && !(row.found > 0 && hardcover && !String(row.data).includes('"genres"'));
   const metaData = row => { try { return row?.found > 0 ? JSON.parse(row.data) : null; } catch { return null; } };
   // An item with what its card shows: from the lookups' cache, or its own (Hardcover Most Read carries its own).
@@ -158,6 +162,10 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
       genres: list(doc.genres || got.subjects), moods: list(doc.moods || got.moods), tags: list(doc.tags),
       // The title named a series (2026-12-05): its name as Hardcover has it, and the book shown for it.
       ...(asSeries ? { series: { ...asSeries, book: got.title } } : {}) } : null;
+    // Hardcover refused: the pass stops here (2026-12-05: not Open Library and Google Books instead, which spent
+    // Google's daily quota on covers for books nobody had asked about).
+    // (Without a Hardcover token, or when it is unreachable, Open Library and Google Books still fill in.)
+    if (state.hardcoverDown && /429|Too Many/i.test(state.hardcoverDown)) return { data: null, failed: true, down: true };
     // Open Library, then Google Books, for what is still missing.
     for (const [source, src] of [['openlibrary', openlibrary], ['google', google]]) {
       if (!src || (data?.cover && data?.blurb)) continue;
@@ -177,8 +185,11 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   }
 
   let asking = false;
-  async function ask(items) {
+  // Background work (lane.js): the reader's own lookups go first, and Hardcover is asked at most 15 times a minute.
+  const ask = items => background(() => askNow(items));
+  async function askNow(items) {
     if (asking || !(hardcover || openlibrary || google)) return;
+    if (hardcover?.resting?.()) return;   // Hardcover is refusing: wait for it
     asking = true;
     let fails = 0;
     const state = {};
@@ -186,7 +197,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
       for (const it of items.slice(0, ASK_EACH_VISIT)) {
         // Hardcover out and nothing else to ask: stop, and remember nothing (the books are asked about next time).
         if (state.hardcoverDown && !openlibrary && !google) break;
-        const { data, failed } = await resolve(it, state);
+        const { data, failed, down } = await resolve(it, state);
+        if (down) break;   // nothing recorded: asked about on a later pass
         if (state.hardcoverDown && !openlibrary && !google) break;
         if (data) { putMeta.run(it.key, JSON.stringify(data), 1, Date.now()); fails = 0; continue; }
         // Looked up again (for genres and moods) and nothing this time: the cover and description found before stay.
@@ -427,7 +439,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   }
   function startTimer() {
     const tick = () => { try { const p = waiting(); if (p.length) ask(p).catch(() => {}); } catch (e) { logger?.warn?.('books-discover', 'Cover pass failed', { error: e.message }); } };
-    const first = setTimeout(tick, 3 * 60 * 1000); first.unref?.();
+    // The first pass 15 minutes after a start (2026-12-05: sixteen restarts in a day each began a pass after 3).
+    const first = setTimeout(tick, 15 * 60 * 1000); first.unref?.();
     const t = setInterval(tick, FILL_MINUTES * 60 * 1000); t.unref?.();
   }
   return { page, shelf, search, ask, waiting, keyOf, startTimer };

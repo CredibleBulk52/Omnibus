@@ -466,7 +466,8 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     return runFlow({ lookup: true, write: on(getSetting('books_auto_write')), reason: 'nightly', scope: 'backlog', deadline: end.getTime() });
   }
   // Checked every ten minutes; the timer does not keep the process alive (tests).
-  if (timers) { const t = setInterval(() => { nightly().catch(e => logger?.warn?.('books-metadata', 'Overnight lookups failed', e.message)); }, 10 * 60 * 1000); t.unref?.(); }
+  // Background work (lane.js, 2026-12-05): a reader's own lookups go first.
+  if (timers) { const t = setInterval(() => { require('./sources/lane').background(() => nightly()).catch(e => logger?.warn?.('books-metadata', 'Overnight lookups failed', e.message)); }, 10 * 60 * 1000); t.unref?.(); }
   app.post('/api/admin/bookshelf/metadata/run', requireAdmin, (req, res) => {
     if (job?.running) return res.json({ job });
     const { lookup = true, write = true, limit = 0 } = req.body || {};
