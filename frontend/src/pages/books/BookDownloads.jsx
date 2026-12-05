@@ -6,6 +6,7 @@ import { fileSize, getJson } from './booksApi';
 import BookRequests from './BookRequests';
 import BookMonitoring from './BookMonitoring';
 import { isAdmin } from '../../App';
+import SecondOpinion from './assistant/SecondOpinion';
 import './bookDownloads.css';
 
 const api = '/api/book-downloads';
@@ -276,6 +277,10 @@ export default function BookDownloads() {
         return <>
           {!shown.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : other.length && !thin.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : hidden ? 'No releases in view' : "No matching releases"} /> :
             <ReleaseChoices rows={shown} grab={id => act(book, 'grab', id)} disabled={working} />}
+          {/* The bookseller's second opinion on the releases (2026-12-05, round 3; admins; advice only): torrent and Usenet releases. */}
+          {isAdmin() && shown.some(r => ['torrent', 'usenet'].includes(r.protocol)) && <SecondOpinion subject="release" id={book.id} what={'the releases for ' + book.title}
+            releases={shown.filter(r => ['torrent', 'usenet'].includes(r.protocol)).map(({ id, title, format, size, protocol, indexer, seeders, languageName, why, doubts }) => ({ id, title, format, size, protocol, indexer, seeders, languageName, why, doubts }))}
+            nameOf={t => shown.find(r => r.id === t)?.title || t} />}
           {hidden > 0 && <p className="bks-muted">{(picker.showOther ? 'Shown too: ' : 'Hidden: ') + what + '.'}{' '}
             <button type="button" className="bks-linkbtn" onClick={() => setPicker(p => ({ ...p, showOther: !p.showOther }))}>{picker.showOther ? 'Hide them' : 'Show them'}</button></p>}
         </>;

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { getJson } from './booksApi';
 import { BkEmpty, BkError, BkLoading } from './ui';
 import { useConfirm } from '../../components/Confirm';
+import SecondOpinion from './assistant/SecondOpinion';
 
 const api = '/api/book-downloads/monitor';
 const post = body => ({ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
@@ -103,6 +104,9 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
               <option value="">Default ({languages.default === 'any' ? 'any language' : languages.options.find(o => o.code === languages.default)?.name || languages.default})</option>
               {languages.options.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}<option value="any">Any language</option></select></label>}</div>
           {g.checked && <small>Last checked {new Date(g.checked).toLocaleString()}</small>}{g.error && <BkError>{g.error}</BkError>}
+          {/* The bookseller's second opinion on the book list (2026-12-05, round 3; admins; advice only). */}
+          {g.checked && books?.length > 0 && <SecondOpinion subject="follow" id={g.id} what={'the books of ' + g.name}
+            nameOf={t => { const b = books.find(x => String(x.id) === t); return b ? (b.position != null ? '#' + b.position + ' · ' : '') + b.title : t; }} />}
           {!books ? <BkLoading /> : books.length ? <>
             <div className="bks-dl-actions"><label>Show <select value={filter} onChange={e => setFilter(e.target.value)}>
               {['All','Owned','Missing','Upcoming','Requested'].map(x => <option key={x}>{x}</option>)}</select></label>

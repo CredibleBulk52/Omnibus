@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { coverUrl } from '../booksApi';
+import { coverUrl, getJson } from '../booksApi';
+import { SHELVES_CHANGED } from '../shelf/AddToShelf';
 import { Jacket, BookCard, useRequested } from '../discover/discoverParts';
 import '../discover/discover.css';
 import './booksAssistant.css';
@@ -183,11 +184,13 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
         // His earlier answers go back with what they linked, so "tell me more about the second one" works.
         messages: next.map(m => (m.role === 'assistant'
           ? { role: 'assistant', content: m.content, refs: (m.refs || []).map(r => ({ type: r.type, id: r.id, label: r.label })),
-              picks: (m.picks || []).map(p => ({ key: p.key, title: p.title, authors: p.authors, cover: p.cover, series: p.series ? { name: p.series.name } : undefined })) }
+              // His picks, and a proposed shelf's books it lacks, stay usable in a follow-up ("add two more").
+              picks: [...(m.picks || []), ...(m.proposed_shelf?.entries || []).filter(e => e.type === 'wanted')].map(p => ({ key: p.key, title: p.title, authors: p.authors, cover: p.cover, series: p.series ? { name: p.series.name } : undefined })),
+              shelf: m.proposed_shelf ? m.proposed_shelf.entries.map(e => (e.type === 'book' ? `${e.title} [book_id ${e.id}]` : `${e.title} (not in the library) [key ${e.key}]`)) : undefined }
           : { role: 'user', content: m.quote ? `${m.content}\n[About the passage: "${m.quote.slice(0, 400)}"]` : m.content })),
         context,
       });
-      setMsgs(m => [...m, { role: 'assistant', content: d.answer, refs: d.refs || [], picks: d.picks || [], sources: d.sources || [], route: d.route || '',
+      setMsgs(m => [...m, { role: 'assistant', content: d.answer, refs: d.refs || [], picks: d.picks || [], proposed_shelf: d.proposed_shelf || null, sources: d.sources || [], route: d.route || '',
         usage_id: d.usage_id || null, question: q, page: context.page || '' }]);
       setStatus(s => ({ ...s, used_today: d.used_today, daily_limit: d.daily_limit, unlimited: d.unlimited }));
     } catch (e) {
@@ -239,7 +242,8 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
             )}
             {msgs.map((m, i) => (m.role === 'user'
               ? <div key={i} className="bks-as-you">{m.quote && <q className="bks-as-quote">{m.quote.length > 160 ? `${m.quote.slice(0, 160)}…` : m.quote}</q>}{m.content}</div>
-              : <Reply key={i} msg={m} onGo={go} onCard={setCard} onRate={r => rate(i, r)} />))}
+              : <Reply key={i} msg={m} onGo={go} onCard={setCard} onRate={r => rate(i, r)}
+                  onShelfSaved={id => setMsgs(ms => ms.map((x, k) => (k === i ? { ...x, proposed_shelf: { ...x.proposed_shelf, saved_id: id } } : x)))} />))}
             {msgs.length > 0 && msgs.at(-1).role === 'assistant' && reader?.quote && !busy && (
               <div className="bks-as-starters">{STARTERS.reader_quote.map(s => <button key={s} type="button" onClick={() => ask(s)} disabled={closed}>{s}</button>)}</div>
             )}
@@ -280,7 +284,7 @@ export function Rich({ text }) {
 }
 
 const REF_ICON = { series: '≡', author: '✒', book: '◆' };
-function Reply({ msg, onGo, onCard, onRate }) {
+function Reply({ msg, onGo, onCard, onRate, onShelfSaved }) {
   return (
     <div className="bks-as-him">
       <div className="bks-as-say"><Rich text={msg.content} /></div>
@@ -310,6 +314,7 @@ function Reply({ msg, onGo, onCard, onRate }) {
           </ul>
         </div>
       )}
+      {msg.proposed_shelf?.entries?.length > 0 && <ProposedShelf shelf={msg.proposed_shelf} onGo={onGo} onCard={onCard} onSaved={onShelfSaved} />}
       {msg.sources?.filter(s => /^https?:\/\//i.test(String(s.url || ''))).length > 0 && (
         <p className="bks-as-sources">Checked:{' '}
           {msg.sources.filter(s => /^https?:\/\//i.test(String(s.url || ''))).map(s => {
@@ -327,3 +332,57 @@ function Reply({ msg, onGo, onCard, onRate }) {
     </div>
   );
 }
+
+// A shelf he proposed (round 3; like Comic Book Guy's box): saved only when the reader asks, as a private shelf in My
+// Shelves. Books the library lacks go on it as gaps that become the book when it arrives. A retry finishes the same
+// shelf; once saved, the message remembers it (kept in the chat), so a reload shows Open shelf instead of saving again.
+const post = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export function ProposedShelf({ shelf, onGo, onCard, onSaved }) {
+  const [name, setName] = useState(shelf.name);
+  const [shelfId, setShelfId] = useState(shelf.saved_id || null);
+  const [saved, setSaved] = useState(!!shelf.saved_id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [all, setAll] = useState(false);
+  const have = shelf.entries.filter(e => e.type === 'book').length, gaps = shelf.entries.length - have;
+  async function save() {
+    setBusy(true); setError('');
+    let id = shelfId;
+    try {
+      if (!id) { id = (await post('/api/bookshelf/shelves', { name: name.trim(), description: shelf.description || '' })).shelf.id; setShelfId(id); }
+      for (const e of shelf.entries) {
+        await post(`/api/bookshelf/shelves/${encodeURIComponent(id)}/items`, e.type === 'book' ? { type: 'book', id: e.id }
+          : { type: 'wanted', title: e.title, authors: e.authors, book: e });
+      }
+      setSaved(true); onSaved?.(id);
+      window.dispatchEvent(new Event(SHELVES_CHANGED));
+    } catch (err) { setError((id ? 'Some books were not added. Retry to finish. ' : 'The shelf was not saved. ') + (err.message || '')); }
+    setBusy(false);
+  }
+  const shown = all ? shelf.entries : shelf.entries.slice(0, 12);
+  return (
+    <div className="bks-as-shelf">
+      <p className="bks-as-label">Proposed shelf</p>
+      <strong className="bks-as-shelf-name">{name || 'A shelf'}</strong>
+      {shelf.description && <p className="bks-as-shelf-desc">{shelf.description}</p>}
+      <p className="bks-as-shelf-count">{have} in the library{gaps ? ` · ${gaps} to find` : ''}</p>
+      <ul className="bks-as-shelf-books">
+        {shown.map(e => <li key={e.type === 'book' ? `b:${e.id}` : `w:${e.key}`}>
+          {e.type === 'book'
+            ? <button type="button" onClick={() => onGo(`/books/book/${encodeURIComponent(e.id)}`)} title={`${e.title}${e.authors?.length ? ` by ${e.authors.join(', ')}` : ''}`}>
+                <Jacket item={{ title: e.title, authors: e.authors, cover: coverUrl(e.id) }} /><span>{e.title}</span></button>
+            : <button type="button" className="is-gap" onClick={() => onCard(e)} title={`${e.title}: not in the library`}><Jacket item={e} /><span>{e.title}</span><em>to find</em></button>}
+        </li>)}
+      </ul>
+      {shelf.entries.length > 12 && <button type="button" className="bks-linkbtn" onClick={() => setAll(v => !v)}>{all ? 'Show fewer' : `Show all ${shelf.entries.length}`}</button>}
+      {!saved && <label className="bks-as-shelf-field">Shelf name<input maxLength={120} value={name} disabled={busy || !!shelfId} onChange={e => setName(e.target.value)} /></label>}
+      <div className="bks-as-shelf-foot">
+        {saved ? <button type="button" className="bks-btn" onClick={() => onGo(`/books/shelves/${encodeURIComponent(shelfId)}`)}>Open shelf →</button>
+          : <button type="button" className="bks-btn bks-btn-primary" disabled={busy || !name.trim()} onClick={save}>{busy ? 'Saving…' : shelfId ? 'Retry adding books' : '+ Save as a shelf'}</button>}
+      </div>
+      {gaps > 0 && !saved && <p className="bks-as-shelf-hint">Books the library lacks stay on the shelf until they arrive.</p>}
+      {error && <p className="bks-as-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+

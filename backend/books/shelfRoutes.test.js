@@ -265,3 +265,26 @@ test('what comes next: the series\' next number, in the library or as the downlo
   assert.deepEqual([r.canDownload, r.followed, r.member], [false, false, null]);
   assert.equal((await call('ann', '/books/nope/next')).status, 404);
 });
+
+test('gaps: a book the library lacks is kept on a shelf with its card, and becomes the book when it arrives, in its place', async t => {
+  const { db, call } = setup(t);
+  const { body: { shelf } } = await call('ann', '/shelves', 'POST', { name: 'Rome' });
+  await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'book', id: 'solo' });
+  const r = await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'wanted', title: 'Imperium: A Novel of Ancient Rome', authors: ['Robert Harris'],
+    book: { cover: 'https://img/imp.jpg', blurb: 'Cicero.', link: 'javascript:alert(1)', junk: 'x' } });
+  assert.equal(r.body.added, true);
+  let v = (await call('ann', `/shelves/${shelf.id}`)).body;
+  assert.deepEqual(v.wanted, [{ key: 'w:imperium|robert harris', title: 'Imperium: A Novel of Ancient Rome', authors: ['Robert Harris'], cover: 'https://img/imp.jpg', blurb: 'Cicero.' }]);
+  assert.deepEqual([v.books.map(b => b.id), v.groups.length, v.gone.length, v.shelf.wanted, v.shelf.groups], [['solo'], 0, 0, 1, 0]);
+  // It arrives (a different edition's title): the gap becomes the book.
+  db.exec(`INSERT INTO books (id, title, sort_title) VALUES ('imp', 'Imperium', 'imperium'); INSERT INTO book_people (id, name) VALUES ('rh', 'Robert Harris');
+    INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('imp', 'rh', 'author', 0);`);
+  v = (await call('ann', `/shelves/${shelf.id}`)).body;
+  assert.deepEqual([v.books.map(b => b.id), v.wanted], [['solo', 'imp'], []]);
+  assert.equal(db.prepare("SELECT item_type FROM book_shelf_items WHERE shelf_id = ? AND item_id = 'imp'").get(shelf.id).item_type, 'book');
+  // Removed like any item; rule shelves hold only the library's books.
+  await call('ann', `/shelves/${shelf.id}/items`, 'POST', { type: 'wanted', title: 'Pompeii', authors: ['Robert Harris'] });
+  assert.equal((await call('ann', `/shelves/${shelf.id}/items/wanted/${encodeURIComponent('w:pompeii|robert harris')}`, 'DELETE')).body.removed, true);
+  const { body: ruled } = await call('ann', '/shelves', 'POST', { name: 'Ruled', rules: { match: 'all', rules: [{ field: 'genre', op: 'is', value: 'History' }] } });
+  assert.equal((await call('ann', `/shelves/${ruled.shelf.id}/items`, 'POST', { type: 'wanted', title: 'Pompeii' })).status, 400);
+});

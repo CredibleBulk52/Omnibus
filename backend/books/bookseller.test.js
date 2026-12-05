@@ -179,3 +179,45 @@ test('in the reader: the page line with the place and a selected passage; the st
   assert.match(calls[0].body.system[0].text, /a full recap of the story so far may run to about 900/);
   assert.match(calls[0].body.system[0].text, /IN THE READER/);
 });
+
+test('the library by kind: genre, period, place and words; books like a library book; first answers get a catchphrase', () => {
+  const { B, db } = setup();
+  db.exec(`CREATE TABLE IF NOT EXISTS book_class (book_id TEXT PRIMARY KEY, kind TEXT, home TEXT, shelf TEXT, second TEXT, second_shelf TEXT, tags TEXT DEFAULT '[]', period TEXT, form TEXT, audience TEXT,
+      main_place TEXT, second_place TEXT, regions TEXT DEFAULT '[]', source TEXT, answer_id INTEGER, run_id TEXT, confidence TEXT, updated_at TEXT);
+    INSERT INTO books (id, title, sort_title, first_published, description, genres) VALUES ('ic', 'I, Claudius', 'i claudius', 1934, 'Claudius survives the intrigues of Augustus and Tiberius in imperial Rome.', '["Historical Fiction"]'),
+      ('fm', 'The First Man in Rome', 'first man in rome', 1990, 'Marius and Sulla in Republican Rome.', '["Historical Fiction"]'), ('wh', 'Wolf Hall', 'wolf hall', 2009, 'Thomas Cromwell.', '["Historical Fiction"]');
+    INSERT INTO book_class (book_id, kind, home, tags, period, source) VALUES ('ic', 'fiction', 'Historical Fiction', '["Classics"]', 'Ancient', 'classifier'), ('fm', 'fiction', 'Historical Fiction', '["War"]', 'Ancient', 'classifier'),
+      ('wh', 'fiction', 'Historical Fiction', '[]', 'Early modern', 'classifier'), ('d1', 'fiction', 'Science Fiction', '[]', NULL, 'classifier');`);
+  const { createBookseller } = require('./bookseller');
+  const B2 = createBookseller({ db, getSetting: () => null, logger: null, ai: {}, modelFor: () => 'm', dataDir: os.tmpdir() });
+  const st = { userId: 'ann', picks: new Map() };
+  assert.deepEqual(B2.runTool('library_browse', { genre: 'historical fiction', period: 'ancient' }, st).books.map(b => b.title).sort(), ['I, Claudius', 'The First Man in Rome']);
+  assert.deepEqual(B2.runTool('library_browse', { words: 'Rome' }, st).books.map(b => b.title).sort(), ['I, Claudius', 'The First Man in Rome']);
+  assert.deepEqual(B2.runTool('library_browse', { place: 'Rome', genre: 'Historical' }, st).books.map(b => b.book_id).sort(), ['fm', 'ic']);
+  const none = B2.runTool('library_browse', { genre: 'Westerns' }, st);
+  assert.equal(none.total, 0);
+  assert.ok(none.genres.includes('Historical Fiction (3)'));
+  const l = B2.runTool('library_like', { book_id: 'fm' }, st);
+  assert.deepEqual(l.books.map(b => [b.title, b.shared]), [['I, Claudius', 'Historical Fiction, Ancient'], ['Wolf Hall', 'Historical Fiction']]);
+  assert.match(B.recentNote('a-new-reader'), /Catchphrase: due\. This is your first answer to this reader.*must include one/s);
+});
+
+test('a proposed shelf: library books that exist and books it lacks by tool keys only; earlier shelves go back with the history', async () => {
+  const { B } = setup();
+  calls = []; script = [
+    toolUse('find_book', { title: 'The Name of the Wind', author: 'Patrick Rothfuss' }),
+    toolUse('respond', { answer: 'Sigh… very well. A shelf.', shelf: { name: 'Desert and Song', description: 'Sand, then music.', books: [{ book_id: 'd1' }, { book_id: 'zzz' }, { key: 'name of the wind|rothfuss' }, { key: 'made|up' }, { book_id: 'd1' }] } }),
+  ];
+  const out = await B.converse({ messages: [{ role: 'user', content: 'Make me a shelf' }], context: {}, userId: 'ann' });
+  const sh = out.reply.proposed_shelf;
+  assert.equal(sh.name, 'Desert and Song');
+  assert.deepEqual(sh.entries.map(e => [e.type, e.id || e.key, e.title]), [['book', 'd1', 'Dune'], ['wanted', 'name of the wind|rothfuss', 'The Name of the Wind']]);
+  assert.deepEqual(sh.entries[0].authors, ['Frank Herbert']);
+  calls = []; script = [toolUse('respond', { answer: 'Hm.' })];
+  await B.converse({ messages: [{ role: 'user', content: 'Make me a shelf' }, { role: 'assistant', content: 'A shelf.', shelf: ['Dune [book_id d1]', 'The Name of the Wind (not in the library) [key name of the wind|rothfuss]'] },
+    { role: 'user', content: 'Add one more' }], context: {}, userId: 'ann' });
+  assert.match(calls[0].body.messages[1].content, /\[Earlier answer proposed a shelf: Dune \[book_id d1\]; The Name of the Wind \(not in the library\)/);
+  // One book is not a shelf.
+  calls = []; script = [toolUse('respond', { answer: 'Hm.', shelf: { name: 'Lonely', books: [{ book_id: 'd1' }] } })];
+  assert.equal((await B.converse({ messages: [{ role: 'user', content: 'A shelf' }], context: {}, userId: 'ann' })).reply.proposed_shelf, null);
+});

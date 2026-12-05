@@ -15,13 +15,29 @@
 // added to them. rules still apply for automated adding"): a rule shelf also holds the books, series and lines added to
 // it by hand, in its own order with the rest, and a book taken off it stays off though the rules match it (an item of
 // type 'hidden'; put back from the shelf's page, or by adding the book again).
+//
+// Gaps (2026-12-05, user: the bookseller's proposed shelves keep the books the library lacks): an item of type 'wanted'
+// is a book not in the library, kept with its title, author and Discover card; when a book with that title and author
+// arrives, the item becomes that book, in its place on the shelf. Hand-made shelves only.
 const crypto = require('crypto');
 const N = require('./names');
 const R = require('./shelfRules');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const TYPES = new Set(['book', 'series', 'line']);
+const TYPES = new Set(['book', 'series', 'line', 'wanted']);
+const mainTitle = t => String(t || '').split(/\s*[:(]\s*/)[0];
+// What a gap keeps of the book's card (Discover's item shape), small.
+const PICK_FIELDS = ['cover', 'blurb', 'link', 'linkSource', 'year', 'readers', 'weeks', 'kind', 'genres', 'moods', 'awards', 'adaptations', 'free', 'series'];
+function pickOf(p) {
+  const out = {};
+  for (const k of PICK_FIELDS) if (p?.[k] != null && p[k] !== '') out[k] = p[k];
+  if (out.cover && !/^https:\/\//.test(String(out.cover))) delete out.cover;
+  if (out.link && !/^https?:\/\//.test(String(out.link))) delete out.link;
+  if (out.blurb) out.blurb = String(out.blurb).slice(0, 1200);
+  const json = JSON.stringify(out);
+  return json.length > 6000 ? { cover: out.cover, link: out.link, linkSource: out.linkSource, blurb: out.blurb?.slice(0, 600) } : out;
+}
 const NIGHTSTAND = 'My Nightstand';
 
 function initShelvesSchema(db) {
@@ -174,8 +190,22 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     else db.prepare('UPDATE book_shelf_items SET item_id = ?, label = COALESCE(?, label) WHERE shelf_id = ? AND item_type = ? AND item_id = ?').run(newId, label, item.shelf_id, item.item_type, item.item_id);
     return { ...item, item_id: newId, label: label || item.label };
   };
-  // → { item, books: [{ id, position }], name } or { item, gone: true }
+  // → { item, books: [{ id, position }], name } or { item, gone: true } or { item, wanted: {...} } (a gap)
   function resolve(item) {
+    if (item.item_type === 'wanted') {
+      const k = parse(item.snapshot, {});
+      const found = k.t ? db.prepare('SELECT id, title FROM books').all().filter(b => [N.titleKey(b.title), N.titleKey(mainTitle(b.title))].includes(k.t)).map(b => b.id)
+        .find(id => !k.a || bookKeys(id)?.a === k.a) : null;
+      if (!found) return { item, wanted: { key: item.item_id, title: k.title || item.label, authors: k.author ? [k.author] : [], ...(k.pick || {}) } };
+      // It has arrived: the gap becomes the book, in its place.
+      const b = bookKeys(found);
+      const clash = db.prepare("SELECT 1 FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'book' AND item_id = ?").get(item.shelf_id, found);
+      if (clash) db.prepare("DELETE FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'wanted' AND item_id = ?").run(item.shelf_id, item.item_id);
+      else db.prepare("UPDATE book_shelf_items SET item_type = 'book', item_id = ?, label = ?, snapshot = ? WHERE shelf_id = ? AND item_type = 'wanted' AND item_id = ?")
+        .run(found, b.author ? `${b.title} — ${b.author}` : b.title, JSON.stringify({ t: b.t, a: b.a }), item.shelf_id, item.item_id);
+      logger?.info?.('books-shelves', 'A gap on a shelf is filled', { shelf: item.shelf_id, book: found });
+      return { item: { ...item, item_type: 'book', item_id: found }, books: [{ id: found, position: null }] };
+    }
     if (item.item_type === 'book') {
       if (db.prepare('SELECT 1 FROM books WHERE id = ?').get(item.item_id)) return { item, books: [{ id: item.item_id, position: null }] };
       const k = parse(item.snapshot, null);
@@ -263,9 +293,9 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
         groups: [], canDownload: false, gone: [], rules: rulesOf(s), sort: s.sort || 'author', lib: !!lib, hidden };
     }
     const resolved = itemsOf(s.id).map(resolve);
-    const inGroups = new Set(resolved.filter(r => !r.gone && r.item.item_type !== 'book').flatMap(r => r.books.map(b => b.id)));
-    const singles = resolved.filter(r => !r.gone && r.item.item_type === 'book' && !inGroups.has(r.books[0].id));
-    const groups = resolved.filter(r => !r.gone && r.item.item_type !== 'book');
+    const inGroups = new Set(resolved.filter(r => !r.gone && !r.wanted && r.item.item_type !== 'book').flatMap(r => r.books.map(b => b.id)));
+    const singles = resolved.filter(r => !r.gone && !r.wanted && r.item.item_type === 'book' && !inGroups.has(r.books[0].id));
+    const groups = resolved.filter(r => !r.gone && !r.wanted && r.item.item_type !== 'book');
     const all = [...new Set([...singles.map(r => r.books[0].id), ...groups.flatMap(r => r.books.map(b => b.id))])];
     const done = finishedOf(user, all);
     const cards = new Map(cardsFor(all).map(c => [c.id, c]));
@@ -281,6 +311,8 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       }),
       canDownload: !!monitor && mayDownload,
       gone: resolved.filter(r => r.gone).map(r => ({ type: r.item.item_type, id: r.item.item_id, label: r.item.label })),
+      // Books the library does not have yet, in the shelf's order (Discover's card: Want it, Request it).
+      wanted: resolved.filter(r => r.wanted).map(r => r.wanted),
     };
   }
   // A shelf on a list: its name, who it is from, how many books (and finished), covers for the card.
@@ -294,7 +326,8 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const following = !!db.prepare('SELECT 1 FROM book_shelf_follows WHERE user_id = ? AND shelf_id = ?').get(user, s.id);
     return { id: s.id, name: s.name, description: s.description || null, kind: s.kind, visibility: s.visibility,
       owner: s.visibility === 'library' ? null : { id: s.owner_id, name: userName(s.owner_id) }, mine: s.owner_id === user && s.visibility !== 'library',
-      canEdit: canEdit(s, user, admin), following, books: live.length, finished: finishedOf(user, live).size, groups: items.filter(i => i.item_type !== 'book').length,
+      canEdit: canEdit(s, user, admin), following, books: live.length, finished: finishedOf(user, live).size, groups: items.filter(i => !['book', 'wanted'].includes(i.item_type)).length,
+      wanted: items.filter(i => i.item_type === 'wanted').length,
       ...(s.kind === 'nightstand' ? { previewBooks: live.length ? cardsFor(live.slice(0, 4)).map(({ id, title, authors, hasCover }) => ({ id, title, authors, hasCover })) : [] } : {}),
       covers: live.filter(id => covers.includes(id)).slice(0, 4), followers: db.prepare('SELECT COUNT(*) AS n FROM book_shelf_follows WHERE shelf_id = ?').get(s.id).n,
       updatedAt: s.updated_at, ruled: !!s.rules, onHome: !!s.on_home };
@@ -384,7 +417,15 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const type = String(b.type || '');
     if (!TYPES.has(type)) throw fail('A book, a series or a line.');
     let id = String(b.id || ''), label = null, snapshot = null, lastIds = null;
-    if (type === 'book') {
+    if (type === 'wanted') {
+      // A book the library lacks (the bookseller's shelves): kept by title and author until it arrives.
+      if (s.rules) throw fail('A shelf filled by rules holds only the library\'s books.');
+      const title = String(b.title || '').trim().slice(0, 300), author = String((Array.isArray(b.authors) ? b.authors[0] : b.author) || '').trim().slice(0, 200);
+      if (!title) throw fail('Which book?');
+      const t = N.titleKey(mainTitle(title)), a = author ? N.personKey(author) : '';
+      id = `w:${t}|${a}`.slice(0, 300); label = author ? `${title} — ${author}` : title;
+      snapshot = JSON.stringify({ t, a, title, author: author || null, pick: pickOf(b.book || b) });
+    } else if (type === 'book') {
       const k = bookKeys(id);
       if (!k) throw fail('Book not found', 404);
       label = k.author ? `${k.title} — ${k.author}` : k.title; snapshot = JSON.stringify({ t: k.t, a: k.a });
@@ -402,7 +443,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const added = db.prepare('INSERT OR IGNORE INTO book_shelf_items (shelf_id, item_type, item_id, label, position, snapshot, last_ids) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(s.id, type, id, label, pos, snapshot, lastIds).changes > 0;
     // Added by hand: a book taken off this shelf earlier comes back (the book, or the series' or line's books).
-    const back = type === 'book' ? [id] : parse(lastIds, []);
+    const back = type === 'book' ? [id] : type === 'wanted' ? [] : parse(lastIds, []);
     if (back.length) db.prepare("DELETE FROM book_shelf_items WHERE shelf_id = ? AND item_type = 'hidden' AND item_id IN (SELECT value FROM json_each(?))").run(s.id, JSON.stringify(back));
     touch(s.id);
     // A series put on the Nightstand by a reader who may download: the downloader follows it, new books only (user).

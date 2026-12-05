@@ -10,6 +10,8 @@ import { booksLayer } from './BookMenu';
 import { SHELVES_CHANGED } from './AddToShelf';
 import { countLine } from './MyShelves';
 import RuleBuilder, { withKeys, hasValue, rulesForServer, SORT_LABELS } from './RuleBuilder';
+import { BookTile, BookCard, useRequested } from '../discover/discoverParts';
+import '../discover/discover.css';
 
 // ─── A shelf (2026-12-01; claude/BOOKS_SHELVES_PLAN.md) ───
 // Books added on their own stand on the first bookcase, in the order the owner arranges; each series or publisher's
@@ -107,6 +109,8 @@ export default function ShelfPage() {
   const [arranging, setArranging] = useState(false);
   const [note, setNote] = useState('');
   const [showMissing, setShowMissing] = useState(true);
+  const [openGap, setOpenGap] = useState(null);
+  const [requested, addRequested] = useRequested(null);
   const load = useCallback(() => getJson(`/api/bookshelf/shelves/${encodeURIComponent(id)}`).then(d => { setData(d); setError(null); }, e => setError(e.message)), [id]);
   useEffect(() => { setData(null); load(); }, [load]);
   useEffect(() => { window.addEventListener(SHELVES_CHANGED, load); return () => window.removeEventListener(SHELVES_CHANGED, load); }, [load]);
@@ -134,7 +138,7 @@ export default function ShelfPage() {
   }
   const eyebrow = shelf.kind === 'nightstand' ? (shelf.mine ? 'Yours' : `${shelf.owner?.name || 'A reader'}'s Nightstand`)
     : shelf.visibility === 'library' ? 'Library shelf' : shelf.mine ? (shelf.visibility === 'shared' ? 'Yours · shared' : 'Yours · private') : `${shelf.owner?.name || 'A reader'}'s shelf`;
-  const empty = !data.books.length && !data.groups.length;
+  const empty = !data.books.length && !data.groups.length && !data.wanted?.length;
   // A rule shelf (2026-12-02): books added by hand join its rules' books; a book taken off stays off until put back.
   const byHand = (data.books || []).filter(b => b.byHand).length;
   const restore = bookId => act(() => getJson(`/api/bookshelf/shelves/${encodeURIComponent(shelf.id)}/hidden/${encodeURIComponent(bookId)}`, { method: 'DELETE' }));
@@ -142,7 +146,7 @@ export default function ShelfPage() {
     <ShelfContext.Provider value={context}>
       <div className="bks-wrap bks-shelf-page">
         <BkTitle icon="shelves" eyebrow={eyebrow} back={back} title={shelf.name}
-          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}{shelf.ruled && <> · fills itself from its rules{byHand ? `, ${byHand} added by hand` : ''} · {(SORT_LABELS[data.sort] || SORT_LABELS.author).toLowerCase()}</>}</>}>
+          note={<>{shelf.description && <>{shelf.description}<br /></>}{countLine(shelf)}{shelf.wanted ? ` · ${shelf.wanted} not in the library yet` : ''}{shelf.ruled && <> · fills itself from its rules{byHand ? `, ${byHand} added by hand` : ''} · {(SORT_LABELS[data.sort] || SORT_LABELS.author).toLowerCase()}</>}</>}>
           <div className="bks-title-actions">
             {shelf.canEdit && <button type="button" className="bks-btn" onClick={() => setEditing(true)}>{shelf.ruled ? 'Edit rules' : 'Edit'}</button>}
             {shelf.canEdit && !shelf.ruled && data.books.length > 1 &&<button type="button" className="bks-btn" onClick={() => setArranging(a => !a)} aria-pressed={arranging}>Arrange</button>}
@@ -168,6 +172,15 @@ export default function ShelfPage() {
           {data.groups.length > 0 && <h2 className="bks-h2">On their own</h2>}
           <Bookcase books={data.books} label={`${shelf.name}: books on their own`} />
         </section>}
+        {/* Gaps (2026-12-05, the bookseller's shelves): books the library lacks, kept until they arrive; each opens Discover's card. */}
+        {!arranging && data.wanted?.length > 0 && <section className="bks-shelf-section bks-shelf-wanted" aria-label="Not in the library yet">
+          <h2 className="bks-h2">Not in the library yet</h2>
+          <p className="bks-note">When one of these joins the library, it takes its place on the shelf by itself.</p>
+          <ol className="bks-dc-grid">{data.wanted.map(w => <li key={w.key}><BookTile item={w} onOpen={setOpenGap} />
+            {shelf.canEdit && <button type="button" className="bks-linkbtn" onClick={() => remove('wanted', w.key)} aria-label={`Remove ${w.title} from this shelf`}>Remove</button>}</li>)}</ol>
+        </section>}
+        {openGap && <BookCard item={openGap} canDownload={!!data.canDownload} onClose={() => setOpenGap(null)}
+          requested={requested.has(String(openGap.title).toLowerCase())} onRequested={addRequested} />}
         {data.groups.some(g => g.missing?.length) && <label className="bks-missing-toggle"><input type="checkbox" checked={showMissing} onChange={e => setShowMissing(e.target.checked)} />
           Show books the library does not have ({data.groups.reduce((n, g) => n + (g.missing?.length || 0), 0)})</label>}
         {data.groups.length > 0 && <div className="bks-series-shelves bks-shelf-groups">

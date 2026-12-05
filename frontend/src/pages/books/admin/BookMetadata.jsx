@@ -5,6 +5,7 @@ import { getJson, sqlTime } from '../booksApi';
 import { SOURCE } from './BooksAdmin';
 import { AiInfo, fmtCost } from '../../../components/AiInfo';
 import './booksAdmin.css';
+import SecondOpinion from '../assistant/SecondOpinion';
 
 // One book's metadata (admins; /books/book/:id/metadata; 2026-11-26, design doc "Metadata standard"):
 //   Record   every field of the standard record, where it came from, and which fields are locked
@@ -258,6 +259,10 @@ export default function BookMetadata({ onRecordLoaded }) {
       </section>
 
       <BookAi id={id} rec={rec} onChanged={async () => { setPlan(null); await load(); }} />
+      {/* The bookseller's second opinion on the record (2026-12-05, round 3): Apply makes the same edit as Edit. */}
+      <section className="bka-card"><div className="bka-card-head"><h2>Second opinion</h2></div>
+        <p className="bka-hint">The bookseller checks the record against the file's first pages and what he knows; Apply makes his correction as an edit.</p>
+        <SecondOpinion subject="record" id={id} what="this book's record" onApplied={async () => { setPlan(null); await load(); }} /></section>
 
       {lab && <Lab lab={lab} rec={rec} busy={busy} onApply={applyLab} onPick={pick} />}
 
