@@ -223,7 +223,7 @@ const spineOf = (e, i) => {
   const h = hash(e.id || e.title);
   return e.type === 'comic' ? { w: 62, h: 184 + (h % 3) * 8 } : { w: 38 + (h % 5) * 5, h: 206 + ((h >> 3) % 6) * 8 + (i % 2) * 6 };
 };
-export function Shelf({ pool, club, me, host, picked, onPick, onFind, onOpen, onAct }) {
+export function Shelf({ pool, club, me, host, members = [], picked, onPick, onFind, onOpen, onAct }) {
   const sel = pool.find(e => e.id === picked) || null;
   const ghosts = Math.max(0, 4 - pool.length);
   const seconding = club.weighting === 'seconds';
@@ -259,7 +259,12 @@ export function Shelf({ pool, club, me, host, picked, onPick, onFind, onOpen, on
           <h3>{sel.type === 'book' && !sel.unavailable ? <Link to={`/books/book/${encodeURIComponent(sel.book.id)}`}>{sel.title}</Link> : sel.type === 'comic' && !sel.unavailable ? <Link to={sel.comic.link}>{sel.title}</Link> : sel.title}</h3>
           <p className="bkr-read-by">{byLine(sel)}</p>
           {sel.pitch ? <Pitch key={sel.id} text={sel.pitch} /> : <p className="bkr-paper-note">No pitch yet.</p>}
-          <p className="bkr-paper-note">Nominated by {sel.mine ? 'you' : sel.nominatedBy.name}{sel.seconds?.count ? ` · seconded by ${sel.seconds.names.join(', ')}` : ''}</p>
+          {host ? <p className="bkr-paper-note bkr-credit"><label>Nominated by{' '}
+            <select value={sel.nominatedBy.id} onChange={e => onAct(() => clubSend(`${API}/pool/${sel.id}`, { nominatedBy: e.target.value }, 'PUT'), 'Nomination credited.')}>
+              {members.some(m => m.id === sel.nominatedBy.id) ? null : <option value={sel.nominatedBy.id}>{sel.nominatedBy.name}</option>}
+              {members.map(m => <option key={m.id} value={m.id}>{m.id === me.id ? `${m.name} (you)` : m.name}</option>)}</select></label>
+            {sel.seconds?.count ? ` · seconded by ${sel.seconds.names.join(', ')}` : ''}</p>
+            : <p className="bkr-paper-note">Nominated by {sel.mine ? 'you' : sel.nominatedBy.name}{sel.seconds?.count ? ` · seconded by ${sel.seconds.names.join(', ')}` : ''}</p>}
           {sel.unavailable && <p className="bkr-paper-note is-warn">{sel.type === 'comic' ? 'Not in your Comics libraries.' : 'Not in your libraries.'}</p>}
           {host && sel.blocked > 0 && <p className="bkr-paper-note is-warn">{sel.blocked} member{sel.blocked === 1 ? '' : 's'} can’t open this.</p>}
           {sel.type === 'wanted' && <p className="bkr-paper-note"><button type="button" className="bkr-link" onClick={() => onOpen(sel.wanted)}>Get or request it</button></p>}
@@ -298,15 +303,23 @@ function Pitch({ text }) {
 }
 
 // ── The ledger of past reads. ──
-export function Ledger({ past, stamps, member, onOpen, onAct }) {
+export function Ledger({ past, stamps, member, host, onOpen, onAct }) {
   const [open, setOpen] = useState(null);
+  const [asking, setAsking] = useState(null);   // 'clear' | a read id: the host confirms first
   const sel = past.find(p => p.id === open) || null;
+  const clear = () => onAct(() => clubSend(`${API}/history/clear`), 'The club’s history is cleared.').then(() => { setAsking(null); setOpen(null); });
+  const remove = id => onAct(() => getJson(`${API}/reads/${id}`, { method: 'DELETE' }), 'Removed from the ledger.').then(() => { setAsking(null); setOpen(null); });
   return (
     <section className="bkr-section" aria-labelledby="bkr-ledger">
       <header className="bkr-head-row"><div>
         <h2 className="bkr-h2" id="bkr-ledger">The club ledger</h2>
-        <p className="bkr-sub">{past.length} read{past.length === 1 ? '' : 's'} together. Open one for its ratings and questions.</p>
-      </div></header>
+        <p className="bkr-sub">{past.length ? `${past.length} read${past.length === 1 ? '' : 's'} together. Open one for everyone’s ratings and its questions.` : 'No past reads yet. Each read lands here when the host marks it finished.'}</p>
+      </div>
+      {host && past.length > 0 && asking !== 'clear' && <button type="button" className="bks-linkbtn" onClick={() => setAsking('clear')}>Clear the history…</button>}</header>
+      {asking === 'clear' && <div className="bkr-confirm" role="alertdialog" aria-label="Clear the club history">
+        <p>Remove all {past.length} past read{past.length === 1 ? '' : 's'}, with their ratings, questions and meetings? Members, the shelf and the current read stay. This can’t be undone.</p>
+        <p className="bkc-dialog-actions"><button type="button" className="bks-btn bkr-danger" onClick={clear}>Clear the history</button><button type="button" className="bks-btn" onClick={() => setAsking(null)}>Cancel</button></p>
+      </div>}
       <ol className="bkr-ledger">{past.map(p => {
         const st = stamps?.[p.id];
         return <li key={p.id}><button type="button" className={`bkr-ledger-card${open === p.id ? ' is-open' : ''}`} aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
@@ -321,27 +334,39 @@ export function Ledger({ past, stamps, member, onOpen, onAct }) {
         <p className="bkr-kicker">{sel.entry.title}</p>
         <p className="bkc-who">Chosen by {METHOD[sel.chosenBy] || sel.chosenBy} · nominated by {sel.entry.mine ? 'you' : sel.entry.nominatedBy.name}{stamps?.[sel.id] ? ` · ${stamps[sel.id].finished} of ${stamps[sel.id].eligible} finished` : ''}</p>
         {stamps?.[sel.id]?.stamps?.length > 1 && <p className="bkr-stamps">{stamps[sel.id].stamps.map(s => <span key={s} className="bkr-stamp is-inline">{s}</span>)}</p>}
+        {sel.rating.marks?.length > 0 && <ul className="bkr-marks" aria-label="Everyone’s ratings">{sel.rating.marks.map((x, i) => <li key={i}>
+          <span>{x.name}</span>{x.dnr ? <small>Didn’t read it</small> : <><Stars value={x.stars} /> <b>{x.stars}</b></>}</li>)}</ul>}
         {sel.rating.lines.length > 0 && <ul className="bkr-lines">{sel.rating.lines.map((l, i) => <li key={i}><Stars value={l.stars} /> <q>{l.line}</q> <small>— {l.name}</small></li>)}</ul>}
         {member && <RateRead read={sel} onAct={onAct} />}
         {sel.questions && <Questions questions={sel.questions} />}
+        {host && (asking === sel.id ? <div className="bkr-confirm" role="alertdialog" aria-label="Remove this read">
+          <p>Remove <i>{sel.entry.title}</i> from the ledger, with its ratings, questions and meetings? This can’t be undone.</p>
+          <p className="bkc-dialog-actions"><button type="button" className="bks-btn bkr-danger" onClick={() => remove(sel.id)}>Remove it</button><button type="button" className="bks-btn" onClick={() => setAsking(null)}>Cancel</button></p>
+        </div> : <p><button type="button" className="bks-linkbtn" onClick={() => setAsking(sel.id)}>Remove from the ledger…</button></p>)}
       </div>}
     </section>
   );
 }
 
-// ── Brass on the wall: milestones earned and ahead. ──
+// ── Brass on the wall: milestones earned are engraved brass plates screwed to the panelling; those ahead are the
+// pale marks where a plate will hang, with how far along (user, 2026-12-05: "should look like brass on the wall"). ──
 export function Plaques({ milestones }) {
   const list = [...milestones.filter(m => m.earned), ...milestones.filter(m => !m.earned)];
   return (
     <section className="bkr-section" aria-labelledby="bkr-plaques">
       <header className="bkr-head-row"><div><h2 className="bkr-h2" id="bkr-plaques">Brass on the wall</h2>
-        <p className="bkr-sub">{milestones.filter(m => m.earned).length} of {milestones.length} earned.</p></div></header>
-      <ul className="bkr-plaques">{list.map(m => <li key={m.key} className={m.earned ? 'is-earned' : ''}>
-        <span className="bkr-plaque-state">{m.earned ? 'Earned' : 'Ahead'}</span>
-        <b>{m.name}</b>
-        <span>{m.how}</span>
-        {!m.earned && m.need > 1 && <span className="bkr-plaque-bar" role="img" aria-label={`${Math.round(m.have / m.need * 100)}%`}><i style={{ width: `${Math.round(m.have / m.need * 100)}%` }} /></span>}
-      </li>)}</ul>
+        <p className="bkr-sub">{milestones.filter(m => m.earned).length} of {milestones.length} earned. The bare marks are plates still to come.</p></div></header>
+      <div className="bkr-wall">
+        <span className="bkr-wall-rail" aria-hidden="true" />
+        <ul className="bkr-plaques">{list.map(m => <li key={m.key} className={m.earned ? 'is-earned' : 'is-ahead'}>
+          {m.earned && <span className="bkr-screws" aria-hidden="true"><i /><i /><i /><i /></span>}
+          <span className="bks-sr-only">{m.earned ? 'Earned: ' : 'Not yet: '}</span>
+          <b>{m.name}</b>
+          <span className="bkr-plaque-how">{m.how}</span>
+          {!m.earned && m.need > 1 && <span className="bkr-plaque-bar" role="img" aria-label={`${Math.round(m.have / m.need * 100)}%`}><i style={{ width: `${Math.round(m.have / m.need * 100)}%` }} /></span>}
+        </li>)}</ul>
+        <span className="bkr-wall-skirting" aria-hidden="true" />
+      </div>
     </section>
   );
 }

@@ -27,6 +27,7 @@ const N = require('./names');
 const L = require('./libScope');
 const { minutesFor } = require('./wordCount');
 const { createClubComics } = require('./clubComics');
+const { seedClubHistory } = require('./clubSeed');
 const UA = require('../userAccess');
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -110,6 +111,9 @@ function initClubSchema(db) {
   const pc = new Set(db.prepare('PRAGMA table_info(book_club_pool)').all().map(c => c.name));
   if (!pc.has('kind')) db.exec('ALTER TABLE book_club_pool ADD COLUMN kind TEXT');
   if (!pc.has('ref_id')) db.exec('ALTER TABLE book_club_pool ADD COLUMN ref_id TEXT');
+  // Did not read (2026-12-05): a member's mark on a read instead of stars (stars 0, left out of the average).
+  const rtc = new Set(db.prepare('PRAGMA table_info(book_club_ratings)').all().map(c => c.name));
+  if (!rtc.has('dnr')) db.exec('ALTER TABLE book_club_ratings ADD COLUMN dnr INTEGER NOT NULL DEFAULT 0');
   try {
     const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
     if (cols.size && !cols.has('club_host')) db.exec('ALTER TABLE users ADD COLUMN club_host INTEGER NOT NULL DEFAULT 0');
@@ -131,7 +135,7 @@ function icsOf({ id, startsAt, title, place, notes, clubName, host = 'omnibus' }
   return `${lines.map(fold).join('\r\n')}\r\n`;
 }
 
-function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, canDownload = () => false, logger = null, now = () => Date.now(), random = n => crypto.randomInt(n) }) {
+function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, canDownload = () => false, logger = null, now = () => Date.now(), random = n => crypto.randomInt(n), seedPast = true }) {
   initClubSchema(db);
   const userOf = req => { const u = String(req.user?.sub || req.user?.id || ''); if (!u) throw fail('Sign in again.', 401); return u; };
   const cols = () => { try { return new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name)); } catch { return new Set(); } };
@@ -143,6 +147,8 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   };
   const id = p => `${p}_${crypto.randomBytes(6).toString('hex')}`;
   const C = createClubComics(db);
+  // The club's history from before the page (clubSeed.js): once, when its book and accounts exist.
+  if (seedPast !== false) seedClubHistory({ db, getSetting, setSetting, logger, ...(Array.isArray(seedPast) ? { past: seedPast } : {}) });
 
   // ── Settings ──
   const settings = () => ({
@@ -269,10 +275,14 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   }
   // Ratings (stage 2): the average, how many, the reader's own, and the lines members left.
   function ratingOf(readId, user) {
-    const rows = db.prepare('SELECT user_id, stars, line FROM book_club_ratings WHERE read_id = ? ORDER BY at').all(readId);
-    if (!rows.length) return { average: null, count: 0, mine: null, lines: [] };
-    const mine = rows.find(x => x.user_id === user);
-    return { average: Math.round(rows.reduce((n, x) => n + x.stars, 0) / rows.length * 10) / 10, count: rows.length, mine: mine ? { stars: mine.stars, line: mine.line || '' } : null,
+    const all = db.prepare('SELECT user_id, stars, line, dnr FROM book_club_ratings WHERE read_id = ? ORDER BY at').all(readId);
+    const rows = all.filter(x => !x.dnr), dnr = all.filter(x => x.dnr).map(x => (x.user_id === user ? 'you' : nameOf(x.user_id)));
+    const mineRow = all.find(x => x.user_id === user);
+    const mine = mineRow ? (mineRow.dnr ? { dnr: true, stars: null, line: mineRow.line || '' } : { stars: mineRow.stars, line: mineRow.line || '' }) : null;
+    // Each member's mark (ratings are shared with the club): stars, or did not read.
+    const marks = all.map(x => ({ name: x.user_id === user ? 'you' : nameOf(x.user_id), stars: x.dnr ? null : x.stars, dnr: !!x.dnr }));
+    if (!rows.length) return { average: null, count: 0, mine, lines: [], dnr, marks };
+    return { average: Math.round(rows.reduce((n, x) => n + x.stars, 0) / rows.length * 10) / 10, count: rows.length, mine, dnr, marks,
       lines: rows.filter(x => x.line).map(x => ({ name: x.user_id === user ? 'you' : nameOf(x.user_id), stars: x.stars, line: x.line })) };
   }
   // Mortimer's discussion questions (bookseller.js writes them on a host's click).
@@ -461,7 +471,10 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const joined = new Map(db.prepare('SELECT user_id, added_at FROM book_club_members').all().map(r => [r.user_id, ts(r.added_at)]));
     const eligible = everyone.filter(m => m.member && (m.host || !(joined.get(m.id) > chosen)));
     const ids = row?.kind ? C.issues(row.kind, row.ref_id) : null;
-    const done = eligible.filter(m => (row?.kind ? ids.length && C.progress(m.id, ids).finished : !!(row?.book_id && readingOf(m.id, row.book_id)?.finished)));
+    // Finished: a rating says so (stars, not "did not read"), or the reader's own progress.
+    const marks = new Map(db.prepare('SELECT user_id, dnr FROM book_club_ratings WHERE read_id = ?').all(read.id).map(r => [r.user_id, r.dnr]));
+    const done = eligible.filter(m => (marks.has(m.id) ? !marks.get(m.id)
+      : row?.kind ? ids.length && C.progress(m.id, ids).finished : !!(row?.book_id && readingOf(m.id, row.book_id)?.finished)));
     return { eligible: eligible.length, finished: done.map(m => m.id) };
   }
   // Pages read together: a book's pages, or 24 an issue for a comic.
@@ -506,7 +519,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       const since = m.host && !joined.has(m.id) ? founded : (ts(joined.get(m.id)) ? new Date(ts(joined.get(m.id))).toISOString() : founded);
       const mine = done.filter(r => m.host || !(ts(r.chosen_at) < Date.parse(since || 0)));
       const fin = mine.filter(r => per.get(r.id).finished.includes(m.id)).length;
-      const given = db.prepare('SELECT COUNT(*) AS n, AVG(stars) AS a FROM book_club_ratings WHERE user_id = ?').get(m.id);
+      const given = db.prepare('SELECT COUNT(*) AS n, AVG(stars) AS a FROM book_club_ratings WHERE user_id = ? AND dnr = 0').get(m.id);
       return { id: m.id, name: m.id === user ? `${m.name} (you)` : m.name, host: m.host, since, reads: mine.length, finished: fin, chosen: chosen.get(m.id) || 0,
         seconds: seconds.get(m.id) || 0, ratings: given.n, avgGiven: given.n ? Math.round(given.a * 10) / 10 : null };
     });
@@ -576,7 +589,8 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const comics = {};
     for (const r of db.prepare("SELECT kind, ref_id FROM book_club_pool WHERE status = 'pool' AND kind IS NOT NULL").all()) comics[`${r.kind}:${r.ref_id}`] = 'pool';
     for (const r of db.prepare("SELECT p.kind, p.ref_id, r.status FROM book_club_reads r JOIN book_club_pool p ON p.id = r.pool_id WHERE p.kind IS NOT NULL").all()) { const k = `${r.kind}:${r.ref_id}`; comics[k] = r.status === 'done' ? (comics[k] || 'read') : 'reading'; }
-    return { comics, name: settings().name, member: isMember(user), current: cur ? entryOf(poolRow(cur.pool_id), user, false) : null, meeting: meetingOf(nextMeeting(), user),
+    const host = isHost(req);
+    return { comics, host, ...(host ? { members: members().filter(m => m.member).map(m => ({ id: m.id, name: m.name })) } : {}), name: settings().name, member: isMember(user), current: cur ? entryOf(poolRow(cur.pool_id), user, false) : null, meeting: meetingOf(nextMeeting(), user),
       round: open ? { method: open.method, closesAt: open.closes_at || null } : null, books };
   }));
 
@@ -619,10 +633,44 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(req.params.id);
     if (!r || r.status === 'next') throw fail('Rate the current book or a past one.', 404);
     if (req.body?.stars === null) { db.prepare('DELETE FROM book_club_ratings WHERE read_id = ? AND user_id = ?').run(r.id, user); return { rating: ratingOf(r.id, user) }; }
+    const line = String(req.body?.line || '').trim().slice(0, 300) || null;
+    if (req.body?.dnr === true) {
+      db.prepare("INSERT OR REPLACE INTO book_club_ratings (read_id, user_id, stars, line, at, dnr) VALUES (?, ?, 0, ?, datetime('now'), 1)").run(r.id, user, line);
+      return { rating: ratingOf(r.id, user) };
+    }
+    // Half stars (2026-12-05): one to five in steps of a half.
     const stars = Number(req.body?.stars);
-    if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw fail('One to five stars.');
-    db.prepare("INSERT OR REPLACE INTO book_club_ratings (read_id, user_id, stars, line, at) VALUES (?, ?, ?, ?, datetime('now'))").run(r.id, user, stars, String(req.body?.line || '').trim().slice(0, 300) || null);
+    if (!Number.isFinite(stars) || stars < 1 || stars > 5 || Math.round(stars * 2) !== stars * 2) throw fail('One to five stars, in halves.');
+    db.prepare("INSERT OR REPLACE INTO book_club_ratings (read_id, user_id, stars, line, at, dnr) VALUES (?, ?, ?, ?, datetime('now'), 0)").run(r.id, user, stars, line);
     return { rating: ratingOf(r.id, user) };
+  }));
+
+  // The club's history (hosts, 2026-12-05): remove one past read, or clear every past read. A past read goes with its
+  // ratings, questions, meetings and their RSVPs; its nomination goes too. Members, the shelf, and the current and next
+  // read stay; milestones and bookplates count again from what is left.
+  function forgetRead(rid) {
+    const r = db.prepare("SELECT * FROM book_club_reads WHERE id = ? AND status = 'done'").get(rid);
+    if (!r) return false;
+    for (const t of ['book_club_ratings', 'book_club_questions']) db.prepare(`DELETE FROM ${t} WHERE read_id = ?`).run(rid);
+    db.prepare('DELETE FROM book_club_rsvp WHERE meeting_id IN (SELECT id FROM book_club_meetings WHERE read_id = ?)').run(rid);
+    db.prepare('DELETE FROM book_club_meetings WHERE read_id = ?').run(rid);
+    db.prepare('DELETE FROM book_club_reads WHERE id = ?').run(rid);
+    db.prepare('DELETE FROM book_club_seconds WHERE pool_id = ?').run(r.pool_id);
+    db.prepare("DELETE FROM book_club_pool WHERE id = ? AND status = 'chosen'").run(r.pool_id);
+    return true;
+  }
+  app.delete('/api/bookshelf/club/reads/:id', requireAuth, send(req => {
+    if (!isHost(req)) throw fail('Only the club\'s host can change its history.', 403);
+    if (!db.transaction(() => forgetRead(String(req.params.id)))()) throw fail('Only a past read can be removed.', 404);
+    logger?.info?.('books-club', 'A past read was removed', { read: req.params.id, by: userOf(req) });
+    return { ok: true };
+  }));
+  app.post('/api/bookshelf/club/history/clear', requireAuth, send(req => {
+    if (!isHost(req)) throw fail('Only the club\'s host can clear its history.', 403);
+    const ids = db.prepare("SELECT id FROM book_club_reads WHERE status = 'done'").all().map(r => r.id);
+    db.transaction(() => { for (const rid of ids) forgetRead(rid); })();
+    logger?.info?.('books-club', 'The club history was cleared', { reads: ids.length, by: userOf(req) });
+    return { cleared: ids.length };
   }));
 
   // Settings (host).
@@ -641,8 +689,15 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
 
   // Nominate a library book ({ bookId }) or one the library lacks ({ title, authors, book: Discover card }).
   app.post('/api/bookshelf/club/pool', requireAuth, send(req => {
-    const user = userOf(req), b = req.body || {};
-    mustBeMember(user);
+    const me = userOf(req), b = req.body || {};
+    mustBeMember(me);
+    // A host can nominate on another member's behalf ({ nominatedBy }); the limit is then that member's.
+    let user = me;
+    if (b.nominatedBy && String(b.nominatedBy) !== me) {
+      if (!isHost(req)) throw fail('Only a host can nominate for another member.', 403);
+      if (!isMember(String(b.nominatedBy))) throw fail('Nominate for a member of the club.');
+      user = String(b.nominatedBy);
+    }
     const mine = db.prepare("SELECT COUNT(*) AS n FROM book_club_pool WHERE status = 'pool' AND nominated_by = ?").get(user).n;
     const limit = settings().poolLimit;
     if (limit != null && mine >= limit && !isHost(req)) throw fail(`You have ${mine} book${mine === 1 ? '' : 's'} in the pool already (the limit is ${limit}). Withdraw one to nominate another.`, 409);
@@ -660,7 +715,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       }
       const pid = id('cp');
       db.prepare('INSERT INTO book_club_pool (id, book_id, wanted, nominated_by, pitch, kind, ref_id) VALUES (?, NULL, NULL, ?, ?, ?, ?)').run(pid, user, pitch, kind, comic.id);
-      return { entry: entryOf(poolRow(pid), user, isHost(req)) };
+      return { entry: entryOf(poolRow(pid), me, isHost(req)) };
     }
     if (b.bookId) {
       const k = bookKeys(String(b.bookId));
@@ -682,14 +737,22 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     }
     const pid = id('cp');
     db.prepare('INSERT INTO book_club_pool (id, book_id, wanted, nominated_by, pitch) VALUES (?, ?, ?, ?, ?)').run(pid, bookId, wanted, user, pitch);
-    return { entry: entryOf(poolRow(pid), user, isHost(req)) };
+    return { entry: entryOf(poolRow(pid), me, isHost(req)) };
   }));
   // Change one's pitch; withdraw (the nominator) or remove (the host).
   app.put('/api/bookshelf/club/pool/:id', requireAuth, send(req => {
     const user = userOf(req), r = poolRow(req.params.id);
     if (!r || r.status !== 'pool') throw fail('Not in the pool', 404);
     if (r.nominated_by !== user && !isHost(req)) throw fail('Only the member who nominated it can change the pitch.', 403);
-    db.prepare('UPDATE book_club_pool SET pitch = ? WHERE id = ?').run(String(req.body?.pitch || '').trim().slice(0, 400) || null, r.id);
+    if (req.body?.pitch !== undefined) db.prepare('UPDATE book_club_pool SET pitch = ? WHERE id = ?').run(String(req.body.pitch || '').trim().slice(0, 400) || null, r.id);
+    // A host can credit a nomination to the member who suggested it (2026-12-05: a pool that predates the page).
+    if (req.body?.nominatedBy !== undefined) {
+      if (!isHost(req)) throw fail('Only a host can change who nominated it.', 403);
+      const to = String(req.body.nominatedBy || '');
+      if (!isMember(to)) throw fail('Credit it to a member of the club.');
+      db.prepare('UPDATE book_club_pool SET nominated_by = ? WHERE id = ?').run(to, r.id);
+      db.prepare('DELETE FROM book_club_seconds WHERE pool_id = ? AND user_id = ?').run(r.id, to);
+    }
     return { entry: entryOf(poolRow(r.id), user, isHost(req)) };
   }));
   app.delete('/api/bookshelf/club/pool/:id', requireAuth, send(req => {

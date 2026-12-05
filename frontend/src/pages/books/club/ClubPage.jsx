@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import { BkLoading, BkError } from '../ui';
 import { BookCard, useRequested } from '../discover/discoverParts';
@@ -29,6 +29,10 @@ export default function ClubPage({ canDownload: allowed = false }) {
   const [finding, setFinding] = useState(false);
   const [settings, setSettings] = useState(false);
   const [picked, setPicked] = useState(null);
+  // Two tabs (user, 2026-12-05: less on one page): the room, and the club's history and members (?tab=history).
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'history' ? 'history' : 'room';
+  const goTab = t => setParams(t === 'history' ? { tab: 'history' } : {}, { replace: true });
   const load = useCallback(async (quiet = false) => {
     try {
       const d = await getJson(API);
@@ -67,17 +71,25 @@ export default function ClubPage({ canDownload: allowed = false }) {
       {/* Stage 2 (user, 2026-12-05): members are added by a host. */}
       {!me.member && <p className="bkc-banner">You’re not in the club yet. Ask a host ({members.filter(m => m.host).map(m => m.name).join(', ') || 'an admin'}) to add you; until then you can look around.</p>}
       {note && <p className="bkc-note" role="status">{note}</p>}
+      <div className="bkr-tabs" role="tablist" aria-label="The club">
+        <button type="button" role="tab" id="bkr-tab-room" aria-selected={tab === 'room'} aria-controls="bkr-panel" className={tab === 'room' ? 'is-on' : ''} onClick={() => goTab('room')}>The room</button>
+        <button type="button" role="tab" id="bkr-tab-history" aria-selected={tab === 'history'} aria-controls="bkr-panel" className={tab === 'history' ? 'is-on' : ''} onClick={() => goTab('history')}>
+          History &amp; members <small>{room.reads} read{room.reads === 1 ? '' : 's'} · {members.length} member{members.length === 1 ? '' : 's'}</small></button>
+      </div>
+      <div className="bkr-panel" id="bkr-panel" role="tabpanel" aria-labelledby={`bkr-tab-${tab}`}>
+      {tab === 'room' ? <>
       {room.charter && <Charter steps={room.charter} />}
 
       <Lectern read={current} next={next} progress={me.member ? data.progress : null} me={me} host={host} room={room} onOpen={setOpenCard} onAct={act} />
 
-      <Shelf pool={pool} club={club} me={me} host={host} picked={picked} onPick={setPicked} onFind={() => setFinding(true)} onOpen={setOpenCard} onAct={act} />
+      <Shelf pool={pool} club={club} me={me} host={host} members={members} picked={picked} onPick={setPicked} onFind={() => setFinding(true)} onOpen={setOpenCard} onAct={act} />
       {finding && <FindBook pool={pool} left={club.poolLimit == null ? Infinity : club.poolLimit - me.nominations} onClose={() => setFinding(false)} />}
 
       <Choose round={round} pool={pool} club={club} host={host} me={me} spin={spin} blocked={!!(current && next)} onAct={act} onSpin={id => setSpin(s => ({ n: s.n + 1, round: id }))} />
 
       {room.memory && <Memory memory={room.memory} />}
-      {past.length > 0 && <Ledger past={past} stamps={room.stamps} member={me.member} onOpen={setOpenCard} onAct={act} />}
+      </> : <>
+      <Ledger past={past} stamps={room.stamps} member={me.member} host={host} onOpen={setOpenCard} onAct={act} />
       {grown && room.milestones.length > 0 && <Plaques milestones={room.milestones} />}
       <Members members={members} plates={room.plates} me={me} host={host}
         onRemove={m => act(() => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }), `${m.name} is no longer in the club.`)}>
@@ -87,6 +99,8 @@ export default function ClubPage({ canDownload: allowed = false }) {
           {host && <p className="bks-note">Removing someone withdraws their nominations and their RSVPs to coming meetings.</p>}
         </div>
       </Members>
+      </>}
+      </div>
 
       {openCard && <BookCard item={openCard} canDownload={!!(data.canDownload || allowed)} onClose={() => setOpenCard(null)}
         requested={requested.has(String(openCard.title).toLowerCase())} onRequested={addRequested} />}

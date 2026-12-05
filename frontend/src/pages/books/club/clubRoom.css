@@ -237,3 +237,47 @@ a.bkr-read-title:hover { color: #6b231c; }
 .bkr-members-foot > .bks-linkbtn { justify-self: start; }
 .bkr-slip-pitch { white-space: pre-line; overflow-wrap: anywhere; }
 .bkr-slip-pitch.is-folded { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Tabs: the room, and history & members (2026-12-05). */
+.bkr-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: -14px; border-bottom: 1px solid var(--bk-line-strong); }
+.bkr-tabs button { position: relative; bottom: -1px; display: inline-flex; align-items: baseline; gap: 8px; min-height: 44px; padding: 8px 18px; border: 1px solid transparent; border-bottom: 0;
+  border-radius: 10px 10px 0 0; background: transparent; color: var(--bk-soft); font: 600 16px var(--bk-serif); cursor: pointer; }
+.bkr-tabs button small { font: 500 12px var(--bk-sans); color: var(--bk-muted); }
+.bkr-tabs button:hover { color: var(--bk-head); }
+.bkr-tabs button.is-on { border-color: var(--bk-line-strong); background: var(--bk-bg); color: var(--bk-head); box-shadow: inset 0 3px 0 var(--bk-accent); }
+.bkr-tabs button:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: -2px; }
+.bkr-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+
+/* Hosts: confirmations, the nominator, marks. */
+.bkr-confirm { margin: 0 0 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--bk-danger) 55%, var(--bk-line)); border-radius: 10px; background: color-mix(in srgb, var(--bk-danger) 8%, var(--bk-panel)); }
+.bkr-confirm p { margin: 0 0 8px; }
+.bkr-confirm p:last-child { margin: 0; }
+.bkr-danger { border-color: var(--bk-danger) !important; color: var(--bk-danger) !important; }
+.bkr-credit select { margin-left: 4px; padding: 4px 8px; border-radius: 6px; border: 1px solid #b8a06e; background: #fff8; color: var(--bk-paper-ink); font: 600 14px var(--bk-sans); }
+.bkr-marks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 18px; font-size: 14px; }
+.bkr-marks li { display: flex; align-items: baseline; gap: 8px; }
+.bkr-marks li > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bk-text); }
+.bkr-marks small { color: var(--bk-muted); font-style: italic; }
+.bkr-marks b { font-size: 13px; color: var(--bk-head); }
+
+/* Brass on the wall: panelling with a picture rail and skirting; plates screwed on; pale marks for those to come. */
+.bkr-wall { position: relative; padding: 30px clamp(16px, 3vw, 34px) 34px; border-radius: 6px; overflow: hidden;
+  background: repeating-linear-gradient(90deg, #0000 0 calc(25% - 2px), #0006 calc(25% - 2px) calc(25% - 1px), #ffffff0d calc(25% - 1px) 25%),
+    linear-gradient(180deg, #0000004d, #0000 18%, #0000 82%, #00000066), linear-gradient(95deg, #2b1a12cc, #3a2418b3 50%, #2b1a12cc), var(--bk-wood) 0 0 / 520px, #3a2418;
+  box-shadow: inset 0 0 0 1px #00000080, 0 20px 40px -24px #000; }
+.bkr-wall-rail, .bkr-wall-skirting { position: absolute; left: 0; right: 0; height: 12px; background: var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) 0 -300px / 600px, #4b2920; box-shadow: 0 3px 6px #0008, inset 0 1px 0 #ffebc833; }
+.bkr-wall-rail { top: 0; } .bkr-wall-skirting { bottom: 0; height: 16px; box-shadow: 0 -3px 6px #0008, inset 0 1px 0 #ffebc833; }
+.bkr-wall .bkr-plaques { grid-template-columns: repeat(auto-fill, minmax(min(210px, 44%), 1fr)); gap: 22px; }
+.bkr-wall .bkr-plaques li { position: relative; align-items: center; text-align: center; justify-content: center; gap: 4px; min-height: 112px; padding: 18px 16px; border-radius: 4px; box-shadow: none; background: none; }
+.bkr-wall .bkr-plaques li.is-earned { color: #2a1c08;
+  background: linear-gradient(160deg, #fff3c466 0, #fff0 22%), linear-gradient(180deg, #e8c77c, #c59a4a 38%, #a87c32 62%, #d6b06a 85%, #9b7130);
+  box-shadow: inset 0 0 0 1px #fff4cc80, inset 0 0 0 4px #9b7130, inset 0 0 0 5px #f1d595aa, 0 3px 0 #5a3d12, 0 10px 16px -6px #000c; }
+.bkr-wall .bkr-plaques li.is-earned b { color: #2a1c08; font: 700 17px/1.2 var(--bk-serif); letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 1px 0 #f6e1a8; }
+.bkr-wall .bkr-plaques li.is-earned .bkr-plaque-how { font: italic 13px/1.35 var(--bk-serif); color: #3e2a0c; text-shadow: 0 1px 0 #f2d690; }
+.bkr-screws i { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #f8e3a8, #8d6a2c 70%); box-shadow: 0 1px 1px #0008; }
+.bkr-screws i::after { content: ''; position: absolute; left: 1px; right: 1px; top: 3px; height: 1px; background: #5a3d12; transform: rotate(35deg); }
+.bkr-screws i:nth-child(1) { top: 9px; left: 9px; } .bkr-screws i:nth-child(2) { top: 9px; right: 9px; } .bkr-screws i:nth-child(3) { bottom: 9px; left: 9px; } .bkr-screws i:nth-child(4) { bottom: 9px; right: 9px; }
+.bkr-wall .bkr-plaques li.is-ahead { color: #d8c8b0; background: #ffffff08; box-shadow: inset 0 0 0 1px #ffffff1f, inset 0 2px 10px #0006; }
+.bkr-wall .bkr-plaques li.is-ahead b { color: #e6d6bd; font: 600 15px/1.2 var(--bk-serif); letter-spacing: .05em; text-transform: uppercase; opacity: .85; }
+.bkr-wall .bkr-plaques li.is-ahead .bkr-plaque-how { font-size: 12px; color: #cbb99c; }
+.bkr-wall .bkr-plaque-bar { width: 80%; margin-top: 6px; background: #0005; }

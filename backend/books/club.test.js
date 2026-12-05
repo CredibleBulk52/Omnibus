@@ -7,7 +7,8 @@ const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { registerClub, icsOf } = require('./club');
 
-function setup(t, { draws = [], members = ['ann', 'bob'] } = {}) {
+function setup(t, opts = {}) {
+  const { draws = [], members = ['ann', 'bob'] } = opts;
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT, side TEXT NOT NULL DEFAULT 'both', limit_books INTEGER NOT NULL DEFAULT 0);
@@ -27,7 +28,7 @@ function setup(t, { draws = [], members = ['ann', 'bob'] } = {}) {
   const roles = { ann: 'user', bob: 'user', cy: 'user', root: 'admin' };
   let clock = Date.parse('2026-12-05T12:00:00Z');
   const queue = [...draws];
-  registerClub({ app, db, getSetting, setSetting, cardsFor: ids => ids.map(id => ({ id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title, authors: [] })).filter(c => c.title),
+  registerClub({ app, db, getSetting, setSetting, seedPast: opts.seedPast ?? false, cardsFor: ids => ids.map(id => ({ id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title, authors: [] })).filter(c => c.title),
     now: () => clock, random: n => (queue.length ? queue.shift() : 0) % n,
     requireAuth: (req, res, next) => { const u = req.headers['x-user']; if (!u) return res.status(401).end(); req.user = { sub: u, role: roles[u] }; next(); } });
   const server = app.listen(0); t.after(() => server.close());
@@ -352,4 +353,63 @@ test('the Club Room: founding charter, volume and meeting number, ledger stamps,
   assert.equal(r.body.room.volume, 2);
   assert.deepEqual([r.body.room.memory.years, r.body.room.memory.title, r.body.room.memory.line.line], [1, 'Dune', 'Spice!']);
   assert.equal(r.body.room.milestones.find(m => m.key === 'year').earned, true);
+});
+
+test('half stars and did not read; finishing counts a rating; hosts nominate for a member and re-credit; history cleared or one read removed', async t => {
+  const { db, call, tick, hostMark } = setup(t, { draws: [0, 0] });
+  hostMark('ann');
+  db.exec("UPDATE book_club_members SET added_at = '2026-12-01 10:00:00'");
+  // A host nominates for bob (bob's own limit), then credits another to bob.
+  assert.equal((await call('bob', '/pool', 'POST', { bookId: 'h', nominatedBy: 'ann' })).status, 403, 'only a host');
+  let r = await call('ann', '/pool', 'POST', { bookId: 'd', nominatedBy: 'bob' });
+  assert.equal(r.body.entry.nominatedBy.name, 'bob');
+  const d = r.body.entry.id;
+  r = await call('ann', '/pool', 'POST', { bookId: 'm' });
+  const m = r.body.entry.id;
+  await call('bob', `/pool/${m}/second`, 'POST');
+  r = await call('ann', `/pool/${m}`, 'PUT', { nominatedBy: 'bob' });
+  assert.deepEqual([r.body.entry.nominatedBy.name, r.body.entry.seconds.count], ['bob', 0], 'a second by the new nominator goes');
+  assert.equal((await call('ann', `/pool/${m}`, 'PUT', { nominatedBy: 'dee' })).status, 400, 'not a member');
+  assert.equal((await call('bob', `/pool/${m}`, 'PUT', { nominatedBy: 'ann' })).status, 403);
+  // Read Dune: half stars, a "did not read".
+  await call('ann', '/rounds', 'POST', { method: 'host', poolId: d });
+  const dune = (await call('ann', '')).body.current.id;
+  assert.equal((await call('ann', `/reads/${dune}/rating`, 'PUT', { stars: 3.25 })).status, 400);
+  await call('ann', `/reads/${dune}/rating`, 'PUT', { stars: 3.5, line: 'Good.' });
+  r = await call('bob', `/reads/${dune}/rating`, 'PUT', { dnr: true });
+  assert.deepEqual([r.body.rating.average, r.body.rating.count, r.body.rating.dnr, r.body.rating.mine.dnr], [3.5, 1, ['you'], true]);
+  await call('root', `/reads/${dune}/rating`, 'PUT', { stars: 4 });
+  tick(86400000); await call('ann', `/reads/${dune}/finish`, 'POST');
+  r = await call('ann', '');
+  assert.deepEqual([r.body.room.stamps[dune].finished, r.body.room.stamps[dune].eligible], [2, 3], 'two rated it; bob did not read it');
+  assert.deepEqual(r.body.past[0].rating.marks.map(x => [x.name, x.stars, x.dnr]), [['you', 3.5, false], ['bob', null, true], ['root', 4, false]]);
+  // History: bob cannot; one read removed; then clear.
+  assert.equal((await call('bob', '/history/clear', 'POST')).status, 403);
+  assert.equal((await call('ann', `/reads/${dune}`, 'DELETE')).status, 200);
+  r = await call('ann', '');
+  assert.deepEqual([r.body.past.length, r.body.room.reads], [0, 0]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_club_ratings').get().n, 0);
+  assert.equal((await call('ann', '/history/clear', 'POST')).body.cleared, 0);
+});
+
+test('history from before the page: added once when its book and accounts exist; the shelf copy becomes the read', async t => {
+  const { db, call } = setup(t);
+  const past = [{ key: 'seed_test', title: 'hyperion', metAt: '2026-11-23T00:00:00.000Z', nominatedBy: 'Cy', seconds: ['bob'],
+    ratings: [['ann', 2], ['bob', 4], ['cy', 3.5], ['nobody', 5], ['dee', null]] }];
+  await call('cy', '');   // nothing yet
+  db.prepare("UPDATE users SET side = 'both' WHERE id = 'cy'").run();
+  await call('ann', '/pool', 'POST', { bookId: 'h', pitch: 'Pilgrims.' });
+  const { registerClub } = require('./club');
+  const express = require('express');
+  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
+  for (let i = 0; i < 2; i++) registerClub({ app: express(), db, getSetting, setSetting, seedPast: past, cardsFor: () => [], requireAuth: (q, s, n) => n() });
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_club_reads WHERE status = 'done'").get().n, 1, 'once');
+  const r = await call('ann', '');
+  assert.equal(r.body.pool.length, 0, 'the shelf copy became the read');
+  const read = r.body.past[0];
+  assert.deepEqual([read.entry.nominatedBy.name, read.entry.seconds.names, read.metAt], ['cy', ['bob'], '2026-11-23T00:00:00.000Z']);
+  assert.deepEqual([read.rating.average, read.rating.count, read.rating.dnr], [3.2, 3, ['dee']]);
+  assert.ok(r.body.members.some(m => m.name === 'dee') && r.body.members.some(m => m.name === 'cy'), 'the raters are members');
+  assert.equal(r.body.room.founded, '2026-10-24T00:00:00.000Z');
 });

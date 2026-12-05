@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import { booksLayer } from '../shelf/BookMenu';
+import { useClubSummary } from './NominateButton';
 
 // ─── Nominate a book for the book club (2026-12-05; claude/BOOKS_CLUB_PLAN.md) ───
 // From a book's ⋮ menu or page (a library book: { bookId }), or a Discover card (a book the library lacks: the card
@@ -12,6 +13,9 @@ export const clubSend = (url, body, method = 'POST') => getJson(url, { method, h
 
 export default function Nominate({ bookId = null, item = null, comic = null, title, onClose }) {
   const [pitch, setPitch] = useState('');
+  // A host can nominate for the member who suggested it (2026-12-05).
+  const club = useClubSummary();
+  const [forWhom, setFor] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
@@ -26,7 +30,8 @@ export default function Nominate({ bookId = null, item = null, comic = null, tit
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      await clubSend('/api/bookshelf/club/pool', comic ? { comic, pitch } : bookId ? { bookId, pitch } : { title: item.title, authors: item.authors || [], book: item, pitch });
+      const by = forWhom ? { nominatedBy: forWhom } : {};
+      await clubSend('/api/bookshelf/club/pool', comic ? { comic, pitch, ...by } : bookId ? { bookId, pitch, ...by } : { title: item.title, authors: item.authors || [], book: item, pitch, ...by });
       setDone(true); window.dispatchEvent(new Event(CLUB_CHANGED));
     } catch (e2) { setError(e2.message); }
     setBusy(false);
@@ -43,6 +48,9 @@ export default function Nominate({ bookId = null, item = null, comic = null, tit
           <p className="bkc-dialog-actions"><Link className="bks-btn bks-btn-primary" to="/books/club" onClick={onClose}>See the pool</Link>
             <button type="button" className="bks-btn" onClick={onClose}>Done</button></p>
         </> : <form onSubmit={submit}>
+          {club?.host && club.members?.length > 0 && <label className="bkc-field"><span>Nominated by</span>
+            <select value={forWhom} onChange={e => setFor(e.target.value)}><option value="">You</option>
+              {club.members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
           <label className="bkc-field"><span>Why this one? <small>(optional)</small></span>
             <textarea rows={3} maxLength={400} value={pitch} onChange={e => setPitch(e.target.value)} placeholder="A line to make the case for it" /></label>
           {error && <p className="bks-dialog-error" role="alert">{error}</p>}
