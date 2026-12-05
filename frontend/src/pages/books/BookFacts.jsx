@@ -76,7 +76,7 @@ export default function BookFacts({ book, mine, admin }) {
         {s.next && <div>Next in library · <Link to={`/books/book/${encodeURIComponent(s.next.id)}`}>{seriesTitle(s.next)}</Link></div>}</>])} />}
     <Group title="Shelved under" rows={[
       ['Shelf', shelfLabels[shelfOf(book)]],
-      ['Shelved in', (book.shelving || (admin && (book.kind === 'fiction' || book.kind === 'nonfiction'))) && <ShelvingRow key={book.id} bookId={book.id} kind={book.kind} shelving={book.shelving} admin={admin} />],
+      ['Shelved in', (book.shelving || (admin && (book.kind === 'fiction' || book.kind === 'nonfiction'))) && <ShelvingRow key={`${book.id}|${book.shelving?.home || ''}|${book.shelving?.shelf || ''}|${book.shelving?.second || ''}`} bookId={book.id} kind={book.kind} shelving={book.shelving} admin={admin} />],
       ['Audience', book.audience && book.audience[0].toUpperCase() + book.audience.slice(1)],
       ['Genres', book.genres.length > 0 && <span className="bks-chips">{book.genres.map(g => <Link key={g} className="bks-chip" to={`/books/genre/${encodeURIComponent(g)}`}>{g}</Link>)}</span>],
       ['Tags', book.tags?.length > 0 && <span className="bks-chips">{book.tags.map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}</span>],

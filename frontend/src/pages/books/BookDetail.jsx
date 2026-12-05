@@ -45,6 +45,20 @@ function BookPage({ id, toolsOpen }) {
   const [onDevice, setOnDevice] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [classifying, setClassifying] = useState(false);
+  // Classify again from Manage book (user, 2026-12-05: it was only under Details › Shelved in): the classifier asked
+  // afresh, the answer shown in the notice, the page read again.
+  async function classifyAgain() {
+    setManageOpen(false); setClassifying(true); setNotice('Asking the classifier…');
+    try {
+      const r = await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/classify-again`, { method: 'POST' });
+      setNotice(r.failed ? `The classifier could not answer${r.error ? `: ${r.error.replace(/^[^:]+: /, '')}` : ''}.`
+        : r.review ? 'The new answer waits for you in Manage library › Catalog (Waiting for you).'
+        : r.shelving ? `Classified again: ${r.shelving.home}${r.shelving.shelf ? ` › ${r.shelving.shelf}` : ''}${r.books > 1 ? `, with its series (${r.books} books)` : ''}.` : 'Classified again.');
+      refresh();
+    } catch (e) { setNotice(e.message); }
+    setClassifying(false);
+  }
   const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)
   // The reader's shelves and what of this book they hold (2026-12-02): the Nightstand button and "On your shelves".
   const [onShelves, setOnShelves] = useState(null);
@@ -201,6 +215,8 @@ function BookPage({ id, toolsOpen }) {
                 <div className="manage-menu-label">Admin</div>
                 <button type="button" onClick={() => openTools(true)}>Edit metadata</button>
                 <button type="button" onClick={() => openTools(false)}>Metadata tools</button>
+                {(book.kind === 'fiction' || book.kind === 'nonfiction') && <button type="button" disabled={classifying} onClick={classifyAgain}
+                  title="Ask the classifier again where this book belongs (a few seconds; about 1¢). A book in a series is asked with its series.">{classifying ? 'Classifying…' : 'Classify again'}</button>}
                 <button type="button" className="manage-menu-danger" disabled={deleting} onClick={remove}>Delete from library…</button>
               </>}
             </ManageMenu>
