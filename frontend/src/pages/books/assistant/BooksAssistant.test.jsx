@@ -72,3 +72,43 @@ test('asks with the page, shows library links and cards for books the library la
     picks: [{ key: 'name of the wind|rothfuss', title: 'The Name of the Wind', authors: ['Patrick Rothfuss'], cover: null }] });
   v.done();
 });
+
+test('starters: the page\'s, or in the reader the recaps, a passage\'s questions, the end of the book, a later book in a series', async () => {
+  const { starters, QUICK_RECAP, FULL_RECAP } = await import('./BooksAssistant');
+  expect(starters({ page: 'series' })).toEqual(['Where should I start?', 'What order should I read these in?', 'Recap the books I have read.', TOUR]);
+  expect(starters({}, { fraction: 0.4 })).toEqual([QUICK_RECAP, FULL_RECAP, "Who's who so far?", TOUR]);
+  expect(starters({}, { quote: 'x' })[0]).toBe('Who is this?');
+  expect(starters({}, { atEnd: true })[0]).toBe('What did you think of this book?');
+  expect(starters({}, { fraction: 0, series: { name: 'Dune', position: '2' } })[0]).toBe('Recap the earlier books in this series.');
+  expect(starters({}, { fraction: 0, series: { name: 'Dune', position: '1' } })[0]).toBe(QUICK_RECAP);
+});
+
+test('in the reader: opened by the reader, the place and the passage go with the question, the passage is then cleared; answers can be rated', async () => {
+  const posted = [], cleared = [];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  sessionStorage.clear();
+  vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+    if (url === '/api/books-assistant/status') return { ok: true, json: async () => ({ enabled: true, name: 'Mortimer Vellum', avatar: null, used_today: 0, daily_limit: 20 }) };
+    posted.push([url, JSON.parse(opts?.body || '{}')]);
+    if (url === '/api/books-assistant/chat') return { ok: true, json: async () => ({ answer: 'Hm. A sandworm.', refs: [], picks: [], usage_id: 41, used_today: 1, daily_limit: 20 }) };
+    return { ok: true, json: async () => ({ ok: true }) };
+  }));
+  const host = document.createElement('div'); document.body.appendChild(host);
+  const root = createRoot(host);
+  const reader = { bookId: 'd1', title: 'Dune', chapter: 'Book One', fraction: 0.4, quote: 'Shai-Hulud', onClearQuote: () => cleared.push(1),
+    place: () => ({ fraction: 0.41, chapter: 'Book One', pageText: 'The sand moved', format: 'epub' }), open: true, onOpenChange: () => {} };
+  await act(async () => root.render(<MemoryRouter><BooksAssistant reader={reader} /></MemoryRouter>));
+  await act(async () => {});
+  expect(host.querySelector('.bks-as-fab')).toBeNull();
+  expect(host.querySelector('.bks-as-where').textContent).toBe('Reading Dune · Book One · 40%');
+  expect(host.querySelector('.bks-as-passage q').textContent).toBe('Shai-Hulud');
+  await act(async () => host.querySelector('.bks-as-starters button').click());
+  await act(async () => {});
+  expect(posted[0][1].context).toEqual({ page: 'reader', bookId: 'd1', fraction: 0.41, chapter: 'Book One', pageText: 'The sand moved', format: 'epub', quote: 'Shai-Hulud' });
+  expect(posted[0][1].messages[0].content).toBe('Who is this?\n[About the passage: "Shai-Hulud"]');
+  expect(cleared).toHaveLength(1);
+  await act(async () => host.querySelector('.bks-as-rate button').click());
+  expect(posted[1]).toEqual(['/api/books-assistant/feedback', { usage_id: 41, rating: 1, question: 'Who is this?', answer: 'Hm. A sandworm.', page: 'reader' }]);
+  expect(JSON.parse(sessionStorage.getItem('omnibus.books.bookseller.reader.d1'))).toHaveLength(2);
+  act(() => root.unmount()); host.remove(); vi.unstubAllGlobals();
+});

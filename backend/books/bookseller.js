@@ -22,12 +22,15 @@ const crypto = require('crypto');
 const { DEFAULT_NAME, systemPrompt, PAGE_GUIDES, APP_GUIDE, TOUR_Q, HELP_INTENT } = require('./booksellerPersona');
 const { suggestBooks } = require('./bookSearch');
 const { createBookCards, synopsisOf } = require('./bookCards');
+const { createBookStory } = require('./bookStory');
 const { titleKey, surname, mainPart } = require('./topShelf');
 
 const MAX_TURNS = 6, HISTORY_TURNS = 12, HISTORY_CHARS = 5000;
 const MAX_TOKENS = 2000, MAX_TOKENS_LONG = 4000, CALL_TIMEOUT_MS = 180000;
 const TOUR_TTL_DAYS = 7;
 const PHRASES_SHOWN = 8, PHRASES_KEPT = 40;
+const FULL_RECAP = /^\s*full recap\b/i;
+const STORY_BUDGET = 40000;   // characters of part notes one story_so_far result may carry
 const CATCHPHRASE = /\bsigh[.…\s]+very well\b|\bwell,?\s+actually\b/i;
 const STOCK_PHRASES = ['A defensible choice', 'Regrettably', 'One assumes', 'If you insist', 'Hm.', 'Sigh', 'annoyingly defensible', 'I dislike agreeing', 'Verdict', 'I concede'];
 const strip = t => String(t || '')
@@ -42,6 +45,8 @@ function createBookseller(deps) {
   const discover = deps.discover || null;              // discover_search, cards for books not in the library
   const topShelf = deps.topShelf || null;
   const monitor = deps.monitor || null;                // downloads_status (read only)
+  // story_so_far and passages (round 2): the book's own text, up to the reader's place (bookStory.js).
+  const story = deps.story || (deps.getRoot && ai ? createBookStory({ db, getRoot: deps.getRoot, ai, modelFor, logger }) : null);
   const callModel = deps.callModel || ((body, meta) => ai.request(body, { timeout: CALL_TIMEOUT_MS, task: meta.task, source: meta.source || 'live', jobId: meta.jobId }));
   const run = deps.aiRun || ((o, fn) => fn());
   const estimateCost = deps.estimateCost || (() => 0);
@@ -52,6 +57,7 @@ function createBookseller(deps) {
       model TEXT, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cache_read INTEGER DEFAULT 0, cache_write INTEGER DEFAULT 0,
       model_calls INTEGER DEFAULT 0, tool_calls INTEGER DEFAULT 0, escalated INTEGER DEFAULT 0, ok INTEGER DEFAULT 1, error TEXT);
     CREATE TABLE IF NOT EXISTS ai_answer_cache (key TEXT PRIMARY KEY, reply TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS ai_feedback (usage_id INTEGER PRIMARY KEY, user_id TEXT, rating INTEGER NOT NULL, question TEXT, answer TEXT, page TEXT, created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS book_assistant_phrases (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, opening TEXT, ending TEXT, stock TEXT,
       catchphrase INTEGER, created_at TEXT DEFAULT (datetime('now')));
     CREATE INDEX IF NOT EXISTS book_assistant_phrases_user ON book_assistant_phrases(user_id, id);`);
@@ -117,7 +123,12 @@ function createBookseller(deps) {
       if (page === 'discover_shelf') return `PAGE: a Discover shelf in full (books the library does not have): ${clean(ctx.label || ctx.shelf, 80)}.`;
       if (page === 'reader' && ctx.bookId) {
         const b = q.book.get(String(ctx.bookId));
-        if (b) { const s = stateOf(userId, b.id); return `PAGE: the reader is reading ${bookLine(b)}${s ? ` (${s})` : ''}. Nothing past their place.`; }
+        if (b) {
+          const f = Number(ctx.fraction), where = [Number.isFinite(f) && f > 0 ? `${Math.round(f * 100)}% through` : null, ctx.chapter ? `in "${clean(ctx.chapter, 80)}"` : null].filter(Boolean).join(', ');
+          const quote = clean(ctx.quote, 1500);
+          return `PAGE: the reader is reading ${bookLine(b)} in the reader${where ? `, ${where}` : ''}. Nothing past their place. story_so_far and passages default to this book and stop at their place.`
+            + (quote ? `\nSELECTED PASSAGE (the reader selected this text and asks about it): "${quote}"` : '');
+        }
       }
     } catch (e) { logger?.warn?.('books-assistant', 'Page line failed', { error: e.message }); }
     const names = { home: 'the Books home', fiction: 'the Fiction Library', nonfiction: 'the Non-fiction Library', library: 'the whole library list', top_shelf: 'the Top Shelf',
@@ -149,6 +160,12 @@ function createBookseller(deps) {
       input_schema: { type: 'object', additionalProperties: false, required: ['title'], properties: { title: { type: 'string' }, author: { type: 'string' } } } },
     { name: 'downloads_status', description: 'Read only: the series and authors the library\'s downloader follows, and the books it has on Wanted. You never start a download; the reader does, from a pick\'s card.',
       input_schema: { type: 'object', additionalProperties: false, properties: {} } },
+  ];
+  const STORY_TOOLS = [
+    { name: 'story_so_far', description: 'The story so far of a library book, from the book\'s own text: notes on each part the reader has passed and the last pages before their place. In the reader it defaults to the open book and stops at the reader\'s place; for another book (an earlier one in a series) it stops at the reader\'s saved place, or covers the whole book when they finished it. The first time for a book it is slow (notes are written once).',
+      input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' }, whole: { type: 'boolean', description: 'The whole book: only when the reader asked for all of a book they have not finished in Omnibus.' } } } },
+    { name: 'passages', description: 'Where a name or a phrase appears in the part of a book the reader has read: how often, and the first and latest mentions with the text around them. In the reader it defaults to the open book.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string', description: 'A name ("Mrs Danvers") or a few exact words.' }, book_id: { type: 'string' } } } },
   ];
   const WEB_LOOKUP = { name: 'web_lookup', description: 'Ask the web ONE plain, self-contained question (name the book, author or series) and get short notes. At most once per question, only when the library, the tools and your memory cannot answer.',
     input_schema: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } } };
@@ -236,6 +253,34 @@ function createBookseller(deps) {
     moods: i.moods?.length ? i.moods.slice(0, 5) : undefined, genres: i.genres?.length ? i.genres.slice(0, 5) : undefined, series: i.series ? `a whole series: ${i.series.name}` : undefined,
     blurb: i.blurb ? synopsisOf(i.blurb, 400) : undefined });
 
+  async function storyTool(name, input, st) {
+    if (!story) return { note: 'The story so far is not available here.' };
+    const ctx = st.context || {};
+    const open = ctx.page === 'reader' && ctx.bookId ? String(ctx.bookId) : '';
+    const id = String(input.book_id || open || '');
+    if (!id) return { error: 'Which book? Give its book_id.' };
+    const b = q.book.get(id);
+    if (!b) return { error: 'No such book in the library.' };
+    let place;
+    if (id === open) place = { format: ctx.format || undefined, pageText: ctx.pageText || undefined, fraction: Number(ctx.fraction) || 0 };
+    else {
+      const r = reading && st.userId ? reading.get(String(st.userId), id) : null;
+      if (r?.finished || input.whole) place = { whole: true };
+      else if (r?.fraction > 0) place = { fraction: r.fraction };
+      else return { note: `The reader has not started "${b.title}" in Omnibus. Recap it only if they asked for the whole book: call again with whole: true.` };
+    }
+    if (name === 'passages') return { book: b.title, ...(await story.passages(id, clean(input.query, 120), place.whole ? { fraction: 1.01 } : place)) };
+    const r = await story.storySoFar(id, { ...place, userId: st.userId, title: b.title });
+    if (r.error) return r;
+    const total = r.parts.reduce((t, p) => t + p.notes.length, 0);
+    if (total > STORY_BUDGET) {
+      const each = Math.max(300, Math.floor(STORY_BUDGET / r.parts.length));
+      r.parts = r.parts.map(p => ({ ...p, notes: p.notes.length > each ? `${p.notes.slice(0, each).replace(/\s+\S*$/, '')}…` : p.notes }));
+    }
+    st.story = (st.story || 0) + (r.written_now || 0);
+    return { book: b.title, book_id: id, ...r };
+  }
+
   async function findBook(input, st) {
     const title = clean(input.title, 200), author = clean(input.author, 120);
     if (!title) return { error: 'Which book?' };
@@ -309,7 +354,9 @@ function createBookseller(deps) {
     const lastUser = [...messages].reverse().find(m => m.role === 'user')?.content || '';
     const help = tour || HELP_INTENT.test(lastUser);
     const usage = { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, model_calls: 0, tool_calls: 0, web_searches: 0 };
-    const st = { userId, canDownload, picks: new Map(), lookups: 0 };
+    const st = { userId, canDownload, picks: new Map(), lookups: 0, context };
+    // "Full recap" goes straight to Long Answers (the whole story so far, in order).
+    if (!tour && FULL_RECAP.test(lastUser)) { role = 'long'; model = c.longModel; task = 'long_answer'; }
     const toolLog = [];
     const sources = new Map();
 
@@ -339,7 +386,7 @@ function createBookseller(deps) {
     for (const m of messages) if (m.role === 'assistant') for (const p of m.picks || []) if (p?.key && p.title) st.picks.set(String(p.key), pickOf(p));
 
     const tools = () => {
-      let list = [...TOOL_DEFS];
+      let list = story ? [...TOOL_DEFS, ...STORY_TOOLS] : [...TOOL_DEFS];
       if (role === 'quick' && c.webSearch && webLookup && st.lookups < 1) list.push(WEB_LOOKUP);
       if (role === 'quick' && !tour) list.push(HAND_OFF);
       list.push({ ...RESPOND, cache_control: { type: 'ephemeral' } });
@@ -390,9 +437,10 @@ function createBookseller(deps) {
             for (const s of (r.sources || []).slice(0, 6)) if (s?.url && !sources.has(s.url)) sources.set(s.url, s.title || s.url);
             out = { notes: r.notes || '(The lookup found nothing.)' };
           } else if (u.name === 'find_book') out = await findBook(u.input || {}, st);
+          else if (u.name === 'story_so_far' || u.name === 'passages') out = await storyTool(u.name, u.input || {}, st);
           else out = runTool(u.name, u.input || {}, st);
         } catch (e) { out = { error: e.message }; }
-        results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 30000) });
+        results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, u.name === 'story_so_far' ? 60000 : 30000) });
       }
       convo = [...convo, { role: 'assistant', content: blocks }, { role: 'user', content: results }];
     }
@@ -426,18 +474,18 @@ function createBookseller(deps) {
     const counts = () => ({ used_today: usedToday(userId), daily_limit: c.dailyLimit, unlimited: !!isAdminUser });
     if (isTour) {
       const hit = db.prepare(`SELECT reply FROM ai_answer_cache WHERE key = ? AND created_at >= datetime('now', ?)`).get(tourKey(context, isAdminUser), `-${TOUR_TTL_DAYS} days`);
-      if (hit) { db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-help',1)`).run(userId, today()); return { status: 200, body: { ...JSON.parse(hit.reply), cached: true, ...counts() } }; }
+      if (hit) { const r = db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-help',1)`).run(userId, today()); return { status: 200, body: { ...JSON.parse(hit.reply), cached: true, usage_id: Number(r.lastInsertRowid), ...counts() } }; }
     }
     if (!isAdminUser && c.dailyLimit && usedToday(userId) >= c.dailyLimit) return { status: 429, body: { error: `That is ${c.dailyLimit} questions today. The back room is closed until tomorrow.`, ...counts() } };
     if (!isAdminUser && c.monthlyCap && monthCost() >= c.monthlyCap) return { status: 429, body: { error: `The month's budget is spent. ${c.name} has locked the back room until the 1st.`, ...counts() } };
     try {
       const out = await run({ label: `${c.name}: ${clean(messages[messages.length - 1].content, 80)}`, userId }, () => converse({ messages, context, userId, isAdminUser, canDownload, tour: isTour }));
-      db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, cache_read, cache_write, model_calls, tool_calls, escalated, web_searches, kind, ok)
+      const ins = db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, cache_read, cache_write, model_calls, tool_calls, escalated, web_searches, kind, ok)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(userId, today(), out.model, out.usage.input_tokens, out.usage.output_tokens, out.usage.cache_read, out.usage.cache_write,
         out.usage.model_calls, out.usage.tool_calls, out.escalated, out.usage.web_searches, out.kind);
       if (isTour && out.reply.answer) db.prepare(`INSERT INTO ai_answer_cache (key, reply, created_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET reply = excluded.reply, created_at = excluded.created_at`)
         .run(tourKey(context, isAdminUser), JSON.stringify({ answer: out.reply.answer, refs: [], picks: [], sources: [] }));
-      return { status: 200, body: { ...out.reply, name: c.name, ...counts() } };
+      return { status: 200, body: { ...out.reply, name: c.name, usage_id: Number(ins.lastInsertRowid), model: out.model, ...counts() } };
     } catch (e) {
       const msg = e.response?.data?.error?.message || e.message;
       logger?.error?.('books-assistant', 'Chat failed', { error: msg });
@@ -446,7 +494,7 @@ function createBookseller(deps) {
     }
   }
   const hasAvatar = () => fs.existsSync(AVATAR_FILE);
-  return { cfg, converse, chat, pageLine, runTool, findBook, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting };
+  return { cfg, converse, chat, pageLine, runTool, findBook, storyTool, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting, progressOf: userId => story?.progressOf(userId) || null };
 }
 
 // His picture as a 256 px square for the round face (2026-12-05): transparent edges trimmed, and a standing figure
@@ -476,10 +524,28 @@ function registerBookseller({ app, express = require('express'), requireAuth, re
         picks: m.role === 'assistant' && Array.isArray(m.picks) ? m.picks.slice(0, 6).map(p => ({ key: clean(p?.key, 200), title: clean(p?.title, 200), authors: Array.isArray(p?.authors) ? p.authors.slice(0, 4).map(a => clean(a, 100)) : [],
           cover: /^https:\/\//.test(p?.cover || '') ? clean(p.cover, 500) : null, series: p?.series?.name ? { name: clean(p.series.name, 200) } : undefined })) : undefined }));
     if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Ask a question.' });
-    const ctx = req.body?.context && typeof req.body.context === 'object' ? Object.fromEntries(Object.entries(req.body.context).slice(0, 12).map(([k, v]) => [clean(k, 30), clean(v, 200)])) : {};
+    const LONG = { pageText: 600, quote: 1500 };
+    const ctx = req.body?.context && typeof req.body.context === 'object' ? Object.fromEntries(Object.entries(req.body.context).slice(0, 14).map(([k, v]) => [clean(k, 30), clean(v, LONG[k] || 200)])) : {};
     const out = await B.chat({ messages, context: ctx, userId: userOf(req), isAdminUser: admin(req), canDownload: canDownload(req) });
     res.status(out.status).json(out.body);
   });
+  // Thumbs up or down on an answer (as Comic Book Guy's, the same ai_feedback table): the question and answer are kept
+  // only for a thumbs-down, so the admin can see what went wrong.
+  app.post('/api/books-assistant/feedback', requireAuth, (req, res) => {
+    const id = parseInt(req.body?.usage_id, 10);
+    const rating = req.body?.rating === 1 || req.body?.rating === '1' ? 1 : req.body?.rating === -1 || req.body?.rating === '-1' ? -1 : 0;
+    const row = id ? deps.db.prepare('SELECT id, user_id FROM ai_usage WHERE id = ?').get(id) : null;
+    if (!row || row.user_id !== userOf(req)) return res.status(404).json({ error: 'Answer not found' });
+    if (!rating) { deps.db.prepare('DELETE FROM ai_feedback WHERE usage_id = ?').run(id); return res.json({ ok: true, rating: 0 }); }
+    const down = rating === -1;
+    deps.db.prepare(`INSERT INTO ai_feedback (usage_id, user_id, rating, question, answer, page, created_at) VALUES (?,?,?,?,?,?, datetime('now'))
+      ON CONFLICT(usage_id) DO UPDATE SET rating = excluded.rating, question = excluded.question, answer = excluded.answer, page = excluded.page, created_at = excluded.created_at`)
+      .run(id, row.user_id, rating, down ? String(req.body?.question || '').slice(0, 2000) : null, down ? String(req.body?.answer || '').slice(0, 6000) : null,
+        down ? `books:${String(req.body?.page || '').slice(0, 110)}` : null);
+    res.json({ ok: true, rating });
+  });
+  // While a recap writes notes for a book's parts: how many are done (the reader's "reading back" line).
+  app.get('/api/books-assistant/recap-progress', requireAuth, (req, res) => res.json(B.progressOf(userOf(req)) || {}));
   app.get('/api/books-assistant/avatar', (req, res) => {
     if (!B.hasAvatar()) return res.status(404).end();
     res.set('Cache-Control', 'no-cache').sendFile(B.AVATAR_FILE);

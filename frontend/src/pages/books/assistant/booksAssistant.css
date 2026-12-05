@@ -1,15 +1,20 @@
 /* The Books assistant (2026-12-05): his button and chat in the reading-room look. BooksAssistant.jsx. */
 .bks-as-fab { position: fixed; right: 22px; bottom: 22px; z-index: 65; display: flex; align-items: center; gap: 0; padding: 0; border: 0; background: none; cursor: pointer; }
-.bks-as-fab .bks-as-face { width: 58px; height: 58px; box-shadow: 0 6px 18px #000a, 0 0 0 2px #a57c3a; transition: transform .15s; }
-.bks-as-fab:hover .bks-as-face { transform: translateY(-2px); }
-.bks-as-fab-tag { position: absolute; top: -6px; left: -10px; padding: 2px 8px; border-radius: 10px; background: var(--bk-brass); color: var(--bk-on-brass); font: 700 11px/1.4 var(--bk-sans); letter-spacing: .06em; box-shadow: 0 2px 5px #0008; }
+.bks-as-fab .bks-as-face { width: 58px; height: 58px; box-shadow: 0 6px 18px #000a, 0 0 0 2px #a57c3a; transition: transform .15s ease, box-shadow .15s ease; }
+.bks-as-fab:hover .bks-as-face, .bks-as-fab:focus-visible .bks-as-face { transform: translate(-2px, -2px) rotate(-4deg); box-shadow: 0 9px 20px #000b, 0 0 0 2px var(--bk-accent-hi); }
+/* "Ask" as a little speech bubble beside his head, clear of the face (user, 2026-12-05), with Comic Book Guy's wiggle. */
+.bks-as-fab-tag { position: absolute; top: -10px; right: calc(100% - 4px); padding: 3px 9px; border-radius: 12px; background: var(--bk-brass); color: var(--bk-on-brass);
+  font: 700 12px/1.4 var(--bk-sans); letter-spacing: .06em; box-shadow: 0 2px 5px #0008; transform-origin: 100% 100%; animation: bks-as-wiggle 4s ease-in-out infinite; }
+.bks-as-fab-tag::after { content: ''; position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; background: #a57c3a; clip-path: polygon(0 0, 100% 100%, 0 70%); }
+@keyframes bks-as-wiggle { 0%, 88%, 100% { transform: rotate(0); } 92% { transform: rotate(-10deg); } 96% { transform: rotate(8deg); } }
 
 .bks-as-face { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--bk-binding); }
 .bks-as-face img { width: 100%; height: 100%; object-fit: cover; }
 .bks-as-mono { font: 600 18px/1 var(--bk-serif); color: var(--bk-accent-hi); letter-spacing: .04em; text-shadow: 0 1px 0 #0009; }
 
-.bks-as { position: fixed; right: 22px; bottom: 22px; z-index: 66; display: flex; flex-direction: column; width: min(420px, calc(100vw - 32px)); height: min(660px, calc(100dvh - 44px));
+.bks-as { position: fixed; right: 22px; bottom: 22px; z-index: 66; animation: bks-as-pop 160ms ease-out; display: flex; flex-direction: column; width: min(420px, calc(100vw - 32px)); height: min(660px, calc(100dvh - 44px));
   border: 1px solid var(--bk-line-strong); border-radius: 12px; overflow: hidden; background: var(--bk-panel); color: var(--bk-text); box-shadow: 0 18px 50px #000c; font: 15px/1.5 var(--bk-sans); }
+@keyframes bks-as-pop { from { transform: translateY(16px) scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
 .bks-as-head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; background: linear-gradient(rgba(12,10,8,.55), rgba(12,10,8,.7)), var(--bk-cherry-stain), var(--bk-wood) center / 500px, #38231e; border-bottom: 1px solid #0006; }
 .bks-as-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .bks-as-who strong { font: 600 18px/1.2 var(--bk-serif); color: var(--bk-paper); }
@@ -23,7 +28,7 @@
 .bks-as-say { margin: 0; padding: 11px 14px; border-radius: 4px 12px 12px 12px; background: radial-gradient(120% 90% at 30% 10%, #f4ead3, #e6d6b2 80%); color: var(--bk-paper-ink); font: 15px/1.55 var(--bk-serif); box-shadow: inset 0 0 18px #8a6a3422; align-self: flex-start; max-width: 100%; }
 .bks-as-say p { margin: 0; }
 .bks-as-say p + p { margin-top: .6em; }
-.bks-as-you { margin: 0; align-self: flex-end; max-width: 85%; padding: 9px 13px; border-radius: 12px 4px 12px 12px; background: var(--bk-binding); color: var(--bk-paper); white-space: pre-wrap; }
+.bks-as-you { margin: 0; box-sizing: border-box; align-self: flex-end; max-width: 85%; padding: 9px 13px; border-radius: 12px 4px 12px 12px; background: var(--bk-binding); color: var(--bk-paper); white-space: pre-wrap; }
 .bks-as-him { display: flex; flex-direction: column; gap: 8px; }
 .bks-as-welcome { display: flex; flex-direction: column; gap: 12px; }
 .bks-as-starters { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -34,7 +39,8 @@
 .bks-as-thinking span:nth-child(2) { animation-delay: .15s; }
 .bks-as-thinking span:nth-child(3) { animation-delay: .3s; }
 @keyframes bks-as-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
-@media (prefers-reduced-motion: reduce) { .bks-as-thinking span { animation: none; opacity: .7; } .bks-as-fab .bks-as-face { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bks-as-thinking span, .bks-as-fab-tag, .bks-as { animation: none; } .bks-as-thinking span { opacity: .7; } .bks-as-fab .bks-as-face { transition: none; } }
+.bks-as-progress { margin-left: 8px; font: italic 13px/1.3 var(--bk-serif); color: #6b5a3c; }
 .bks-as-error { margin: 0; color: var(--bk-danger); font-size: 14px; }
 
 .bks-as-refs { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -51,6 +57,15 @@
 .bks-as-pick:hover .bks-dc-img { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
 .bks-as-pick-title { font: 600 13px/1.25 var(--bk-serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bks-as-pick-by { font-size: 12px; color: var(--bk-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-as-rate { display: flex; gap: 4px; }
+.bks-as-rate button { padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; background: none; font-size: 14px; line-height: 1.3; cursor: pointer; opacity: .45; filter: grayscale(1); }
+.bks-as-rate button:hover, .bks-as-rate button.is-on { opacity: 1; filter: none; }
+.bks-as-rate button.is-on { border-color: var(--bk-line-strong); background: var(--bk-band); }
+.bks-as-quote { display: block; margin-bottom: 4px; font: italic 13px/1.4 var(--bk-serif); opacity: .85; }
+.bks-as-passage { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 10px 6px 14px; border-top: 1px solid var(--bk-line); background: var(--bk-band); font-size: 13px; color: var(--bk-soft); }
+.bks-as-passage > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-as-passage q { font: italic 13px/1.4 var(--bk-serif); color: var(--bk-head); }
+.bks-as-passage .bks-as-btn { width: 28px; height: 28px; font-size: 15px; border-color: var(--bk-line-strong); background: transparent; color: var(--bk-soft); }
 .bks-as-sources { margin: 0; font-size: 12px; color: var(--bk-muted); display: flex; flex-wrap: wrap; gap: 4px 8px; }
 
 .bks-as-input { display: flex; gap: 8px; align-items: flex-end; padding: 10px; border-top: 1px solid var(--bk-line); background: var(--bk-band); }
@@ -67,3 +82,25 @@
   .bks-as { inset: 0; width: 100%; height: 100dvh; border-radius: 0; border: 0; }
 }
 @media print { .bks-as-fab, .bks-as { display: none; } }
+
+/* In the Books reader (outside the Books shell): the reading-room colours, and the reader's own Ask button. */
+.bks-as-tokens { display: contents;
+  --bk-bg: #121417; --bk-band: #16191D; --bk-panel: #1A1D21; --bk-line: #262A30; --bk-line-strong: #3A3F46;
+  --bk-text: #E8E3D8; --bk-head: #F1ECE2; --bk-soft: #B3AC9F; --bk-muted: #9B958A;
+  --bk-accent: #E0B46A; --bk-accent-hi: #F2CD8E; --bk-on-accent: #121417; --bk-danger: #E58C80;
+  --bk-brass: linear-gradient(180deg, #D9B36E, #A57C3A 55%, #8A6430); --bk-on-brass: #22170A;
+  --bk-serif: 'Literata', Georgia, serif; --bk-sans: 'Inter', system-ui, sans-serif;
+  --bk-cloth: #263c2c; --bk-cloth-dark: #1a2b20; --bk-paper: #eee5d1; --bk-paper-ink: #322d22;
+  --bk-binding: linear-gradient(110deg, var(--bk-cloth) 4%, #304632 45%, var(--bk-cloth-dark));
+  --bk-cherry-stain: linear-gradient(100deg, #792e2880, #67261f73 50%, #461a188c); }
+.bks-as--reader { z-index: 70; }
+.bks-as-tokens .bks-as-head { background: linear-gradient(rgba(12,10,8,.4), rgba(12,10,8,.6)), var(--bk-cherry-stain), #38231e; }
+.bks-as-tokens .bks-btn { display: inline-flex; align-items: center; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--bk-line-strong); background: transparent; color: var(--bk-text); font: inherit; cursor: pointer; }
+.bks-as-tokens .bks-btn-primary { background: var(--bk-accent); border-color: var(--bk-accent); color: var(--bk-on-accent); font-weight: 600; }
+.bks-as-tokens .bks-btn:disabled { opacity: .55; cursor: default; }
+.bkr-ask { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px; border: 1px solid color-mix(in srgb, #E0B46A 50%, transparent); background: transparent; color: inherit; cursor: pointer; }
+.bkr-ask:hover { border-color: #E0B46A; }
+.bkr-ask .bks-as-face { width: 28px; height: 28px; background: linear-gradient(110deg, #263c2c 4%, #304632 45%, #1a2b20); }
+.bkr-ask .bks-as-mono { font: 600 12px/1 Georgia, serif; color: #F2CD8E; }
+@media (max-width: 600px) { .bkr-ask-name { display: none; } .bkr-ask { padding-right: 3px; } }
+

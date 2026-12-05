@@ -9,7 +9,7 @@ const { initShelvesSchema } = require('./shelfRoutes');
 const { createBookseller } = require('./bookseller');
 const { systemPrompt } = require('./booksellerPersona');
 
-function setup({ settings = {} } = {}) {
+function setup({ settings = {}, story = undefined } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db); initShelvesSchema(db);
   db.exec(`CREATE TABLE IF NOT EXISTS book_reading (user_id TEXT, book_id TEXT, fraction REAL, finished INTEGER, updated_at TEXT, finished_at TEXT, PRIMARY KEY (user_id, book_id));
     INSERT INTO books (id, title, sort_title, first_published, description) VALUES ('d1', 'Dune', 'dune', 1965, '<p>Arrakis.</p>'), ('d2', 'Dune Messiah', 'dune messiah', 1969, NULL);
@@ -25,6 +25,7 @@ function setup({ settings = {} } = {}) {
     hardcover: { search: async ({ title }) => (title === 'The Name of the Wind' ? [{ title: 'The Name of the Wind', authors: [{ name: 'Patrick Rothfuss' }], popularity: 9000, coverUrl: 'https://img/notw.jpg',
       description: '<p>Kvothe tells his story.</p>', url: 'https://hardcover.app/books/notw', series: [{ name: 'The Kingkiller Chronicle', position: '1' }], subjects: ['Fantasy'], raw: { search: { moods: ['adventurous'] } } }] : []) },
     discover: { search: (lib, user, q) => ({ total: 1, items: q === 'cozy' ? [{ key: 'tmc|osman', title: 'The Thursday Murder Club', authors: ['Richard Osman'], cover: 'https://img/tmc.jpg', weeks: 3, moods: ['cozy', 'funny'] }] : [] }) },
+    story,
     callModel: async (body, meta) => { calls.push({ body, meta }); const r = script.shift(); return typeof r === 'function' ? r(body) : r; } });
   return { db, B, logs };
 }
@@ -147,4 +148,34 @@ test('his tools: book details with reading time and progress, the series in orde
   const h = B.runTool('reading_history', {}, st);
   assert.deepEqual(h.finished.map(b => b.title), ['Dune']);
   assert.equal(B.runTool('book_details', { book_id: 'zzz' }, st).error, 'No such book in the library.');
+});
+
+test('in the reader: the page line with the place and a selected passage; the story tools stop at the place; Full recap goes to Long Answers', async () => {
+  const asked = [];
+  const story = {
+    storySoFar: async (id, o) => { asked.push(['story', id, o]); return { through: '40% of the text', parts: [{ part: 'Chapter One', notes: 'Paul arrives on Arrakis.' }], latest_pages: 'The sand moved.', written_now: 2 }; },
+    passages: async (id, query, o) => { asked.push(['passages', id, query, o]); return { query, mentions_so_far: 3, passages: [] }; },
+    progressOf: () => null,
+  };
+  const { B } = setup({ story });
+  const ctx = { page: 'reader', bookId: 'd1', fraction: '0.4', chapter: 'Book One', format: 'epub', pageText: 'The sand moved beneath', quote: 'the Kwisatz Haderach' };
+  assert.equal(B.pageLine(ctx, 'ann'), 'PAGE: the reader is reading "Dune" by Frank Herbert (1965) [book_id d1] in the reader, 40% through, in "Book One". Nothing past their place. story_so_far and passages default to this book and stop at their place.'
+    + '\nSELECTED PASSAGE (the reader selected this text and asks about it): "the Kwisatz Haderach"');
+  calls = []; script = [toolUse('passages', { query: 'Kwisatz Haderach' }), toolUse('story_so_far', {}), toolUse('respond', { answer: 'Hm. A prophecy, as far as you have read.' })];
+  await B.converse({ messages: [{ role: 'user', content: 'Who is this?' }], context: ctx, userId: 'ann' });
+  assert.ok(calls[0].body.tools.some(t => t.name === 'story_so_far') && calls[0].body.tools.some(t => t.name === 'passages'));
+  assert.deepEqual(asked[0], ['passages', 'd1', 'Kwisatz Haderach', { format: 'epub', pageText: 'The sand moved beneath', fraction: 0.4 }]);
+  assert.deepEqual(asked[1][2], { format: 'epub', pageText: 'The sand moved beneath', fraction: 0.4, userId: 'ann', title: 'Dune' });
+  assert.match(calls[2].body.messages.at(-1).content[0].content, /Paul arrives on Arrakis/);
+  // Another book: the whole of it when finished; a book not started needs whole: true.
+  const st = { userId: 'ann', picks: new Map(), context: ctx };
+  await B.storyTool('story_so_far', { book_id: 'd1' }, { ...st, context: {} });
+  assert.deepEqual(asked.at(-1)[2], { whole: true, userId: 'ann', title: 'Dune' }, 'Dune is finished');
+  assert.match((await B.storyTool('story_so_far', { book_id: 'd2' }, { ...st, context: {} })).note, /has not started "Dune Messiah"/);
+  // Full recap: Long Answers from the start.
+  calls = []; script = [toolUse('respond', { answer: 'Sigh… very well. The whole of it, then.' })];
+  const out = await B.converse({ messages: [{ role: 'user', content: 'Full recap' }], context: ctx, userId: 'ann' });
+  assert.deepEqual([calls[0].body.model, calls[0].meta.task, out.kind], ['long-model', 'long_answer', 'books-long']);
+  assert.match(calls[0].body.system[0].text, /a full recap of the story so far may run to about 900/);
+  assert.match(calls[0].body.system[0].text, /IN THE READER/);
 });

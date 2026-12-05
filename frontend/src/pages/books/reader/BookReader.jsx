@@ -7,6 +7,7 @@ import { FOLIATE, cacheEngine, fetchCover } from './offlineSave';
 import { reportProblem } from '../../../components/ReportProblem';
 import AddToShelf from '../shelf/AddToShelf';
 import WantNext from '../shelf/WantNext';
+import BooksAssistant, { useBooksellerStatus, Face } from '../assistant/BooksAssistant';
 import { getJson } from '../booksApi';
 import '../books.css';   // the Add to a shelf dialog's look (2026-12-01)
 import './bookReader.css';
@@ -99,7 +100,10 @@ function Reader({ id }) {
   const [fullscreen, setFullscreen] = useState(false);
   const [endCard, setEndCard] = useState(false);
   const [scrub, setScrub] = useState(null);
-  const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)   // { fraction, x }: the position slider's tooltip
+  const [shelving, setShelving] = useState(false);
+  // The bookseller (2026-12-05, round 2; like the comics reader's Ask): opened from the top bar, a selection or the end card.
+  const [asst] = useBooksellerStatus();
+  const [askOpen, setAskOpen] = useState(false), [askQuote, setAskQuote] = useState('');   // Add to a shelf (2026-12-01)   // { fraction, x }: the position slider's tooltip
   const chapters = useRef([]);                 // [{ index, label }] in book order, for the slider's tooltip
   const prefsRef = useRef(prefs), notesRef = useRef(notes), locRef = useRef(loc), savedRef = useRef(saved), turnsRef = useRef(turns);
   prefsRef.current = prefs; notesRef.current = notes; locRef.current = loc; savedRef.current = saved; turnsRef.current = turns;
@@ -230,11 +234,12 @@ function Reader({ id }) {
   openRef.current = { endCard, selection, popover, panel };
   const onKey = useCallback(e => {
     // Typing in a field is left alone; the position slider turns pages like the rest of the reader.
-    if (e.target?.closest?.('input:not([type=range]), textarea, select') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target?.closest?.('input:not([type=range]), textarea, select, .bks-as') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key, keys = turnsRef.current.keyboard;
     if (keys && (k === 'ArrowLeft' || k === 'PageUp' || k === 'a' || k === 'A' || (k === ' ' && e.shiftKey))) { e.preventDefault(); turn(-1); }
     else if (keys && (k === 'ArrowRight' || k === 'PageDown' || k === 'd' || k === 'D' || k === ' ')) { e.preventDefault(); turn(1); }
     else if (k === 'f' || k === 'F') { e.preventDefault(); toggleFullscreen(); }
+    else if (k === 'Escape' && document.querySelector('.bks-as')) return;   // his chat closes first (its own handler)
     else if (k === 'Escape') {
       // Close what is open first; with nothing open, back to the book's page (as in the comics reader).
       const u = openRef.current;
@@ -429,12 +434,22 @@ function Reader({ id }) {
   }
   const close = () => setPanel(null);
 
-  return (
+  // What is on screen when a question is sent: the place, and the page's first words (the server cuts the text there).
+  const placeNow = () => {
+    let pageText = '';
+    try { pageText = String(viewRef.current?.lastLocation?.range?.toString() || '').replace(/\s+/g, ' ').trim().slice(0, 600); } catch { /* no page yet */ }
+    return { fraction: locRef.current?.fraction || 0, chapter: locRef.current?.chapter || '', pageText, format: dataRef.current?.copy.format };
+  };
+  const askName = asst?.name || 'the bookseller';
+
+  return (<>
     <div className={`bkr bkr-${prefs.theme}${chrome || panel ? ' is-chrome' : ''}`} style={style}>
       <header className="bkr-top" aria-label="Reader controls">
         <button type="button" className="bkr-icon" onClick={exit} aria-label="Back to the book">‹</button>
         <div className="bkr-title"><strong>{data?.book.title || 'Opening…'}</strong>{data?.book.authors?.length > 0 && <span>{data.book.authors.join(', ')}</span>}</div>
         <div className="bkr-tools">
+          {asst?.enabled && <button type="button" className="bkr-ask" onClick={() => setAskOpen(o => !o)} aria-pressed={askOpen} title={`Ask ${askName} about this book`}>
+            <Face status={asst} /><span>Ask</span><span className="bkr-ask-name"> {askName}</span></button>}
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'toc' ? null : 'toc'))} aria-label="Contents" title="Contents" disabled={status !== 'ready'}>☰</button>
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'search' ? null : 'search'))} aria-label="Search in the book" title="Search" disabled={status !== 'ready'}>⌕</button>
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'notes' ? null : 'notes'))} aria-label="Bookmarks and highlights" title="Bookmarks and highlights" disabled={status !== 'ready'}>✎</button>
@@ -496,6 +511,7 @@ function Reader({ id }) {
           <div className="bkr-pop-actions">
             <button type="button" className="bkr-btn" onClick={exit}>Back to the book</button>
             <button type="button" className="bkr-btn" onClick={() => setEndCard(false)}>Keep reading</button>
+            {asst?.enabled && <button type="button" className="bkr-btn" onClick={() => setAskOpen(true)}>Ask {askName}</button>}
           </div>
         </div>
       </div>}
@@ -506,6 +522,8 @@ function Reader({ id }) {
         <button type="button" className="bkr-swatch bkr-swatch-under" onClick={() => highlight('underline')} aria-label="Underline">U</button>
         <button type="button" className="bkr-btn" onClick={() => highlight('yellow', true)}>Note</button>
         {oneWord(selection.text) && <button type="button" className="bkr-btn" onClick={() => lookUp(selection.text)}>Define</button>}
+        {asst?.enabled && <button type="button" className="bkr-btn" onClick={() => { setAskQuote(selection.text.slice(0, 1500)); clearSelection(); setAskOpen(true); }}
+          title={`Ask ${askName} about this passage`}>Ask</button>}
         <button type="button" className="bkr-btn" onClick={() => { navigator.clipboard?.writeText(selection.text).then(() => say('Copied.'), () => {}); clearSelection(); }}>Copy</button>
       </div>}
 
@@ -533,7 +551,10 @@ function Reader({ id }) {
           onReport={() => { setPanel(null); reportProblem({ type: 'page', id, label: `Book: ${data?.book.title || id}`, kinds: ['file', 'metadata', 'other'] }); }} />}
       </aside>}
     </div>
-  );
+    {/* Outside the reader's own box, so its themes and button styles stay the reader's. */}
+    {data && <BooksAssistant canDownload={false} reader={{ bookId: id, title: data.book.title, chapter: loc?.chapter || '', fraction: loc?.fraction || 0, series: data.book.series || null,
+      atEnd: endCard, quote: askQuote, onClearQuote: () => setAskQuote(''), place: placeNow, open: askOpen, onOpenChange: setAskOpen }} />}
+  </>);
 }
 
 const flatToc = items => items.flatMap(t => [t, ...flatToc(t.subitems || [])]);

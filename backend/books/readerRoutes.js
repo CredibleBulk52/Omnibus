@@ -79,6 +79,8 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
   };
 
   // The next book in the book's main series, for the reader's end card (2026-12-01, like the comics' next issue).
+  // The book's main series and its number (2026-12-05: the bookseller offers a recap of the earlier books).
+  const seriesOf = id => { const e = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC LIMIT 1').get(id); return e ? { name: e.name, position: e.position ?? null } : null; };
   const nextInSeries = id => {
     const e = db.prepare('SELECT e.series_id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC LIMIT 1').get(id);
     if (!e) return null;
@@ -98,7 +100,7 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     const want = String(req.query.format || place?.format || '').toLowerCase();
     const copy = copies.find(c => c.format.toLowerCase() === want) || copies[0];
     return {
-      book: { id: b.id, title: b.title, subtitle: b.subtitle, authors: authorsOf.all(b.id).map(a => a.name), hasCover: !!(b.cover_copy_id || b.cover_file), next: nextInSeries(b.id) },
+      book: { id: b.id, title: b.title, subtitle: b.subtitle, authors: authorsOf.all(b.id).map(a => a.name), hasCover: !!(b.cover_copy_id || b.cover_file), next: nextInSeries(b.id), series: seriesOf(b.id) },
       copy: { id: copy.id, format: copy.format.toLowerCase(), size: copy.size },
       copies: copies.map(c => ({ id: c.id, format: c.format.toLowerCase(), size: c.size })),
       place, annotations: annotationsOf(user, b.id), prefs: prefsOf(user),

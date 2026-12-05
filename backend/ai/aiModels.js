@@ -38,6 +38,9 @@ const TASKS = Object.freeze([
   // Book Classifier (2026-12-02, books/classifier.js): a home genre or subject and shelf, an earned second, tags, places.
   // Sonnet: in the 30-book trial Haiku broke rules it was given (Outlander, White House Years); Sonnet did not (~1¢ a book).
   { id: 'book_classifier', tier: 'quick', fallback: [SONNET, SOL], label: 'Book Classifier', where: 'Books: decides each book\'s home genre or subject and shelf, an earned second, tags and places. Runs once on each new book (a new book in a known series reuses the series\' answer); the library backlog runs when an admin starts it.' },
+  // Book Notes (2026-12-05, books/bookStory.js): the bookseller's story so far. Notes on each part of a book the reader
+  // has passed, from the book's own text, written once per book and kept for every reader. Haiku: plain summarising.
+  { id: 'book_notes', tier: 'quick', fallback: [HAIKU, LUNA], label: 'Book Notes', where: 'Books: the bookseller\'s story so far. Writes short notes on each part of a book the reader has passed, from the book\'s own text; written once per book and kept, so later recaps of that book cost little.' },
   { id: 'quick_answer', tier: 'quick', fallback: [LUNA, HAIKU], label: 'Quick Answers', where: 'Comic Book Guy\'s first stop for every question: answers it, points to a saved reading order, or passes it on (new reading orders, deep answers and recaps).', needs: ['tools'] },
   { id: 'topshelf', tier: 'generation', fallback: [OPUS, SOL], label: 'Top Shelf – Run Generator', where: 'Generates Top Shelf runs (uses web search).', needs: ['web_search'] },
   { id: 'timeline', tier: 'generation', fallback: [SONNET, SOL], label: 'Timeline – Crossover Event Generator', where: 'Generates event reading orders (reads guide pages; searches only when Omnibus finds none).', needs: ['web_search'] },
@@ -130,7 +133,7 @@ function migrationRows(getSetting) {
 // settings are removed. Returns { rows: [[key, value]], remove: [keys] }.
 const RETIRE_MARKER = 'ai_tiers_retired_2026_10';
 const OLD_OWN_DEFAULT = new Set(['web_lookup', 'recap_web', 'recap_reader']);   // tasks that had their own defaults before
-const AFTER_RETIREMENT = new Set(['shelf_sorter', 'crossover_check', 'book_classifier']);   // tasks added later never followed a top-level model
+const AFTER_RETIREMENT = new Set(['shelf_sorter', 'crossover_check', 'book_classifier', 'book_notes']);   // tasks added later never followed a top-level model
 function retireTierRows(getSetting, opts = {}) {
   const v = key => { const x = getSetting(key); return typeof x === 'string' ? x.trim() : ''; };
   if (v(RETIRE_MARKER)) return { rows: [], remove: [] };
