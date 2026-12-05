@@ -221,3 +221,29 @@ test('a proposed shelf: library books that exist and books it lacks by tool keys
   calls = []; script = [toolUse('respond', { answer: 'Hm.', shelf: { name: 'Lonely', books: [{ book_id: 'd1' }] } })];
   assert.equal((await B.converse({ messages: [{ role: 'user', content: 'A shelf' }], context: {}, userId: 'ann' })).reply.proposed_shelf, null);
 });
+
+test('a followed card on Downloads: the page line names it and followed_books reads its list', () => {
+  const { db } = setup();
+  db.exec(`CREATE TABLE book_download_follows (id TEXT PRIMARY KEY, kind TEXT, external TEXT, name TEXT, future INTEGER, since TEXT, checked INTEGER, due INTEGER, error TEXT, language TEXT);
+    INSERT INTO book_download_follows VALUES ('f1', 'series', 'x', 'The Wheel of Time', 1, '', 1, 0, NULL, NULL);`);
+  const monitor = { membersOf: () => [
+    { title: 'The Eye of the World', position: 1, authors: ['Robert Jordan'], owned: 'b1' },
+    { title: 'The Shadow Rising', position: 4, authors: ['Robert Jordan'], owned: null },
+    { title: 'Snow', position: null, authors: ['Robert Jordan'], owned: null, status: 'wanted' },
+    { title: 'The Wheel of Time Companion', position: null, owned: null, extra: 'Companion book' }] };
+  const B2 = createBookseller({ db, getSetting: () => null, logger: null, ai: {}, modelFor: () => 'm', dataDir: os.tmpdir(), monitor });
+  assert.equal(B2.pageLine({ page: 'downloads', followId: 'f1' }, 'ann'), 'PAGE: the reader is on Downloads with the card of the followed series "The Wheel of Time" open [follow_id f1]: 4 books listed (1 in the library, 1 on Wanted, 0 upcoming, 1 missing, 1 set aside as extras). "This" and "these" mean that list: followed_books gives it.');
+  const st = { userId: 'ann', canDownload: true, picks: new Map() };
+  const v = B2.runTool('followed_books', { name: 'wheel of time' }, st);
+  assert.deepEqual(v.books.map(b => [b.number ?? null, b.title, b.state]), [[1, 'The Eye of the World', 'in the library'], [4, 'The Shadow Rising', 'missing'], [null, 'Snow', 'on Wanted (wanted)'],
+    [null, 'The Wheel of Time Companion', 'set aside as an extra: Companion book']]);
+  assert.equal(v.books[0].book_id, 'b1');
+  assert.match(B2.runTool('followed_books', { follow_id: 'f1' }, { ...st, canDownload: false }).note, /not available/);
+});
+
+test('recap notes and second opinions count in the month\'s budget, not as questions', () => {
+  const { B, db } = setup();
+  const day = new Date().toISOString().slice(0, 10);
+  db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, kind, ok) VALUES ('ann', ?, 'm', 5000, 300, 'books-notes', 1), ('ann', ?, 'm', 10, 10, 'books-quick', 1), ('ann', ?, 'm', 10, 10, 'books-review', 1)`).run(day, day, day);
+  assert.equal(B.usedToday('ann'), 1);
+});

@@ -75,7 +75,9 @@ function createBookseller(deps) {
     longModel: modelFor('long_answer'),
   });
   const today = () => new Date().toISOString().slice(0, 10);
-  const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'`).get(userId, today()).n;
+  // Questions asked today (recap notes and second opinions are spending, not questions: counted in the month's budget only).
+  const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review')`).get(userId, today()).n;
   const monthCost = () => db.prepare('SELECT model, input_tokens, output_tokens, web_searches FROM ai_usage WHERE day >= ?').all(`${today().slice(0, 7)}-01`)
     .reduce((t, r) => t + (estimateCost(r.model, { input_tokens: r.input_tokens || 0, output_tokens: r.output_tokens || 0 }) || 0) + (r.web_searches || 0) * 0.01, 0);
 
@@ -120,6 +122,13 @@ function createBookseller(deps) {
         const s = q.shelf.get(String(ctx.shelfId));
         if (s && (s.owner_id === String(userId) || s.visibility !== 'private')) return `PAGE: the reader has a shelf open: "${s.name}"${s.kind === 'nightstand' ? ' (their Nightstand)' : ''}.`;
       }
+      if (page === 'downloads' && ctx.followId && monitor?.membersOf) {
+        const f = followRow(ctx.followId);
+        if (f) {
+          const v = followedView(f);
+          if (v.summary) return `PAGE: the reader is on Downloads with the card of the followed ${f.kind} "${f.name}" open [follow_id ${f.id}]: ${v.listed} books listed (${v.summary.in_library} in the library, ${v.summary.on_wanted} on Wanted, ${v.summary.upcoming} upcoming, ${v.summary.missing} missing, ${v.summary.extras} set aside as extras). "This" and "these" mean that list: followed_books gives it.`;
+        }
+      }
       if (page === 'discover_shelf') return `PAGE: a Discover shelf in full (books the library does not have): ${clean(ctx.label || ctx.shelf, 80)}.`;
       if (page === 'reader' && ctx.bookId) {
         const b = q.book.get(String(ctx.bookId));
@@ -162,8 +171,10 @@ function createBookseller(deps) {
       input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } } },
     { name: 'find_book', description: 'One book by title and author, wherever it is: in the library (a book_id for refs) or not (a key for picks, with a cover and blurb when found). Use it for a book you want to recommend that the library may not have.',
       input_schema: { type: 'object', additionalProperties: false, required: ['title'], properties: { title: { type: 'string' }, author: { type: 'string' } } } },
-    { name: 'downloads_status', description: 'Read only: the series and authors the library\'s downloader follows, and the books it has on Wanted. You never start a download; the reader does, from a pick\'s card.',
+    { name: 'downloads_status', description: 'Read only: the series and authors the library\'s downloader follows (with their follow_id), and the books it has on Wanted. You never start a download; the reader does, from a pick\'s card.',
       input_schema: { type: 'object', additionalProperties: false, properties: {} } },
+    { name: 'followed_books', description: 'Read only: the book list of one followed series or author, as its card on the Downloads page shows it: every book listed (number, title, release date) and its state (in the library, on Wanted, upcoming, missing, or set aside as an extra with the reason). By follow_id, or by name.',
+      input_schema: { type: 'object', additionalProperties: false, properties: { follow_id: { type: 'string' }, name: { type: 'string' } } } },
   ];
   const STORY_TOOLS = [
     { name: 'story_so_far', description: 'The story so far of a library book, from the book\'s own text: notes on each part the reader has passed and the last pages before their place. In the reader it defaults to the open book and stops at the reader\'s place; for another book (an earlier one in a series) it stops at the reader\'s saved place, or covers the whole book when they finished it. The first time for a book it is slow (notes are written once).',
@@ -289,13 +300,38 @@ function createBookseller(deps) {
     if (name === 'downloads_status') {
       if (!monitor || !st.canDownload) return { note: 'Downloads are not available to this reader.' };
       try {
-        const follows = db.prepare("SELECT name, kind FROM book_download_follows ORDER BY name LIMIT 60").all();
         const wanted = db.prepare("SELECT book, status FROM book_download_wanted WHERE status IN ('wanted', 'review', 'downloading', 'grabbed') ORDER BY rowid DESC LIMIT 30").all()
           .map(w => { try { const b = JSON.parse(w.book); return { title: b.title, authors: (b.authors || []).join(', ') || undefined, status: w.status }; } catch { return null; } }).filter(Boolean);
-        return { following: follows.map(f => `${f.name} (${f.kind})`), wanted };
+        return { following: db.prepare('SELECT id, name, kind FROM book_download_follows ORDER BY name LIMIT 60').all().map(f => ({ follow_id: f.id, name: f.name, kind: f.kind })), wanted };
       } catch (e) { return { note: `Downloads could not be read: ${e.message}` }; }
     }
+    if (name === 'followed_books') {
+      if (!monitor?.membersOf || !st.canDownload) return { note: 'Downloads are not available to this reader.' };
+      const f = followRow(input.follow_id, input.name);
+      if (!f) return { note: 'No followed series or author by that name. downloads_status lists them.' };
+      return followedView(f);
+    }
     return { error: `Unknown tool ${name}` };
+  }
+  // A followed series' or author's card (Downloads), as the page shows it (2026-12-05, user: "is this all the Wheel of
+  // Time books I should read?" was answered without the card's list).
+  const followRow = (id, name) => {
+    try {
+      if (id) return db.prepare('SELECT id, name, kind, future, language FROM book_download_follows WHERE id = ?').get(String(id)) || null;
+      const want = low(name).replace(/^the\s+/, '').trim();
+      return want ? db.prepare('SELECT id, name, kind, future, language FROM book_download_follows').all().find(f => low(f.name).replace(/^the\s+/, '').trim() === want) || null : null;
+    } catch { return null; }
+  };
+  function followedView(f) {
+    let members = [];
+    try { members = monitor.membersOf(f.id); } catch (e) { return { note: `The list could not be read: ${e.message}` }; }
+    const state = m => (m.owned ? 'in the library' : m.status ? `on Wanted (${m.status})` : m.upcoming ? 'upcoming' : 'missing');
+    const books = members.map(m => ({ number: m.position ?? undefined, title: m.title, authors: (m.authors || []).map(a => (typeof a === 'string' ? a : a?.name)).filter(Boolean).join(', ') || undefined,
+      released: m.released || undefined, state: m.extra ? `set aside as an extra: ${m.extra}` : state(m), book_id: m.owned && typeof m.owned === 'string' ? m.owned : undefined }));
+    const count = k => books.filter(b => b.state.startsWith(k)).length;
+    return { follow_id: f.id, name: f.name, kind: f.kind, wants_future_books: !!f.future, listed: books.length,
+      summary: { in_library: count('in the library'), on_wanted: count('on Wanted'), upcoming: count('upcoming'), missing: count('missing'), extras: count('set aside') },
+      books: books.slice(0, 120), note: 'The list is Hardcover\'s bibliography: novels, novellas, companions and extras together. Extras are kept out of Fill missing.' };
   }
 
   // A book not in the library, as the reader's card shows it (Discover's item shape), and as the model sees it.
@@ -400,7 +436,7 @@ function createBookseller(deps) {
       const due = !rows.length ? 'Catchphrase: due. This is your first answer to this reader: introduce yourself properly with one.'
         : since === 0 ? '' : without >= 2 ? `Catchphrase: due. Not in your last ${without} answers.` : '';
       const cp = since === 0 ? 'Catchphrase: you used "Sigh… very well" or "Well, actually…" in your last answer; leave both out of this one.'
-        : due ? `${due} This answer must include one: open your reaction with "Sigh… very well." (you are about to do something beneath you, properly) or put "Well, actually…" before a correction, unless the reader is genuinely confused or an app problem is being fixed.` : '';
+        : due ? `${due} This answer must include one: a fresh joke at the request's expense and then "Sigh… very well." as its punchline (never bare, never as the first words), or "Well, actually…" before a correction, unless the reader is genuinely confused or an app problem is being fixed.` : '';
       if (!o.length && !e.length && !st.length && !cp) return '';
       return `RECENT CHARACTER PERFORMANCE (style only, not facts about the reader; fresh phrasing preferred)${o.length ? `\nRecent openings: ${o.map(x => `"${x}"`).join('; ')}` : ''}${e.length ? `\nRecent endings: ${e.map(x => `"${x}"`).join('; ')}` : ''}${st.length ? `\nStock phrases used lately: ${st.join('; ')}` : ''}${cp ? `\n${cp}` : ''}`;
     } catch { return ''; }
@@ -533,7 +569,7 @@ function createBookseller(deps) {
     }
     const answer = strip(final.answer);
     const kind = tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick';
-    logger?.info?.('books-assistant', 'Answered', { route: role, tools: toolLog.join(',') || 'none', refs: refs.length, picks: picks.length, calls: usage.model_calls, web: usage.web_searches + st.lookups });
+    logger?.info?.('books-assistant', 'Answered', { route: role, model, kind: tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick', shelf: final.shelf ? 1 : 0, tools: toolLog.join(',') || 'none', refs: refs.length, picks: picks.length, calls: usage.model_calls, web: usage.web_searches + st.lookups });
     if (!tour && source === 'live') rememberPhrases(userId, answer);
     return { reply: { answer, refs, picks, proposed_shelf: shelf, sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
   }

@@ -95,3 +95,14 @@ test('a book with no readable text, or outside the books folder', async () => {
   assert.match((await S.storySoFar('x', {})).error, /outside the books folder/);
   assert.match((await S.storySoFar('nope', {})).error, /no ebook file/);
 });
+
+test('Kindle and PDF text: chapters found by their headings; a running head makes one chapter; too few headings, one section', () => {
+  const { chaptersOf } = require('./bookStory');
+  const body = n => `${'Words of the story. '.repeat(n)}\n`;
+  const text = `Title page\nContents\n\nPrologue\n${body(5)}CHAPTER ONE\n${body(5)}Chapter 2: The Ford\n${body(3)}Chapter 2: The Ford\n${body(3)}Chapter III\n${body(5)}He read chapter 4 of the manual.\nEpilogue\n${body(2)}`;
+  const c = chaptersOf(text);
+  assert.deepEqual(c.map(x => x.label), [null, 'Prologue', 'CHAPTER ONE', 'Chapter 2: The Ford', 'Chapter III', 'Epilogue']);
+  assert.ok(c[3].text.split('Chapter 2: The Ford').length === 3, 'the repeated head stays inside one chapter');
+  assert.ok(c[4].text.includes('He read chapter 4 of the manual.'), 'a sentence mentioning a chapter is not a heading');
+  assert.deepEqual(chaptersOf('Chapter 1\nonly one heading').map(x => x.label), [null]);
+});

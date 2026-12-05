@@ -31,7 +31,7 @@ export default function AssistantSettings({ compact = false }) {
   }, []);
 
   const loadUsage = useCallback(() => {
-    fetch(`/api/assistant/usage?days=${days}`).then(r => r.json()).then(setUsage).catch(() => setUsage(null));
+    fetch(`/api/assistant/usage?days=${days}&side=comics`).then(r => r.json()).then(setUsage).catch(() => setUsage(null));
   }, [days]);
   useEffect(() => { loadUsage(); }, [loadUsage]);
 
@@ -186,7 +186,7 @@ export default function AssistantSettings({ compact = false }) {
   );
 }
 
-function UsageTable({ title, rows, money }) {
+export function UsageTable({ title, rows, money }) {
   return (
     <div className="settings-card">
       <div className="settings-card-title">{title}</div>
@@ -209,7 +209,9 @@ function UsageTable({ title, rows, money }) {
 
 // Where the money went: one row per cost component, largest first.
 const kTok = n => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n || 0));
-function RecentQuestions({ rows, money }) {
+// The Books bookseller's kinds (2026-12-05), in words.
+const KIND = { 'books-quick': 'quick', 'books-long': 'long', 'books-help': 'tour', 'books-notes': 'recap notes', 'books-review': 'second opinion' };
+export function RecentQuestions({ rows, money }) {
   const th = { padding: '4px 8px 4px 0', fontWeight: 500 };
   const td = { padding: '4px 8px 4px 0', whiteSpace: 'nowrap' };
   return (
@@ -228,7 +230,7 @@ function RecentQuestions({ rows, money }) {
             <tr key={r.id} style={{ borderTop: '1px solid var(--border-subtle)', color: r.ok ? undefined : '#ff7a6a' }} title={r.error || ''}>
               <td style={td}>{String(r.at || '').slice(5, 16).replace('T', ' ')}</td>
               <td style={{ ...td, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.user}</td>
-              <td style={td}>{r.ok ? (r.kind || '—') + (r.escalated && r.kind !== 'list' ? ' ↑' : '') : 'error'}</td>
+              <td style={td}>{r.ok ? (KIND[r.kind] || r.kind || '—') + (r.escalated && r.kind !== 'list' ? ' ↑' : '') : 'error'}</td>
               <td style={td}>{String(r.model || '').replace(/^claude-/, '').replace(/-\d{8}$/, '')}</td>
               <td style={td}>{r.calls}</td><td style={td}>{r.tools}</td><td style={td}>{r.web || ''}</td>
               <td style={td}>{kTok(r.input)}</td><td style={td}>{kTok(r.cache_write)}</td><td style={td}>{kTok(r.cache_read)}</td><td style={td}>{kTok(r.output)}</td>
@@ -242,7 +244,7 @@ function RecentQuestions({ rows, money }) {
   );
 }
 
-function FeedbackCard({ fb }) {
+export function FeedbackCard({ fb }) {
   const [open, setOpen] = useState(null);
   return (
     <div className="settings-card a-mt-12">

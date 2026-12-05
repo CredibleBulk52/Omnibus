@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getJson } from '../booksApi';
 import { Face, useBooksellerStatus } from './BooksAssistant';
+import { AiInfo } from '../../../components/AiInfo';
 import './booksAssistant.css';
 
 // ─── The bookseller's second opinion (2026-12-05; claude/BOOKS_ASSISTANT_DESIGN.md round 3; admins) ───
@@ -18,7 +19,7 @@ export default function SecondOpinion({ subject, id, releases = null, nameOf = n
   useEffect(() => {
     setReview(null); setApplied({});
     let live = true;
-    getJson(`/api/books-assistant/review?subject=${subject}&id=${encodeURIComponent(id)}`).then(d => { if (live) setReview(d.review || null); }, () => {});
+    getJson(`/api/books-assistant/review?subject=${subject}&id=${encodeURIComponent(id)}`).then(d => { if (live) setReview(d?.review || null); }, () => {});
     return () => { live = false; };
   }, [subject, id]);
   if (!status?.enabled || !status.admin) return null;   // admins only (the route is too)
@@ -45,7 +46,7 @@ export default function SecondOpinion({ subject, id, releases = null, nameOf = n
       {review && open && !busy && (
         <section className={`bks-so-card is-${review.verdict}`} aria-label={`${name}'s second opinion`}>
           <p className="bks-so-head"><span className="bks-so-verdict">{VERDICT[review.verdict] || review.verdict}</span>
-            <small>{new Date(review.at).toLocaleString()} · advice only</small></p>
+            <small>{new Date(review.at).toLocaleString()} · advice only</small><AiInfo request={review.ai_request} /></p>
           <div className="bks-as-say"><p>{review.summary}</p></div>
           {review.flags.length > 0 && <ul className="bks-so-flags">{review.flags.map((f, i) => (
             <li key={`${f.target}-${i}`}>

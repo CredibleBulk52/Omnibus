@@ -27,7 +27,7 @@ export function numberRuns(nums) {
 }
 
 // languages: { default, options } (the languages a follow's books may be wanted in; 2026-12-02).
-export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed, languages = null }) {
+export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed, languages = null, onOpen = null }) {
   const confirm = useConfirm();
   const [q,setQ] = useState(initialQuery || ''), [hits,setHits] = useState(null);
   const [open,setOpen] = useState(initialGroup || null), [books,setBooks] = useState(null), [selected,setSelected] = useState([]);
@@ -52,7 +52,8 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     catch (e) { if (seq.current === n) setError(e.message); }
     finally { if (seq.current === n) setWorking(false); }
   }
-  function expand(id) { setOpen(id); setBooks(null); setSelected([]); setFilter('All'); setExtras(false); setAbout(null); }
+  // The open card is kept in the address (?group=), so the bookseller knows which list "this" is (2026-12-05).
+  function expand(id) { setOpen(id); setBooks(null); setSelected([]); setFilter('All'); setExtras(false); setAbout(null); onOpen?.(id); }
   async function action(path, body, after, method='POST') {
     setWorking(true); setError('');
     try {

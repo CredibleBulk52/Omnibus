@@ -16,6 +16,8 @@ test('the page he is told about, from the address', () => {
   expect(booksPageContext('/books/top-shelf')).toEqual({ page: 'top_shelf' });
   expect(booksPageContext('/books/shelves/n1')).toEqual({ page: 'shelf', shelfId: 'n1' });
   expect(booksPageContext('/books/admin/review')).toEqual({ page: 'admin' });
+  expect(booksPageContext('/books/downloads', '?tab=series&group=f1')).toEqual({ page: 'downloads', tab: 'series', followId: 'f1' });
+  expect(booksPageContext('/books/downloads')).toEqual({ page: 'downloads', tab: 'series' });
 });
 
 async function show({ status, reply }) {

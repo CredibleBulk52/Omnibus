@@ -26,6 +26,24 @@ const NOTE_TASK = 'book_notes';
 const flat = s => String(s || '').toLowerCase().replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s/g, ' ');
 const squash = s => flat(s).replace(/ {2,}/g, ' ').trim();
 
+// Kindle and PDF text has no reading order of documents: its chapters are found by their headings, lines that are only
+// "Chapter 12", "CHAPTER TWELVE: The Ford", "Part One", "Prologue" or "Epilogue" (2026-12-05). Fewer than three: one
+// section (parts by length). A heading repeated on every page (a PDF's running head) makes one chapter.
+const HEADING = /^[ \t]*((?:chapter|part|book)[ \t]+(?:\d{1,3}|[ivxlc]{1,7}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty[\w-]*|thirty[\w-]*|forty[\w-]*|fifty[\w-]*)\b[^\n]{0,70}|prologue|epilogue|interlude|afterword)[ \t]*$/gim;
+function chaptersOf(text) {
+  const t = String(text || '');
+  const marks = [...t.matchAll(HEADING)].map(m => ({ at: m.index, label: m[1].replace(/\s+/g, ' ').trim() }));
+  if (marks.length < 3) return [{ label: null, text: t }];
+  const out = [{ label: null, text: t.slice(0, marks[0].at) }];
+  marks.forEach((m, i) => {
+    const text = t.slice(m.at, i + 1 < marks.length ? marks[i + 1].at : t.length);
+    const last = out[out.length - 1];
+    if (last.label && last.label.toLowerCase() === m.label.toLowerCase()) last.text += text;   // a running head
+    else out.push({ label: m.label.length > 60 ? `${m.label.slice(0, 57)}…` : m.label, text });
+  });
+  return out.filter(x => x.text.trim());
+}
+
 // Text → parts of a chapter or so: short documents (a title page, an epigraph) join the next; long ones are cut at a
 // paragraph near PART_AIM characters.
 function partsOf(sections) {
@@ -95,8 +113,8 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
     notes TEXT NOT NULL, model TEXT, created_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (book_id, copy_key, part))`);
   const read = {
     epub: readers.epub || epubSections,
-    kindle: readers.kindle || (async file => { const buf = await fs.promises.readFile(file); const { h } = mobi.parseHeader(buf); return [{ label: null, text: mobi.textOf(buf, h, { maxRecords: 100000 }) }]; }),
-    pdf: readers.pdf || (async file => [{ label: null, text: await pdfText(file, { pages: 5000, maxChars: 20e6 }) }]),
+    kindle: readers.kindle || (async file => { const buf = await fs.promises.readFile(file); const { h } = mobi.parseHeader(buf); return chaptersOf(mobi.textOf(buf, h, { maxRecords: 100000 })); }),
+    pdf: readers.pdf || (async file => chaptersOf(await pdfText(file, { pages: 5000, maxChars: 20e6 }))),
   };
   const inRoot = file => { const root = path.resolve(getRoot()), f = path.resolve(file); return f === root || f.startsWith(root + path.sep); };
   // The copy to read: the format the reader has open, else EPUB first.
@@ -113,7 +131,8 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
     const c = copyOf(bookId, format);
     if (!c) return { error: 'This book has no ebook file Omnibus can read.' };
     if (!inRoot(c.path)) return { error: 'This book\'s file is outside the books folder.' };
-    const key = `${c.id}:${c.mtime || ''}`;
+    // Kindle and PDF parts follow chapters since 2026-12-05: their notes are keyed apart from the older parts by length.
+    const key = `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? '' : ':ch'}`;
     if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return hit; }
     const f = String(c.format).toLowerCase();
     let sections;
@@ -144,6 +163,11 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
       messages: [{ role: 'user', content: `"${title}", ${labelOf(t, part)}:\n\n${t.text.slice(part.start, part.end)}` }],
     };
     const res = await ai.request(body, { timeout: 120000, task: NOTE_TASK, source: 'books-assistant' });
+    // Counted in the month's AI budget (ai_usage, kind books-notes), never as a question (2026-12-05).
+    try {
+      db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, model_calls, kind, ok) VALUES (?,?,?,?,?,1,'books-notes',1)`)
+        .run(String(userId || ''), new Date().toISOString().slice(0, 10), model, res.usage?.input_tokens || 0, res.usage?.output_tokens || 0);
+    } catch { /* no usage table (tests) */ }
     const notes = String((res.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n')).trim().slice(0, 4000);
     if (!notes) throw new Error('Book Notes gave no answer.');
     db.prepare(`INSERT INTO book_story_notes (book_id, copy_key, part, label, start, "end", notes, model) VALUES (?,?,?,?,?,?,?,?)
@@ -202,4 +226,4 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
   return { storySoFar, passages, textOf, progressOf: userId => progress.get(userId) || null, partsOf, cutAt };
 }
 
-module.exports = { createBookStory, partsOf, cutAt, NOTE_TASK };
+module.exports = { createBookStory, partsOf, cutAt, chaptersOf, NOTE_TASK };

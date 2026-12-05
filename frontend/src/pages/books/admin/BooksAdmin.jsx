@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
 import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
 import BackupsSection from '../../BackupsSection';
+import { UsageTable, RecentQuestions, FeedbackCard } from '../../AssistantSettings';
 import AiModelsSettings from '../../AiModelsSettings';
 import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
@@ -516,6 +517,29 @@ export function BooksAssistantSettings() {
       </form>
       {msg && <p className="bka-hint" role="status">{msg}</p>}
       {error && <p className="bka-hint bka-error" role="alert">{error}</p>}
+      <BooksellerUsage />
+    </div>
+  );
+}
+
+// His usage and feedback (2026-12-05, like Comic Book Guy's in Settings): his questions, recap notes and second opinions,
+// who asked, and the thumbs-down with the question and answer. Costs are estimates; the month's budget is shared.
+function BooksellerUsage() {
+  const [days, setDays] = useState(14), [usage, setUsage] = useState(null), [report, setReport] = useState('recent');
+  useEffect(() => { setUsage(null); getJson(`/api/assistant/usage?days=${days}&side=books`).then(setUsage, () => setUsage(false)); }, [days]);
+  const money = n => `$${(n || 0).toFixed(n < 1 ? 3 : 2)}`;
+  return (
+    <div className="bka-bookseller-usage">
+      <div className="bka-bookseller-usage-head"><h3>Usage &amp; feedback</h3>
+        <select value={days} onChange={e => setDays(parseInt(e.target.value, 10))} aria-label="Period">{[7, 14, 30, 90].map(d => <option key={d} value={d}>Last {d} days</option>)}</select></div>
+      {usage === null ? <p className="bka-hint">Loading…</p> : usage === false ? <p className="bka-hint">Usage could not be loaded.</p> : <>
+        <p className="bka-hint">{usage.total.questions} questions · {money(usage.total.cost)} est. (with recap notes and second opinions) · {usage.total.web_searches || 0} web searches · {usage.total.errors} errors.
+          {usage.month_cost != null && <> Both assistants this month: <b>{money(usage.month_cost)}</b>.</>}</p>
+        <label className="bka-field">Report<select value={report} onChange={e => setReport(e.target.value)}><option value="recent">Recent</option><option value="user">By user</option><option value="feedback">Feedback</option></select></label>
+        {report === 'user' && <UsageTable title="By user" rows={usage.by_user} money={money} />}
+        {report === 'feedback' && usage.feedback && <FeedbackCard fb={usage.feedback} />}
+        {report === 'recent' && (usage.recent?.length ? <RecentQuestions rows={usage.recent} money={money} /> : <p className="bka-hint">Nothing yet.</p>)}
+      </>}
     </div>
   );
 }

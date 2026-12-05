@@ -149,7 +149,9 @@ module.exports = function createAssistant(deps) {
     monthlyCap: Math.max(0, parseFloat(getSetting('assistant_monthly_cap') ?? '0') || 0),   // USD; 0 = none; users only
   });
   const today = () => new Date().toISOString().slice(0, 10);
-  const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'`).get(userId, today()).n;
+  // The Books bookseller shares the table (2026-12-05): his recap notes and second opinions are not questions.
+  const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review')`).get(userId, today()).n;
   const isAdmin = req => req.user?.role === 'admin';
 
   // List prices (USD per million tokens) from modelCatalog.js, for the usage panel. Estimates only.
@@ -2435,7 +2437,10 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
   app.get('/api/assistant/usage', requireAdmin, (req, res) => {
     const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 14));
     const since = new Date(Date.now() - (days - 1) * 864e5).toISOString().slice(0, 10);
-    const rows = db.prepare(`SELECT a.*, u.username FROM ai_usage a LEFT JOIN users u ON u.id = a.user_id WHERE a.day >= ? ORDER BY a.id`).all(since);
+    // side=books: the Books bookseller's rows (kinds books-…); side=comics: Comic Book Guy's; none: both (2026-12-05).
+    const side = req.query.side === 'books' ? 'books' : req.query.side === 'comics' ? 'comics' : null;
+    const sideSql = side === 'books' ? " AND COALESCE(a.kind, '') LIKE 'books-%'" : side === 'comics' ? " AND COALESCE(a.kind, '') NOT LIKE 'books-%'" : '';
+    const rows = db.prepare(`SELECT a.*, u.username FROM ai_usage a LEFT JOIN users u ON u.id = a.user_id WHERE a.day >= ?${sideSql} ORDER BY a.id`).all(since);
     const byUser = {};   // by day, by model and cost split live in Settings › AI Models › Usage & results (2026-10-23)
     let total = { questions: 0, errors: 0, cost: 0, input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, escalated: 0, web_searches: 0, model_calls: 0 };
     const recent = [];
@@ -2444,11 +2449,11 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
       const cost = estCost(r);
       const add = (map, key) => {
         const o = map[key] || (map[key] = { key, questions: 0, errors: 0, cost: 0, tokens: 0 });
-        if (r.ok) o.questions++; else o.errors++;
+        if (!r.ok) o.errors++; else if (!['books-notes', 'books-review'].includes(r.kind)) o.questions++;
         o.cost += cost; o.tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
       };
       add(byUser, r.username || r.user_id || '?');
-      if (r.ok) total.questions++; else total.errors++;
+      if (!r.ok) total.errors++; else if (!['books-notes', 'books-review'].includes(r.kind)) total.questions++;
       total.cost += cost; total.input_tokens += r.input_tokens || 0; total.output_tokens += r.output_tokens || 0;
       total.cache_read += r.cache_read || 0; total.escalated += r.escalated || 0; total.web_searches += r.web_searches || 0;
       total.cache_write += r.cache_write || 0; total.model_calls += r.model_calls || 0;
@@ -2458,13 +2463,15 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
         cost: Math.round(cost * 10000) / 10000, error: r.error || undefined });
     }
     const round = o => ({ ...o, cost: Math.round(o.cost * 10000) / 10000 });
+    // A rating's side: its answer's kind (the bookseller's thumbs-down pages also start "books:").
+    const fbSql = side === 'books' ? " AND f.usage_id IN (SELECT id FROM ai_usage WHERE COALESCE(kind, '') LIKE 'books-%')" : side === 'comics' ? " AND f.usage_id NOT IN (SELECT id FROM ai_usage WHERE COALESCE(kind, '') LIKE 'books-%')" : '';
     res.json({ days, since, total: round(total), by_user: Object.values(byUser).map(round), recent: recent.reverse().slice(0, 50), settings: cfg(),
       month_cost: Math.round(monthCost() * 10000) / 10000,
       feedback: {
-        up: db.prepare(`SELECT COUNT(*) AS n FROM ai_feedback WHERE rating = 1 AND created_at >= ?`).get(since).n,
-        down: db.prepare(`SELECT COUNT(*) AS n FROM ai_feedback WHERE rating = -1 AND created_at >= ?`).get(since).n,
+        up: db.prepare(`SELECT COUNT(*) AS n FROM ai_feedback f WHERE rating = 1 AND created_at >= ?${fbSql}`).get(since).n,
+        down: db.prepare(`SELECT COUNT(*) AS n FROM ai_feedback f WHERE rating = -1 AND created_at >= ?${fbSql}`).get(since).n,
         recent_down: db.prepare(`SELECT f.usage_id, f.question, f.answer, f.page, f.created_at, u.username FROM ai_feedback f LEFT JOIN users u ON u.id = f.user_id
-          WHERE f.rating = -1 ORDER BY f.created_at DESC LIMIT 20`).all(),
+          WHERE f.rating = -1${fbSql} ORDER BY f.created_at DESC LIMIT 20`).all(),
       } });
   });
 

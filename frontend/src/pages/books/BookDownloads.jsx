@@ -339,7 +339,8 @@ export default function BookDownloads() {
     <section aria-label="Book requests">
       {queueError && <BkError onRetry={refresh}>{queueError}</BkError>}
       {!jobs ? !queueError && <BkLoading /> : monitoring ? <BookMonitoring key={kind} kind={kind} groups={groups.filter(g => g.kind===kind)} refresh={refresh} languages={languages}
-        finding={panel==='follow'} initialQuery={params.get('follow')} initialGroup={params.get('group')} onFollowed={() => setPanel('')} /> : tab === 'Requests' ? <BookRequests /> : tab === 'Logs' ? <>
+        finding={panel==='follow'} initialQuery={params.get('follow')} initialGroup={params.get('group')} onFollowed={() => setPanel('')}
+        onOpen={id => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('group', id); else n.delete('group'); n.delete('follow'); return n; }, { replace: true })} /> : tab === 'Requests' ? <BookRequests /> : tab === 'Logs' ? <>
         <input className="bks-dl-log-search" placeholder="Filter log" aria-label="Filter log" value={logQuery} onChange={e => setLogQuery(e.target.value)} />{
         filteredEvents.length ? <ol className="bks-dl-list">{filteredEvents.map(item => <li key={item.seq} className="bks-dl-row"><div className="bks-dl-copy">
           <small><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time></small>

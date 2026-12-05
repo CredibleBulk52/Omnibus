@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { coverUrl, getJson } from '../booksApi';
 import { SHELVES_CHANGED } from '../shelf/AddToShelf';
+import { AiInfo } from '../../../components/AiInfo';
 import { Jacket, BookCard, useRequested } from '../discover/discoverParts';
 import '../discover/discover.css';
 import './booksAssistant.css';
@@ -38,8 +39,9 @@ export function useBooksellerStatus() {
 }
 
 // What the reader is looking at, from the address (the server turns it into his PAGE line).
-export function booksPageContext(pathname) {
+export function booksPageContext(pathname, search = '') {
   const p = pathname.replace(/\/+$/, '') || '/books';
+  const q = new URLSearchParams(search || '');
   let m;
   if (p === '/books') return { page: 'home' };
   if ((m = p.match(/^\/books\/book\/([^/]+)/))) return { page: 'book', bookId: decodeURIComponent(m[1]) };
@@ -53,6 +55,8 @@ export function booksPageContext(pathname) {
   if (/^\/books\/nonfiction(\/|$)/.test(p)) return { page: 'nonfiction' };
   if (/^\/books\/(library|authors|series|genres)$/.test(p)) return { page: 'library' };
   if (/^\/books\/(admin|report)(\/|$)/.test(p)) return { page: 'admin' };
+  // Downloads: the tab, and the followed series' or author's card that is open (?group=).
+  if (p === '/books/downloads') return { page: 'downloads', tab: q.get('tab') || 'series', ...(q.get('group') ? { followId: q.get('group') } : {}) };
   const first = p.split('/')[2];
   return { page: { 'top-shelf': 'top_shelf', discover: 'discover', shelves: 'shelves', offline: 'offline', downloads: 'downloads', settings: 'settings' }[first] || 'other' };
 }
@@ -82,13 +86,14 @@ const STARTERS = {
   shelves: ['What should I read next from my shelves?', 'Suggest a new shelf for me.'],
   shelf: ['What should I add to this shelf?', 'What should I read next from it?'],
   downloads: ['What does each status mean?'],
+  downloads_follow: ['Is this all the books I should read?', 'Which of these are extras I can skip?', 'What is still missing?'],
   reader: [QUICK_RECAP, FULL_RECAP, "Who's who so far?"],
   reader_quote: ['Who is this?', 'What does this mean?', 'Explain this reference.'],
   reader_end: ['What did you think of this book?', 'What should I read next?', FULL_RECAP],
   reader_later: ['Recap the earlier books in this series.', 'What should I remember before I start?', QUICK_RECAP],
 };
 export function starters(ctx, reader) {
-  const kind = !reader ? ctx.page : reader.quote ? 'reader_quote' : reader.atEnd ? 'reader_end'
+  const kind = !reader ? (ctx.page === 'downloads' && ctx.followId ? 'downloads_follow' : ctx.page) : reader.quote ? 'reader_quote' : reader.atEnd ? 'reader_end'
     : (reader.fraction || 0) < 0.05 && reader.series?.position && String(reader.series.position) !== '1' ? 'reader_later' : 'reader';
   return [...(STARTERS[kind] || ['What can you help me with?']), TOUR];
 }
@@ -123,7 +128,7 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
   const [card, setCard] = useState(null);
   const [requested, addRequested] = useRequested(null);
   const bodyRef = useRef(null), inputRef = useRef(null);
-  const ctx = reader ? { page: 'reader', bookId: reader.bookId } : booksPageContext(location.pathname);
+  const ctx = reader ? { page: 'reader', bookId: reader.bookId } : booksPageContext(location.pathname, location.search);
   const where = reader ? `${reader.title || 'this book'}${reader.chapter ? ` · ${reader.chapter}` : ''}${reader.fraction ? ` · ${Math.round(reader.fraction * 100)}%` : ''}` : WHERE[ctx.page];
 
   // Another book in the reader: its own conversation.
@@ -191,7 +196,7 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
         context,
       });
       setMsgs(m => [...m, { role: 'assistant', content: d.answer, refs: d.refs || [], picks: d.picks || [], proposed_shelf: d.proposed_shelf || null, sources: d.sources || [], route: d.route || '',
-        usage_id: d.usage_id || null, question: q, page: context.page || '' }]);
+        usage_id: d.usage_id || null, ai_request: d.ai_request || null, question: q, page: context.page || '' }]);
       setStatus(s => ({ ...s, used_today: d.used_today, daily_limit: d.daily_limit, unlimited: d.unlimited }));
     } catch (e) {
       setError(e.message);
@@ -323,10 +328,12 @@ function Reply({ msg, onGo, onCard, onRate, onShelfSaved }) {
           })}
         </p>
       )}
-      {msg.usage_id && (
+      {(msg.usage_id || msg.ai_request) && (
         <div className="bks-as-rate" aria-label="Rate this answer">
-          <button type="button" className={msg.rating === 1 ? 'is-on' : ''} onClick={() => onRate(msg.rating === 1 ? 0 : 1)} title="Good answer" aria-pressed={msg.rating === 1}>👍</button>
-          <button type="button" className={msg.rating === -1 ? 'is-on' : ''} onClick={() => onRate(msg.rating === -1 ? 0 : -1)} title="Bad answer (sends the question and answer to the admin)" aria-pressed={msg.rating === -1}>👎</button>
+          {msg.usage_id && <><button type="button" className={msg.rating === 1 ? 'is-on' : ''} onClick={() => onRate(msg.rating === 1 ? 0 : 1)} title="Good answer" aria-pressed={msg.rating === 1}>👍</button>
+          <button type="button" className={msg.rating === -1 ? 'is-on' : ''} onClick={() => onRate(msg.rating === -1 ? 0 : -1)} title="Bad answer (sends the question and answer to the admin)" aria-pressed={msg.rating === -1}>👎</button></>}
+          {/* Admins: the models, calls and cost of this answer (as Comic Book Guy's). */}
+          <AiInfo request={msg.ai_request} />
         </div>
       )}
     </div>
