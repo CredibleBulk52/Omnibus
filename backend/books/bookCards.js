@@ -14,6 +14,8 @@ const { minutesFor, ensureColumns } = require('./wordCount');
 const MAX = 60;
 const WORDS_PER_PAGE = 275;
 const READABLE = new Set(['epub', 'azw3', 'mobi', 'pdf']);
+// Listen (2026-12-05): a book with an audio copy (the Audiobooks stream adds them).
+const { AUDIO_FORMATS } = require('./names');
 const plain = html => String(html || '').replace(/<br\s*\/?>|<\/p>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
 // The first sentences, to about `max` characters, ending at a sentence when one ends late enough.
@@ -50,7 +52,7 @@ function createBookCards({ db, topShelf = null }) {
       id, title: b.title, authors: q.authors.all(id).map(a => a.name),
       series: s ? { id: s.id, name: s.name, position: s.position ?? null } : null,
       synopsis: synopsisOf(b.description), pages: b.pages || null, words, minutes, estimate: words ? 'words' : minutes ? 'pages' : null,
-      readable: q.formats.all(id).some(f => READABLE.has(f.f)), progress,
+      readable: q.formats.all(id).some(f => READABLE.has(f.f)), listenable: q.formats.all(id).some(f => AUDIO_FORMATS.has(f.f)), progress,
       awards: { total: awards.length, won: awards.filter(a => a.result === 'won').length,
         list: awards.slice(0, 3).map(a => ({ short: a.short, name: a.name, year: a.year, result: a.result, ...(a.series ? { series: a.series.name } : {}) })) },
       adaptations: { total: adaptations.length, list: adaptations.slice(0, 3).map(a => ({ title: a.title, kind: a.kind, year: a.year })) },

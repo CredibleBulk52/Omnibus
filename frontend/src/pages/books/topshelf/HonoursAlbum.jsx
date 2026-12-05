@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ReadButton, { canReadBook } from '../reader/ReadButton';
 import NightstandButton from '../shelf/NightstandButton';
+import NominateButton from '../club/NominateButton';
+import ListenButton, { canListenBook } from '../reader/ListenButton';
 import { SHELVES_CHANGED } from '../shelf/AddToShelf';
 import { BookCover } from '../BookCard';
 import { Bookcase } from '../shelves';
@@ -53,14 +55,15 @@ export function SpotlightReading({ entry, awards = [] }) {
   const named = entry.series && !seriesDescription && volume.title.trim().toLowerCase() !== entry.title.trim().toLowerCase();
   const summary = description ? ((named ? volume.title + ' — ' : '') + description)
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : metadata ? '' : null;
-  const nightstand = <NightstandButton bookId={volume.id} info={shelves} />;
+  // Read and Listen first; the Nightstand and the book club second (user, 2026-12-05).
+  const secondary = <div className="bks-read-secondary"><NightstandButton bookId={volume.id} info={shelves} /><NominateButton bookId={volume.id} title={volume.title} /></div>;
   const long = summary?.length > 340;
   const text = long && !expanded ? summary.slice(0, 335).replace(/\s+\S*$/, '') + '…' : summary;
   return <>
-    {(canReadBook(metadata) || shelves?.shelves?.some(s => s.kind === 'nightstand')) && <div className="hr-book-actions">
-      <div className="bks-read-row">{canReadBook(metadata)
-        ? <ReadButton book={volume}>{nightstand}</ReadButton>
-        : nightstand}</div>
+    {(canReadBook(metadata) || canListenBook(metadata) || shelves?.shelves?.some(s => s.kind === 'nightstand')) && <div className="hr-book-actions">
+      <div className="bks-read-row">
+        {canReadBook(metadata) ? <ReadButton book={volume}><ListenButton book={{ ...metadata, id: volume.id }} /></ReadButton> : <ListenButton book={{ ...metadata, id: volume.id }} />}
+        {secondary}</div>
     </div>}
     <p className="hr-synopsis">{text || (summary === null ? 'Loading synopsis…' : 'No synopsis in your library yet.')}</p>
     {long && <button className="hr-read-more" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

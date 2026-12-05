@@ -789,16 +789,20 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   font: 700 11px/20px var(--bk-sans); text-align: center; }
 /* Read / Continue reading on a book's page (2026-12-01, the reader) */
 .bks-read-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 22px; }
-/* The Read button, large (user, 2026-12-02: "much larger"); the Nightstand beside it, second only to it. */
+/* The Read button, large (user, 2026-12-02: "much larger"), and Listen beside it (audiobooks, 2026-12-05). The Nightstand
+   and Nominate for book club are secondary (user, 2026-12-05): a smaller row under them. */
 .bks-read-btn { min-height: 56px; padding: 14px 40px; border-radius: 10px; font-size: 19px; letter-spacing: .01em; box-shadow: 0 6px 18px #0006; }
-.bks-btn.bks-nightstand-btn { min-height: 56px; padding: 12px 22px; border-radius: 10px; border-color: var(--bk-gilt, var(--bk-line-strong)); background: #0000002e; font-size: 16px; font-weight: 600; }
+.bks-read-secondary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex-basis: 100%; }
+.bks-read-secondary:empty { display: none; }
+.bks-btn.bks-nightstand-btn { min-height: 42px; padding: 8px 16px; border-radius: 9px; border-color: var(--bk-gilt, var(--bk-line-strong)); background: #0000002e; font-size: 14px; font-weight: 600; }
 .bks-btn.bks-nightstand-btn.is-on { border-color: var(--bk-accent); color: var(--bk-accent); background: #00000038; }
 .bks-shell a.bks-nightstand-btn.is-on { color: var(--bk-accent); }
+.bks-shell a.bks-nightstand-btn { text-decoration: none; }
 .bks-nightstand-series { font-size: 13px; }
 .bks-nightstand-note { flex-basis: 100%; color: var(--bk-soft); font-size: 13px; }
 @media (max-width: 640px) {
   .bks-read-btn { flex: 1 1 100%; justify-content: center; min-height: 52px; font-size: 18px; }
-  .bks-btn.bks-nightstand-btn { min-height: 46px; font-size: 15px; }
+  .bks-btn.bks-nightstand-btn { min-height: 42px; font-size: 14px; }
 }
 /* The reader's own shelves this book is on (2026-12-02), under the authors. */
 .bks-on-shelves { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; font-size: 13px; }

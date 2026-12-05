@@ -5,6 +5,8 @@ import { getJson } from '../booksApi';
 import { booksLayer } from './BookMenu';
 import AddToShelf, { SHELVES_CHANGED } from './AddToShelf';
 import NightstandButton from './NightstandButton';
+import NominateButton from '../club/NominateButton';
+import ListenButton from '../reader/ListenButton';
 import { peekCard, knownCard, forgetCards, duration } from './peekData';
 import './bookPeek.css';
 
@@ -90,7 +92,9 @@ function Card({ id, title, anchor, onEnter, onLeave, onClose, onHold }) {
         {p && !p.finished && p.fraction > 0 && <div className="bks-peek-bar" aria-hidden="true"><i style={{ width: `${Math.round(p.fraction * 100)}%` }} /></div>}
         <div className="bks-peek-actions">
           {c.readable && <button type="button" className="bks-btn bks-btn-primary" onClick={() => { onClose(); navigate(`/books/read/${encodeURIComponent(id)}`); }}>{readLabel}</button>}
+          <ListenButton book={{ id, listenable: !!c.listenable }} className="bks-btn bks-btn-primary" onGo={onClose} />
           {shelves && <NightstandButton bookId={id} info={shelves} onChanged={changed} />}
+          <NominateButton bookId={id} title={c?.title || title} className="bks-btn" onOpen={() => onHold(true)} onClose={() => onHold(false)} />
           <button type="button" className="bks-btn" onClick={() => { onHold(true); setAdding(true); }}>＋ Shelf…</button>
         </div>
       </>}

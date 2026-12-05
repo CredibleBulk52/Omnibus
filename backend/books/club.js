@@ -363,8 +363,12 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     due();
     const cur = readRow('current'), open = openRound();
     // Members only (a reader not in the club gets no Home card).
+    // books: the library books already the club's, for the Nominate buttons: pool | reading (current or next) | read (past).
+    const books = {};
+    for (const r of db.prepare("SELECT book_id FROM book_club_pool WHERE status = 'pool' AND book_id IS NOT NULL").all()) books[r.book_id] = 'pool';
+    for (const r of db.prepare("SELECT p.book_id, r.status FROM book_club_reads r JOIN book_club_pool p ON p.id = r.pool_id WHERE p.book_id IS NOT NULL").all()) books[r.book_id] = r.status === 'done' ? (books[r.book_id] || 'read') : 'reading';
     return { name: settings().name, member: isMember(user), current: cur ? entryOf(poolRow(cur.pool_id), user, false) : null, meeting: meetingOf(nextMeeting(), user),
-      round: open ? { method: open.method, closesAt: open.closes_at || null } : null };
+      round: open ? { method: open.method, closesAt: open.closes_at || null } : null, books };
   }));
 
   // Leave (a member). Joining is a host's choice (stage 2).
