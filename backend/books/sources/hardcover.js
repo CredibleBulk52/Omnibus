@@ -26,6 +26,12 @@ function createHardcover({ lane, token = () => '' }) {
     const r = await lane.request('hardcover', { url: ENDPOINT, method: 'POST', key, noCache, keep, headers: { 'Content-Type': 'application/json', authorization: a },
       body: JSON.stringify({ query, variables }) });
     if (r.status === 401) return { error: 'Hardcover refused the token (expired or wrong)' };
+    // Left alone after refusals, or its daily allowance spent (lane.js): say until when.
+    if (r.status === 429 && r.resting) {
+      const until = lane.stats?.bySource?.hardcover?.restingUntil, d = lane.dailyOf?.('hardcover');
+      const when = until && Date.parse(until) > Date.now() ? new Date(until).toLocaleString() : d ? new Date(d.resetAt).toLocaleString() : null;
+      return { error: `Hardcover answered 429: ${r.reserved ? 'the rest of today\'s requests are kept for your own lookups' : d && d.remaining <= 0 ? 'today\'s requests are used up' : 'too many requests'}${when ? `; Omnibus asks again after ${when}` : ''}` };
+    }
     if (r.status !== 200) {
       const reason = r.body?.error;
       return { error: `Hardcover answered ${r.status}${typeof reason === 'string' ? ': ' + reason.slice(0, 300) : ''}` };
@@ -36,7 +42,7 @@ function createHardcover({ lane, token = () => '' }) {
   // The full query first, then the small one.
   async function ask(name, full, small, variables) {
     let r = await gql(full, variables, `${name}:full:${JSON.stringify(variables)}`);
-    if (r.error && !/token|No Hardcover/.test(r.error)) { problems.push(`${name}: ${r.error}`); r = await gql(small, variables, `${name}:small:${JSON.stringify(variables)}`); }
+    if (r.error && !/token|No Hardcover|answered 429/.test(r.error)) { problems.push(`${name}: ${r.error}`); r = await gql(small, variables, `${name}:small:${JSON.stringify(variables)}`); }
     return r;
   }
 

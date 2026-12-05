@@ -353,9 +353,11 @@ export function BookSourcesUsage() {
               <div><dt>Requests, last 24 h</dt><dd>{x.last24h.toLocaleString()}</dd></div>
               <div><dt>Answers kept</dt><dd>{x.kept.toLocaleString()}</dd></div>
               <div><dt>Since start</dt><dd>{x.sinceStart.requests.toLocaleString()} asked · {x.sinceStart.cached.toLocaleString()} cached</dd></div>
+              {x.daily && <div><dt>Today</dt><dd>{x.daily.remaining.toLocaleString()}{x.daily.limit ? ` of ${x.daily.limit.toLocaleString()}` : ''} left · resets {new Date(x.daily.resetAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</dd></div>}
+              {x.restingUntil && <div><dt>Resting</dt><dd>until {new Date(x.restingUntil).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</dd></div>}
               <div><dt>Problems</dt><dd>{x.sinceStart.errors || x.sinceStart.slowDowns ? `${plural(x.sinceStart.errors, 'error')}${x.sinceStart.slowDowns ? ` · asked to slow down ${x.sinceStart.slowDowns}×` : ''}` : 'None'}</dd></div>
             </dl>
-            <p className="bka-usage-limit">{x.limit}</p>
+            <p className="bka-usage-limit">{x.limit}{x.daily?.reserve ? `. Background work (Discover, Most Read, follow checks, overnight lookups) stops at ${x.daily.reserve.toLocaleString()} left, keeping the rest for your own lookups.` : ''}</p>
             {x.lastError && <p className="bka-usage-err">Last error {ago(x.lastError.at)}: {x.lastError.message}</p>}
           </div>
         ))}

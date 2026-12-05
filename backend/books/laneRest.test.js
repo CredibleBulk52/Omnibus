@@ -78,3 +78,35 @@ test('background work waits behind the reader\'s requests and is spaced to 15 a 
   assert.deepEqual(x.order, ['https://h/bg1', 'https://h/fg', 'https://h/bg2', 'https://h/bg3'], 'the reader before the background work still waiting');
   assert.ok(x.slept >= 2 * 4000, `background spaced (${x.slept} ms slept)`);
 });
+
+test('Hardcover\'s daily allowance: read from its headers; background work stops at the reserve; spent → rest until the reset', async () => {
+  const { dailyOf, RESERVE } = require('./sources/lane');
+  const now = Date.parse('2026-12-05T20:00:00Z');
+  const h = o => k => o[k] ?? null;
+  assert.deepEqual(dailyOf(h({ ratelimit: '"Free";r=8;t=0, "daily";r=4231;t=3600', 'ratelimit-policy': '"Free";q=60;w=60;burst=10, "daily";q=5000;w=86400' }), now),
+    { limit: 5000, remaining: 4231, resetAt: now + 3600000 });
+  assert.deepEqual(dailyOf(h({ 'x-ratelimit-daily-remaining': '12', 'x-ratelimit-daily-limit': '5000', 'x-ratelimit-daily-reset': String(Date.parse('2026-12-06T00:00:00Z') / 1000) }), now),
+    { limit: 5000, remaining: 12, resetAt: Date.parse('2026-12-06T00:00:00Z') });
+  assert.equal(dailyOf(h({}), now), null);
+
+  const db = new Database(':memory:'); initBooksSchema(db);
+  let t = now; const logs = [];
+  let left = RESERVE.hardcover + 1;
+  const L = createLookupLane({ db, now: () => t, sleep: async ms => { t += ms; }, logger: { warn: (...a) => logs.push(a[1]), info: (...a) => logs.push(a[1]) },
+    fetchImpl: async () => { left--; const status = left < 0 ? 429 : 200; return { status, text: async () => '{}',
+      headers: { get: k => ({ ratelimit: `"daily";r=${Math.max(0, left)};t=14400`, 'ratelimit-policy': '"daily";q=5000;w=86400' })[k] ?? null } }; } });
+  assert.equal((await background(() => L.request('hardcover', { url: 'h/1', noCache: true }))).status, 200, `${RESERVE.hardcover} left after it`);
+  const held = await background(() => L.request('hardcover', { url: 'h/2', noCache: true }));
+  assert.deepEqual([held.status, held.reserved], [429, true], 'background work stops at the reserve');
+  assert.match(logs.at(-1), /1000 requests left today, kept for your own lookups/);
+  assert.equal((await L.request('hardcover', { url: 'h/3', noCache: true })).status, 200, 'the reader\'s own still go');
+  assert.equal(L.stats.bySource.hardcover.daily.remaining, RESERVE.hardcover - 1);
+  // Spent: the next answer is 429 with nothing left; rest until the reset, no minute-long retry.
+  left = 0;
+  const r = await L.request('hardcover', { url: 'h/4', noCache: true });
+  assert.deepEqual([r.status, r.resting], [429, true]);
+  assert.match(logs.at(-1), /Hardcover has used its 5,000 requests for today/);
+  assert.equal(L.isResting('hardcover'), true);
+  t += 4 * 3600000 + 61000;
+  assert.equal(L.isResting('hardcover'), false, 'free again after the reset');
+});

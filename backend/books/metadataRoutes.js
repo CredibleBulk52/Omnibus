@@ -545,14 +545,16 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
   // cached answers, errors and slow-downs are counted since the server started.
   app.get('/api/admin/bookshelf/sources/usage', requireAdmin, (req, res) => {
     const contact = !!getSetting('openlibrary_contact');
-    const limits = { openlibrary: contact ? '3 requests a second (contact set)' : '1 request a second (add a contact for 3)', hardcover: '60 requests a minute (your token)',
+    const limits = { openlibrary: contact ? '3 requests a second (contact set)' : '1 request a second (add a contact for 3)', hardcover: '60 requests a minute and a daily allowance (5,000 on Hardcover\'s free plan), resetting at midnight UTC',
       google: getSetting('google_books_api_key') ? 'Daily quota of your key; 1 request a second here' : 'Shared low quota without a key; 1 request a second here' };
     const ready = { openlibrary: true, hardcover: !!getSetting('hardcover_api_token'), google: true };
     const q = db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN fetched_at > datetime('now', '-1 day') THEN 1 ELSE 0 END) AS day, MAX(fetched_at) AS last FROM book_lookup_cache WHERE source = ?");
     const sources = ['openlibrary', 'hardcover', 'google'].map(id => {
       const k = q.get(id), s = lane.stats?.bySource?.[id] || {};
       return { id, name: lane.NAMES?.[id] || id, ready: ready[id], limit: limits[id], last24h: k.day || 0, kept: k.n || 0, lastAnswer: k.last || null,
-        sinceStart: { requests: s.requests || 0, cached: s.cached || 0, errors: s.errors || 0, slowDowns: s.slowDowns || 0 }, lastError: s.lastError || null };
+        sinceStart: { requests: s.requests || 0, cached: s.cached || 0, errors: s.errors || 0, slowDowns: s.slowDowns || 0 }, lastError: s.lastError || null,
+        // Hardcover's day, as its last answer gave it (lane.js, 2026-12-05); restingUntil while it is left alone.
+        daily: s.daily || null, restingUntil: s.restingUntil && Date.parse(s.restingUntil) > Date.now() ? s.restingUntil : null };
     });
     res.json({ sources, cacheDays: 30 });
   });
