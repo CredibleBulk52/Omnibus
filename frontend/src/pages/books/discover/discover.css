@@ -115,6 +115,8 @@
 .bks-dc-shelf-head { margin:0;padding:14px clamp(14px,1.8vw,28px);border-bottom:1px solid #e7cda723; }
 .bks-dc-shelf-head h3 { font-size:clamp(1.05rem,1.4vw,1.5rem); }
 .bks-dc-row { padding:18px clamp(14px,1.8vw,28px);grid-auto-columns:clamp(110px,9vw,164px);gap:clamp(14px,1.6vw,26px); }
+/* Snapping lines the first book up with the padding, not the shelf's edge (else the row opens scrolled by it). */
+.bks-dc-row { scroll-padding-inline: clamp(14px,1.8vw,28px); }
 .bks-dc-ledge { margin:0; }
 .bks-dc-shelf-tools .bks-dc-tool { color:var(--bk-paper);border-color:#aa936a78;background:#14181666; }
 @media(max-width:760px) {
