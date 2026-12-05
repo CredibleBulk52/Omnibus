@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, Link, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { getUser, isAdmin, doLogout, useAppSettings } from '../../App';
 import BookDownloads from './BookDownloads';
-import { chosenSide, chooseSide, loadBooksFonts } from '../../components/sideChoice';
+import { chosenSide, chooseSide, accountSide, loadBooksFonts } from '../../components/sideChoice';
 import BooksHomePage from './BooksHomePage';
 import BooksLibrary from './BooksHome';
 import BookDetail from './BookDetail';
@@ -168,10 +168,11 @@ function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
         <BooksBrand />
         <button type="button" className="bks-iconbtn bks-sidebar-close" aria-label="Close menu" onClick={onClose}><BkIcon name="close" /></button>
       </div>
-      <nav className="bks-side" aria-label="Side">
+      {/* A Books-only account (2026-12-05) has no other side to switch to. */}
+      {!accountSide() && <nav className="bks-side" aria-label="Side">
         <Link to="/" onClick={() => chooseSide('comics')}>Comics</Link>
         <span aria-current="page">Books</span>
-      </nav>
+      </nav>}
       <LibrarySwitch library={library} onLibrary={onLibrary} />
       <nav className="bks-sidenav" aria-label="Books sections">
         {groups.map(([label, items]) => (
@@ -238,7 +239,7 @@ function BooksTopbar({ onMenu }) {
           {menu && (
             <div className="bks-menu" role="menu">
               <div className="bks-menu-who"><strong>{user.username}</strong><span>{user.role}</span></div>
-              <Link role="menuitem" to="/" onClick={() => chooseSide('comics')}>Switch to Comics</Link>
+              {!accountSide() && <Link role="menuitem" to="/" onClick={() => chooseSide('comics')}>Switch to Comics</Link>}
               {isAdmin() && <Link role="menuitem" to="/books/admin">Books library</Link>}
               {isAdmin() && <Link role="menuitem" to="/books/settings">Settings</Link>}
               <button type="button" role="menuitem" className="bks-menu-out" onClick={() => doLogout(navigate)}>Sign out</button>

@@ -546,7 +546,9 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
     const ws = words(q);
     if (!ws.length) return [];
     const where = ws.map(() => 'lower(name) LIKE ?').join(' AND ');
-    const rows = db.prepare(`SELECT id, name, year FROM scanned_series WHERE ${where} LIMIT 300`).all(...ws.map(w => `%${w}%`));
+    // A user limited to some Comics libraries (userAccess.js, 2026-12-05): only theirs.
+    const lim = require('./userAccess').sqlIn('comics', 'library_id');
+    const rows = db.prepare(`SELECT id, name, year FROM scanned_series WHERE ${where}${lim.sql} LIMIT 300`).all(...ws.map(w => `%${w}%`), ...lim.args);
     const qn = ws.join(' ');
     rows.sort((a, b) => {
       const an = words(a.name).join(' ') === qn ? 0 : 1, bn = words(b.name).join(' ') === qn ? 0 : 1;
@@ -1232,7 +1234,8 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
           break;
         }
         case 'series_index': {
-          const n = db.prepare('SELECT COUNT(*) AS n FROM scanned_series').get().n;
+          const lim = require('./userAccess').sqlIn('comics', 'library_id');
+          const n = db.prepare(`SELECT COUNT(*) AS n FROM scanned_series WHERE 1=1${lim.sql}`).get(...lim.args).n;
           L.push(`Series page: browsing all ${n} series in the library${ctx.q ? `, filtered by "${ctx.q}"` : ''}.`);
           break;
         }

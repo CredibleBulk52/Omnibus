@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import OmnibusLogo from './OmnibusLogo';
-import { chooseSide, loadBooksFonts } from './sideChoice';
+import { accountSide, chooseSide, homeOf, loadBooksFonts } from './sideChoice';
 import { getUser, doLogout } from '../App';
 import wood from '../pages/books/assets/wood-dark-oak.jpg';
 import './sidePicker.css';
@@ -13,6 +13,9 @@ export default function SidePicker() {
   const user = getUser();
   useEffect(() => { document.title = 'Omnibus'; loadBooksFonts(); }, []);
   const pick = side => () => chooseSide(side);
+  // An account limited to one side goes straight there (2026-12-05).
+  const only = accountSide();
+  if (only) { chooseSide(only); return <Navigate to={homeOf(only)} replace />; }
   return (
     <div className="sp-page">
       <main className="sp-main">

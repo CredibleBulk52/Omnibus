@@ -24,7 +24,7 @@ function handler(marker, globals = {}) {
   assert.ok(start >= 0 && end > start);
   let route;
   const register = (...args) => {route = args.at(-1)};
-  vm.runInNewContext(source.slice(start,end+4), {app:{post:register,get:register,patch:register}, requireAdmin(){},requireAuth(){},authSecurity:security,logger:{error(){},warn(){}},loginLimiter:security.createLoginLimiter(),...globals});
+  vm.runInNewContext(source.slice(start,end+4), {app:{post:register,get:register,patch:register}, requireAdmin(){},requireAuth(){},authSecurity:security,logger:{error(){},warn(){}},loginLimiter:security.createLoginLimiter(),userAccess:null,...globals});
   return route;
 }
 function signed(payload, header = {alg:'HS256',typ:'JWT'}) {
@@ -149,6 +149,7 @@ test('central API guard blocks non-admins on mixed-case admin, debug and import 
   vm.runInNewContext(source.slice(start, end + 4), {
     app: {use: (prefix, middleware) => { assert.equal(prefix, '/api'); guard = middleware; }},
     readerSecurity: {READER_IMAGE: /never-match/},
+    userAccess: {scope: (req, res, next) => next()},   // the side and libraries step (userAccess.js, tested there)
     requireAuth: authenticate,
     requireAdmin: (req, res, next) => authenticate(req, res, () => req.user.role === 'admin' ? next() : res.status(403).json({error:'Forbidden'}))
   });

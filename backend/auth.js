@@ -90,6 +90,8 @@ module.exports.createAuth = function createAuth(deps) {
   // Download Manager functions: any logged-in user, unless Settings has "Limit downloads" on, in which case
   // admins and the users marked "May download" in People (downloadAccess.js, 2026-12-02).
   const { mayDownload } = require('./downloadAccess').createDownloadAccess({ db, getSetting });
+  // A user's side of the app and libraries (userAccess.js, 2026-12-05): the other side refused, the libraries hidden.
+  const userAccess = require('./userAccess').createUserAccess({ db });
   function requireDownloadAccess(req, res, next) {
     requireAuth(req, res, () => {
       if (!mayDownload(req.user)) return res.status(403).json({ error: 'Downloads are limited to admins and the people an admin allows' });
@@ -118,7 +120,7 @@ module.exports.createAuth = function createAuth(deps) {
     if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_MEDIA_GETS.some(r => r.test(req.path))) return next();
     // Match Express's default case-insensitive routing so mixed-case URLs cannot bypass the admin gate.
     if (ADMIN_API_PREFIXES.some(p => req.path.toLowerCase().startsWith(p))) return requireAdmin(req, res, next);
-    requireAuth(req, res, next);
+    requireAuth(req, res, () => userAccess.scope(req, res, next));
   });
-  return { authTokens, oidcState, jwtSign, jwtVerify, hashPassword, verifyPassword, requestToken, requireAuth, requireAdmin, requireDownloadAccess, mayDownload };
+  return { userAccess, authTokens, oidcState, jwtSign, jwtVerify, hashPassword, verifyPassword, requestToken, requireAuth, requireAdmin, requireDownloadAccess, mayDownload };
 };

@@ -47,7 +47,7 @@ import AchievementsPage from './pages/AchievementsPage';
 // Comics or Books (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): the side picker, and the Books shell, loaded
 // only when Books is opened.
 import SidePicker from './components/SidePicker';
-import { chosenSide, chooseSide } from './components/sideChoice';
+import { chosenSide, chooseSide, accountSide, homeOf, refreshAccount } from './components/sideChoice';
 const BooksShell = React.lazy(() => import('./pages/books/BooksShell'));
 // The Books reader (2026-12-01): full screen, outside the Books shell, like the comics reader.
 const BookReader = React.lazy(() => import('./pages/books/reader/BookReader'));
@@ -141,7 +141,8 @@ function RequireAuth({ children }) {
   const [session, setSession] = useState(null);
   useEffect(() => {
     let active = true;
-    if (token) prepareReaderSession(token).then(status => {
+    // The account is read again too (its side of the app and libraries may have changed, 2026-12-05).
+    if (token) Promise.all([prepareReaderSession(token), refreshAccount(token)]).then(([status]) => {
       if (!active) return;
       if (status === 'invalid') { doLogout(undefined, true); return; }
       if (status === 'ready') loadAppearance(token);
@@ -162,6 +163,14 @@ function RequireAuth({ children }) {
   if (!token) return <Navigate to="/login" state={{ from: loc }} replace />;
   if (session?.token !== token) return <div role="status">Opening your library…</div>;
   return <React.Fragment key={session.status}>{children}</React.Fragment>;
+}
+
+// An account limited to one side (2026-12-05): the other side's pages send it home.
+function SideOnly({ side, children }) {
+  const only = accountSide();
+  if (only) chooseSide(only);   // its one side counts as chosen: no side picker
+  if (only && only !== side) return <Navigate to={homeOf(only)} replace />;
+  return children;
 }
 
 function RequireAdmin({ children }) {
@@ -334,11 +343,11 @@ export default function App() {
             <Routes>
               <Route path="/login"         element={<LoginPage />} />
               <Route path="/auth-callback" element={<AuthCallbackPage />} />
-              <Route path="/read/:bookId"  element={<RequireAuth><ReaderPage /></RequireAuth>} />
+              <Route path="/read/:bookId"  element={<RequireAuth><SideOnly side="comics"><ReaderPage /></SideOnly></RequireAuth>} />
               <Route path="/start"         element={<RequireAuth><SidePicker /></RequireAuth>} />
-              <Route path="/books/read/:id" element={<RequireAuth><React.Suspense fallback={<div className="books-loading" role="status">Opening the book…</div>}><BookReader /></React.Suspense></RequireAuth>} />
-              <Route path="/books/*"       element={<RequireAuth><React.Suspense fallback={<div className="books-loading" role="status">Opening Books…</div>}><BooksShell /></React.Suspense></RequireAuth>} />
-              <Route path="/*"             element={<RequireAuth><Shell /></RequireAuth>} />
+              <Route path="/books/read/:id" element={<RequireAuth><SideOnly side="books"><React.Suspense fallback={<div className="books-loading" role="status">Opening the book…</div>}><BookReader /></React.Suspense></SideOnly></RequireAuth>} />
+              <Route path="/books/*"       element={<RequireAuth><SideOnly side="books"><React.Suspense fallback={<div className="books-loading" role="status">Opening Books…</div>}><BooksShell /></React.Suspense></SideOnly></RequireAuth>} />
+              <Route path="/*"             element={<RequireAuth><SideOnly side="comics"><Shell /></SideOnly></RequireAuth>} />
             </Routes>
           </BrowserRouter>
         </SeriesCacheProvider>
@@ -530,7 +539,7 @@ function TopBar() {
       <button type="button" ref={searchToggle} className="search-toggle" aria-label="Open search" aria-expanded={searchOpen} onClick={() => { setOpen(false); setSearchOpen(true); }}><SearchIcon /><span>Search</span></button>
       <TopbarSearch query={query} setQuery={setQuery} inputRef={searchInput} libraryId={activeLibrary?.id || null}
         onClose={closeSearch} onDone={() => setSearchOpen(false)} icon={<SearchIcon />} />
-      <Link to="/books" className="side-switch" onClick={() => chooseSide('books')} title="Switch to Books"><BooksIcon /><span>Books</span></Link>
+      {!accountSide() && <Link to="/books" className="side-switch" onClick={() => chooseSide('books')} title="Switch to Books"><BooksIcon /><span>Books</span></Link>}
       <div className="toolbar-account"><UserBadge /></div>
     </div>
   );
@@ -582,7 +591,7 @@ function UserBadge() {
             <div style={{ fontSize: '0.85rem', color: 'var(--om-text)', fontWeight: 600 }}>{user.username}</div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>{user.role}</div>
           </div>
-          <div style={dropItemStyle} onClick={() => { setOpen(false); chooseSide('books'); navigate('/books'); }}>Switch to Books</div>
+          {!accountSide() && <div style={dropItemStyle} onClick={() => { setOpen(false); chooseSide('books'); navigate('/books'); }}>Switch to Books</div>}
           <div style={dropItemStyle} onClick={() => { setOpen(false); navigate('/achievements'); }}>Achievements</div>
           <div style={dropItemStyle} onClick={() => { setOpen(false); navigate('/appearance'); }}>Appearance</div>
           <div style={dropItemStyle} onClick={() => { setOpen(false); navigate('/offline'); }}>Offline comics</div>

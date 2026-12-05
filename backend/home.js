@@ -18,13 +18,16 @@ module.exports.registerHome = function registerHome(deps) {
   const getSeriesView = deps.getSeriesView || (() => 'reading');
   if (missing.length) throw new Error(`registerHome: missing ${missing.join(', ')}`);
   const { app, charMapCache, db, fetchAllSeries, getReadingContexts, getSeriesJsonCached, getSeriesRating, mergeSeriesWithJson, parseComicInfo, requireAuth } = deps;
+  // A user limited to some Comics libraries sees only theirs (userAccess.js, 2026-12-05).
+  const access = require('./userAccess');
 
   // ─── HOME SHELF DATA ──────────────────────────────────────────────
   app.get('/api/home', (req, res) => {
     try {
       const { libraryId } = req.query;
-      const libFilter = libraryId ? ' AND ss.library_id = ?' : '';
-      const libParams = libraryId ? [libraryId] : [];
+      const lim = access.sqlIn('comics', 'ss.library_id');
+      const libFilter = (libraryId ? ' AND ss.library_id = ?' : '') + lim.sql;
+      const libParams = [...(libraryId ? [libraryId] : []), ...lim.args];
 
       // Recently added books (scanned_books ordered by last_scanned)
       const recentBooks = db.prepare(`
@@ -35,7 +38,7 @@ module.exports.registerHome = function registerHome(deps) {
 
       // Recently added series
       const recentSeries = db.prepare(`
-        SELECT * FROM scanned_series WHERE 1=1 ${libraryId ? 'AND library_id = ?' : ''}
+        SELECT * FROM scanned_series ss WHERE 1=1 ${libFilter}
         ORDER BY last_scanned DESC LIMIT 20
       `).all(...libParams).map(mergeSeriesWithJson);
 
@@ -69,8 +72,9 @@ module.exports.registerHome = function registerHome(deps) {
     try {
       const readingContexts = getReadingContexts();
       const { libraryId } = req.query;
-      const libFilter = libraryId ? ' AND ss.library_id = ?' : '';
-      const libParams = libraryId ? [libraryId] : [];
+      const lim = access.sqlIn('comics', 'ss.library_id');
+      const libFilter = (libraryId ? ' AND ss.library_id = ?' : '') + lim.sql;
+      const libParams = [...(libraryId ? [libraryId] : []), ...lim.args];
       const userId = req.user?.sub || null;
 
       // Per-series Continue Reading.
@@ -277,7 +281,7 @@ module.exports.registerHome = function registerHome(deps) {
         .map(b => ({ ...b, rating: getSeriesRating(b.seriesId) }));
 
       // Character map — cached for 5 minutes, expensive to rebuild
-      const cacheKey = libraryId || '';
+      const cacheKey = `${libraryId || ''}${access.accessKey('comics')}`;
       const charHit = charMapCache.get(cacheKey);
       let topCharacters;
       if (charHit && (Date.now() - charHit.ts) < 5 * 60 * 1000) {
@@ -305,11 +309,11 @@ module.exports.registerHome = function registerHome(deps) {
       res.set('Cache-Control', 'private, no-store');
 
       // Library stats — fast COUNT queries, library-filtered
-      const statsFilter = libraryId ? 'WHERE library_id = ?' : '';
-      const statsParams = libraryId ? [libraryId] : [];
-      const seriesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_series ${statsFilter}`).get(...statsParams).n;
-      const issuesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_books sb ${libraryId ? 'JOIN scanned_series ss ON ss.id = sb.series_id WHERE ss.library_id = ?' : ''}`).get(...statsParams).n;
-      const readCount   = db.prepare(`SELECT COUNT(*) as n FROM read_progress rp ${libraryId ? 'JOIN scanned_books sb ON sb.id = rp.book_id JOIN scanned_series ss ON ss.id = sb.series_id WHERE rp.completed = 1 AND ss.library_id = ?' : 'WHERE rp.completed = 1'} ${!libraryId && userId ? 'AND rp.user_id = ?' : libraryId && userId ? 'AND rp.user_id = ?' : ''}`).get(...statsParams, ...(userId ? [userId] : [])).n;
+      const seriesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_series ss WHERE 1=1 ${libFilter}`).get(...libParams).n;
+      const issuesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_books sb JOIN scanned_series ss ON ss.id = sb.series_id WHERE 1=1 ${libFilter}`).get(...libParams).n;
+      const readCount   = lim.sql || libraryId
+        ? db.prepare(`SELECT COUNT(*) as n FROM read_progress rp JOIN scanned_books sb ON sb.id = rp.book_id JOIN scanned_series ss ON ss.id = sb.series_id WHERE rp.completed = 1 ${libFilter} ${userId ? 'AND rp.user_id = ?' : ''}`).get(...libParams, ...(userId ? [userId] : [])).n
+        : db.prepare(`SELECT COUNT(*) as n FROM read_progress rp WHERE rp.completed = 1 ${userId ? 'AND rp.user_id = ?' : ''}`).get(...(userId ? [userId] : [])).n;
 
       res.json({ inProgress: inProgress.map(book => ({ ...book, pagesCount: book.comicinfo ? (parseComicInfo(book.comicinfo).pageCount || null) : null })), recentlyReleased: recentlyReleasedDeduped, topCharacters, stats: { seriesCount, issuesCount, readCount } });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -364,7 +368,7 @@ module.exports.registerHome = function registerHome(deps) {
       // Cached indefinitely — charMapCache is cleared by invalidateSeriesCache()
       // at the end of every library scan, so the pool rebuilds exactly when new
       // series might have been added and never expires mid-session.
-      const cacheKey = (libraryId || '') + ':charpool';
+      const cacheKey = (libraryId || '') + access.accessKey('comics') + ':charpool';
       const poolHit = charMapCache.get(cacheKey);
       let charPool;
       if (poolHit) {

@@ -11,6 +11,8 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   const missing = NEEDS.filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`registerUserRoutes: missing ${missing.join(', ')}`);
   const { achievements, app, authSecurity, authTokens, axios, db, getSetting, hashPassword, jwtSign, logger, OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI, oidcState, readerSecurity, requestToken, requireAdmin, requireAuth, verifyPassword } = deps;
+  // Who sees what (userAccess.js, 2026-12-05): a side of the app and libraries, set in Settings › People. Optional.
+  const userAccess = deps.userAccess || null;
   // ─── Auth routes ──────────────────────────────────────────────────
 
   // POST /api/auth/login — local username/password login
@@ -38,7 +40,7 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
       db.prepare("UPDATE users SET last_login = datetime('now') WHERE id = ?").run(user.id);
       const token = jwtSign({ sub: user.id });
       res.set('Cache-Control', 'no-store');
-      res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role } });
+      res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role, ...(userAccess ? { access: userAccess.view(user.id) } : {}) } });
     } catch (e) {
       logger.error('auth', 'Local login failed', { error: e.message });
       res.status(500).json({ error: 'Unable to sign in' });
@@ -81,6 +83,8 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
     const { password_hash, ...out } = user;
     // An admin still on the first-run password (admin / admin) is told so on Home (2026-11-11).
     if (out.role === 'admin' && out.username === 'admin' && password_hash) { try { out.default_password = await verifyPassword('admin', password_hash); } catch {} }
+    // The user's own side and libraries, so the pages follow them ({ side, comics, books }; null: every library).
+    if (userAccess) out.access = userAccess.view(out.id);
     res.json(out);
   });
 
@@ -175,7 +179,7 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
     const users = db.prepare(
       'SELECT id, username, email, role, can_download, authentik_id, created_at, last_login FROM users ORDER BY created_at ASC'
     ).all();
-    res.json(users);
+    res.json(userAccess ? users.map(u => ({ ...u, access: userAccess.view(u.id) })) : users);
   });
 
   // POST /api/users — create local user
@@ -198,16 +202,19 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   // PATCH /api/users/:id — update role, email, password, username; canDownload: the user may download while downloads
   // are limited (downloadAccess.js, 2026-12-02; read on every request, so no session is ended by it)
   app.patch('/api/users/:id', requireAdmin, async (req, res) => {
-    const { role, email, password, username, canDownload } = req.body || {};
+    const { role, email, password, username, canDownload, access } = req.body || {};
     if ((role !== undefined && !['admin', 'user'].includes(role)) || (canDownload !== undefined && typeof canDownload !== 'boolean') ||
         (username !== undefined && !authSecurity.validCredentials(username, 'validation')) ||
         (password !== undefined && password !== '' && !authSecurity.validCredentials('validation', password)) ||
         (email !== undefined && (typeof email !== 'string' || email.length > 320))) {
       return res.status(400).json({ error: 'Invalid account fields' });
     }
+    if (access !== undefined && (!userAccess || !access || typeof access !== 'object' || Array.isArray(access))) return res.status(400).json({ error: 'Invalid access' });
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     try {
+      // access: { side?, comics?, books? } (userAccess.set checks it); read on every request, so no session is ended.
+      if (access) { try { userAccess.set(user.id, access); } catch (e) { return res.status(e.status || 500).json({ error: e.message }); } }
       const hash = password ? await hashPassword(password) : null;
       db.transaction(() => {
         if (role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, user.id);
@@ -229,6 +236,7 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
     if (req.params.id === req.user.sub) return res.status(400).json({ error: 'Cannot delete your own account' });
     db.prepare('DELETE FROM user_appearance WHERE user_id = ?').run(req.params.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
+    if (userAccess) { db.prepare('DELETE FROM user_libraries WHERE user_id = ?').run(req.params.id); userAccess.forget(req.params.id); }
     res.json({ ok: true });
   });
   return {};

@@ -1915,7 +1915,15 @@ function mergeSeriesWithJson(series) {
 }
 
 // ─── Fetch all series from local scanner DB (replaces Komga fetch) ─
+// A user limited to some libraries (userAccess.js, 2026-12-05) gets only theirs, from every caller (lists, search, Home,
+// Comic Book Guy's tools); the cache keeps the whole set. A library the user may not see gives nothing.
 function fetchAllSeries(libraryId, search, tag) {
+  const ua = auth.userAccess;
+  if (libraryId && !ua.opens('comics', libraryId)) return [];
+  if (!ua.allowed('comics')) return fetchSeriesRows(libraryId, search, tag);
+  return ua.narrow('comics', fetchSeriesRows(libraryId, search, tag));
+}
+function fetchSeriesRows(libraryId, search, tag) {
   const cacheKey = getSeriesCacheKey(libraryId);
   if (!search && !tag) {
     const hit = seriesCache.get(cacheKey);
@@ -6246,7 +6254,7 @@ require('./weeklyReleases').registerWeeklyReleases({ app, cvApiGet, db, DB_BACKU
 
 
 // ─── Accounts and People routes: userRoutes.js (shared core, step 0a, 2026-11-25); achievements is created further down ───
-require('./userRoutes').registerUserRoutes({ achievements: { bump: (...a) => achievements?.bump(...a) }, app, authSecurity, authTokens: auth.authTokens, axios, db,
+require('./userRoutes').registerUserRoutes({ achievements: { bump: (...a) => achievements?.bump(...a) }, app, authSecurity, authTokens: auth.authTokens, userAccess: auth.userAccess, axios, db,
   getSetting: (...a) => getSetting(...a), hashPassword: auth.hashPassword, jwtSign: auth.jwtSign, logger, OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI,
   oidcState: auth.oidcState, readerSecurity, requestToken: auth.requestToken, requireAdmin, requireAuth, verifyPassword: auth.verifyPassword });
 

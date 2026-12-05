@@ -191,7 +191,10 @@ function createSearch({ db, fetchAllSeries, mergeSeriesWithJson, creatorsCache }
       .map(l => ({ id: l.id, name: l.name, visibility: l.visibility, mine: l.owner_id === userId, score: bestScore(l.name, p) })).filter(l => l.score >= 40)
       .sort((a, b) => b.score - a.score).slice(0, 20);
 
-    return { query: p, series, books, issues, events, runs, lists };
+    // Issues only from the series this request may see (fetchAllSeries narrows to a limited user's libraries;
+    // userAccess.js, 2026-12-05).
+    const seen2 = id => allById.has(id);
+    return { query: p, series, books: books.filter(b => seen2(b.series_id)), issues: issues.filter(i => seen2(i.series_id)), events, runs, lists };
   }
 
   // The best few hits across every kind, for the top bar's suggestions.

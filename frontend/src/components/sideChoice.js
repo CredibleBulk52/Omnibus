@@ -13,6 +13,24 @@ export function forgetSide() {
   try { sessionStorage.removeItem(KEY); } catch {}
 }
 
+// An account limited to one side (Settings › People, 2026-12-05; claude/USER_ACCESS.md): 'comics' or 'books', or null
+// for both. The server refuses the other side; the pages skip the side picker and hide the switch.
+export function accountSide() {
+  try { const s = JSON.parse(localStorage.getItem('omnibus_user'))?.access?.side; return s === 'comics' || s === 'books' ? s : null; } catch { return null; }
+}
+export const homeOf = side => (side === 'books' ? '/books' : '/');
+// The account as the server has it now (an admin may have changed the user's side or libraries): read on opening.
+export async function refreshAccount(token, fetcher = fetch) {
+  try {
+    const r = await fetcher('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) return;
+    const me = await r.json();
+    const was = JSON.parse(localStorage.getItem('omnibus_user') || 'null') || {};
+    const { default_password, ...keep } = me || {};   // eslint-disable-line no-unused-vars
+    localStorage.setItem('omnibus_user', JSON.stringify({ ...was, ...keep }));
+  } catch {}
+}
+
 // The Books side's fonts (Literata, Inter), added once as a stylesheet link. If Google Fonts cannot be reached
 // the page falls back to Georgia / the system font instead of failing.
 export function loadBooksFonts() {

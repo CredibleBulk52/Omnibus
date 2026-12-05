@@ -140,6 +140,8 @@ function create({ db, readingLists }) {
       if (i === -1) continue;                                    // finished
       const book = bookRow.get(o.ids[i]);
       if (!book || (libraryId && String(book.libraryId) !== String(libraryId))) continue;
+      // A user limited to some Comics libraries (userAccess.js, 2026-12-05): no card whose next issue is outside them.
+      if (!require('./userAccess').opens('comics', book.libraryId)) continue;
       out.push({ ...book, page: progress.get(o.ids[i])?.completed ? 0 : (progress.get(o.ids[i])?.page || 0), _activity: row.updated_at,
         fromContext: { key: row.ctx, kind: row.kind, id: row.ref_id, name: o.name, label: o.label, to: o.to, readQs: o.qs,
           position: i + 1, total: o.ids.length, read: o.ids.filter(id => progress.get(id)?.completed).length } });

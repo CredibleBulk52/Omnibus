@@ -413,7 +413,8 @@ module.exports.createLibraryScanner = function createLibraryScanner(deps) {
   // ─── LIBRARIES ────────────────────────────────────────────────────
   app.get('/api/libraries', (req, res) => {
     try {
-      const libs = db.prepare('SELECT * FROM libraries ORDER BY name').all();
+      // A user limited to some Comics libraries sees only theirs (userAccess.js, 2026-12-05).
+      const libs = require('./userAccess').narrow('comics', db.prepare('SELECT * FROM libraries ORDER BY name').all(), l => l.id);
       const result = libs.map(l => {
         const seriesCount = db.prepare('SELECT COUNT(*) as n FROM scanned_series WHERE library_id = ?').get(l.id).n;
         return { ...l, seriesCount };
