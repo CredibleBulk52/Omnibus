@@ -460,3 +460,19 @@ test('cover picked by hand (2026-11-27): one of the found covers, or the files\'
   b = fields(db, 'bp');
   assert.equal(b.cover_file, null, 'the files\' own cover');
 });
+
+// User, 2026-12-05: "description rejected — not the source's own words" mostly on tidies that were already the book's description.
+test('a tidy that is the description already: no line; one that drops praise and rejoins sentences: taken; another book\'s: a plain reason', async t => {
+  const NOW = 'What is a family? Mario Puzo first answered that question, unforgettably, in his landmark bestseller The Godfather; with the creation of the Corleones he forever redefined the concept of blood loyalty. Now, thirty years later, Puzo offers his ultimate vision of the subject in this novel about the Borgias.';
+  const TIDY = 'What is a family? Mario Puzo first answered that question in The Godfather, where the creation of the Corleones redefined the concept of blood loyalty. Thirty years later, Puzo offers his vision of the subject in this novel about the Borgias.';
+  for (const [text, expect] of [[NOW, null], [TIDY, 'tidied'], ['Previously published as A Trail of Fire. Includes two never-published-before short stories from the bestselling author of the Outlander series, for every fan.', /another book/]]) {
+    const { db, E, book, cand } = await setup(t, () => ({ changes: [], description: { action: 'clean', from: 'C1', text } }));
+    await book('fa', 'The Family', 'Mario Puzo', { description: NOW });
+    cand('fa', 'hardcover', 'h1', { title: 'The Family', description: NOW, sure: true });
+    const r = await E.enrichBook('fa');
+    const line = r.log.find(l => l.field === 'description');
+    if (expect === null) assert.equal(line, undefined, 'already clean');
+    else if (expect === 'tidied') { assert.equal(line.status, 'tidied'); assert.equal(fields(db, 'fa').description, TIDY); }
+    else { assert.equal(line.status, 'rejected'); assert.match(line.why, expect); assert.equal(fields(db, 'fa').description, NOW); }
+  }
+});

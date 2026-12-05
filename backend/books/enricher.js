@@ -62,6 +62,7 @@ function verifiedIsbn(isbn, haystack) {
 }
 const words = s => N.titleKey(s).split(' ').filter(w => w.length > 2);
 // How much of a tidied description is the source's own words (a tidy keeps them; a rewrite does not).
+const TIDY_KEEPS = 0.7;
 function overlap(cleaned, source) {
   const src = new Set(words(source)), w = words(cleaned);
   return w.length ? w.filter(x => src.has(x)).length / w.length : 0;
@@ -541,7 +542,12 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const real = v => v && !STD.isPlaceholderDescription(v) && String(v).trim().length >= 80;
         const texts = [fromC?.description, b.description, ...cands.map(c => c.description)].filter(real);
         const source = texts.length ? texts.reduce((best, t) => (overlap(d.text, t) > overlap(d.text, best) ? t : best)) : null;
-        if (d.action === 'clean' && source && overlap(d.text, source) >= 0.8 && N.titleKey(d.text) !== N.titleKey(b.description)) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
+        // (2026-12-05, user: "description rejected — not the source's own words" on 63 of 400 reviews. 57 were word for
+        // word the description the book already had: nothing to change, so no line. The rest dropped praise and rejoined
+        // the sentences, which moves words: a tidy keeps 70% of its words from the source, not 80%.)
+        const same = N.titleKey(d.text) === N.titleKey(b.description);
+        if (d.action === 'clean' && same) { /* already clean: nothing to change */ }
+        else if (d.action === 'clean' && source && overlap(d.text, source) >= TIDY_KEEPS) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
         // No record has a real description ("Publisher Description" is none, 2026-11-27): one written from the pages,
         // or the book's own blurb taken word for word from them (the AI may call that a tidy).
         else if (!real(b.description) && !cands.some(c => real(c.description)) && text.length > 400 && (d.action === 'write' || overlap(d.text, text) >= 0.8)) {
@@ -554,7 +560,12 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
           rec.description = d.text.slice(0, 1200); markAs('description'); log.push({ field: 'description', status: 'written by the AI from what it knows of the book' });
         }
         // A description the review already tidied is not tidied again: no "rejected" line for that (2026-11-27).
-        else if (!(d.action === 'clean' && srcOf.description === 'assistant')) log.push({ field: 'description', status: 'rejected', why: d.action === 'clean' ? 'not the source\'s own words' : 'a source has one, or no pages to read' });
+        else if (!(d.action === 'clean' && srcOf.description === 'assistant')) {
+          const best = source ? overlap(d.text, source) : 0;
+          log.push({ field: 'description', status: 'rejected', why: d.action !== 'clean' ? 'a record already has one (the AI writes one only when none exists), or no pages to read'
+            : best < 0.3 ? 'it matches no record\'s description (likely another book\'s); the current one is kept'
+            : 'it rewrote the description rather than tidying it; the current one is kept' });
+        }
       }
       if (!b.kind && answer.kind && !locked.has('kind')) { rec.kind = answer.kind; markAs('kind'); }
       if (!b.audience && answer.audience && !locked.has('audience')) { rec.audience = answer.audience; markAs('audience'); }
