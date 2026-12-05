@@ -103,6 +103,8 @@
 .bkr-ask .bks-as-face { width: 28px; height: 28px; background: linear-gradient(110deg, #263c2c 4%, #304632 45%, #1a2b20); }
 .bkr-ask .bks-as-mono { font: 600 12px/1 Georgia, serif; color: #F2CD8E; }
 @media (max-width: 600px) { .bkr-ask-name { display: none; } .bkr-ask { padding-right: 3px; } }
+/* Phones: the face alone (2026-12-05: the top bar was wider than the screen). */
+@media (max-width: 560px) { .bkr-ask { gap: 0; padding: 2px; margin-right: 2px; } .bkr-ask-word { display: none; } }
 
 /* A proposed shelf (round 3), a small bookcase in the chat. */
 .bks-as-shelf { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--bk-line-strong); border-radius: 8px; background: var(--bk-band); }

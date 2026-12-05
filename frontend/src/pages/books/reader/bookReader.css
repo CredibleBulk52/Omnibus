@@ -1,5 +1,7 @@
 /* The Books reader (2026-12-01): full screen, the page in the reader's theme, quiet controls that hide while reading. */
-.bkr { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-rows: auto 1fr auto; background: var(--bkr-bg); color: var(--bkr-fg);
+/* minmax(0, 1fr): the bars never widen the page (2026-12-05: the Ask button made the top bar wider than a phone, and the
+   page was laid out off screen). */
+.bkr { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr); background: var(--bkr-bg); color: var(--bkr-fg);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; overflow: hidden; }
 .bkr button { font: inherit; color: inherit; }
 .bkr-top, .bkr-bottom { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 48px; box-sizing: border-box;
@@ -12,7 +14,7 @@
 .bkr-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .bkr-title strong, .bkr-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bkr-title span { color: var(--bkr-soft); font-size: 12px; }
-.bkr-tools { display: flex; gap: 2px; flex: none; }
+.bkr-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .bkr-icon { min-width: 36px; height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 18px; line-height: 1; }
 .bkr-icon:hover:not(:disabled), .bkr-icon:focus-visible { background: color-mix(in srgb, var(--bkr-fg) 10%, transparent); }
 .bkr-icon:disabled { opacity: .35; cursor: default; }
@@ -97,6 +99,8 @@
 
 @media (max-width: 560px) {
   .bkr-top { gap: 4px; padding: 6px 6px; }
+  /* Phones: full screen and Save for offline are in Reading settings (Aa), so the title keeps room (2026-12-05). */
+  .bkr-wide { display: none; }
   .bkr-icon { min-width: 32px; padding: 0 5px; font-size: 17px; }
   .bkr-chapter { display: none; }
 }

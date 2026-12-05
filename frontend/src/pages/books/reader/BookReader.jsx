@@ -448,16 +448,17 @@ function Reader({ id }) {
         <button type="button" className="bkr-icon" onClick={exit} aria-label="Back to the book">‹</button>
         <div className="bkr-title"><strong>{data?.book.title || 'Opening…'}</strong>{data?.book.authors?.length > 0 && <span>{data.book.authors.join(', ')}</span>}</div>
         <div className="bkr-tools">
-          {asst?.enabled && <button type="button" className="bkr-ask" onClick={() => setAskOpen(o => !o)} aria-pressed={askOpen} title={`Ask ${askName} about this book`}>
-            <Face status={asst} /><span>Ask</span><span className="bkr-ask-name"> {askName}</span></button>}
+          {asst?.enabled && <button type="button" className="bkr-ask" onClick={() => setAskOpen(o => !o)} aria-pressed={askOpen} aria-label={`Ask ${askName}`} title={`Ask ${askName} about this book`}>
+            <Face status={asst} /><span className="bkr-ask-word">Ask</span><span className="bkr-ask-name"> {askName}</span></button>}
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'toc' ? null : 'toc'))} aria-label="Contents" title="Contents" disabled={status !== 'ready'}>☰</button>
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'search' ? null : 'search'))} aria-label="Search in the book" title="Search" disabled={status !== 'ready'}>⌕</button>
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'notes' ? null : 'notes'))} aria-label="Bookmarks and highlights" title="Bookmarks and highlights" disabled={status !== 'ready'}>✎</button>
           <button type="button" className={`bkr-icon${bookmarkHere ? ' is-on' : ''}`} onClick={toggleBookmark} aria-pressed={!!bookmarkHere} aria-label={bookmarkHere ? 'Remove the bookmark on this page' : 'Bookmark this page'} title="Bookmark" disabled={status !== 'ready'}>{bookmarkHere ? '★' : '☆'}</button>
           <button type="button" className="bkr-icon bkr-aa" onClick={() => setPanel(p => (p === 'settings' ? null : 'settings'))} aria-label="Reading settings" title="Reading settings" disabled={status !== 'ready'}>Aa</button>
-          {document.fullscreenEnabled && <button type="button" className={`bkr-icon${fullscreen ? ' is-on' : ''}`} onClick={toggleFullscreen} aria-pressed={fullscreen}
+          {/* bkr-wide: in Reading settings on phones (2026-12-05). */}
+          {document.fullscreenEnabled && <button type="button" className={`bkr-icon bkr-wide${fullscreen ? ' is-on' : ''}`} onClick={toggleFullscreen} aria-pressed={fullscreen}
             aria-label={fullscreen ? 'Leave full screen' : 'Full screen'} title="Full screen (F)">⛶</button>}
-          {store.offlineSupported() && <button type="button" className={`bkr-icon${saved ? ' is-on' : ''}`} onClick={toggleOffline} disabled={status !== 'ready' || savingOffline}
+          {store.offlineSupported() && <button type="button" className={`bkr-icon bkr-wide${saved ? ' is-on' : ''}`} onClick={toggleOffline} disabled={status !== 'ready' || savingOffline}
             aria-pressed={!!saved} aria-label={saved ? 'Remove from this device' : 'Save on this device for offline reading'} title={saved ? 'On this device' : 'Save for offline'}>{savingOffline ? '…' : saved ? '⤓✓' : '⤓'}</button>}
         </div>
       </header>
@@ -548,6 +549,7 @@ function Reader({ id }) {
           onFormat={f => { setPanel(null); setFormat(f); }} finished={finished} onFinished={markFinished} turns={turns} setTurn={setTurn}
           offline={store.offlineSupported() ? { saved: !!saved, busy: savingOffline, toggle: toggleOffline } : null}
           onShelf={online ? () => { setPanel(null); setShelving(true); } : null}
+          fullscreen={document.fullscreenEnabled ? { on: fullscreen, toggle: toggleFullscreen } : null}
           onReport={() => { setPanel(null); reportProblem({ type: 'page', id, label: `Book: ${data?.book.title || id}`, kinds: ['file', 'metadata', 'other'] }); }} />}
       </aside>}
     </div>
@@ -642,7 +644,7 @@ function Switch({ on, label, desc, onChange }) {
   </button>;
 }
 
-function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport, offline, onShelf }) {
+function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFinished, turns, setTurn, onReport, offline, onShelf, fullscreen = null }) {
   const touch = touchDevice(), paged = prefs.flow !== 'scrolled' || isPdf;
   const Seg = ({ k, options }) => <div className="bkr-seg">{options.map(([v, l]) =>
     <button key={String(v)} type="button" aria-pressed={prefs[k] === v} className={prefs[k] === v ? 'is-on' : ''} onClick={() => set(k, v)}>{l}</button>)}</div>;
@@ -675,6 +677,7 @@ function Settings({ prefs, set, isPdf, copies, format, onFormat, finished, onFin
       {offline && <button type="button" className={`bkr-btn${offline.saved ? ' is-on' : ''}`} disabled={offline.busy} onClick={offline.toggle}>
         {offline.busy ? 'Saving…' : offline.saved ? 'On this device ✓ (remove)' : '⤓ Save on this device'}</button>}
       {onShelf && <button type="button" className="bkr-btn" onClick={onShelf}>＋ Add to a shelf…</button>}
+      {fullscreen && <button type="button" className={`bkr-btn${fullscreen.on ? ' is-on' : ''}`} aria-pressed={fullscreen.on} onClick={fullscreen.toggle}>⛶ {fullscreen.on ? 'Leave full screen' : 'Full screen'}</button>}
       <button type="button" className="bkr-link bkr-report" onClick={onReport}>⚑ Report a problem with this book</button></div>
   </div>;
 }
