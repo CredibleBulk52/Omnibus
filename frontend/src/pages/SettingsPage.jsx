@@ -142,6 +142,9 @@ export function UsersSection() {
                     </select>
                   </div>
                   {/* A side of the app and some Comics libraries, for guests and friends (2026-12-05); admins see everything. */}
+                  {/* The Books club's host (2026-12-05; claude/BOOKS_CLUB_PLAN.md): runs the wheel, votes and meetings. Admins always can. */}
+                  {kindOf(editForm) !== 'admin' && editForm.clubHost !== undefined && <label className="a-fs-12 a-text2 a-flex a-ai-c a-gap-6" style={{ gridColumn:'1/-1' }}>
+                    <input type="checkbox" checked={!!editForm.clubHost} onChange={e => setEditForm(f => ({ ...f, clubHost: e.target.checked }))} /> Book club host <span className="a-faint">(spins the wheel, holds votes, sets meetings)</span></label>}
                   {kindOf(editForm) !== 'admin' && <UserAccessFields idPrefix={`ua-${u.id}`} fieldStyle={fs} value={editForm.access} onChange={access => setEditForm(f => ({ ...f, access }))} />}
                   <div className="a-flex a-gap-8 a-jc-e" style={{ gridColumn:'1/-1' }}>
                     <button type="button" onClick={() => setEditId(null)} className="a-text2 a-ptr a-fs-11" style={{ padding:'5px 12px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Cancel</button>
@@ -157,10 +160,10 @@ export function UsersSection() {
                     <div className="a-fs-15 a-text a-fw6">{u.username}
                       {u.authentik_id && <span className="a-ml-8 a-fs-10 a-muted" style={{ background:'rgba(255,255,255,0.07)', padding:'1px 6px', borderRadius:3 }}>SSO</span>}
                     </div>
-                    <div className="a-fs-12 a-faint a-mt-0">{u.email || '—'} · {kindName(u)}{u.role !== 'admin' && accessSummary(u.access) ? ` · ${accessSummary(u.access)}` : ''} · last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}</div>
+                    <div className="a-fs-12 a-faint a-mt-0">{u.email || '—'} · {kindName(u)}{u.role !== 'admin' && u.club_host ? ' · Club host' : ''}{u.role !== 'admin' && accessSummary(u.access) ? ` · ${accessSummary(u.access)}` : ''} · last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}</div>
                   </div>
                   <div className="a-flex a-gap-6">
-                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role, canDownload:!!u.can_download, ...(u.access ? { access: { side: u.access.side, comics: u.access.comics, books: u.access.books } } : {}) }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
+                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role, canDownload:!!u.can_download, ...(u.club_host !== undefined ? { clubHost:!!u.club_host } : {}), ...(u.access ? { access: { side: u.access.side, comics: u.access.comics, books: u.access.books } } : {}) }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
                     <button onClick={() => deleteUser(u.id, u.username)} className="a-err a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border:'1px solid rgba(200,60,60,0.4)', borderRadius:5 }}>Delete</button>
                   </div>
                 </div>

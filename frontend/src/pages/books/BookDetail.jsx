@@ -14,6 +14,7 @@ import { getJson, coverUrl } from './booksApi';
 import { savedMeta, offlineSupported, whyUnsupported, removeBook } from './reader/offlineBooks';
 import { saveForOffline } from './reader/offlineSave';
 import AddToShelf, { SHELVES_CHANGED } from './shelf/AddToShelf';
+import Nominate from './club/Nominate';
 import NightstandButton from './shelf/NightstandButton';
 import WantNext from './shelf/WantNext';
 import { setFinished } from './shelf/readState';
@@ -60,6 +61,7 @@ function BookPage({ id, toolsOpen }) {
     setClassifying(false);
   }
   const [shelving, setShelving] = useState(false);   // Add to a shelf (2026-12-01)
+  const [nominating, setNominating] = useState(false);   // the book club (2026-12-05)
   // The reader's shelves and what of this book they hold (2026-12-02): the Nightstand button and "On your shelves".
   const [onShelves, setOnShelves] = useState(null);
   const loadShelves = useCallback(() => getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/shelves`).then(setOnShelves, () => setOnShelves(null)), [id]);
@@ -206,6 +208,7 @@ function BookPage({ id, toolsOpen }) {
               {mine?.place && !mine.place.finished && <button type="button" disabled={marking} onClick={() => markRead(false)}
                 title="Forgets where you are; your bookmarks and highlights stay">↺ Clear my place</button>}
               <button type="button" onClick={() => { setManageOpen(false); setShelving(true); }}>＋ Add to a shelf…</button>
+              <button type="button" onClick={() => { setManageOpen(false); setNominating(true); }}>☆ Nominate for the book club…</button>
               {readable && (offlineSupported()
                 ? <button type="button" disabled={saving} onClick={toggleDevice}>{saving ? 'Saving…' : onDevice ? '✕ Remove from this device' : '⤓ Save for offline reading'}</button>
                 : <button type="button" onClick={() => { setManageOpen(false); setNotice(whyUnsupported()); }}>⤓ Save for offline reading…</button>)}
@@ -226,6 +229,7 @@ function BookPage({ id, toolsOpen }) {
       <div className="bks-wrap bks-book-body">
         {error && <BkError>{error}</BkError>}
         {shelving && <AddToShelf bookId={id} title={book.title} onClose={() => { setShelving(false); loadShelves(); }} />}
+        {nominating && <Nominate bookId={id} title={book.title} onClose={() => setNominating(false)} />}
         {notice && <p className="bks-dev-note" role="status">{notice}{onDevice && !saving && <Link to="/books/offline">See what is on this device</Link>}</p>}
         {tab === 'overview' && <>
           {book.series.map(s => (

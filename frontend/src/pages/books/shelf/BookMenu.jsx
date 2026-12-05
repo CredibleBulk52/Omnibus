@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { markRead, useFinished } from './readState';
 import { useShelf } from './shelfContext';
 import AddToShelf from './AddToShelf';
+import Nominate from '../club/Nominate';
 
 // ─── ⋮ on a book's cover (2026-12-01; user: the same menu as comics, with add to and remove from a shelf) ───
 // Mark as read / unread, Add to a shelf…, and on one of the reader's own shelves, Remove from this shelf. The panel is
@@ -46,6 +47,7 @@ export function MenuPanel({ anchor, onClose, heading, children }) {
 export default function BookMenu({ book, finished: given }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [nominating, setNominating] = useState(false);   // the book club (2026-12-05)
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const toggle = useRef(null);
@@ -67,9 +69,11 @@ export default function BookMenu({ book, finished: given }) {
         ? <button type="button" role="menuitem" disabled={busy} onClick={() => act(() => markRead(book.id, false))}>↺ Mark as unread</button>
         : <button type="button" role="menuitem" disabled={busy} onClick={() => act(() => markRead(book.id, true))}>✓ Mark as read</button>}
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setAdding(true); }}>＋ Add to a shelf…</button>
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); setNominating(true); }}>☆ Nominate for the book club…</button>
       {removable && <button type="button" role="menuitem" className="bks-menu-danger" disabled={busy} onClick={() => act(() => shelf.remove(book))}>− Remove from this shelf</button>}
       {note && <div className="bks-menu-note" role="alert">{note}</div>}
     </MenuPanel>}
     {adding && <AddToShelf bookId={book.id} title={book.title} onClose={() => setAdding(false)} />}
+    {nominating && <Nominate bookId={book.id} title={book.title} onClose={() => setNominating(false)} />}
   </>;
 }

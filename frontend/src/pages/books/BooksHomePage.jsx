@@ -7,6 +7,7 @@ import { BkLoading, BkError, BkEmpty } from './ui';
 import { getJson, seriesJacket } from './booksApi';
 import { loadFinished } from './shelf/readState';
 import { displayMix, dailyOrder } from './shelfDisplay';
+import ClubCard from './club/ClubCard';
 import './booksHome.css';
 
 // The Books home (2026-11-25; the night reading room chosen from three mockups). Rebuilt 2026-12-02 (user: attractive,
@@ -169,6 +170,8 @@ export default function BooksHomePage() {
         </section>
       </div>
       <div className="bks-wrap bks-home">
+        {/* The book club (2026-12-05): its book and next meeting, when there is one. */}
+        <ClubCard />
         {reading.length > 0 && (
           <SignShelf name="Continue reading" as="h2" id="bks-continue">
             <div className="bks-shelf-frame bks-continue">{reading.map(b => {

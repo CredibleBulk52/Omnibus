@@ -2,6 +2,8 @@ import React from 'react';
 
 // Line icons for the Books sidebar (2026-11-25). Drawn for the night-room look; the comics side keeps its own art.
 const P = {
+  // Two readers and a book (2026-12-05, the book club).
+  club: <><circle cx="7.5" cy="7" r="2.4" /><circle cx="16.5" cy="7" r="2.4" /><path d="M3.5 15c.4-2.3 2-3.6 4-3.6s3.6 1.3 4 3.6M12.5 15c.4-2.3 2-3.6 4-3.6s3.6 1.3 4 3.6" /><path d="M12 20.5c-1.6-1.2-4.2-1.5-7-1.1v-2.6c2.8-.4 5.4-.1 7 1.1 1.6-1.2 4.2-1.5 7-1.1v2.6c-2.8-.4-5.4-.1-7 1.1z" /></>,
   home: <><path d="M4 11.5 12 5l8 6.5" /><path d="M6.5 10v9h11v-9" /><path d="M10 19v-5h4v5" /></>,
   library: <><path d="M5 4v16M9 4v16" /><path d="m13 5.2 3.8-1 4 15.2-3.8 1z" /><path d="M3 20h18" /></>,
   // An open book (2026-12-01, the Fiction Library).

@@ -108,6 +108,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   metadata.useClassifier(classifier);
   const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, logger });
   require('./shelfRoutes').registerShelfRoutes({ app, db, requireAuth, cardsFor, logger, monitor: downloads?.monitor || null, canDownload, requests });
+  // The book club (club.js, 2026-12-05; claude/BOOKS_CLUB_PLAN.md): the pool, the wheel or a vote, meetings.
+  require('./club').registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, canDownload, logger });
 
   // Libraries (libraries.js, 2026-11-27): ?library=<id> narrows the browse routes to one ("all" or none: every book).
   const libsOf = () => { try { return db.prepare('SELECT id, name, folder, kind FROM book_libraries ORDER BY position, name').all(); } catch { return []; } };

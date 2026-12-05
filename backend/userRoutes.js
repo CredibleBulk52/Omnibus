@@ -175,9 +175,11 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   // ─── User management routes (admin only) ──────────────────────────
 
   // GET /api/users
+  // club_host: the Books club's host mark (books/club.js, 2026-12-05), when that column exists.
+  const hasCol = name => { try { return db.prepare('PRAGMA table_info(users)').all().some(c => c.name === name); } catch { return false; } };
   app.get('/api/users', requireAdmin, (req, res) => {
     const users = db.prepare(
-      'SELECT id, username, email, role, can_download, authentik_id, created_at, last_login FROM users ORDER BY created_at ASC'
+      `SELECT id, username, email, role, can_download, ${hasCol('club_host') ? 'club_host, ' : ''}authentik_id, created_at, last_login FROM users ORDER BY created_at ASC`
     ).all();
     res.json(userAccess ? users.map(u => ({ ...u, access: userAccess.view(u.id) })) : users);
   });
@@ -202,8 +204,8 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   // PATCH /api/users/:id — update role, email, password, username; canDownload: the user may download while downloads
   // are limited (downloadAccess.js, 2026-12-02; read on every request, so no session is ended by it)
   app.patch('/api/users/:id', requireAdmin, async (req, res) => {
-    const { role, email, password, username, canDownload, access } = req.body || {};
-    if ((role !== undefined && !['admin', 'user'].includes(role)) || (canDownload !== undefined && typeof canDownload !== 'boolean') ||
+    const { role, email, password, username, canDownload, access, clubHost } = req.body || {};
+    if ((role !== undefined && !['admin', 'user'].includes(role)) || (canDownload !== undefined && typeof canDownload !== 'boolean') || (clubHost !== undefined && typeof clubHost !== 'boolean') ||
         (username !== undefined && !authSecurity.validCredentials(username, 'validation')) ||
         (password !== undefined && password !== '' && !authSecurity.validCredentials('validation', password)) ||
         (email !== undefined && (typeof email !== 'string' || email.length > 320))) {
@@ -219,6 +221,7 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
       db.transaction(() => {
         if (role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, user.id);
         if (canDownload !== undefined) db.prepare('UPDATE users SET can_download = ? WHERE id = ?').run(canDownload ? 1 : 0, user.id);
+        if (clubHost !== undefined && hasCol('club_host')) db.prepare('UPDATE users SET club_host = ? WHERE id = ?').run(clubHost ? 1 : 0, user.id);
         if (email) db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, user.id);
         if (username) db.prepare('UPDATE users SET username = ? WHERE id = ?').run(username.toLowerCase().trim(), user.id);
         if (hash) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);

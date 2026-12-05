@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import { clothFor } from '../BookCard';
+import Nominate from '../club/Nominate';
 
 // ─── Discover's pieces (2026-12-04; claude/BOOKS_DISCOVER.md): a book's jacket and tag, a shelf row, the book's card
 // with Want it / Request it, and the check-back while covers are being looked up. Used by the Discover page and a
@@ -118,6 +119,14 @@ function GetBook({ item, canDownload, requested, onRequested }) {
   );
 }
 
+function NominateLink({ item }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <p className="bks-dc-club"><button type="button" className="bks-linkbtn" onClick={() => setOpen(true)}>☆ Nominate for the book club</button></p>
+    {open && <Nominate item={item} title={item.title} onClose={() => setOpen(false)} />}
+  </>;
+}
+
 export function BookCard({ item, onClose, canDownload, requested, onRequested }) {
   const closeRef = useRef(null);
   useEffect(() => {
@@ -149,6 +158,8 @@ export function BookCard({ item, onClose, canDownload, requested, onRequested })
           </p>}
           {item.blurb ? <p className="bks-dc-blurb">{item.blurb}</p> : <p className="bks-dc-blurb is-empty">No description yet.</p>}
           <GetIt item={item} canDownload={canDownload} requested={requested} onRequested={onRequested} />
+          {/* The book club (2026-12-05): a book the library lacks can be nominated too. */}
+          {!item.noClub && <NominateLink item={item} />}
           <p className="bks-dc-links">
             {item.free && <a className="bks-dc-hc" href={item.free.url} target="_blank" rel="noreferrer noopener">{item.free.search ? 'Find it at Project Gutenberg' : 'Free at Project Gutenberg'} ↗</a>}
             {item.link && <a className="bks-dc-hc" href={item.link} target="_blank" rel="noreferrer noopener">On {SOURCE[item.linkSource] || 'Hardcover'} ↗</a>}

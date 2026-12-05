@@ -18,6 +18,7 @@ import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/B
 import BooksSearch from './BooksSearch';
 import OfflineBooks from './OfflineBooks';
 import BooksAssistant from './assistant/BooksAssistant';
+import ClubPage from './club/ClubPage';
 import BkIcon from './icons';
 import { getJson, chosenLibrary, chooseLibrary, BOOKS_ATTENTION_EVENT } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
@@ -102,6 +103,8 @@ export default function BooksShell() {
             <Route path="reading-orders" element={<Navigate to="/books/series" replace />} />
             <Route path="shelves" element={<MyShelvesPage />} />
             <Route path="shelves/:id" element={<ShelfPage />} />
+            {/* The book club (2026-12-05; claude/BOOKS_CLUB_PLAN.md). */}
+            <Route path="club" element={<ClubPage canDownload={canDownload} />} />
             <Route path="offline" element={<OfflineBooks />} />
             <Route path="report" element={isAdmin() ? <BooksScanReport /> : <Navigate to="/books" replace />} />
             {/* Admin (2026-11-26): Library, Metadata review, a book's metadata, and the shared settings in the Books look. */}
@@ -125,7 +128,7 @@ export default function BooksShell() {
 const GROUPS = [
   // Fiction and Non-fiction replace the Library entry (2026-12-01); /books/library still works for links and unsorted books.
   ['Browse', [['/books', 'Home', 'home', true], ['/books/fiction', 'Fiction', 'fiction'], ['/books/nonfiction', 'Non-fiction', 'library']]],
-  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'],
+  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'], ['/books/club', 'Book Club', 'club'],
     ['/books/offline', 'On this device', 'device']]],
   // Discover (user, 2026-12-04): books not in the library, and Downloads (moved from Browse; shown to those allowed).
   ['Discover', [['/books/discover', 'Discover', 'compass'], ['/books/downloads', 'Downloads', 'orders', false, 0, 'download']]],
