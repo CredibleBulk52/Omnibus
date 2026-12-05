@@ -122,5 +122,7 @@ module.exports.createAuth = function createAuth(deps) {
     if (ADMIN_API_PREFIXES.some(p => req.path.toLowerCase().startsWith(p))) return requireAdmin(req, res, next);
     requireAuth(req, res, () => userAccess.scope(req, res, next));
   });
+  // Shared lists: other libraries' issues shown as unavailable to a limited user (userAccess.js, 2026-12-05).
+  app.use('/api', (req, res, next) => userAccess.closedItems(req, res, next));
   return { userAccess, authTokens, oidcState, jwtSign, jwtVerify, hashPassword, verifyPassword, requestToken, requireAuth, requireAdmin, requireDownloadAccess, mayDownload };
 };

@@ -111,8 +111,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
 
   // Libraries (libraries.js, 2026-11-27): ?library=<id> narrows the browse routes to one ("all" or none: every book).
   const libsOf = () => { try { return db.prepare('SELECT id, name, folder, kind FROM book_libraries ORDER BY position, name').all(); } catch { return []; } };
-  const libOf = req => { const id = String(req.query.library || ''); return id && id !== 'all' && libsOf().some(l => l.id === id) ? id : null; };
-  const inLib = (req, rows) => { const l = libOf(req); return l ? rows.filter(b => b.library_id === l) : rows; };
+  // A user limited to some Books libraries (Settings › People, 2026-12-05) gets only theirs: libOf is then one id or a
+  // list of ids (libScope.js); "All" is all of theirs.
+  const L = require('./libScope');
+  const libOf = req => { const id = String(req.query.library || ''); return L.scoped(id && id !== 'all' && libsOf().some(l => l.id === id) ? id : null); };
+  const inLib = (req, rows) => { const l = libOf(req); return l == null ? rows : rows.filter(b => L.has(l, b.library_id)); };
   // Top Shelf (topShelf.js, 2026-12-03): award winners and shortlisted books in the library, from data/book_awards.json.
   // Adapted to screen (adaptations.js): Wikidata's films and TV based on books, pulled again once a week.
   const adaptations = require('./adaptations').createAdaptations({ dataDir: dbDir, getSetting, logger });
@@ -142,11 +145,12 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     dataDir: dbDir, sharp, hardcover: metadata.lookup.sources.hardcover, discover, topShelf, monitor: downloads?.monitor || null, getRoot });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
-    res.json({ libraries: libsOf().map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare('SELECT COUNT(*) AS n FROM books').get().n });
+    const mine = L.scoped(null), libs = libsOf().filter(l => L.has(mine, l.id)), w = L.where(mine, 'library_id', ' WHERE ');
+    res.json({ libraries: libs.map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare(`SELECT COUNT(*) AS n FROM books${w.sql}`).get(...w.args).n });
   });
 
   app.get('/api/bookshelf/summary', requireAuth, (req, res) => {
-    const lib = libOf(req), w = lib ? ' WHERE b.library_id = ?' : '', a = lib ? [lib] : [];
+    const lw = L.where(libOf(req), 'b.library_id', ' WHERE '), w = lw.sql, a = lw.args;
     const n = (sql, ...x) => db.prepare(sql).get(...x).n;
     const last = db.prepare('SELECT id, root, started_at, finished_at, stats, error FROM book_scan_runs ORDER BY id DESC LIMIT 1').get() || null;
     res.json({ books: n(`SELECT COUNT(*) AS n FROM books b${w}`, ...a),
@@ -164,10 +168,10 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
 
   app.get('/api/bookshelf/books', requireAuth, (req, res) => {
     const sort = req.query.sort === 'recent' ? 'b.created_at DESC, b.sort_title' : req.query.sort === 'year' ? 'b.year IS NULL, b.year DESC, b.sort_title' : 'b.sort_title';
-    const library = libOf(req);
+    const lw = L.where(libOf(req), 'b.library_id', ' WHERE ');
     const rows = db.prepare(`SELECT b.id, b.title, b.subtitle, b.kind, b.locked, b.first_published, b.year,
       b.publisher, b.language, b.audience, b.isbn, b.line, b.line_index, b.genres, b.tags, b.cover_copy_id, b.cover_file
-      FROM books b ${library ? 'WHERE b.library_id = ?' : ''} ORDER BY ${sort}`).all(...(library ? [library] : []));
+      FROM books b${lw.sql} ORDER BY ${sort}`).all(...lw.args);
     const q = String(req.query.q || '').trim().toLowerCase();
     let out = listCards(rows);
     if (q) out = out.filter(c => c.title.toLowerCase().includes(q) || c.authors.some(a => a.name.toLowerCase().includes(q)) || (c.series?.name || '').toLowerCase().includes(q));
@@ -224,25 +228,25 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const kindIds = req => {
     const k = String(req.query.kind || '');
     if (!['fiction', 'nonfiction', 'unclassified'].includes(k)) return null;
-    const lib = libOf(req);
-    return new Set(db.prepare(`SELECT id, kind, locked, genres FROM books ${lib ? 'WHERE library_id = ?' : ''}`).all(...(lib ? [lib] : []))
+    const lw = L.where(libOf(req), 'library_id', ' WHERE ');
+    return new Set(db.prepare(`SELECT id, kind, locked, genres FROM books${lw.sql}`).all(...lw.args)
       .filter(b => (shelfKind(b) || 'unclassified') === k).map(b => b.id));
   };
   app.get('/api/bookshelf/authors', requireAuth, (req, res) => {
     // covers: up to three of the author's books with covers (the Authors page fans them out).
     const coversOf = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND (b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL)
       ORDER BY b.year IS NULL, b.year, b.sort_title LIMIT 3`);
-    const lib = libOf(req), ids = kindIds(req);
-    const coversIn = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND b.library_id = ? AND (b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL)
+    const lib = libOf(req), ids = kindIds(req), lw = L.where(lib, 'b.library_id');
+    const coversIn = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ?${lw.sql} AND (b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL)
       ORDER BY b.year IS NULL, b.year, b.sort_title LIMIT 3`);
     const coversKind = db.prepare(`SELECT b.id FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND b.id IN (SELECT value FROM json_each(?)) AND (b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL)
       ORDER BY b.year IS NULL, b.year, b.sort_title LIMIT 3`);
-    const where = ids ? 'WHERE b.id IN (SELECT value FROM json_each(?))' : lib ? 'WHERE b.library_id = ?' : '';
-    const args = ids ? [JSON.stringify([...ids])] : lib ? [lib] : [];
+    const where = ids ? 'WHERE b.id IN (SELECT value FROM json_each(?))' : lib != null ? `WHERE 1=1${lw.sql}` : '';
+    const args = ids ? [JSON.stringify([...ids])] : lib != null ? lw.args : [];
     res.json({ authors: db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(*) AS books
       FROM book_people p JOIN book_credits c ON c.person_id = p.id JOIN books b ON b.id = c.book_id ${where}
       GROUP BY p.id ORDER BY COALESCE(p.sort_name, p.name) COLLATE NOCASE`).all(...args)
-      .map(a => { const covers = (ids ? coversKind.all(a.id, args[0]) : lib ? coversIn.all(a.id, lib) : coversOf.all(a.id)).map(r => r.id); return { ...a, coverBook: covers[0] || null, covers }; }) });
+      .map(a => { const covers = (ids ? coversKind.all(a.id, args[0]) : lib != null ? coversIn.all(a.id, ...lw.args) : coversOf.all(a.id)).map(r => r.id); return { ...a, coverBook: covers[0] || null, covers }; }) });
   });
   app.get('/api/bookshelf/authors/:id', requireAuth, (req, res) => {
     const p = db.prepare('SELECT id, name, sort_name FROM book_people WHERE id = ?').get(req.params.id);
@@ -288,7 +292,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
         const authors = db.prepare(`SELECT DISTINCT p.id, p.name FROM book_series_entries e JOIN book_credits c ON c.book_id = e.book_id AND c.role = 'author' AND c.position = 0
           JOIN book_people p ON p.id = c.person_id WHERE e.series_id = ? LIMIT 3`).all(s.id);
         const v = kindOf.get(s.id);
-        return { id: s.id, name: s.name, kind: v?.kind || 'series', parentId: v?.parent_id || null, books: libOf(req) || ids ? entries.length : s.books, coverBook: covers[0] || null, covers, entries, authors };
+        return { id: s.id, name: s.name, kind: v?.kind || 'series', parentId: v?.parent_id || null, books: libOf(req) != null || ids ? entries.length : s.books, coverBook: covers[0] || null, covers, entries, authors };
       }).filter(s => s.books > 0) });
   });
   app.get('/api/bookshelf/series/:id', requireAuth, (req, res) => {

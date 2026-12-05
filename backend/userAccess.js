@@ -100,10 +100,52 @@ function createUserAccess({ db, ttlMs = 5000, now = () => Date.now() }) {
     cache.delete(id);
     return view(id);
   }
+  // Shared lists that gather issues from many libraries (reading lists and Essentials, events, Top Shelf runs): for a user limited to some Comics libraries, an issue from another library is kept and marked unavailable
+  // (user's choice, 2026-12-05): { unavailable: true }, with its issue id cleared so it neither opens nor reads, and
+  // the page shows it greyed without Get or Request. GET only; everyone else's responses are untouched.
+  const GATHERS = /^\/api\/(?:reading-lists|events|canon\/runs)\/[^/]+$/;
+  const bookLibs = ids => {
+    const out = new Map();
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      for (const r of db.prepare(`SELECT sb.id, ss.library_id FROM scanned_books sb JOIN scanned_series ss ON ss.id = sb.series_id WHERE sb.id IN (${part.map(() => '?').join(',')})`).all(...part)) out.set(String(r.id), String(r.library_id));
+    }
+    return out;
+  };
+  function closeIssues(body, open) {
+    const found = [];
+    const walk = (v, depth) => {
+      if (!v || typeof v !== 'object' || depth > 8) return;
+      if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+      const id = v.scanned_book_id ?? (('owned' in v) ? v.book_id : null);
+      if (id != null && id !== '') found.push([v, String(id)]);
+      for (const k in v) if (v[k] && typeof v[k] === 'object') walk(v[k], depth + 1);
+    };
+    walk(body, 0);
+    if (!found.length) return body;
+    const libs = bookLibs([...new Set(found.map(f => f[1]))]);
+    for (const [v, id] of found) {
+      const lib = libs.get(id);
+      if (lib == null || open.has(lib)) continue;
+      v.unavailable = true;
+      if ('scanned_book_id' in v) v.scanned_book_id = null;
+      if ('owned' in v) { v.owned = false; if ('book_id' in v) v.book_id = null; }
+    }
+    return body;
+  }
+  function closedItems(req, res, next) {
+    if (req.method !== 'GET' || !GATHERS.test(req.originalUrl.split('?')[0])) return next();
+    const open = allowed('comics');
+    if (!open) return next();
+    const json = res.json.bind(res);
+    res.json = body => { try { if (res.statusCode < 300) closeIssues(body, open); } catch { /* shown as it is */ } return json(body); };
+    next();
+  }
+
   // Run fn with a user's access (tests, background work started for a user).
   const runAs = (userId, fn) => store.run(accessOf(userId), fn);
   const forget = userId => (userId ? cache.delete(String(userId)) : cache.clear());
-  return { accessOf, scope, current, allowed, narrow, opens, sqlIn, accessKey, view, set, runAs, forget, sideOfPath };
+  return { accessOf, scope, closedItems, closeIssues, current, allowed, narrow, opens, sqlIn, accessKey, view, set, runAs, forget, sideOfPath };
 }
 
 module.exports = { createUserAccess, sideOfPath, SIDES, current, allowed, narrow, opens, sqlIn, accessKey };

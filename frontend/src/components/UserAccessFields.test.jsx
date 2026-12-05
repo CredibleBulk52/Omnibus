@@ -11,7 +11,7 @@ let host, root;
 beforeEach(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  global.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => [{ id: 1, name: 'DC' }, { id: 2, name: 'Marvel' }] }));
+  global.fetch = vi.fn(async url => ({ ok: true, status: 200, json: async () => (url === '/api/bookshelf/libraries' ? { libraries: [{ id: 'f', name: 'Fiction' }, { id: 'n', name: 'Nonfiction' }] } : [{ id: 1, name: 'DC' }, { id: 2, name: 'Marvel' }]) }));
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); localStorage.clear(); forgetSide(); });
 
@@ -20,10 +20,11 @@ test('the summary names a limit, and nothing for a user who sees everything', ()
   expect(accessSummary({ side: 'books', comics: ['1'] })).toBe('Books only');
   expect(accessSummary({ side: 'comics', comics: ['1'] })).toBe('Comics only · 1 Comics library');
   expect(accessSummary({ side: 'both', comics: [] })).toBe('0 Comics libraries');
+  expect(accessSummary({ side: 'books', comics: ['1'], books: ['f'] })).toBe('Books only · 1 Books library');
 });
 
 test('the fields: a side, then every library or only the ones ticked', async () => {
-  let value = { side: 'both', comics: null };
+  let value = { side: 'both', comics: null, books: null };
   const draw = () => root.render(<UserAccessFields value={value} onChange={v => { value = v; draw(); }} />);
   await act(async () => { draw(); });
   const radios = host.querySelectorAll('input[type=radio]');
@@ -37,6 +38,10 @@ test('the fields: a side, then every library or only the ones ticked', async () 
   await act(async () => { side.value = 'books'; side.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(value.side).toBe('books');
   expect(host.textContent).not.toContain('Comics libraries');
+  await act(async () => { host.querySelectorAll('input[type=radio]')[1].click(); });
+  await act(async () => { host.querySelectorAll('input[type=checkbox]')[0].click(); });
+  expect(value.books).toEqual(['f']);
+  expect(host.textContent).toContain('Fiction');
 });
 
 test('a Books-only account skips the side picker', async () => {

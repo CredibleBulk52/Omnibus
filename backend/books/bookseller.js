@@ -24,6 +24,7 @@ const { suggestBooks } = require('./bookSearch');
 const { createBookCards, synopsisOf } = require('./bookCards');
 const { createBookStory } = require('./bookStory');
 const { titleKey, surname, mainPart } = require('./topShelf');
+const L = require('./libScope');   // the Books libraries a request may see (2026-12-05)
 
 const MAX_TURNS = 6, HISTORY_TURNS = 12, HISTORY_CHARS = 5000;
 const MAX_TOKENS = 2000, MAX_TOKENS_LONG = 4000, CALL_TIMEOUT_MS = 180000;
@@ -199,8 +200,9 @@ function createBookseller(deps) {
   // ── The library by kind (2026-12-05, user: "Roman historical fiction" missed I, Claudius, which the library has) ──
   // The classifier's genre, period, place and tags (book_class), the books' own genres and tags, and their descriptions.
   const hasClass = (() => { try { db.prepare('SELECT 1 FROM book_class LIMIT 1').get(); return true; } catch { return false; } })();
-  const kindRows = () => db.prepare(`SELECT b.id, b.title, b.subtitle, b.genres, b.tags, b.description, b.first_published, b.year, b.kind${hasClass
-    ? ', k.home, k.shelf, k.second, k.tags AS ktags, k.period, k.main_place, k.second_place, k.regions FROM books b LEFT JOIN book_class k ON k.book_id = b.id' : ' FROM books b'}`).all();
+  // A user limited to some Books libraries (2026-12-05; libScope.js): his tools see only theirs.
+  const kindRows = () => { const w = L.where(L.scoped(null), 'b.library_id', ' WHERE '); return db.prepare(`SELECT b.id, b.title, b.subtitle, b.genres, b.tags, b.description, b.first_published, b.year, b.kind${hasClass
+    ? ', k.home, k.shelf, k.second, k.tags AS ktags, k.period, k.main_place, k.second_place, k.regions FROM books b LEFT JOIN book_class k ON k.book_id = b.id' : ' FROM books b'}${w.sql}`).all(...w.args); };
   const arr = v => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x.map(String) : []; } catch { return []; } };
   const low = v => String(v || '').toLowerCase();
   const kindOf = r => ({ genres: [...new Set([r.home, r.shelf, r.second, ...arr(r.genres)].filter(Boolean))], period: r.period || null,
@@ -249,12 +251,12 @@ function createBookseller(deps) {
     if (name === 'library_browse') return browse(input, st);
     if (name === 'library_like') return like(input, st);
     if (name === 'library_search') {
-      const hits = suggestBooks(db, clean(input.query, 120), { limit: 12 });
+      const hits = suggestBooks(db, clean(input.query, 120), { limit: 12, library: L.scoped(null) });
       return hits.length ? hits.map(h => ({ type: h.type, id: h.id, label: h.label, about: h.sub || undefined, reader: h.type === 'book' ? stateOf(userId, h.id) || undefined : undefined }))
         : { note: 'Nothing in the library matches. Try another spelling, the author, or the series name.' };
     }
     if (name === 'book_details') {
-      const c = cards.card(String(input.book_id), userId);
+      const c = L.sees(db, input.book_id) ? cards.card(String(input.book_id), userId) : null;
       if (!c) return { error: 'No such book in the library.' };
       const b = q.book.get(c.id);
       return { book_id: c.id, title: c.title, authors: c.authors, year: year(b), kind: b?.kind || undefined, series: c.series ? { series_id: c.series.id, name: c.series.name, number: c.series.position } : null,
@@ -266,7 +268,7 @@ function createBookseller(deps) {
     if (name === 'series_books') {
       const s = q.series.get(String(input.series_id));
       if (!s) return { error: 'No such series in the library.' };
-      return { series_id: s.id, name: s.name, books: q.seriesBooks.all(s.id).map(b => ({ book_id: b.id, number: b.position || undefined, title: b.title, year: year(b) || undefined, reader: stateOf(userId, b.id) || undefined })),
+      return { series_id: s.id, name: s.name, books: q.seriesBooks.all(s.id).filter(b => L.sees(db, b.id)).map(b => ({ book_id: b.id, number: b.position || undefined, title: b.title, year: year(b) || undefined, reader: stateOf(userId, b.id) || undefined })),
         note: 'Only the books the library has; numbers may skip where it lacks one.' };
     }
     if (name === 'reading_history') {
@@ -285,7 +287,7 @@ function createBookseller(deps) {
     }
     if (name === 'top_shelf') {
       if (!topShelf) return { note: 'The Top Shelf is not available.' };
-      const p = topShelf.page(null, userId);
+      const p = topShelf.page(L.scoped(null), userId);
       const entry = e => (e.type === 'book' ? { book_id: e.book.id, title: e.title, author: e.author?.name, awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}${a.result === 'won' ? '' : ' (shortlist)'}`), reader: e.book.finished ? 'finished' : undefined }
         : { series_id: e.series.id, series: e.title, author: e.author?.name, awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}`) });
       return { groups: p.groups.map(g => ({ group: g.label, books: g.entries.slice(0, 12).map(entry) })),
@@ -293,7 +295,7 @@ function createBookseller(deps) {
     }
     if (name === 'discover_search') {
       if (!discover) return { note: 'Discover is not available.' };
-      const r = discover.search(null, userId, clean(input.query, 120), { limit: 10 });
+      const r = discover.search(L.scoped(null), userId, clean(input.query, 120), { limit: 10 });
       if (!r.items.length) return { note: 'Nothing Discover knows matches. Moods and genres fill in as Discover looks books up; try a plainer word, or find_book for a particular book.' };
       return { total: r.total, books: r.items.map(i => { st.picks.set(i.key, pickOf(i)); return describePick(i); }) };
     }

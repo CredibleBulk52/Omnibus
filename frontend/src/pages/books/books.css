@@ -879,6 +879,9 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-shelf-slot:is(:hover, :focus-within), .bks-shelf-slot.is-current { transform: translateY(-7px); }
 .bks-bookcase-titled .bks-shelf-slot { width: 100%; min-width: 0; display: grid; justify-items: center; }
 .bks-bookcase-titled .bks-shelf-slot:is(:hover, :focus-within) { transform: none; }
+.bks-shelf-slot.is-unavailable .bks-shelf-book { filter: grayscale(1); opacity: .42; cursor: not-allowed; }
+.bks-unavailable { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 8px); top: 38%; z-index: 3; padding: 2px 4px; border-radius: 3px; background: rgba(12, 10, 8, .82);
+  color: var(--bk-text); font: 500 10px/1.25 var(--bk-sans); text-align: center; pointer-events: none; }
 .bks-finished { position: absolute; top: 6px; right: 6px; z-index: 3; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
   background: var(--bk-accent); color: var(--bk-on-accent); font: 700 13px/1 var(--bk-sans); box-shadow: 0 2px 6px #0008; pointer-events: none; }
 .bks-bookcase-titled .bks-finished { right: calc(50% - var(--bks-book-w) / 2 + 6px); }

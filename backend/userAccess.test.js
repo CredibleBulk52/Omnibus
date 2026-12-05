@@ -96,3 +96,26 @@ test('the /api gate: the other side refused; shared routes and the user\'s own s
     assert.equal((await (await root.go('/api/series', { x: 1 })).json()).libs.length, 2);
   } finally { await root.close(); }
 });
+
+test('shared lists: an issue from another library is kept, marked unavailable, and cannot be opened', () => {
+  const { db, ua } = setup();
+  db.exec(`CREATE TABLE scanned_series (id TEXT, library_id TEXT); CREATE TABLE scanned_books (id TEXT, series_id TEXT);
+    INSERT INTO scanned_series VALUES ('s1', '1'), ('s2', '2'); INSERT INTO scanned_books VALUES ('b1', 's1'), ('b2', 's2');`);
+  const body = () => ({ issues: [{ id: 1, scanned_book_id: 'b1' }, { id: 2, scanned_book_id: 'b2' }, { id: 3, scanned_book_id: null }],
+    entries: [{ issues: [{ book_id: 'b2', owned: true, completed: 0 }, { book_id: 'b1', owned: true }] }] });
+  const out = ua.closeIssues(body(), new Set(['1']));
+  assert.deepEqual(out.issues, [{ id: 1, scanned_book_id: 'b1' }, { id: 2, scanned_book_id: null, unavailable: true }, { id: 3, scanned_book_id: null }]);
+  assert.deepEqual(out.entries[0].issues, [{ book_id: null, owned: false, completed: 0, unavailable: true }, { book_id: 'b1', owned: true }]);
+  // Only GET of a shared list, and only for a limited user.
+  ua.set('ann', { comics: ['1'] });
+  const run = (userId, url, method = 'GET') => {
+    let sent; const res = { statusCode: 200, json: b => { sent = b; return res; } };
+    ua.runAs(userId, () => ua.closedItems({ method, originalUrl: url }, res, () => res.json(body())));
+    return sent;
+  };
+  assert.equal(run('ann', '/api/events/7').issues[1].unavailable, true);
+  assert.equal(run('ann', '/api/reading-lists/7?x=1').entries[0].issues[0].unavailable, true);
+  assert.equal(run('ann', '/api/series/7').issues[1].unavailable, undefined, 'not a shared list');
+  assert.equal(run('bob', '/api/events/7').issues[1].unavailable, undefined, 'every library');
+  assert.equal(run('root', '/api/canon/runs/7').issues[1].unavailable, undefined, 'admin');
+});

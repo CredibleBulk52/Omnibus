@@ -2192,6 +2192,7 @@ app.get('/api/series/award-winners', requireAuth, (req, res) => {
   try {
     const { award } = req.query; // optional: 'eisner' | 'harvey'
     const validAward = ['eisner','harvey'].includes(award) ? award : null;
+    const awLim = auth.userAccess.sqlIn('comics', 'ss.library_id');   // a limited user's libraries (2026-12-05)
 
     const rows = db.prepare(`
       SELECT ss.id, ss.name, ss.year,
@@ -2200,12 +2201,12 @@ app.get('/api/series/award-winners', requireAuth, (req, res) => {
       JOIN award_data ad
         ON lower(ad.series_name) = lower(ss.name)
         OR lower(ad.series_name) = lower(replace(replace(ss.name, 'The ', ''), ':', ''))
-      WHERE ad.winner = 1 AND COALESCE(ad.kind, 'work') = 'work' ${validAward ? `AND ad.award = '${validAward}'` : `AND ad.award IN ('eisner','harvey')`}
+      WHERE ad.winner = 1 AND COALESCE(ad.kind, 'work') = 'work' ${validAward ? `AND ad.award = '${validAward}'` : `AND ad.award IN ('eisner','harvey')`}${awLim.sql}
       GROUP BY ss.id
       ORDER BY
         CASE WHEN lower(substr(ss.name, 1, 4)) = 'the ' THEN lower(substr(ss.name, 5)) ELSE lower(ss.name) END ASC,
         COALESCE(ss.year, 9999) ASC
-    `).all();
+    `).all(...awLim.args);
 
     const result = rows.map(r => ({
       id:     r.id,
@@ -3466,7 +3467,11 @@ app.get('/api/collections/:id', requireAuth, async (req, res) => {
     if (!boxSharing.canView(col, userId)) return res.status(403).json({ error: 'Forbidden' });
     const rules = db.prepare('SELECT * FROM collection_rules WHERE collection_id = ?').all(req.params.id);
     const manualSeries = db.prepare('SELECT series_id FROM collection_series WHERE collection_id = ?').all(req.params.id).map(r => r.series_id);
-    res.json({ ...col, conditionGroup: col.condition_group, collectionType: col.collection_type, rules, manualSeries, ...boxSharing.describe(col, userId) });
+    // A hand-picked box's series from libraries this user does not have (Settings › People, 2026-12-05): shown greyed.
+    const lim = auth.userAccess.allowed('comics');
+    const closedSeries = lim && manualSeries.length ? db.prepare(`SELECT id, name, year, library_id FROM scanned_series WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(manualSeries.map(String)))
+      .filter(r => !lim.has(String(r.library_id))).map(r => ({ id: r.id, name: r.name, year: r.year || null })) : [];
+    res.json({ ...col, conditionGroup: col.condition_group, collectionType: col.collection_type, rules, manualSeries, closedSeries, ...boxSharing.describe(col, userId) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -4795,8 +4800,9 @@ app.get('/api/books/in-progress', requireAuth, (req, res) => {
   try {
     const { libraryId } = req.query;
     const userId = req.user?.sub || null;
-    const libFilter = libraryId ? ' AND ss.library_id = ?' : '';
-    const params = [userId, ...(libraryId ? [libraryId] : [])];
+    const lim = auth.userAccess.sqlIn('comics', 'ss.library_id');   // a limited user's libraries (2026-12-05)
+    const libFilter = (libraryId ? ' AND ss.library_id = ?' : '') + lim.sql;
+    const params = [userId, ...(libraryId ? [libraryId] : []), ...lim.args];
     const books = db.prepare(`
       SELECT sb.*, rp.page, ss.name as seriesName, ss.id as seriesId FROM scanned_books sb
       JOIN read_progress rp ON rp.book_id = sb.id
@@ -6276,12 +6282,15 @@ app.get('/api/stats/page', requireAuth, (req, res) => {
       : 'All Publishers';
 
     if (page === 'series') {
-      const seriesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_series ${libFilter}`).get(...libParams).n;
-      const issuesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_books sb ${libraryId ? 'JOIN scanned_series ss ON ss.id = sb.series_id WHERE ss.library_id = ?' : ''}`).get(...libParams).n;
-      const readSql = libraryId
-        ? `SELECT COUNT(*) as n FROM read_progress rp JOIN scanned_books sb ON sb.id = rp.book_id JOIN scanned_series ss ON ss.id = sb.series_id WHERE rp.completed = 1 AND ss.library_id = ?${userId ? ' AND rp.user_id = ?' : ''}`
+      // A user limited to some Comics libraries counts only theirs (userAccess.js, 2026-12-05).
+      const lim = auth.userAccess.sqlIn('comics', 'ss.library_id');
+      const ssW = `WHERE 1=1${libraryId ? ' AND ss.library_id = ?' : ''}${lim.sql}`, ssA = [...libParams, ...lim.args];
+      const seriesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_series ss ${ssW}`).get(...ssA).n;
+      const issuesCount = db.prepare(`SELECT COUNT(*) as n FROM scanned_books sb JOIN scanned_series ss ON ss.id = sb.series_id ${ssW}`).get(...ssA).n;
+      const readSql = libraryId || lim.sql
+        ? `SELECT COUNT(*) as n FROM read_progress rp JOIN scanned_books sb ON sb.id = rp.book_id JOIN scanned_series ss ON ss.id = sb.series_id ${ssW} AND rp.completed = 1${userId ? ' AND rp.user_id = ?' : ''}`
         : `SELECT COUNT(*) as n FROM read_progress rp WHERE rp.completed = 1${userId ? ' AND rp.user_id = ?' : ''}`;
-      const readParams = [...libParams, ...(userId ? [userId] : [])];
+      const readParams = [...(libraryId || lim.sql ? ssA : []), ...(userId ? [userId] : [])];
       const readCount = db.prepare(readSql).get(...readParams).n;
       stats.push({ n: libName, l: 'Publisher' });
       stats.push({ n: seriesCount, l: 'Series' });

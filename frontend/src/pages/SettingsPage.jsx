@@ -160,7 +160,7 @@ export function UsersSection() {
                     <div className="a-fs-12 a-faint a-mt-0">{u.email || '—'} · {kindName(u)}{u.role !== 'admin' && accessSummary(u.access) ? ` · ${accessSummary(u.access)}` : ''} · last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}</div>
                   </div>
                   <div className="a-flex a-gap-6">
-                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role, canDownload:!!u.can_download, ...(u.access ? { access: { side: u.access.side, comics: u.access.comics } } : {}) }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
+                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role, canDownload:!!u.can_download, ...(u.access ? { access: { side: u.access.side, comics: u.access.comics, books: u.access.books } } : {}) }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
                     <button onClick={() => deleteUser(u.id, u.username)} className="a-err a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border:'1px solid rgba(200,60,60,0.4)', borderRadius:5 }}>Delete</button>
                   </div>
                 </div>

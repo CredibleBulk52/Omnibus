@@ -205,7 +205,9 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   // 'best-fiction' and 'best-nonfiction' (a book's years at number one together), 'hc-most-read' and 'gutenberg'.
   // Books in the library are left out; a library's kind narrows them.
   function pools(lib) {
-    const library = lib ? db.prepare('SELECT id, name, kind FROM book_libraries WHERE id = ?').get(lib) || null : null;
+    // One library picked (a limited user's several: none named; libScope.js).
+    const one = typeof lib === 'string' ? lib : null;
+    const library = one ? db.prepare('SELECT id, name, kind FROM book_libraries WHERE id = ?').get(one) || null : null;
     const kind = library?.kind === 'fiction' || library?.kind === 'nonfiction' ? library.kind : null;
     const idx = libraryIndex(null);
     const shelves = new Map();

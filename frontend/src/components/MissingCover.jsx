@@ -29,3 +29,5 @@ export function MissingAction({ onClick, disabled, children, title }) {
 
 // The state line for a request status (shared by every page).
 export const REQUEST_LABEL = { open: 'Requested', added: 'Request accepted', dismissed: 'Request declined' };
+// An issue from a library the reader does not have (Settings › People, 2026-12-05; claude/USER_ACCESS.md): no Get, Request or Find.
+export const UNAVAILABLE = 'Not in your libraries';

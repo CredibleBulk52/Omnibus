@@ -17,7 +17,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 
 import AddToListModal from '../components/AddToListModal';
 import { isAdmin as isAppAdmin, useAppSettings } from '../App';
-import MissingCover, { MissingAction, REQUEST_LABEL } from '../components/MissingCover';
+import MissingCover, { MissingAction, REQUEST_LABEL, UNAVAILABLE } from '../components/MissingCover';
 import { AcquireDialog } from '../components/AcquireBox';
 import { reportProblem } from '../components/ReportProblem';
 const ISSUE_W = 164;
@@ -46,9 +46,9 @@ function IssueBook({ issue, index, runId, hideLabel = false, tracking = false, c
           ? <img src={`/api/books/${issue.scanned_book_id}/thumbnail`} alt=""
               onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }} />
           : <MissingCover cvId={issue.cv_issue_id} number={issue.issue_number ?? index + 1} sub={issue.series_name}
-              label={REQUEST_LABEL[acq?.requests[issue.id]] || 'Not in library'} tone={acq?.requests[issue.id] === 'open' ? 'requested' : 'missing'}
-              onFind={acq?.find ? () => acq.find(issue) : null}
-              actions={acq && acq.requests[issue.id] !== 'open' ? <MissingAction onClick={() => acq.open(issue)}>{acq.label}</MissingAction> : null} />}
+              label={issue.unavailable ? UNAVAILABLE : REQUEST_LABEL[acq?.requests[issue.id]] || 'Not in library'} tone={acq?.requests[issue.id] === 'open' ? 'requested' : 'missing'}
+              onFind={acq?.find && !issue.unavailable ? () => acq.find(issue) : null}
+              actions={acq && !issue.unavailable && acq.requests[issue.id] !== 'open' ? <MissingAction onClick={() => acq.open(issue)}>{acq.label}</MissingAction> : null} />}
         {owned && <div className="shelf-book-placeholder" style={{ display: 'none' }}>◈</div>}
 
         {tracking && issue.readProgress?.completed && <div className="issue-read-badge" title="Read">✓</div>}

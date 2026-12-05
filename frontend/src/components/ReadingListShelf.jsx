@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { readingShelfLayout } from './readingShelfLayout';
 const ISSUE_W = 164;
 const ISSUE_H = 246;
-import MissingCover, { MissingAction, REQUEST_LABEL } from './MissingCover';
+import MissingCover, { MissingAction, REQUEST_LABEL, UNAVAILABLE } from './MissingCover';
 import IssueCardMenu from './IssueCardMenu';
 // onAcquire(issue): get or request a missing issue (acquireLabel: '⬇ Get' or '✉ Request').
 // onIssueChanged(): an issue was marked read or unread from its ⋮ (2026-11-04); the page reloads.
@@ -42,10 +42,10 @@ export default function ReadingListShelf({ issues, showSeries, current, onRead, 
                     ? <img src={`/api/books/${i.book_id}/thumbnail`} alt="" loading="lazy" onError={ev => { ev.target.style.visibility = 'hidden'; }} />
                     : (
                       <MissingCover cvId={i.cv_issue_id} number={i.issue_number} sub={showSeries ? i.series_name : null}
-                        label={(i.id != null && REQUEST_LABEL[requests[i.id]]) || 'Not in library'}
+                        label={i.unavailable ? UNAVAILABLE : (i.id != null && REQUEST_LABEL[requests[i.id]]) || 'Not in library'}
                         tone={i.id != null && requests[i.id] === 'open' ? 'requested' : 'missing'}
-                        onFind={onMatch && canMatchIssue(i) ? () => onMatch(i) : null}
-                        actions={onAcquire && (i.id != null || i.source_issue_id != null) && requests[i.id] !== 'open'
+                        onFind={onMatch && canMatchIssue(i) && !i.unavailable ? () => onMatch(i) : null}
+                        actions={onAcquire && !i.unavailable && (i.id != null || i.source_issue_id != null) && requests[i.id] !== 'open'
                           ? <MissingAction onClick={() => onAcquire(i)}>{acquireLabel}</MissingAction> : null} />
                     )}
                   {i.completed && <div className="issue-read-badge">✓</div>}

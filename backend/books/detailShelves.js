@@ -1,5 +1,6 @@
 'use strict';
 const { position } = require('./standard');
+const L = require('./libScope');
 
 function metadataSet(raw) {
   let values;
@@ -20,7 +21,7 @@ function sharedLabels(source, raw) {
 }
 
 function createDetailShelves(db, authorsOf) {
-  const candidates = db.prepare(`SELECT id, title, tags, genres, line, line_index, cover_copy_id, cover_file FROM books
+  const candidates = db.prepare(`SELECT id, title, tags, genres, line, line_index, cover_copy_id, cover_file, library_id FROM books
     WHERE id <> @id AND (@library IS NULL OR library_id = @library)
     ORDER BY COALESCE(NULLIF(sort_title, ''), title) COLLATE NOCASE, id`);
   const byAuthor = db.prepare(`SELECT DISTINCT other.book_id FROM book_credits source JOIN book_credits other
@@ -37,7 +38,9 @@ function createDetailShelves(db, authorsOf) {
     const authorBooks = new Set(byAuthor.all(book.id));
     const seriesBooks = hasSeries ? new Set(inSeries.all(book.id)) : new Set();
     const lineBooks = [], matches = [], genreMatches = [];
-    for (const candidate of candidates.iterate({ id: book.id, library })) {
+    // library: one id, or a limited user's ids (libScope.js), checked here.
+    for (const candidate of candidates.iterate({ id: book.id, library: L.one(library) })) {
+      if (Array.isArray(library) && !L.has(library, candidate.library_id)) continue;
       if (line && line === candidate.line?.trim().toLowerCase()) {
         if (!hasSeries) lineBooks.push(candidate);
         continue;

@@ -326,6 +326,19 @@ export default function CollectionDetail() {
         </>}
         seriesMenu={canEdit && isManual ? { onRemove: s => removeSeries(s.id) } : {}}
       />
+      {/* A hand-picked box's series from libraries this reader does not have (Settings › People, 2026-12-05): greyed. */}
+      {collection?.closedSeries?.length > 0 && (
+        <section className="box-missing box-closed" aria-label="Not in your libraries">
+          <h2>Not in your libraries <span>({collection.closedSeries.length})</span></h2>
+          <p className="box-missing-intro">Also in this box, from libraries you do not have.</p>
+          <div className="box-missing-grid">{collection.closedSeries.map(s => (
+            <div key={s.id} className="box-missing-card box-closed-card" title="Not in your libraries">
+              <img className="box-missing-cover box-closed-cover" src={`/api/series/${encodeURIComponent(s.id)}/thumbnail`} alt="" loading="lazy" onError={e => { e.target.style.visibility = 'hidden'; }} />
+              <p className="box-missing-reason">{s.name}{s.year ? ` (${s.year})` : ''}</p>
+            </div>))}
+          </div>
+        </section>
+      )}
       {/* Recommended series the library lacks: placeholders with Add / Request (2026-11-04). */}
       <BoxMissingSeries boxId={id} boxName={shownTitle} canEdit={canEdit} onArrived={load}
         canDownload={isAdmin() || appSettings?.download_manager_admin_only !== 'true'} />

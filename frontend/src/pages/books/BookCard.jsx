@@ -65,6 +65,17 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
       <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}{book.matchReason && <span>{caption.join(' · ') || book.matchReason}</span>}</span>
     </>
   );
+  // A book outside the reader's libraries, on a shelf someone shared (2026-12-05; claude/USER_ACCESS.md): shown, greyed,
+  // and not opened.
+  if (book.unavailable) return (
+    <div className="bks-shelf-slot is-unavailable" title="Not in your libraries">
+      <span className="bks-shelf-book" role="img" aria-label={`${title}${by ? ` by ${by}` : ''}, not in your libraries`}>
+        {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
+        {showTitle && <span className="bks-board-title" title={title} aria-hidden="true"><span>{title}</span></span>}
+      </span>
+      <span className="bks-unavailable" aria-hidden="true">Not in your libraries</span>
+    </div>
+  );
   return (
     <div className={`bks-shelf-slot${current ? ' is-current' : ''}${select ? ' is-selecting' : ''}${picked ? ' is-picked' : ''}`} {...peek.slot}>
       <Link to={`/books/book/${book.id}`} state={{ librarySearch, libraryPath }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}

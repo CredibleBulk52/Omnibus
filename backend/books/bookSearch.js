@@ -20,13 +20,16 @@ function allWords(text, q) {
 function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
   const q = norm(raw);
   if (q.length < 2) return [];
-  const inLib = library ? ' AND b.library_id = @library' : '';
+  // library: one id, or a limited user's ids (libScope.js, 2026-12-05).
+  const lw = require('./libScope').where(library, 'b.library_id');
+  let n = 0;
+  const inLib = lw.sql.replace(/\?/g, () => `@l${n++}`), libArgs = Object.fromEntries(lw.args.map((v, i) => [`l${i}`, v]));
   const books = db.prepare(`SELECT b.id, b.title, b.subtitle, b.year, b.first_published, b.isbn, b.genres, b.tags, b.cover_copy_id, b.cover_file,
       (SELECT group_concat(p.name, ', ') FROM (SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id
         WHERE c.book_id = b.id AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position) p) AS authors,
       (SELECT s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = b.id ORDER BY e.main DESC LIMIT 1) AS series,
       (SELECT e.position FROM book_series_entries e WHERE e.book_id = b.id ORDER BY e.main DESC LIMIT 1) AS position
-    FROM books b WHERE 1 = 1${inLib}`).all(library ? { library } : {});
+    FROM books b WHERE 1 = 1${inLib}`).all(libArgs);
   const out = [];
   const bookHit = (b, score) => {
     const by = b.authors ? b.authors : '';
@@ -54,7 +57,7 @@ function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
   const series = db.prepare(`SELECT s.id, s.name, COUNT(*) AS n, MIN(CASE WHEN b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL THEN b.id END) AS coverBook,
       (SELECT p.name FROM book_series_entries e2 JOIN book_credits c ON c.book_id = e2.book_id AND c.role = 'author' AND c.position = 0
         JOIN book_people p ON p.id = c.person_id WHERE e2.series_id = s.id LIMIT 1) AS author
-    FROM book_series s JOIN book_series_entries e ON e.series_id = s.id JOIN books b ON b.id = e.book_id WHERE 1 = 1${inLib} GROUP BY s.id`).all(library ? { library } : {});
+    FROM book_series s JOIN book_series_entries e ON e.series_id = s.id JOIN books b ON b.id = e.book_id WHERE 1 = 1${inLib} GROUP BY s.id`).all(libArgs);
   const numbered = q.match(/^(.*\S)\s+#?(\d+(?:\.\d+)?)$/);
   for (const s of series) {
     const score = scoreName(s.name, q);
@@ -74,7 +77,7 @@ function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
   // Authors: by name, by sort name ("Herbert, Frank") or by last name.
   const authors = db.prepare(`SELECT p.id, p.name, p.sort_name, COUNT(DISTINCT c.book_id) AS n,
       MIN(CASE WHEN b.cover_copy_id IS NOT NULL OR b.cover_file IS NOT NULL THEN b.id END) AS coverBook
-    FROM book_people p JOIN book_credits c ON c.person_id = p.id JOIN books b ON b.id = c.book_id WHERE 1 = 1${inLib} GROUP BY p.id`).all(library ? { library } : {});
+    FROM book_people p JOIN book_credits c ON c.person_id = p.id JOIN books b ON b.id = c.book_id WHERE 1 = 1${inLib} GROUP BY p.id`).all(libArgs);
   for (const a of authors) {
     const score = Math.max(scoreName(a.name, q), a.sort_name ? scoreName(a.sort_name, q) : 0);
     if (score) out.push({ type: 'author', id: a.id, label: a.name, sub: `${a.n} book${a.n === 1 ? '' : 's'}`, url: `/books/author/${enc(a.id)}`,

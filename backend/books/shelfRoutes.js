@@ -135,15 +135,18 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     return memo.leads;
   }
   // The library picker (?library=): rule shelves and Home rows show that library's books; hand-made shelves show all.
+  // A user limited to some Books libraries (2026-12-05) gets theirs: one id or a list (libScope.js).
+  const L = require('./libScope');
   const libraryOf = req => {
     const id = String(req.query?.library || '');
-    if (!id || id === 'all') return null;
-    try { return db.prepare('SELECT 1 FROM book_libraries WHERE id = ?').get(id) ? id : null; } catch { return null; }
+    let picked = null;
+    if (id && id !== 'all') { try { picked = db.prepare('SELECT 1 FROM book_libraries WHERE id = ?').get(id) ? id : null; } catch { picked = null; } }
+    return L.scoped(picked);
   };
   // A rule shelf's books, in its order. → { ids, cards() }
   function ruleMatch(rules, sort, user, memo, lib) {
     const facts = factsFor(user, memo);
-    const ids = R.hasRule(rules) ? facts.filter(f => (!lib || f.library === lib) && R.matches(f, rules)).map(f => f.id) : [];
+    const ids = R.hasRule(rules) ? facts.filter(f => L.has(lib, f.library) && R.matches(f, rules)).map(f => f.id) : [];
     return { ids, cards: () => R.orderBooks(cardsFor(ids), R.SORTS.includes(sort) ? sort : 'author', { leads: seriesLeads(memo), added: new Map(facts.map(f => [f.id, f.added])) }) };
   }
   const rulesOf = s => (s?.rules ? R.normalizeRules(parse(s.rules, null)) : null);
@@ -244,7 +247,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   function ruleBooks(s, user, memo, lib) {
     const m = ruleMatch(rulesOf(s), s.sort, user, memo, lib), hidden = hiddenOf(s.id), byHand = new Set();
     for (const it of itemsOf(s.id)) { const r = resolve(it); if (!r.gone) for (const b of r.books) byHand.add(b.id); }
-    const inLib = lib ? new Set(factsFor(user, memo).filter(f => f.library === lib).map(f => f.id)) : null;
+    const inLib = lib != null ? new Set(factsFor(user, memo).filter(f => L.has(lib, f.library)).map(f => f.id)) : null;
     const ids = [...new Set([...m.ids, ...[...byHand].filter(id => !inLib || inLib.has(id))])].filter(id => !hidden.has(id));
     const facts = factsFor(user, memo);
     return { ids, byHand, hidden, matched: new Set(m.ids),
@@ -290,7 +293,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       // byHand: added by hand (and not matched by the rules); hidden: taken off though the rules match it.
       const hidden = [...m.hidden].map(id => db.prepare('SELECT id, title FROM books WHERE id = ?').get(id)).filter(Boolean);
       return { shelf: summary(s, user, admin, { memo, lib }), books: m.cards().map(c => ({ ...c, finished: done.has(c.id), ...(m.byHand.has(c.id) && !m.matched.has(c.id) ? { byHand: true } : {}) })),
-        groups: [], canDownload: false, gone: [], rules: rulesOf(s), sort: s.sort || 'author', lib: !!lib, hidden };
+        groups: [], canDownload: false, gone: [], rules: rulesOf(s), sort: s.sort || 'author', lib: lib != null, hidden };
     }
     const resolved = itemsOf(s.id).map(resolve);
     const inGroups = new Set(resolved.filter(r => !r.gone && !r.wanted && r.item.item_type !== 'book').flatMap(r => r.books.map(b => b.id)));
@@ -299,7 +302,10 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const all = [...new Set([...singles.map(r => r.books[0].id), ...groups.flatMap(r => r.books.map(b => b.id))])];
     const done = finishedOf(user, all);
     const cards = new Map(cardsFor(all).map(c => [c.id, c]));
-    const card = (id, extra = {}) => cards.get(id) && { ...cards.get(id), finished: done.has(id), ...extra };
+    // A hand-made shelf keeps every book; one outside the user's libraries is shown as unavailable (user, 2026-12-05).
+    const mine = L.scoped(null), closed = new Set();
+    if (mine != null && all.length) for (const r of db.prepare('SELECT id, library_id FROM books WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(all))) if (!L.has(mine, r.library_id)) closed.add(r.id);
+    const card = (id, extra = {}) => cards.get(id) && { ...cards.get(id), finished: done.has(id), ...(closed.has(id) ? { unavailable: true } : {}), ...extra };
     return {
       shelf: summary(s, user, admin),
       books: singles.map(r => card(r.books[0].id)).filter(Boolean),
@@ -628,7 +634,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     const facts = factsFor(userOf(req), {});
     const lib = libraryOf(req), list = new Map(Object.keys(R.FIELDS).map(f => [f, new Map()]));
     for (const f of facts) {
-      if (lib && f.library !== lib) continue;
+      if (!L.has(lib, f.library)) continue;
       const add = (field, vals) => { for (const v of vals) { const t = String(v || '').trim(); if (t && !list.get(field).has(t.toLowerCase())) list.get(field).set(t.toLowerCase(), t); } };
       add('author', f.authors); add('series', f.series); add('genre', f.genres); add('tag', f.tags); add('publisher', [f.publisher]); add('line', [f.line]);
     }
@@ -648,7 +654,8 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   const HOME_ROW = 20;
   app.get('/api/bookshelf/home', requireAuth, send(req => {
     const user = userOf(req), admin = isAdmin(req), lib = libraryOf(req), memo = {};
-    const inLib = lib ? new Set(db.prepare('SELECT id FROM books WHERE library_id = ?').all(lib).map(r => r.id)) : null;
+    const lw = L.where(lib, 'library_id', ' WHERE ');
+    const inLib = lib != null ? new Set(db.prepare(`SELECT id FROM books${lw.sql}`).all(...lw.args).map(r => r.id)) : null;
     const out = [];
     for (const s of db.prepare("SELECT * FROM book_shelves WHERE visibility = 'library' AND on_home = 1 ORDER BY home_order IS NULL, home_order, name COLLATE NOCASE").all()) {
       let books;

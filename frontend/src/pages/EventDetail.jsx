@@ -13,7 +13,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import BackLink from '../components/BackLink';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { InfoTip, isAdmin, useAppSettings } from '../App';
-import MissingCover, { MissingAction, REQUEST_LABEL } from '../components/MissingCover';
+import MissingCover, { MissingAction, REQUEST_LABEL, UNAVAILABLE } from '../components/MissingCover';
 import AcquireBox, { AcquireDialog } from '../components/AcquireBox';
 import ReadingOrderHero from '../components/ReadingOrderHero';
 import { TierBadge } from './EventsPage';
@@ -281,9 +281,9 @@ function EventShelf({ issues, current, focusId = null, onRead, more, onMore, acq
                   {owned
                     ? <img src={`/api/books/${i.scanned_book_id}/thumbnail`} alt="" loading="lazy" onError={ev => { ev.target.style.visibility = 'hidden'; }} />
                     : <MissingCover cvId={i.cv_issue_id} number={i.issue_number} sub={i.series_name}
-                        label={REQUEST_LABEL[acq?.requests[i.id]] || 'Not in library'} tone={acq?.requests[i.id] === 'open' ? 'requested' : 'missing'}
-                        onFind={acq?.find ? () => acq.find(i) : null}
-                        actions={acq && acq.requests[i.id] !== 'open' ? <MissingAction onClick={() => acq.open(i)}>{acq.label}</MissingAction> : null} />}
+                        label={i.unavailable ? UNAVAILABLE : REQUEST_LABEL[acq?.requests[i.id]] || 'Not in library'} tone={acq?.requests[i.id] === 'open' ? 'requested' : 'missing'}
+                        onFind={acq?.find && !i.unavailable ? () => acq.find(i) : null}
+                        actions={acq && !i.unavailable && acq.requests[i.id] !== 'open' ? <MissingAction onClick={() => acq.open(i)}>{acq.label}</MissingAction> : null} />}
                   <span className="ev-ord">{i._n}</span>
                   {done && <div className="issue-read-badge">✓</div>}
                   {inProg && <div className="issue-progress-bar" style={{ width: `${(rp.page / (rp.page + 1)) * 100}%` }} />}
@@ -324,8 +324,8 @@ function EventShelf({ issues, current, focusId = null, onRead, more, onMore, acq
           <div className="ev-card-foot">
             {card.scanned_book_id
               ? <button className="btn btn-primary" onClick={() => { const c = card; setCard(null); onRead(c); }}>▶ Read</button>
-              : acq ? <div className="ev-card-acquire"><AcquireBox base={`/api/requests/event/${acq.eventId}/issues/${card.id}`} issue={card} onChange={acq.refresh} /></div>
-              : <span className="ev-card-missing">Not in your library</span>}
+              : acq && !card.unavailable ? <div className="ev-card-acquire"><AcquireBox base={`/api/requests/event/${acq.eventId}/issues/${card.id}`} issue={card} onChange={acq.refresh} /></div>
+              : <span className="ev-card-missing">{card.unavailable ? UNAVAILABLE : 'Not in your library'}</span>}
             <button className="btn" onClick={() => setCard(null)}>Close</button>
           </div>
         </div>
@@ -365,11 +365,11 @@ function EventRow({ issue: i, isCurrent, isFocus = false, onRead, acq }) {
         {i.tier_note && <div className="rl-row-sub ev-row-note">{i.tier_note}</div>}
       </div>
       {i.tier && <span className="rl-pill" style={{ color: colour, borderColor: colour }}>{TIER_LABEL[i.tier] || i.tier}</span>}
-      {!owned && <span className="rl-pill rl-pill--missing">{REQUEST_LABEL[acq?.requests[i.id]] || 'Not in library'}</span>}
-      {!owned && acq && acq.requests[i.id] !== 'open' && (
+      {!owned && <span className="rl-pill rl-pill--missing">{i.unavailable ? UNAVAILABLE : REQUEST_LABEL[acq?.requests[i.id]] || 'Not in library'}</span>}
+      {!owned && acq && !i.unavailable && acq.requests[i.id] !== 'open' && (
         <button className="rl-match-btn" onClick={ev => { ev.stopPropagation(); acq.open(i); }}>{acq.label}</button>
       )}
-      {!owned && acq?.find && <button className="rl-match-btn" onClick={() => acq.find(i)}>⚲ Find</button>}
+      {!owned && acq?.find && !i.unavailable && <button className="rl-match-btn" onClick={() => acq.find(i)}>⚲ Find</button>}
       {inProg && <span className="rl-pill rl-pill--reading">Reading</span>}
       {done && <span className="rl-pill rl-pill--done">Read</span>}
     </div>

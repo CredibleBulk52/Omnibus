@@ -20,6 +20,7 @@
 // Critically acclaimed was dropped (user, 2026-12-04: the award winners are plenty); the response has no acclaimed.
 const fs = require('fs');
 const path = require('path');
+const L = require('./libScope');   // the libraries a request may see (2026-12-05)
 
 const GROUPS = [['sf_fantasy', 'Science Fiction & Fantasy'], ['horror', 'Horror'], ['crime', 'Crime & Mystery'],
   ['literary', 'Literary Prizes'], ['nonfiction', 'Non-fiction Prizes']];
@@ -121,7 +122,8 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
     return table;
   };
   const q = {
-    books: lib => db.prepare(`SELECT id, title, subtitle, first_published, year, cover_copy_id, cover_file, library_id FROM books ${lib ? 'WHERE library_id = ?' : ''}`).all(...(lib ? [lib] : [])),
+    // lib: one library, or a limited user's (libScope.js, 2026-12-05).
+    books: lib => { const w = L.where(lib, 'library_id', ' WHERE '); return db.prepare(`SELECT id, title, subtitle, first_published, year, cover_copy_id, cover_file, library_id FROM books${w.sql}`).all(...w.args); },
     authors: db.prepare(`SELECT c.book_id, p.id, p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.role IN ('author', 'editor') ORDER BY c.book_id, c.role = 'editor', c.position`),
     mains: db.prepare(`SELECT e.book_id, e.series_id, e.position, e.sort, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.main = 1`),
     entries: db.prepare('SELECT e.book_id, e.series_id, e.position, e.sort FROM book_series_entries e'),
@@ -134,7 +136,7 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
   let cache = { key: null, at: 0, value: null };
   function matched(lib) {
     const AI = adaptOf();
-    const key = `${lib || ''}|${tableOf().version}|${adaptIndex.list?.length || 0}`;
+    const key = `${L.key(lib)}|${tableOf().version}|${adaptIndex.list?.length || 0}`;
     if (cache.key === key && cache.list === adaptIndex.list && Date.now() - cache.at < 60000) return cache.value;
     const T = tableOf();
     const books = q.books(lib);
@@ -300,7 +302,7 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
 
     const winners = [...M.awards.values()].filter(rows => rows.some(r => r.result === 'won')).length;
     const awardKeys = new Set([...M.awards.values(), ...M.seriesAwards.values()].flat().map(r => r.award));
-    return { library: lib ? (db.prepare('SELECT id, name FROM book_libraries WHERE id = ?').get(lib) || null) : null,
+    return { library: L.one(lib) ? (db.prepare('SELECT id, name FROM book_libraries WHERE id = ?').get(L.one(lib)) || null) : null,
       stats: { winners, shortlisted: M.awards.size - winners, awards: awardKeys.size },
       featured, groups, authors, adapted: { entries: adaptedEntries, coming: [] } };
   }

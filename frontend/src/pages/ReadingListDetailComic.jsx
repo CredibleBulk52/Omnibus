@@ -13,6 +13,7 @@ import { tierColour } from '../components/tiers';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import '../comicReadingOrder.css';
 import IssueShelf from '../components/ReadingListShelf';
+import { UNAVAILABLE } from '../components/MissingCover';
 import '../readingOrderActions.css';
 import RunReadingPanel from '../components/RunReadingPanel';
 import { runReadingState } from '../components/runReading';
@@ -424,7 +425,7 @@ function IssueRow({ issue: i, n, colour, isCurrent, onRead, onMatch, onAcquire, 
     <div className={`rl-row ${i.owned ? '' : 'rl-row--missing'} ${isCurrent ? 'rl-row--current' : ''}`}
       style={{ borderLeft: `3px solid ${i.owned ? colour : 'transparent'}` }}
       onClick={i.owned ? onRead : undefined}
-      title={i.owned ? 'Read' : linkedMissing ? 'Not in your library. Unpack this entry to match it by hand.' : 'Not in your library'}>
+      title={i.owned ? 'Read' : i.unavailable ? UNAVAILABLE : linkedMissing ? 'Not in your library. Unpack this entry to match it by hand.' : 'Not in your library'}>
       <div className="rl-row-num">{n}</div>
       <div className="rl-thumb">
         {i.owned
@@ -445,12 +446,12 @@ function IssueRow({ issue: i, n, colour, isCurrent, onRead, onMatch, onAcquire, 
         {i.title && <div className="rl-row-sub">“{i.title}”</div>}
       </div>
       {showTier && i.tier && <span className="rl-pill" style={{ color: tierColour(i.tier) }}>{i.tier}</span>}
-      {!i.owned && !onMatch && <span className="rl-pill rl-pill--missing">Not in library</span>}
+      {!i.owned && (!onMatch || i.unavailable) && <span className="rl-pill rl-pill--missing">{i.unavailable ? UNAVAILABLE : 'Not in library'}</span>}
       {reqStatus && REQ_LABEL[reqStatus] && <span className={`rl-pill rl-pill--req rl-pill--req-${reqStatus}`}>{REQ_LABEL[reqStatus]}</span>}
-      {onAcquire && (
+      {onAcquire && !i.unavailable && (
         <button className="rl-match-btn" onClick={ev => { ev.stopPropagation(); onAcquire(); }}>{acquireLabel}</button>
       )}
-      {onMatch && (
+      {onMatch && !i.unavailable && (
         <button className="rl-match-btn" onClick={ev => { ev.stopPropagation(); onMatch(); }}
           title={i.owned ? 'Match this issue to a different book in your library' : 'Find this issue in your library'}>
           ⚲ {i.owned ? 'Rematch' : 'Find in library'}
