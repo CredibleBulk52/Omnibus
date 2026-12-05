@@ -23,10 +23,11 @@ export default function ClubCard() {
   useEffect(() => { load(); }, []);
   if (!club?.member || (!club.current && !club.meeting && !club.round)) return null;
   const { current, meeting, round } = club;
-  const by = current ? (current.book ? authorLine(current.book.authors) : (current.wanted?.authors || []).join(', ')) : '';
+  const by = current ? (current.book ? authorLine(current.book.authors) : current.comic ? `${current.comic.label} · comics` : (current.wanted?.authors || []).join(', ')) : '';
   return (
     <section className="bkc-home" aria-labelledby="bkc-home-title">
       {current && (current.book ? <Link className="bkc-home-cover" to={`/books/book/${encodeURIComponent(current.book.id)}`}><BookCover book={current.book} /></Link>
+        : current.comic ? <Link className="bkc-home-cover" to={current.comic.link}>{current.comic.cover ? <img src={current.comic.cover} alt="" loading="lazy" /> : <Jacket item={{ title: current.title }} />}</Link>
         : current.wanted ? <span className="bkc-home-cover"><Jacket item={current.wanted} /></span> : null)}
       <div className="bkc-home-copy">
         <p className="bks-kicker" id="bkc-home-title"><Link to="/books/club">{club.name}</Link></p>

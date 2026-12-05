@@ -29,6 +29,7 @@ import { eventAdapter, runAdapter } from '../components/listEditor/adapters';
 import { AcquireDialog } from '../components/AcquireBox';
 import { isAdmin, useAppSettings } from '../App';
 import ManageMenu from '../components/ManageMenu';
+import ClubNominateComic from '../components/ClubNominateComic';
 import { ExportMenuItem } from '../components/CuratedTransfer';
 import { useConfirm } from '../components/Confirm';
 
@@ -281,6 +282,7 @@ export default function ReadingListDetail() {
               <button className="btn btn-secondary" onClick={follow} disabled={busy}>{list.following ? '★ Following' : '☆ Follow'}</button>
             )}
             <button className="btn btn-ghost" onClick={copy} disabled={busy} title="Make your own private copy you can change">⧉ Copy</button>
+            {list.visibility !== 'private' && <ClubNominateComic kind="list" id={list.id} title={list.name} className="btn btn-secondary" />}
           </div>
         </>}>
         {list.description

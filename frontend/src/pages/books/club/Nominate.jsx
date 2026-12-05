@@ -10,7 +10,7 @@ import { booksLayer } from '../shelf/BookMenu';
 export const CLUB_CHANGED = 'omnibus:books-club-changed';
 export const clubSend = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 
-export default function Nominate({ bookId = null, item = null, title, onClose }) {
+export default function Nominate({ bookId = null, item = null, comic = null, title, onClose }) {
   const [pitch, setPitch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -26,7 +26,7 @@ export default function Nominate({ bookId = null, item = null, title, onClose })
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      await clubSend('/api/bookshelf/club/pool', bookId ? { bookId, pitch } : { title: item.title, authors: item.authors || [], book: item, pitch });
+      await clubSend('/api/bookshelf/club/pool', comic ? { comic, pitch } : bookId ? { bookId, pitch } : { title: item.title, authors: item.authors || [], book: item, pitch });
       setDone(true); window.dispatchEvent(new Event(CLUB_CHANGED));
     } catch (e2) { setError(e2.message); }
     setBusy(false);
@@ -39,7 +39,7 @@ export default function Nominate({ bookId = null, item = null, title, onClose })
           <button type="button" className="bks-iconbtn" aria-label="Close" onClick={onClose}>×</button>
         </header>
         {done ? <>
-          <p>It is in the club's pool. The host will spin the wheel or call a vote.</p>
+          <p>It is on the club’s nomination shelf. The host will spin the wheel or call a vote.</p>
           <p className="bkc-dialog-actions"><Link className="bks-btn bks-btn-primary" to="/books/club" onClick={onClose}>See the pool</Link>
             <button type="button" className="bks-btn" onClick={onClose}>Done</button></p>
         </> : <form onSubmit={submit}>

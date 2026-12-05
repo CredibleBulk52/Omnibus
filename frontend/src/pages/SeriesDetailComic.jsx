@@ -1,4 +1,5 @@
 import DeleteSeriesAction from '../components/DeleteSeriesAction';
+import ClubNominateComic from '../components/ClubNominateComic';
 import MatchModal from '../components/MatchModal';
 import {PullButton} from '../components/PullBox';
 import { useConfirm } from '../components/Confirm';
@@ -978,6 +979,7 @@ export default function SeriesDetailComic() {
         notice={seriesReadNotice}
         actions={<PullButton key={id} seriesId={id} status={status} name={series?.displayTitle || series?.name}>
           <button className="order-list-button" onClick={() => setListTarget({ kind: 'series', seriesId: id, label: series?.name })}>+ Add to a box</button>
+          <ClubNominateComic kind="series" id={id} title={series?.displayTitle || series?.name} />
         </PullButton>}
         bulkActions={selectMode ? (
 <div className="series-bulk-actions">

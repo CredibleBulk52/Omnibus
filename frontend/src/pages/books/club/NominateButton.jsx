@@ -20,7 +20,7 @@ export function useClubSummary() {
   useEffect(() => { listeners.add(setS); loadSummary(); return () => listeners.delete(setS); }, []);
   return s;
 }
-const STATE = { pool: '★ In the club’s pool', reading: '★ The club’s book', read: 'Read by the club' };
+const STATE = { pool: '★ On the club’s shelf', reading: '★ The club’s read', read: 'Read by the club' };
 
 export default function NominateButton({ bookId, title, className = 'bks-btn bks-nightstand-btn bkc-nominate-btn', onOpen = null, onClose = null }) {
   const club = useClubSummary();

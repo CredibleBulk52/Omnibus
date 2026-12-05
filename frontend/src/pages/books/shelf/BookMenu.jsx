@@ -90,7 +90,7 @@ export default function BookMenu({ book, finished: given, inline = false, onHold
         window.dispatchEvent(new Event(SHELVES_CHANGED));
       })}>{stand ? '− Take off my Nightstand' : '＋ Put on my Nightstand'}</button>}
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setAdding(true); }}>＋ Add to a shelf…</button>
-      {club?.member && (clubState ? <a role="menuitem" className="bks-menu-link" href="/books/club" onClick={() => setOpen(false)}>{clubState === 'pool' ? '★ In the club’s pool' : clubState === 'reading' ? '★ The club’s book' : '★ Read by the club'}</a>
+      {club?.member && (clubState ? <a role="menuitem" className="bks-menu-link" href="/books/club" onClick={() => setOpen(false)}>{clubState === 'pool' ? '★ On the club’s shelf' : clubState === 'reading' ? '★ The club’s read' : '★ Read by the club'}</a>
         : <button type="button" role="menuitem" onClick={() => { setOpen(false); setNominating(true); }}>☆ Nominate for the book club…</button>)}
       {removable && <button type="button" role="menuitem" className="bks-menu-danger" disabled={busy} onClick={() => act(() => shelf.remove(book))}>− Remove from this shelf</button>}
       {note && <div className="bks-menu-note" role="alert">{note}</div>}

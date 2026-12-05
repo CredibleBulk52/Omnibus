@@ -26,6 +26,8 @@ const crypto = require('crypto');
 const N = require('./names');
 const L = require('./libScope');
 const { minutesFor } = require('./wordCount');
+const { createClubComics } = require('./clubComics');
+const UA = require('../userAccess');
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -104,6 +106,10 @@ function initClubSchema(db) {
   const rc = new Set(db.prepare('PRAGMA table_info(book_club_rounds)').all().map(c => c.name));
   if (!rc.has('weighting')) db.exec('ALTER TABLE book_club_rounds ADD COLUMN weighting TEXT');
   if (!rc.has('weights')) db.exec('ALTER TABLE book_club_rounds ADD COLUMN weights TEXT');
+  // Comics in the pool (2026-12-05): kind series | event | run | list and its id (NULL kind: a book).
+  const pc = new Set(db.prepare('PRAGMA table_info(book_club_pool)').all().map(c => c.name));
+  if (!pc.has('kind')) db.exec('ALTER TABLE book_club_pool ADD COLUMN kind TEXT');
+  if (!pc.has('ref_id')) db.exec('ALTER TABLE book_club_pool ADD COLUMN ref_id TEXT');
   try {
     const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
     if (cols.size && !cols.has('club_host')) db.exec('ALTER TABLE users ADD COLUMN club_host INTEGER NOT NULL DEFAULT 0');
@@ -136,6 +142,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The book club could not be updated. Please try again.' }); if (!e.status) logger?.warn?.('books-club', e.message); }
   };
   const id = p => `${p}_${crypto.randomBytes(6).toString('hex')}`;
+  const C = createClubComics(db);
 
   // ── Settings ──
   const settings = () => ({
@@ -185,6 +192,23 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     } catch { return 0; }
   }
 
+  // Members who cannot open a comic: Books-only accounts, or limited to Comics libraries without any of its issues.
+  function comicBlocked(libs) {
+    const c = cols();
+    if (!c.has('side')) return 0;
+    try {
+      const rows = db.prepare(`SELECT u.id, u.side${c.has('limit_comics') ? ', u.limit_comics' : ''} FROM users u WHERE u.role <> 'admin' AND u.id IN (SELECT user_id FROM book_club_members)`).all();
+      const has = db.prepare("SELECT 1 FROM user_libraries WHERE user_id = ? AND side = 'comics' AND library_id = ?");
+      return rows.filter(u => u.side === 'books' || (u.limit_comics && ![...libs].some(l => has.get(u.id, l)))).length;
+    } catch { return 0; }
+  }
+  // Can this request open a comic whose issues are in these libraries.
+  function comicOpens(libs) {
+    if (UA.current()?.side === 'books') return false;
+    const open = UA.allowed('comics');
+    return !open || !libs.size || [...libs].some(l => open.has(l));
+  }
+
   // ── Pool entries ──
   const bookKeys = bid => {
     const b = db.prepare('SELECT title FROM books WHERE id = ?').get(bid);
@@ -209,6 +233,15 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const sec = db.prepare('SELECT user_id FROM book_club_seconds WHERE pool_id = ?').all(row.id).map(r => r.user_id);
     const base = { id: row.id, pitch: row.pitch || null, addedAt: row.added_at, status: row.status, nominatedBy: { id: row.nominated_by, name: nameOf(row.nominated_by) }, mine: row.nominated_by === user,
       seconds: { count: sec.length, mine: sec.includes(user), names: sec.map(nameOf) } };
+    if (row.kind) {
+      const comic = C.info(row.kind, row.ref_id);
+      if (!comic) return { ...base, type: 'gone', title: 'A comic no longer in the library' };
+      const out = { ...base, type: 'comic', title: comic.title, comic };
+      const libs = C.librariesOf(C.issues(row.kind, row.ref_id));
+      if (!comicOpens(libs)) out.unavailable = true;
+      if (host) { const n = comicBlocked(libs); if (n) out.blocked = n; }
+      return out;
+    }
     if (row.book_id) {
       const card = cardsFor([row.book_id])[0];
       if (!card) { const w = parse(row.wanted, null); return w ? { ...base, type: 'wanted', title: w.title, wanted: { key: row.id, title: w.title, authors: w.author ? [w.author] : [], ...(w.pick || {}) } } : { ...base, type: 'gone', title: 'A book no longer in the library' }; }
@@ -256,7 +289,9 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     return Math.max(0, Math.min(1, (now() - a) / (b - a)));
   }
   function progressFor(read, user) {
-    const bookId = read ? poolRow(read.pool_id)?.book_id : null;
+    const row = read ? poolRow(read.pool_id) : null;
+    if (row?.kind) return comicProgressFor(read, row, user);
+    const bookId = row?.book_id || null;
     if (!bookId) return null;
     const meeting = db.prepare('SELECT * FROM book_club_meetings WHERE read_id = ? AND starts_at >= ? ORDER BY starts_at LIMIT 1').get(read.id, new Date(now() - MEETING_GRACE_MS).toISOString());
     const exp = expected(read, meeting);
@@ -281,6 +316,27 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       const days = Math.max(0, Math.ceil((Date.parse(meeting.starts_at) - now()) / 86400000));
       if (r?.finished) plan = { finished: true };
       else if (total && days > 0) { const left = total * (1 - (Number(r?.fraction) || 0)); plan = { minutesPerDay: Math.max(1, Math.ceil(left / days)), daysLeft: days, minutesLeft: Math.round(left), by: meeting.starts_at }; }
+    }
+    return { expected: exp, meetingAt: meeting?.starts_at || null, people, plan };
+  }
+  // The same for a comic: issues read out of the issues the library has; the plan is issues a day.
+  function comicProgressFor(read, row, user) {
+    const ids = C.issues(row.kind, row.ref_id);
+    if (!ids.length) return null;
+    const meeting = db.prepare('SELECT * FROM book_club_meetings WHERE read_id = ? AND starts_at >= ? ORDER BY starts_at LIMIT 1').get(read.id, new Date(now() - MEETING_GRACE_MS).toISOString());
+    const exp = expected(read, meeting);
+    const people = members().filter(m => m.member).map(m => {
+      const mode = sharingOf(m.id), mine = m.id === user;
+      if (mode === 'off' && !mine) return null;
+      const p = C.progress(m.id, ids);
+      const state = p.finished ? 'finished' : !p.read ? 'not started' : exp == null ? 'reading' : p.fraction >= exp - 0.1 ? 'on track' : 'behind';
+      return { id: m.id, name: mine ? 'You' : m.name, mode, mine, state, ...(mode === 'full' || mine ? { fraction: p.fraction, issues: `${p.read} of ${p.total}` } : {}) };
+    }).filter(Boolean);
+    let plan = null;
+    if (settings().plan && meeting) {
+      const p = C.progress(user, ids), days = Math.max(0, Math.ceil((Date.parse(meeting.starts_at) - now()) / 86400000));
+      if (p.finished) plan = { finished: true };
+      else if (days > 0) plan = { issuesPerDay: Math.max(1, Math.ceil((p.total - p.read) / days)), daysLeft: days, issuesLeft: p.total - p.read, by: meeting.starts_at };
     }
     return { expected: exp, meetingAt: meeting?.starts_at || null, people, plan };
   }
@@ -385,6 +441,101 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   }
   const nextMeeting = () => db.prepare('SELECT * FROM book_club_meetings WHERE starts_at >= ? ORDER BY starts_at LIMIT 1').get(new Date(now() - MEETING_GRACE_MS).toISOString());
 
+  // ── The Club Room (2026-12-05; claude/CLUB_ACROSS_SIDES.md): what surfaces as the club matures ──
+  const ts = t => (t ? Date.parse(String(t).includes('T') ? t : `${String(t).replace(' ', 'T')}Z`) : NaN);
+  // The club's founding: the first member added, nomination, round or meeting; kept once known.
+  function foundedAt() {
+    const kept = getSetting('book_club_founded');
+    if (kept) return kept;
+    const t = ['SELECT MIN(added_at) AS t FROM book_club_members', 'SELECT MIN(added_at) AS t FROM book_club_pool', 'SELECT MIN(created_at) AS t FROM book_club_meetings', 'SELECT MIN(opened_at) AS t FROM book_club_rounds']
+      .map(q => ts(db.prepare(q).get()?.t)).filter(Number.isFinite);
+    if (!t.length) return null;
+    const f = new Date(Math.min(...t)).toISOString();
+    setSetting('book_club_founded', f);
+    return f;
+  }
+  const heldMeetings = () => db.prepare('SELECT * FROM book_club_meetings WHERE starts_at < ? ORDER BY starts_at').all(new Date(now() - MEETING_GRACE_MS).toISOString());
+  // Who finished a read: the members who were in the club when it was chosen (hosts always).
+  function finishersOf(read, everyone) {
+    const row = poolRow(read.pool_id), chosen = ts(read.chosen_at);
+    const joined = new Map(db.prepare('SELECT user_id, added_at FROM book_club_members').all().map(r => [r.user_id, ts(r.added_at)]));
+    const eligible = everyone.filter(m => m.member && (m.host || !(joined.get(m.id) > chosen)));
+    const ids = row?.kind ? C.issues(row.kind, row.ref_id) : null;
+    const done = eligible.filter(m => (row?.kind ? ids.length && C.progress(m.id, ids).finished : !!(row?.book_id && readingOf(m.id, row.book_id)?.finished)));
+    return { eligible: eligible.length, finished: done.map(m => m.id) };
+  }
+  // Pages read together: a book's pages, or 24 an issue for a comic.
+  function pagesOf(read) {
+    const row = poolRow(read.pool_id);
+    if (row?.kind) return C.issues(row.kind, row.ref_id).length * 24;
+    try { return Number(db.prepare('SELECT pages FROM books WHERE id = ?').get(row?.book_id)?.pages) || 0; } catch { return 0; }
+  }
+  function roomOf(user, everyone, pool) {
+    const founded = foundedAt(), age = founded ? now() - Date.parse(founded) : 0;
+    const held = heldMeetings(), done = db.prepare("SELECT * FROM book_club_reads WHERE status = 'done' ORDER BY finished_at, chosen_at").all();
+    const memberList = everyone.filter(m => m.member);
+    const per = new Map(done.map(r => [r.id, { ...finishersOf(r, everyone), rating: ratingOf(r.id, user), meetings: db.prepare('SELECT COUNT(*) AS n FROM book_club_meetings WHERE read_id = ?').get(r.id).n, comic: !!poolRow(r.pool_id)?.kind }]));
+    // The ledger's stamps.
+    const rated = done.filter(r => per.get(r.id).rating.count >= 2), top = rated.length ? Math.max(...rated.map(r => per.get(r.id).rating.average)) : null;
+    const stamps = {};
+    done.forEach((r, i) => {
+      const x = per.get(r.id), out = [];
+      if (i === 0) out.push('First read');
+      if (x.eligible >= 2 && x.finished.length === x.eligible) out.push('Everyone finished');
+      if (x.meetings > 1) out.push(`${x.meetings} meetings`);
+      if (top != null && rated.length >= 3 && x.rating.count >= 2 && x.rating.average === top) out.push('Club favourite');
+      stamps[r.id] = { stamps: out, finished: x.finished.length, eligible: x.eligible };
+    });
+    // Milestones: earned, or how far along.
+    const pages = done.reduce((n, r) => n + pagesOf(r), 0), going = m => db.prepare("SELECT COUNT(*) AS n FROM book_club_rsvp WHERE meeting_id = ? AND answer = 'going'").get(m.id).n;
+    const mile = (key, name, how, have, need) => ({ key, name, how, have: Math.min(have, need), need, earned: have >= need });
+    const milestones = [
+      mile('first', 'First chapter', 'The club’s first meeting', held.length, 1),
+      mile('ten', 'A shelf of ten', `${done.length} of 10 reads finished together`, done.length, 10),
+      mile('everyone', 'Every last page', 'Every member finished the same read', done.some(r => stamps[r.id].stamps.includes('Everyone finished')) ? 1 : 0, 1),
+      mile('aisle', 'Across the aisle', 'The club read a comic', done.some(r => per.get(r.id).comic) ? 1 : 0, 1),
+      mile('house', 'Full house', 'Every member said Going to a meeting', memberList.length >= 2 && held.some(m => going(m) >= memberList.length) ? 1 : 0, 1),
+      mile('pages', 'Ten thousand pages', `${pages.toLocaleString('en-US')} of 10,000 pages read together (an issue counts as 24)`, pages, 10000),
+      mile('stars', 'Five-star night', 'A read rated 4.5 or more by three members or more', done.some(r => per.get(r.id).rating.count >= 3 && per.get(r.id).rating.average >= 4.5) ? 1 : 0, 1),
+      mile('year', 'A year together', age >= 365 * 86400000 ? 'A year since the club was founded' : founded ? `${Math.floor(age / 86400000)} of 365 days` : 'From the club’s founding', Math.floor(age / 86400000), 365)];
+    // Bookplates: each member's reads since joining.
+    const joined = new Map(db.prepare('SELECT user_id, added_at FROM book_club_members').all().map(r => [r.user_id, r.added_at]));
+    const chosen = new Map(db.prepare("SELECT p.nominated_by AS u, COUNT(*) AS n FROM book_club_reads r JOIN book_club_pool p ON p.id = r.pool_id GROUP BY p.nominated_by").all().map(r => [r.u, r.n]));
+    const seconds = new Map(db.prepare('SELECT user_id AS u, COUNT(*) AS n FROM book_club_seconds GROUP BY user_id').all().map(r => [r.u, r.n]));
+    const plates = memberList.map(m => {
+      const since = m.host && !joined.has(m.id) ? founded : (ts(joined.get(m.id)) ? new Date(ts(joined.get(m.id))).toISOString() : founded);
+      const mine = done.filter(r => m.host || !(ts(r.chosen_at) < Date.parse(since || 0)));
+      const fin = mine.filter(r => per.get(r.id).finished.includes(m.id)).length;
+      const given = db.prepare('SELECT COUNT(*) AS n, AVG(stars) AS a FROM book_club_ratings WHERE user_id = ?').get(m.id);
+      return { id: m.id, name: m.id === user ? `${m.name} (you)` : m.name, host: m.host, since, reads: mine.length, finished: fin, chosen: chosen.get(m.id) || 0,
+        seconds: seconds.get(m.id) || 0, ratings: given.n, avgGiven: given.n ? Math.round(given.a * 10) / 10 : null };
+    });
+    const most = k => Math.max(0, ...plates.map(p => p[k]));
+    for (const p of plates) {
+      p.badge = p.chosen && p.chosen === most('chosen') ? 'Picks the winners' : p.reads >= 3 && p.finished === p.reads ? 'Never misses a page'
+        : p.seconds && p.seconds === most('seconds') ? 'Generous with seconds' : p.host ? 'Keeps the club running'
+          : p.since ? `Member since ${new Date(p.since).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}` : 'Member';
+    }
+    // A year ago (or more) this week: a meeting within three days of today's date.
+    const today = new Date(now()), md = d => Date.UTC(2000, d.getUTCMonth(), d.getUTCDate());
+    const memory = held.slice().reverse().map(m => ({ m, d: new Date(m.starts_at) })).find(({ d }) => today.getUTCFullYear() - d.getUTCFullYear() >= 1
+      && Math.abs(md(today) - md(d)) <= 3 * 86400000);
+    let memoryOut = null;
+    if (memory) {
+      const r = memory.m.read_id ? db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(memory.m.read_id) : null;
+      const lines = r ? ratingOf(r.id, '').lines.sort((a, b) => b.stars - a.stars) : [];
+      memoryOut = { years: today.getUTCFullYear() - memory.d.getUTCFullYear(), startsAt: memory.m.starts_at, title: r ? entryOf(poolRow(r.pool_id), user, false).title : meetingOf(memory.m, user).title, line: lines[0] || null };
+    }
+    const anyRead = !!db.prepare('SELECT 1 FROM book_club_reads LIMIT 1').get();
+    const charter = held.length ? null : [
+      { key: 'members', label: 'Add the members', done: memberList.length >= 2 },
+      { key: 'pool', label: 'Nominate three books or comics', done: pool.length + done.length + (anyRead ? 1 : 0) >= 3 },
+      { key: 'chosen', label: 'Spin the wheel for the first book', done: anyRead },
+      { key: 'meeting', label: 'Set the first meeting', done: !!db.prepare('SELECT 1 FROM book_club_meetings LIMIT 1').get() }];
+    return { founded, volume: founded ? Math.floor(age / (365 * 86400000)) + 1 : 1, meetingNumber: held.length + 1, held: held.length, reads: done.length, pages,
+      charter, stamps, milestones, plates, memory: memoryOut };
+  }
+
   // ── The club page ──
   app.get('/api/bookshelf/club', requireAuth, send(req => {
     const user = userOf(req), host = isHost(req);
@@ -392,7 +543,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const s = settings();
     const pool = inPool().map(r => entryOf(r, user, host));
     const open = openRound();
-    const past = db.prepare("SELECT * FROM book_club_reads WHERE status = 'done' ORDER BY finished_at DESC LIMIT 12").all().map(r => readOf(r, user, false));
+    const past = db.prepare("SELECT * FROM book_club_reads WHERE status = 'done' ORDER BY finished_at DESC LIMIT 100").all().map(r => readOf(r, user, false));
     const meeting = nextMeeting();
     const later = db.prepare('SELECT * FROM book_club_meetings WHERE starts_at >= ? ORDER BY starts_at LIMIT 6').all(new Date(now() - MEETING_GRACE_MS).toISOString());
     const everyone = members(), cur = readRow('current');
@@ -407,6 +558,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       meeting: meetingOf(meeting, user), meetings: later.map(m => meetingOf(m, user)),
       round: roundOf(open || lastRound(), user),
       pool, past,
+      room: roomOf(user, everyone, pool),
       canDownload: !!canDownload(req),
     };
   }));
@@ -420,7 +572,11 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const books = {};
     for (const r of db.prepare("SELECT book_id FROM book_club_pool WHERE status = 'pool' AND book_id IS NOT NULL").all()) books[r.book_id] = 'pool';
     for (const r of db.prepare("SELECT p.book_id, r.status FROM book_club_reads r JOIN book_club_pool p ON p.id = r.pool_id WHERE p.book_id IS NOT NULL").all()) books[r.book_id] = r.status === 'done' ? (books[r.book_id] || 'read') : 'reading';
-    return { name: settings().name, member: isMember(user), current: cur ? entryOf(poolRow(cur.pool_id), user, false) : null, meeting: meetingOf(nextMeeting(), user),
+    // comics: the same for Comics items, keyed "<kind>:<id>".
+    const comics = {};
+    for (const r of db.prepare("SELECT kind, ref_id FROM book_club_pool WHERE status = 'pool' AND kind IS NOT NULL").all()) comics[`${r.kind}:${r.ref_id}`] = 'pool';
+    for (const r of db.prepare("SELECT p.kind, p.ref_id, r.status FROM book_club_reads r JOIN book_club_pool p ON p.id = r.pool_id WHERE p.kind IS NOT NULL").all()) { const k = `${r.kind}:${r.ref_id}`; comics[k] = r.status === 'done' ? (comics[k] || 'read') : 'reading'; }
+    return { comics, name: settings().name, member: isMember(user), current: cur ? entryOf(poolRow(cur.pool_id), user, false) : null, meeting: meetingOf(nextMeeting(), user),
       round: open ? { method: open.method, closesAt: open.closes_at || null } : null, books };
   }));
 
@@ -492,6 +648,20 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     if (limit != null && mine >= limit && !isHost(req)) throw fail(`You have ${mine} book${mine === 1 ? '' : 's'} in the pool already (the limit is ${limit}). Withdraw one to nominate another.`, 409);
     const pitch = String(b.pitch || '').trim().slice(0, 400) || null;
     let bookId = null, wanted = null, key;
+    // A comic: { comic: { kind, id } } (a series, a Timeline event, a Top Shelf run, a reading list or an Essential).
+    if (b.comic) {
+      const kind = String(b.comic.kind || ''), ref = String(b.comic.id ?? '');
+      const comic = C.info(kind, ref);
+      if (!comic) throw fail(kind === 'list' ? 'That list is private or gone. Make it public to nominate it.' : 'That comic is not in the library.', 404);
+      const dupe = db.prepare("SELECT * FROM book_club_pool WHERE kind = ? AND ref_id = ? AND status IN ('pool', 'chosen')").all(kind, comic.id);
+      for (const r of dupe) {
+        if (r.status === 'chosen' && db.prepare("SELECT 1 FROM book_club_reads WHERE pool_id = ? AND status <> 'done'").get(r.id)) throw fail('That is the club\'s current or next read already.', 409);
+        if (r.status === 'pool') throw fail(`${nameOf(r.nominated_by)} nominated that already.`, 409);
+      }
+      const pid = id('cp');
+      db.prepare('INSERT INTO book_club_pool (id, book_id, wanted, nominated_by, pitch, kind, ref_id) VALUES (?, NULL, NULL, ?, ?, ?, ?)').run(pid, user, pitch, kind, comic.id);
+      return { entry: entryOf(poolRow(pid), user, isHost(req)) };
+    }
     if (b.bookId) {
       const k = bookKeys(String(b.bookId));
       if (!k) throw fail('Book not found', 404);
@@ -503,7 +673,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       wanted = JSON.stringify({ ...key, title, author: author || null, pick: pickOf(b.book || b) });
     }
     // Already in the pool (or the current or next read): say so rather than add it twice.
-    for (const r of db.prepare("SELECT * FROM book_club_pool WHERE status IN ('pool', 'chosen')").all()) {
+    for (const r of db.prepare("SELECT * FROM book_club_pool WHERE status IN ('pool', 'chosen') AND kind IS NULL").all()) {
       const k = r.book_id ? bookKeys(r.book_id) : parse(r.wanted, {});
       const same = bookId && r.book_id ? r.book_id === bookId : k && k.t === key.t && (!k.a || !key.a || k.a === key.a);
       if (!same) continue;
@@ -688,9 +858,9 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const cur = readRow('current'), nx = readRow('next'), m = nextMeeting();
     const e = r => (r ? entryOf(poolRow(r.pool_id), user, false) : null);
     return { name: settings().name, current: e(cur), next: e(nx), meeting: m ? { startsAt: m.starts_at, title: meetingOf(m, user).title } : null,
-      pool: inPool().map(r => entryOf(r, user, false)).map(x => ({ title: x.title, by: x.book ? (x.book.authors || []).map(a => a.name || a).join(', ') : (x.wanted?.authors || []).join(', '), book_id: x.book?.id })) };
+      pool: inPool().map(r => entryOf(r, user, false)).map(x => ({ title: x.title, by: x.book ? (x.book.authors || []).map(a => a.name || a).join(', ') : x.comic ? `comics, ${x.comic.label.toLowerCase()}` : (x.wanted?.authors || []).join(', '), book_id: x.book?.id })) };
   };
-  const readForQuestions = readId => { const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(String(readId)); if (!r) return null; return { read: r, bookId: poolRow(r.pool_id)?.book_id || null, title: entryOf(poolRow(r.pool_id), '', false).title }; };
+  const readForQuestions = readId => { const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(String(readId)); if (!r) return null; const e = entryOf(poolRow(r.pool_id), '', false); return { read: r, bookId: poolRow(r.pool_id)?.book_id || null, title: e.comic ? `${e.title} (comics: ${e.comic.label.toLowerCase()}, ${e.comic.sub})` : e.title }; };
   const saveQuestions = (readId, result, by) => db.prepare("INSERT OR REPLACE INTO book_club_questions (read_id, result, created_by, created_at) VALUES (?, ?, ?, datetime('now'))").run(String(readId), JSON.stringify(result), by || null);
   return { settings, members, isHost: hostOf, isMember, brief, readForQuestions, saveQuestions, questionsOf };
 }
