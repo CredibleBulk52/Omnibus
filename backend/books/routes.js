@@ -134,7 +134,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const gutenberg = require('./gutenberg').createGutenberg({ dataDir: dbDir, getSetting, logger });
   if (process.env.NODE_ENV !== 'test') { bestsellers.startTimer(); mostRead.startTimer(); gutenberg.startTimer(); }
   require('./discover').registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, mostRead, gutenberg, hardcover: metadata.lookup.sources.hardcover,
-    openlibrary: metadata.lookup.sources.openlibrary, google: metadata.lookup.sources.google, logger });
+    openlibrary: metadata.lookup.sources.openlibrary, google: metadata.lookup.sources.google, monitor: downloads?.monitor || null, canDownload, logger });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
     res.json({ libraries: libsOf().map(l => ({ id: l.id, name: l.name, kind: l.kind, books: count.get(l.id).n })), total: db.prepare('SELECT COUNT(*) AS n FROM books').get().n });

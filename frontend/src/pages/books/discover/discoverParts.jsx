@@ -55,8 +55,40 @@ export function BookTile({ item, onOpen }) {
   );
 }
 
+// A whole series (2026-12-05, user: Want it looked for a book of the series' name): Follow the series (Downloads finds
+// it, follows it and wants its books out already; when it is not clear which record, the reader picks one) or, for a
+// reader who may not download, Request the series.
+function GetSeries({ item, canDownload, requested, onRequested }) {
+  const [state, setState] = useState(requested ? { status: 'requested' } : null), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const name = item.series.name || item.title, author = (item.authors || [])[0] || '';
+  async function act(fn) { setBusy(true); setError(''); try { setState(await fn()); } catch (e) { setError(e.message); } setBusy(false); }
+  const follow = external => act(() => post('/api/bookshelf/discover/follow', { name, author, ...(external ? { external } : {}) }));
+  const request = () => act(async () => { await post('/api/bookshelf/requests', { title: name, author, series: name, note: 'From Discover: the whole series' }); onRequested?.(item.title); return { status: 'requested' }; });
+  const s = state?.status;
+  if (s === 'requested') return <p className="bks-dc-done" role="status">Requested the series. An admin will see it.</p>;
+  if (s === 'followed') return <p className="bks-dc-done" role="status">Following “{state.name}”.{state.wanted ? ` ${state.wanted} book${state.wanted === 1 ? '' : 's'} on Wanted;` : ''} new books will come on their own. <Link to="/books/downloads?tab=series">Downloads</Link></p>;
+  if (s === 'following') return <p className="bks-dc-done" role="status">Downloads already follows “{state.name}”. <Link to="/books/downloads?tab=series">Downloads</Link></p>;
+  if (s === 'none') return <p className="bks-dc-done" role="status">Downloads could not find this series. Try <Link to="/books/downloads?tab=series">Downloads › Series</Link>.</p>;
+  if (s === 'choose') return <div className="bks-dc-choose">
+    <p>Which series is it?</p>
+    {state.choices.map(c => <button key={c.external} type="button" className="bks-btn" disabled={busy} onClick={() => follow(c.external)}>{c.name}{c.author ? ` · ${c.author}` : ''}{c.books ? ` · ${c.books} books` : ''}</button>)}
+    {error && <p className="bks-dc-error" role="alert">{error}</p>}
+  </div>;
+  return (
+    <div className="bks-dc-actions">
+      {canDownload
+        ? <button type="button" className="bks-btn bks-btn-primary" disabled={busy} onClick={() => follow()}>{busy ? 'Looking…' : 'Follow the series'}</button>
+        : <button type="button" className="bks-btn bks-btn-primary" disabled={busy} onClick={request}>{busy ? 'Asking…' : 'Request the series'}</button>}
+      {error && <p className="bks-dc-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 // Want it (Downloads' search by title and author; the same title, not already in the library) or Request.
-function GetIt({ item, canDownload, requested, onRequested }) {
+function GetIt(props) {
+  return props.item.series ? <GetSeries {...props} /> : <GetBook {...props} />;
+}
+function GetBook({ item, canDownload, requested, onRequested }) {
   const [state, setState] = useState(requested ? 'requested' : 'idle');
   const [error, setError] = useState('');
   async function act(fn) { setState('busy'); setError(''); try { setState(await fn()); } catch (e) { setError(e.message); setState('idle'); } }
@@ -106,6 +138,7 @@ export function BookCard({ item, onClose, canDownload, requested, onRequested })
           <ul className="bks-dc-why">
             {(item.awards || []).map(a => <li key={`${a.award}-${a.year}`}><span className="bks-dc-seal" aria-hidden="true">★</span>{a.name}, {a.year}{a.result === 'shortlisted' ? ' (shortlisted)' : ''}</li>)}
             {(item.adaptations || []).map(a => <li key={`${a.title}-${a.year}`}><span className="bks-dc-seal" aria-hidden="true">▶</span>{kindName(a.kind)}: {a.title}{a.year ? ` (${a.year})` : ''}</li>)}
+            {item.series ? <li><span className="bks-dc-seal" aria-hidden="true">≡</span>A series{item.series.name && item.series.name !== item.title ? `: ${item.series.name}` : ''}{item.series.book ? ` (shown here: ${item.series.book})` : ''}</li> : null}
             {item.free ? <li><span className="bks-dc-seal" aria-hidden="true">✓</span>Public domain: free from Project Gutenberg</li> : null}
             {item.readers >= 1000 ? <li><span className="bks-dc-seal" aria-hidden="true">♥</span>Read by {item.readers.toLocaleString()} Hardcover readers</li> : null}
             {item.weeks ? <li><span className="bks-dc-seal" aria-hidden="true">#1</span>New York Times {item.kind === 'nonfiction' ? 'nonfiction' : 'fiction'} number one for {item.weeks} week{item.weeks === 1 ? '' : 's'}{item.firstWeek ? `, from ${new Date(`${item.firstWeek}T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : ''}</li> : null}

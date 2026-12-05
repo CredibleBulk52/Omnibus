@@ -65,6 +65,8 @@ function nearName(a, b) {
   }
   return edits + (a.length - i) + (b.length - j) <= 1;
 }
+// A book series in Wikidata's kinds (book or novel series, trilogy… cycle): a Discover entry that is a whole series.
+const SERIES_TYPES = new Set(['Q277759', 'Q1667921', 'Q13593966', 'Q47068459', 'Q614101', 'Q52269333', 'Q2617970', 'Q867335', 'Q27888335', 'Q7725310']);
 // Unfinished works (Wikidata Q108419088, e.g. Lorca's "La bola negra"): rarely a book anyone can get; not on screen.
 const UNFINISHED = 'Q108419088';
 const keyOf = (title, authors) => `${titleKey(mainPart(title))}|${surname((authors || [])[0] || '')}`;
@@ -105,7 +107,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     if (pending && !fresh(row)) pending.push(item);
     const m = metaData(row);
     return { ...item, cover: m?.cover || null, blurb: m?.blurb || null, link: m?.url || null, linkSource: m?.url ? m.source || 'hardcover' : null,
-      readers: item.readers ?? m?.readers ?? null, genres: m?.genres || [], moods: m?.moods || [], tags: m?.tags || [] };
+      readers: item.readers ?? m?.readers ?? null, genres: m?.genres || [], moods: m?.moods || [], tags: m?.tags || [],
+      series: m?.series || item.series || null };
   }
 
   const https = u => (/^https:\/\//.test(u || '') ? u : null);
@@ -125,7 +128,7 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const byAuthor = h => (h.authors || []).some(a => sn.has(surname(a.name)));
     // With the same title, a surname one letter off is the same author.
     const nearAuthor = h => (h.authors || []).some(a => [...sn].some(n => nearName(n, surname(a.name))));
-    let got = null, failed = false;
+    let got = null, failed = false, asSeries = null;
     if (hardcover && !state.hardcoverDown) {
       try {
         const hits = await hardcover.search({ title: it.title, author, limit: 5 });
@@ -133,11 +136,15 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
         if (err) throw new Error(err.error);
         const mine = hits.filter(byAuthor);
         got = best(mine.filter(sameTitle)) || best(hits.filter(h => sameTitle(h) && nearAuthor(h)));
-        if (!got) got = best(mine.filter(h => (h.series || []).some(x => sameSeries(x.name, it.title))));
+        if (!got) {
+          got = best(mine.filter(h => (h.series || []).some(x => sameSeries(x.name, it.title))));
+          if (got) asSeries = { name: (got.series || []).find(x => sameSeries(x.name, it.title))?.name || it.title };
+        }
         if (!got && hardcover.findGroups) {
           const groups = (await hardcover.findGroups('series', mainPart(it.title))).filter(g => !g.foreign && sameSeries(g.name, it.title) && (!g.author || sn.has(surname(g.author))));
           const g = groups.sort((a, b) => b.readers - a.readers)[0];
           if (g) got = best((await hardcover.groupBooks('series', g.id)).filter(b => byAuthor(b) && !b.compilation && !b.duplicateOf && !looksForeign(b.title)));
+          if (got) asSeries = { name: g.name };
         }
       } catch (e) {
         if (STOPS.test(e.message)) { state.hardcoverDown = e.message; logger?.warn?.('books-discover', 'Hardcover could not be asked; trying Open Library and Google Books', { error: e.message }); }
@@ -148,7 +155,9 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
     const doc = got?.raw?.search || {};
     const list = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.length <= 60).slice(0, 12) : []);
     let data = got ? { cover: https(got.coverUrl), blurb: synopsisOf(got.description, 900), url: got.url || null, source: 'hardcover', readers: pop(got) || null, year: got.firstPublished || null,
-      genres: list(doc.genres || got.subjects), moods: list(doc.moods || got.moods), tags: list(doc.tags) } : null;
+      genres: list(doc.genres || got.subjects), moods: list(doc.moods || got.moods), tags: list(doc.tags),
+      // The title named a series (2026-12-05): its name as Hardcover has it, and the book shown for it.
+      ...(asSeries ? { series: { ...asSeries, book: got.title } } : {}) } : null;
     // Open Library, then Google Books, for what is still missing.
     for (const [source, src] of [['openlibrary', openlibrary], ['google', google]]) {
       if (!src || (data?.cover && data?.blurb)) continue;
@@ -218,7 +227,8 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
       const title = plainTitle(a.book.title);
       if (!a.year || a.year < since || !(a.authors || []).length || isBook(a.book.types) === false || (a.book.types || []).includes(UNFINISHED) || owns(idx, title, a.authors)) continue;
       const k = keyOf(title, a.authors);
-      const it = screenBy.get(k) || screenBy.set(k, { key: k, title, authors: a.authors, year: a.year, wikis: 0, adaptations: [] }).get(k);
+      const it = screenBy.get(k) || screenBy.set(k, { key: k, title, authors: a.authors, year: a.year, wikis: 0, adaptations: [],
+        ...((a.book.types || []).some(t => SERIES_TYPES.has(t)) ? { series: { name: title } } : {}) }).get(k);
       if (!it.adaptations.some(x => x.title === a.title && x.year === a.year)) it.adaptations.push({ title: a.title, kind: a.kind, year: a.year });
       it.year = Math.max(it.year, a.year); it.wikis = Math.max(it.wikis, a.wikis || 0);
     }
@@ -421,7 +431,40 @@ function createDiscover({ db, topShelf, adaptations = null, bestsellers = null, 
   return { page, shelf, search, ask, waiting, keyOf, startTimer };
 }
 
-function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, mostRead = null, gutenberg = null, hardcover, openlibrary = null, google = null, logger }) {
+// Follow a whole series from Discover (2026-12-05, user: Want it on a series entry looked for a book of the series'
+// name): Downloads' series search by name; with the author's surname and the same name (or one the other's start) one
+// clear record → followed, and its books already out put on Wanted (the series is not in the library); several → the
+// choices, and the reader picks one (external). Already followed → said so.
+async function followSeries({ monitor, name, author, external = null, logger = null }) {
+  const flat = t => seriesKey(String(t || '').replace(/&/g, ' and '));
+  const same = (a, b) => { const x = flat(a), y = flat(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(`${y} `) || y.startsWith(`${x} `)))); };
+  let hit = null;
+  if (external) hit = { id: String(external) };
+  else {
+    const had = monitor.followOf(name);
+    if (had) return { status: 'following', name: had.name };
+    const hits = (await monitor.searchGroups('series', name)).filter(h => h.books > 0 && !h.foreign);
+    const sn = surname(author || '');
+    const mine = hits.filter(h => !sn || !h.author || surname(h.author) === sn);
+    const exact = mine.filter(h => same(h.name, name));
+    if (exact.length === 1 || (exact.length > 1 && (exact[0].readers || 0) >= 4 * (exact[1].readers || 0))) hit = exact[0];
+    else {
+      const choices = (exact.length ? exact : mine.length ? mine : hits).slice(0, 6).map(h => ({ external: String(h.id), name: h.name, author: h.author || null, books: h.books }));
+      return choices.length ? { status: 'choose', name, choices } : { status: 'none', name };
+    }
+  }
+  const f = monitor.followHit('series', String(hit.id));
+  await monitor.refresh(f.id);
+  let wanted = 0;
+  for (const b of monitor.membersOf(f.id)) {
+    if (b.owned || b.upcoming || b.extra || b.status) continue;   // in the library, not out yet, an extra, or in Downloads already
+    try { monitor.fillOne(f.id, b.work); wanted++; } catch { /* left for Downloads */ }
+  }
+  logger?.info?.('books-discover', `Following "${f.name}" from Discover; ${wanted} book${wanted === 1 ? '' : 's'} wanted`, {});
+  return { status: 'followed', name: f.name, follow: f.id, wanted };
+}
+
+function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, bestsellers, mostRead = null, gutenberg = null, hardcover, openlibrary = null, google = null, monitor = null, canDownload = () => false, logger }) {
   const D = createDiscover({ db, topShelf, adaptations, bestsellers, mostRead, gutenberg, hardcover, openlibrary, google, logger });
   if (process.env.NODE_ENV !== 'test') D.startTimer();
   app.get('/api/bookshelf/discover', requireAuth, (req, res) => {
@@ -438,6 +481,15 @@ function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, 
       res.json(out);
     } catch (e) { logger?.error?.('books-discover', 'Discover shelf failed', { error: e.message }); res.status(500).json({ error: 'The shelf could not be built' }); }
   });
+  // Follow a series entry (readers who may download). body: { name, author, external? }.
+  app.post('/api/bookshelf/discover/follow', requireAuth, async (req, res) => {
+    try {
+      if (!monitor || !canDownload(req)) return res.status(403).json({ error: 'Downloads are not available to you.' });
+      const name = String(req.body?.name || '').trim().slice(0, 200), author = String(req.body?.author || '').trim().slice(0, 200);
+      if (name.length < 2) return res.status(400).json({ error: 'Which series?' });
+      res.json(await followSeries({ monitor, name, author, external: req.body?.external ? String(req.body.external).slice(0, 80) : null, logger }));
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : `The series could not be followed: ${e.message}` }); }
+  });
   // Search (2026-12-04): q in titles, authors and Hardcover's genres, moods and tags; no q → the suggestions only.
   app.get('/api/bookshelf/discover/search', requireAuth, (req, res) => {
     try {
@@ -448,4 +500,4 @@ function registerDiscover({ app, db, requireAuth, libOf, topShelf, adaptations, 
   return D;
 }
 
-module.exports = { registerDiscover, createDiscover, plainTitle, nearName };
+module.exports = { registerDiscover, createDiscover, plainTitle, nearName, followSeries };

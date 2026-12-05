@@ -339,3 +339,32 @@ test('a book found before genres were kept is looked up again once; nothing new 
   assert.equal(D.page(null, 'ann').sections.prizes.find(g => g.key === 'sf_fantasy').items[0].cover, 'https://x/old.jpg');
   assert.ok(!D.waiting().some(i => i.key === key), 'once');
 });
+
+test('a series entry: marked from Wikidata\'s kinds or the lookup; following it picks the clear record and wants its books out already', async () => {
+  const s = setup();
+  s.adaptations.current = () => [{ title: 'A Knight of the Seven Kingdoms', kind: 'tv', year: 2026, wikis: 30, book: { title: 'Tales of Dunk and Egg', types: ['Q1667921'] }, authors: ['George R. R. Martin'] }];
+  const D = createDiscover({ ...s, auto: false, now: () => new Date('2026-12-05T00:00:00Z') });
+  assert.deepEqual(D.page(null, 'ann').sections.screen[0].series, { name: 'Tales of Dunk and Egg' });
+
+  const { followSeries } = require('./discover');
+  const calls = [];
+  const members = [{ work: 'w1', title: 'The Hedge Knight' }, { work: 'w2', title: 'The Sworn Sword', owned: 1 }, { work: 'w3', title: 'The Mystery Knight', status: 'wanted' },
+    { work: 'w4', title: 'Next One', upcoming: true }, { work: 'w5', title: 'A Knight of the Seven Kingdoms', extra: 'compilation' }, { work: 'w6', title: 'Fourth' }];
+  const monitor = {
+    followOf: () => null,
+    searchGroups: async () => [{ id: 7, name: 'Tales of Dunk and Egg', author: 'George R.R. Martin', books: 6, readers: 900 }, { id: 8, name: 'Tales of Dunk and Egg', author: 'Someone Else', books: 2, readers: 5 }],
+    followHit: (kind, id) => { calls.push(['follow', kind, id]); return { id: 'f1', name: 'Tales of Dunk and Egg' }; },
+    refresh: async id => { calls.push(['refresh', id]); },
+    membersOf: () => members,
+    fillOne: (id, work) => calls.push(['want', work]),
+  };
+  const r = await followSeries({ monitor, name: 'Tales of Dunk and Egg', author: 'George R. R. Martin' });
+  assert.deepEqual(r, { status: 'followed', name: 'Tales of Dunk and Egg', follow: 'f1', wanted: 2 });
+  assert.deepEqual(calls, [['follow', 'series', '7'], ['refresh', 'f1'], ['want', 'w1'], ['want', 'w6']]);
+
+  monitor.searchGroups = async () => [{ id: 1, name: 'Enola Holmes', author: 'Nancy Springer', books: 8, readers: 100 }, { id: 2, name: 'Enola Holmes Mysteries', author: 'Nancy Springer', books: 6, readers: 90 }];
+  const c = await followSeries({ monitor, name: 'The Enola Holmes Mysteries', author: 'Nancy Springer' });
+  assert.deepEqual([c.status, c.choices.map(x => x.external)], ['choose', ['1', '2']]);
+  monitor.followOf = () => ({ name: 'Harry Potter' });
+  assert.deepEqual(await followSeries({ monitor, name: 'Harry Potter', author: 'J. K. Rowling' }), { status: 'following', name: 'Harry Potter' });
+});

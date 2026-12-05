@@ -155,3 +155,27 @@ test('category filters limit the shelves and the window, and All restores browsi
   await press(filter('All'));
   expect(host.querySelectorAll('.bks-dc-section')).toHaveLength(3);
 });
+
+test('a series entry: Follow the series (the reader picks the record when unclear), or Request the series', async () => {
+  const series = { key: 'dk', title: 'Tales of Dunk and Egg', authors: ['George R. R. Martin'], series: { name: 'Tales of Dunk and Egg', book: 'A Knight of the Seven Kingdoms' },
+    adaptations: [{ title: 'A Knight of the Seven Kingdoms', kind: 'tv', year: 2026 }] };
+  const withSeries = { ...page, sections: { ...page.sections, screen: [series] } };
+  let answer = { status: 'choose', name: 'Tales of Dunk and Egg', choices: [{ external: '7', name: 'Tales of Dunk and Egg', author: 'George R.R. Martin', books: 6 }, { external: '8', name: 'Dunk & Egg', author: 'George R.R. Martin', books: 3 }] };
+  stub({ '/api/bookshelf/discover/follow': () => answer, '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': withSeries });
+  await show(<DiscoverPage canDownload />);
+  await press(button('Tales of Dunk and Egg'));
+  expect(host.querySelector('[role="dialog"]').textContent).toContain('A series (shown here: A Knight of the Seven Kingdoms)');
+  await press(button('Follow the series'));
+  expect(posts.at(-1)).toEqual(['POST', '/api/bookshelf/discover/follow', { name: 'Tales of Dunk and Egg', author: 'George R. R. Martin' }]);
+  answer = { status: 'followed', name: 'Tales of Dunk and Egg', wanted: 3 };
+  await press(button('Tales of Dunk and Egg · George R.R. Martin · 6 books'));
+  expect(posts.at(-1)).toEqual(['POST', '/api/bookshelf/discover/follow', { name: 'Tales of Dunk and Egg', author: 'George R. R. Martin', external: '7' }]);
+  expect(host.querySelector('[role="dialog"]').textContent).toContain('Following “Tales of Dunk and Egg”. 3 books on Wanted');
+  act(() => root.unmount()); root = createRoot(host); posts = [];
+  stub({ '/api/bookshelf/discover/search': { suggestions: { moods: [], genres: [] } }, '/api/bookshelf/discover': withSeries });
+  await show(<DiscoverPage canDownload={false} />);
+  await press(button('Tales of Dunk and Egg'));
+  await press(button('Request the series'));
+  expect(posts.at(-1)).toEqual(['POST', '/api/bookshelf/requests', { title: 'Tales of Dunk and Egg', author: 'George R. R. Martin', series: 'Tales of Dunk and Egg', note: 'From Discover: the whole series' }]);
+  expect(host.textContent).toContain('Requested the series.');
+});

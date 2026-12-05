@@ -165,3 +165,7 @@ button.bks-dc-chip:hover, .bks-dc-chip[aria-pressed="true"] { border-color: var(
 .bks-dc-shelf-title:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 3px; border-radius: 2px; }
 .bks-dc-shelf-tools .bks-dc-more-shelves { color: var(--bk-on-brass); background: var(--bk-brass); border-color: #8a6430; font-weight: 600; }
 .bks-dc-shelf-tools .bks-dc-more-shelves:hover { color: var(--bk-on-brass); filter: brightness(1.08); }
+/* A series entry's choice of Downloads records (2026-12-05). */
+.bks-dc-choose { display: grid; gap: 6px; justify-items: start; }
+.bks-dc-choose p { margin: 0 0 2px; font-size: 14px; }
+.bks-dc-card .bks-dc-choose .bks-btn { padding: 7px 12px; color: var(--bk-paper-ink); border-color: #b59a6a; text-align: left; }
