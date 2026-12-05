@@ -5,6 +5,7 @@ import { BookCover } from '../BookCard';
 import { BkTitle, BkLoading, BkError } from '../ui';
 import { BookTile, BookCard, useRequested } from '../discover/discoverParts';
 import Wheel from './Wheel';
+import { ClubProgress, Stars, RateRead, Questions } from './ClubReading';
 import { CLUB_CHANGED, clubSend } from './Nominate';
 import './club.css';
 
@@ -67,17 +68,19 @@ export default function ClubPage({ canDownload: allowed = false }) {
       <BkTitle eyebrow="Book Club" title={club.name} icon="club"
         note={`${members.length} member${members.length === 1 ? '' : 's'}${club.place ? ' · meets on ' + (isLink(club.place) && /discord/i.test(club.place) ? 'Discord' : 'the link below') : ''}`} />
       {host && <ClubSettings club={club} onSaved={() => load()} />}
-      {!me.member && <p className="bkc-banner">You left the club. <button type="button" className="bks-linkbtn" onClick={() => act(() => clubSend(`${API}/membership`, { member: true }))}>Join again</button></p>}
+      {/* Stage 2 (user, 2026-12-05): members are added by a host. */}
+      {!me.member && <p className="bkc-banner">You’re not in the club yet. Ask a host ({members.filter(m => m.host).map(m => m.name).join(', ') || 'an admin'}) to add you; until then you can look around.</p>}
       {note && <p className="bkc-note" role="status">{note}</p>}
 
       <div className="bkc-top">
         <section className="bkc-panel bkc-now" aria-labelledby="bkc-now">
           <p className="bks-kicker" id="bkc-now">Now reading</p>
-          {current ? <ReadCard read={current} host={host} onOpen={setOpenCard} onAct={act} /> : (
+          {current ? <ReadCard read={current} host={host} member={me.member} onOpen={setOpenCard} onAct={act} /> : (
             <p className="bkc-empty">No book yet. {pool.length >= 2 ? (host ? 'Spin the wheel below.' : 'The host will spin the wheel.') : 'Nominate a few books first.'}</p>)}
           {next && <div className="bkc-next"><p className="bks-kicker">Up next</p><ReadCard read={next} host={host} small onOpen={setOpenCard} onAct={act} /></div>}
         </section>
         <MeetingPanel meeting={meeting} club={club} host={host} member={me.member} hasBook={!!(current || next)} onAct={act} />
+        {me.member && current?.entry.type === 'book' && data.progress && <ClubProgress progress={data.progress} sharing={me.sharing} onAct={act} />}
       </div>
 
       <Choose round={round} pool={pool} club={club} host={host} me={me} spin={spin} blocked={!!(current && next)} onAct={act} onSpin={id => setSpin(s => ({ n: s.n + 1, round: id }))} />
@@ -106,14 +109,23 @@ export default function ClubPage({ canDownload: allowed = false }) {
 
       <section className="bkc-section bkc-members" aria-labelledby="bkc-members">
         <h2 className="bks-h2" id="bkc-members">Members</h2>
-        <ul>{members.map(m => <li key={m.id}><span className="bkc-avatar" aria-hidden="true">{m.name[0]?.toUpperCase()}</span>{m.name}{m.host && <small>host</small>}</li>)}</ul>
-        {me.member && <button type="button" className="bks-linkbtn" onClick={() => act(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}>Leave the club</button>}
+        <ul>{members.map(m => <li key={m.id}><span className="bkc-avatar" aria-hidden="true">{m.name[0]?.toUpperCase()}</span>{m.name}{m.host && <small>host</small>}
+          {host && !m.host && <button type="button" className="bkc-remove" aria-label={`Remove ${m.name} from the club`} title="Remove from the club"
+            onClick={() => act(() => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }), `${m.name} is no longer in the club.`)}>×</button>}</li>)}</ul>
+        {host && <AddMember others={data.others || []} onAdd={uid => act(() => clubSend(`${API}/members`, { userId: uid }), 'Added to the club.')} />}
+        {me.member && !host && <button type="button" className="bks-linkbtn" onClick={() => act(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}>Leave the club</button>}
+        {host && <p className="bks-note">Hosts: admins, and members marked Club host in Settings › People. Removing someone withdraws their nominations and their RSVPs to coming meetings.</p>}
       </section>
 
       {past.length > 0 && <section className="bkc-section" aria-labelledby="bkc-past">
         <h2 className="bks-h2" id="bkc-past">Past reads</h2>
-        <ol className="bkc-past">{past.map(p => <li key={p.id}><EntryCover entry={p.entry} onOpen={setOpenCard} /><span><strong>{p.entry.title}</strong>
-          <small>{p.finishedAt ? new Date(p.finishedAt).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : ''} · chosen by {METHOD[p.chosenBy] || p.chosenBy}</small></span></li>)}</ol>
+        <ol className="bkc-past">{past.map(p => <li key={p.id}><EntryCover entry={p.entry} onOpen={setOpenCard} /><span className="bkc-past-copy"><strong>{p.entry.title}</strong>
+          <small>{(p.metAt || p.finishedAt) ? new Date(p.metAt || p.finishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''} · chosen by {METHOD[p.chosenBy] || p.chosenBy} · nominated by {p.entry.mine ? 'you' : p.entry.nominatedBy.name}</small>
+          {p.rating.count > 0 && <span className="bkc-avg"><Stars value={p.rating.average} /> {p.rating.average} <small>({p.rating.count} rating{p.rating.count === 1 ? '' : 's'})</small></span>}
+          {me.member && <RateRead read={p} onAct={act} compact />}
+          {p.rating.lines.length > 0 && <details className="bkc-lines"><summary>What members said ({p.rating.lines.length})</summary>
+            <ul>{p.rating.lines.map((l, i) => <li key={i}><Stars value={l.stars} /> <q>{l.line}</q> <small>— {l.name}</small></li>)}</ul></details>}
+          {p.questions && <Questions questions={p.questions} />}</span></li>)}</ol>
       </section>}
 
       {openCard && <BookCard item={openCard} canDownload={!!(data.canDownload || allowed)} onClose={() => setOpenCard(null)}
@@ -129,7 +141,17 @@ function EntryCover({ entry, onOpen }) {
   return <span className="bkc-cover" />;
 }
 
-function ReadCard({ read, host, small = false, onOpen, onAct }) {
+function AddMember({ others, onAdd }) {
+  const [pick, setPick] = useState('');
+  if (!others.length) return <p className="bks-note">Everyone who uses the Books side is in the club.</p>;
+  return <form className="bkc-add" onSubmit={e => { e.preventDefault(); if (pick) { onAdd(pick); setPick(''); } }}>
+    <label className="bkc-field"><span>Add a member</span><select value={pick} onChange={e => setPick(e.target.value)}>
+      <option value="">Choose someone…</option>{others.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+    <button type="submit" className="bks-btn" disabled={!pick}>Add</button>
+  </form>;
+}
+
+function ReadCard({ read, host, member = false, small = false, onOpen, onAct }) {
   const e = read.entry;
   return (
     <div className={`bkc-read${small ? ' is-small' : ''}`}>
@@ -146,6 +168,9 @@ function ReadCard({ read, host, small = false, onOpen, onAct }) {
           {read.status === 'current' && <button type="button" className="bks-linkbtn" onClick={() => onAct(() => clubSend(`/api/bookshelf/club/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
           {!read.meetings && <button type="button" className="bks-linkbtn" onClick={() => onAct(() => clubSend(`/api/bookshelf/club/reads/${read.id}/undo`), 'Put back in the pool.')}>Put back in the pool</button>}
         </span>}
+        {/* Stage 2: ratings (members), Mortimer's discussion questions (hosts ask; everyone sees). */}
+        {!small && read.status === 'current' && member && <RateRead read={read} onAct={onAct} />}
+        {!small && read.status === 'current' && (read.questions || host) && <Questions questions={read.questions} readId={read.id} host={host} onAct={onAct} hasText={e.type === 'book'} />}
       </div>
     </div>
   );
@@ -272,7 +297,7 @@ function ClubSettings({ club, onSaved }) {
   useEffect(() => { if (open) setForm(club); }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
   async function save(e) {
     e.preventDefault(); setError('');
-    try { await clubSend('/api/bookshelf/club/settings', { name: form.name, place: form.place, poolLimit: Number(form.poolLimit), method: form.method }, 'PUT'); setOpen(false); onSaved(); }
+    try { await clubSend('/api/bookshelf/club/settings', { name: form.name, place: form.place, poolLimit: Number(form.poolLimit), method: form.method, plan: !!form.plan }, 'PUT'); setOpen(false); onSaved(); }
     catch (e2) { setError(e2.message); }
   }
   return <div className="bkc-settings-wrap">
@@ -282,6 +307,8 @@ function ClubSettings({ club, onSaved }) {
       <label className="bkc-field"><span>Where you meet <small>(your Discord link)</small></span><input value={form.place} maxLength={500} placeholder="https://discord.gg/…" onChange={e => setForm(f => ({ ...f, place: e.target.value }))} /></label>
       <label className="bkc-field"><span>Books each member may have in the pool</span><input type="number" min={1} max={20} value={form.poolLimit} onChange={e => setForm(f => ({ ...f, poolLimit: e.target.value }))} /></label>
       <label className="bkc-field"><span>Choose books with</span><select value={form.method} onChange={e => setForm(f => ({ ...f, method: e.target.value }))}><option value="wheel">The wheel</option><option value="vote">A vote</option></select></label>
+      <label className="bkc-check"><input type="checkbox" checked={!!form.plan} onChange={e => setForm(f => ({ ...f, plan: e.target.checked }))} />
+        <span>Reading plan <small>Each member sees how many minutes a day finish the book by the meeting.</small></span></label>
       <p className="bks-note">Hosts: admins, and members marked Club host in Settings › People.</p>
       {error && <p className="bks-dialog-error" role="alert">{error}</p>}
       <p className="bkc-dialog-actions"><button type="submit" className="bks-btn bks-btn-primary">Save</button><button type="button" className="bks-btn" onClick={() => setOpen(false)}>Cancel</button></p>

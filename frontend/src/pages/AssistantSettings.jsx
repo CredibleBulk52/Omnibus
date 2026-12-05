@@ -210,7 +210,7 @@ export function UsageTable({ title, rows, money }) {
 // Where the money went: one row per cost component, largest first.
 const kTok = n => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n || 0));
 // The Books bookseller's kinds (2026-12-05), in words.
-const KIND = { 'books-quick': 'quick', 'books-long': 'long', 'books-help': 'tour', 'books-notes': 'recap notes', 'books-review': 'second opinion' };
+const KIND = { 'books-quick': 'quick', 'books-long': 'long', 'books-help': 'tour', 'books-notes': 'recap notes', 'books-review': 'second opinion', 'books-club': 'club questions' };
 export function RecentQuestions({ rows, money }) {
   const th = { padding: '4px 8px 4px 0', fontWeight: 500 };
   const td = { padding: '4px 8px 4px 0', whiteSpace: 'nowrap' };

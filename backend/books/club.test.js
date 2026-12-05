@@ -7,7 +7,7 @@ const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { registerClub, icsOf } = require('./club');
 
-function setup(t, { draws = [] } = {}) {
+function setup(t, { draws = [], members = ['ann', 'bob'] } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT, side TEXT NOT NULL DEFAULT 'both', limit_books INTEGER NOT NULL DEFAULT 0);
@@ -16,7 +16,11 @@ function setup(t, { draws = [] } = {}) {
     UPDATE users SET side = 'comics' WHERE id = 'cy';
     INSERT INTO books (id, title, sort_title, library_id) VALUES ('d', 'Dune', 'dune', 'fic'), ('h', 'Hyperion', 'hyperion', 'fic'), ('k', 'Kant', 'kant', 'non'), ('m', 'Middlemarch', 'middlemarch', 'fic');
     INSERT INTO book_people (id, name) VALUES ('fh', 'Frank Herbert'), ('rg', 'Robert Graves');
-    INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('d', 'fh', 'author', 0);`);
+    INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('d', 'fh', 'author', 0);
+    INSERT INTO users (id, username, role) VALUES ('dee', 'dee', 'user');
+    CREATE TABLE book_reading (user_id TEXT, book_id TEXT, fraction REAL, finished INTEGER, PRIMARY KEY (user_id, book_id));`);
+  db.exec(`CREATE TABLE IF NOT EXISTS book_club_members (user_id TEXT PRIMARY KEY, added_by TEXT, added_at TEXT DEFAULT (datetime('now')))`);
+  for (const m of members) db.prepare('INSERT INTO book_club_members (user_id) VALUES (?)').run(m);
   const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
   const app = express(); app.use(express.json());
@@ -36,10 +40,10 @@ function setup(t, { draws = [] } = {}) {
   return { db, call, tick: ms => { clock += ms; }, hostMark: id => db.prepare('UPDATE users SET club_host = 1 WHERE id = ?').run(id) };
 }
 
-test('members: every Books user unless they leave; the pool: a pitch, one each, a limit, no twice; a book the library lacks arrives', async t => {
+test('members: the hosts and those added; the pool: a pitch, one each, a limit, no twice; a book the library lacks arrives', async t => {
   const { db, call } = setup(t);
   let r = await call('ann', '');
-  assert.deepEqual(r.body.members.map(m => m.name), ['ann', 'bob', 'root'], 'cy is Comics only');
+  assert.deepEqual(r.body.members.map(m => m.name), ['ann', 'bob', 'root'], 'dee was not added; cy is Comics only');
   assert.equal(r.body.club.name, 'Book Club'); assert.equal(r.body.club.method, 'wheel'); assert.equal(r.body.club.poolLimit, 3);
   r = await call('ann', '/pool', 'POST', { bookId: 'd', pitch: 'Spice!' });
   assert.equal(r.status, 200); assert.equal(r.body.entry.pitch, 'Spice!'); assert.equal(r.body.entry.nominatedBy.name, 'ann');
@@ -150,4 +154,62 @@ test('ics: long lines are folded and text is escaped', () => {
   const out = icsOf({ id: 'x', startsAt: '2026-01-01T20:00:00Z', title: 'A very long title, with commas; and semicolons that goes on and on and on past the limit', clubName: 'Club' });
   for (const line of out.split('\r\n')) assert.ok(line.length <= 75, line);
   assert.match(out, /SUMMARY:Club: A very long title\\, with commas\\; and semicolons/);
+});
+
+test('membership (stage 2): nobody until a host adds them; a host stays; removing withdraws nominations and coming RSVPs', async t => {
+  const { call, hostMark } = setup(t, { members: [] });
+  let r = await call('ann', '');
+  assert.equal(r.body.me.member, false); assert.deepEqual(r.body.members.map(m => m.name), ['root'], 'admins are hosts, and hosts are members');
+  assert.equal((await call('ann', '/pool', 'POST', { bookId: 'd' })).status, 403);
+  assert.equal((await call('ann', '/membership', 'POST', { member: true })).status, 403, 'joining is a host\'s choice');
+  assert.equal((await call('ann', '/members', 'POST', { userId: 'bob' })).status, 403, 'not a host');
+  r = await call('root', '');
+  assert.deepEqual(r.body.others.map(m => m.name), ['ann', 'bob', 'dee'], 'Comics-only cy is not offered');
+  assert.equal((await call('root', '/members', 'POST', { userId: 'cy' })).status, 404);
+  await call('root', '/members', 'POST', { userId: 'ann' }); await call('root', '/members', 'POST', { userId: 'bob' });
+  assert.equal((await call('ann', '/pool', 'POST', { bookId: 'd' })).status, 200);
+  await call('root', '/pool', 'POST', { bookId: 'h' });
+  await call('root', '/rounds', 'POST', { method: 'host', poolId: (await call('root', '')).body.pool.find(e => e.title === 'Hyperion').id });
+  const mid = (await call('root', '/meetings', 'POST', { startsAt: '2026-12-20T20:00:00Z' })).body.meeting.id;
+  await call('ann', `/meetings/${mid}/rsvp`, 'PUT', { answer: 'going' });
+  // A member is removed: nominations withdrawn, RSVP dropped.
+  r = await call('root', '/members/ann', 'DELETE');
+  assert.deepEqual(r.body.members.map(m => m.name), ['bob', 'root']);
+  r = await call('root', '');
+  assert.deepEqual(r.body.pool.map(e => e.title), []); assert.deepEqual(r.body.meeting.rsvp.going, []);
+  assert.equal((await call('root', '/members/root', 'DELETE')).status, 409, 'a host stays');
+  hostMark('bob');
+  assert.equal((await call('bob', '/membership', 'POST', { member: false })).status, 409, 'a host cannot leave');
+  await call('bob', '/members', 'POST', { userId: 'dee' });
+  assert.equal((await call('dee', '/membership', 'POST', { member: false })).body.member, false, 'a member can leave');
+});
+
+test('progress (stage 2): shared by choice; on track or behind against the meeting; the reading plan; ratings', async t => {
+  const { db, call, tick } = setup(t);
+  db.exec("ALTER TABLE books ADD COLUMN word_count INTEGER; UPDATE books SET word_count = 90000 WHERE id = 'd';");
+  await call('ann', '/pool', 'POST', { bookId: 'd' });
+  await call('root', '/rounds', 'POST', { method: 'host', poolId: (await call('root', '')).body.pool[0].id });
+  await call('root', '/meetings', 'POST', { startsAt: '2026-12-15T12:00:00Z' });   // ten days after the pick
+  await call('root', '/settings', 'PUT', { plan: true });
+  db.exec("INSERT INTO book_reading VALUES ('ann', 'd', 0.6, 0), ('bob', 'd', 0.1, 0), ('root', 'd', 1, 1)");
+  tick(5 * 86400000);   // halfway to the meeting
+  let r = await call('ann', '');
+  assert.deepEqual(r.body.progress.people.map(p => [p.name, p.state, p.fraction]), [['You', 'on track', 0.6]], 'nobody else shares yet');
+  assert.ok(r.body.progress.plan.minutesPerDay > 0); assert.equal(r.body.progress.plan.daysLeft, 5);
+  await call('bob', '/sharing', 'PUT', { mode: 'status' }); await call('root', '/sharing', 'PUT', { mode: 'full' });
+  r = await call('ann', '');
+  assert.deepEqual(r.body.progress.people.map(p => [p.name, p.state, p.fraction]), [['You', 'on track', 0.6], ['bob', 'behind', undefined], ['root', 'finished', 1]]);
+  assert.equal((await call('dee', '/sharing', 'PUT', { mode: 'full' })).status, 403, 'members only');
+  // Ratings.
+  const cur = r.body.current.id;
+  await call('ann', `/reads/${cur}/rating`, 'PUT', { stars: 4, line: 'Spice and sand.' });
+  await call('bob', `/reads/${cur}/rating`, 'PUT', { stars: 5 });
+  assert.equal((await call('bob', `/reads/${cur}/rating`, 'PUT', { stars: 9 })).status, 400);
+  r = await call('ann', '');
+  assert.equal(r.body.current.rating.average, 4.5); assert.equal(r.body.current.rating.count, 2);
+  assert.deepEqual(r.body.current.rating.mine, { stars: 4, line: 'Spice and sand.' });
+  assert.deepEqual(r.body.current.rating.lines, [{ name: 'you', stars: 4, line: 'Spice and sand.' }]);
+  await call('root', `/reads/${cur}/finish`, 'POST');
+  r = await call('bob', '');
+  assert.equal(r.body.past[0].rating.average, 4.5); assert.equal(r.body.past[0].metAt, '2026-12-15T12:00:00.000Z');
 });

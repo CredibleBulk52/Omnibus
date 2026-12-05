@@ -78,7 +78,7 @@ function createBookseller(deps) {
   const today = () => new Date().toISOString().slice(0, 10);
   // Questions asked today (recap notes and second opinions are spending, not questions: counted in the month's budget only).
   const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
-    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review')`).get(userId, today()).n;
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club')`).get(userId, today()).n;
   const monthCost = () => db.prepare('SELECT model, input_tokens, output_tokens, web_searches FROM ai_usage WHERE day >= ?').all(`${today().slice(0, 7)}-01`)
     .reduce((t, r) => t + (estimateCost(r.model, { input_tokens: r.input_tokens || 0, output_tokens: r.output_tokens || 0 }) || 0) + (r.web_searches || 0) * 0.01, 0);
 
@@ -100,6 +100,18 @@ function createBookseller(deps) {
   const bookLine = b => `"${b.title}"${byLine(b.id) ? ` by ${byLine(b.id)}` : ''}${year(b) ? ` (${year(b)})` : ''} [book_id ${b.id}]`;
   const stateOf = (userId, id) => { const r = reading && userId ? reading.get(String(userId), id) : null; return !r ? null : r.finished ? 'finished' : r.fraction > 0 ? `${Math.round(r.fraction * 100)}% read` : null; };
 
+  // The reader's book club (club.js, 2026-12-05): its book and next meeting; on the club page, the pool too.
+  function clubLine(userId, onPage) {
+    try {
+      const c = deps.club?.brief(String(userId || ''));
+      if (!c) return '';
+      const book = e => (e ? `"${e.title}"${e.book?.id ? ` [book_id ${e.book.id}]` : ' (not in the library yet)'}` : null);
+      const parts = [c.current ? `reading ${book(c.current)}` : 'no book chosen yet', c.next ? `next up ${book(c.next)}` : null,
+        c.meeting ? `next meeting ${new Date(c.meeting.startsAt).toUTCString()}` : 'no meeting set'].filter(Boolean);
+      return `\nCLUB: the reader is in the book club "${clean(c.name, 80)}": ${parts.join('; ')}.`
+        + (onPage && c.pool.length ? ` In the pool (nominated, not yet chosen): ${c.pool.slice(0, 30).map(p => `"${p.title}"${p.by ? ` by ${p.by}` : ''}${p.book_id ? ` [book_id ${p.book_id}]` : ''}`).join('; ')}.` : '');
+    } catch (e) { logger?.warn?.('books-assistant', 'Club line failed', { error: e.message }); return ''; }
+  }
   function pageLine(ctx = {}, userId) {
     const page = String(ctx.page || '');
     try {
@@ -143,7 +155,7 @@ function createBookseller(deps) {
     } catch (e) { logger?.warn?.('books-assistant', 'Page line failed', { error: e.message }); }
     const names = { home: 'the Books home', fiction: 'the Fiction Library', nonfiction: 'the Non-fiction Library', library: 'the whole library list', top_shelf: 'the Top Shelf',
       discover: 'Discover (books the library does not have)', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', search: 'search results', genre: 'a genre page', tag: 'a tag page',
-      admin: 'Manage library', settings: 'Books settings' };
+      admin: 'Manage library', settings: 'Books settings', club: 'the Book Club page' };
     return `PAGE: the reader is on ${names[page] || 'a Books page'}.${ctx.q ? ` They searched for "${clean(ctx.q, 80)}".` : ''}`;
   }
   const guideFor = (ctx, admin) => {
@@ -460,7 +472,7 @@ function createBookseller(deps) {
     const sources = new Map();
 
     // The PAGE line, his performance note and (for a how-to) the page guide go with the question.
-    let ctxLine = pageLine(context, userId);
+    let ctxLine = pageLine(context, userId) + clubLine(userId, context?.page === 'club');
     if (tour) ctxLine = `PAGE: the reader is on ${String(context.page || 'a Books page').replace(/_/g, ' ')}. Describe how to use this kind of page in general; do not name a specific book, series or shelf.\n${guideFor(context, isAdminUser)}`;
     else {
       if (help) ctxLine += `\n${guideFor(context, isAdminUser)}`;
@@ -606,7 +618,7 @@ function createBookseller(deps) {
     }
   }
   const hasAvatar = () => fs.existsSync(AVATAR_FILE);
-  return { cfg, callModel, converse, chat, pageLine, runTool, findBook, storyTool, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting, progressOf: userId => story?.progressOf(userId) || null };
+  return { cfg, callModel, converse, chat, pageLine, runTool, findBook, storyTool, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting, story, progressOf: userId => story?.progressOf(userId) || null };
 }
 
 // His picture as a 256 px square for the round face (2026-12-05): transparent edges trimmed, and a standing figure
@@ -670,6 +682,18 @@ function registerBookseller({ app, express = require('express'), requireAuth, re
     if (!SUBJECTS.has(subject) || !id) return res.status(400).json({ error: 'A follow, a release or a record.' });
     if (!B.cfg().enabled) return res.status(403).json({ error: `${B.cfg().name} is not taking questions right now.` });
     const out = await reviewer.review({ subject, id, body: req.body, userId: userOf(req) });
+    res.status(out.status).json(out.body);
+  });
+  // The book club's discussion questions (booksellerClub.js, 2026-12-05): a host's click; the whole book's notes.
+  const club = deps.club || null;
+  const clubQuestions = club ? require('./booksellerClub').createClubQuestions({ db: deps.db, callModel: B.callModel, cfg: B.cfg, story: B.story, logger: deps.logger }) : null;
+  if (clubQuestions) app.post('/api/books-assistant/club-questions', requireAuth, async (req, res) => {
+    if (!club.isHost(userOf(req))) return res.status(403).json({ error: 'Only the club\'s host can ask for discussion questions.' });
+    if (!B.cfg().enabled) return res.status(403).json({ error: `${B.cfg().name} is not taking questions right now.` });
+    const r = club.readForQuestions(req.body?.readId);
+    if (!r) return res.status(404).json({ error: 'Which book?' });
+    const out = await clubQuestions.write({ bookId: r.bookId, title: r.title, userId: userOf(req) });
+    if (out.status === 200) { club.saveQuestions(r.read.id, out.body, userOf(req)); return res.json({ questions: club.questionsOf(r.read.id) }); }
     res.status(out.status).json(out.body);
   });
   // While a recap writes notes for a book's parts: how many are done (the reader's "reading back" line).

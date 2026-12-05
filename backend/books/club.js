@@ -1,7 +1,10 @@
 'use strict';
-// ─── Books: the book club (2026-12-05; claude/BOOKS_CLUB_PLAN.md, stage 1) ───
-// One club per server. Every Books user is a member unless they leave (book_club_optout). A host (an admin, or a user
-// with the Club host mark in Settings › People: users.club_host) runs it.
+// ─── Books: the book club (2026-12-05; claude/BOOKS_CLUB_PLAN.md, stages 1 and 2) ───
+// One club per server. A host (an admin, or a user with the Club host mark in Settings › People: users.club_host) runs
+// it. Members (stage 2, user: "default is not in the book club until added", reversing stage 1's everyone-in): the
+// hosts, and the Books users a host added (book_club_members). A member can leave; a host can remove a member (their
+// nominations are withdrawn, their RSVPs to coming meetings and their ballots in an open vote dropped). Others see the
+// club page read-only.
 //
 //   The pool     members nominate books, with a short pitch, up to a limit each (setting). A book the library lacks
 //                can be nominated too (kept by title and author, with its Discover card); when it arrives it becomes
@@ -13,11 +16,16 @@
 //                current book moves the next one up. A pick can be put back in the pool until a meeting is set.
 //   Meetings     a date and time, a place (the club's Discord link by default), notes; RSVP; an .ics file to add it to
 //                a calendar. Books Home shows the next one.
+//   Stage 2      progress on the club's book, shared by each member's choice (full, on track / behind, or not at
+//                all; off by default); an optional reading plan (minutes a day to finish by the meeting); ratings (1–5
+//                and a line) and Past reads with the average; Mortimer's discussion questions (bookseller.js).
+// User (2026-12-05): the group reads the whole book before meeting, so the plan is optional; no discussion comments.
 // User decisions (2026-12-05): wheel by default with a vote as the alternative; meetings live on Discord; no comments,
 // no notifications, one club.
 const crypto = require('crypto');
 const N = require('./names');
 const L = require('./libScope');
+const { minutesFor } = require('./wordCount');
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -38,7 +46,11 @@ function pickOf(p) {
 
 function initClubSchema(db) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS book_club_optout (user_id TEXT PRIMARY KEY, at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS book_club_optout (user_id TEXT PRIMARY KEY, at TEXT DEFAULT (datetime('now')));   -- stage 1, no longer read
+    CREATE TABLE IF NOT EXISTS book_club_members (user_id TEXT PRIMARY KEY, added_by TEXT, added_at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS book_club_sharing (user_id TEXT PRIMARY KEY, mode TEXT NOT NULL);   -- full | status | off
+    CREATE TABLE IF NOT EXISTS book_club_ratings (read_id TEXT NOT NULL, user_id TEXT NOT NULL, stars INTEGER NOT NULL, line TEXT, at TEXT DEFAULT (datetime('now')), PRIMARY KEY (read_id, user_id));
+    CREATE TABLE IF NOT EXISTS book_club_questions (read_id TEXT PRIMARY KEY, result TEXT NOT NULL, created_by TEXT, created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS book_club_pool (
       id TEXT PRIMARY KEY,
       book_id TEXT,                     -- a library book, or NULL for a book the library lacks (wanted)
@@ -121,18 +133,30 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     place: getSetting('book_club_place') || '',
     poolLimit: Math.max(1, Math.min(20, Number(getSetting('book_club_pool_limit')) || 3)),
     method: METHODS.includes(getSetting('book_club_method')) && getSetting('book_club_method') !== 'host' ? getSetting('book_club_method') : 'wheel',
+    plan: getSetting('book_club_plan') === '1',   // the reading plan (stage 2): off by default
   });
 
-  // ── Members: every Books user who has not left (Comics-only users are not on the Books side) ──
+  // ── Members: the hosts and the Books users a host added (Comics-only users are not on the Books side) ──
   function members() {
     const c = cols();
     const rows = db.prepare(`SELECT id, username, role${c.has('club_host') ? ', club_host' : ''}${c.has('side') ? ', side' : ''} FROM users ORDER BY username COLLATE NOCASE`).all();
-    const out = new Set(db.prepare('SELECT user_id FROM book_club_optout').all().map(r => r.user_id));
-    return rows.filter(u => u.role === 'admin' || u.side !== 'comics')
-      .map(u => ({ id: u.id, name: u.username, host: u.role === 'admin' || !!u.club_host, member: !out.has(u.id) }));
+    const added = new Set(db.prepare('SELECT user_id FROM book_club_members').all().map(r => r.user_id));
+    return rows.filter(u => u.role === 'admin' || u.side !== 'comics').map(u => {
+      const host = u.role === 'admin' || !!u.club_host;
+      return { id: u.id, name: u.username, host, member: host || added.has(u.id) };
+    });
   }
-  const isMember = user => !db.prepare('SELECT 1 FROM book_club_optout WHERE user_id = ?').get(user);
-  const mustBeMember = user => { if (!isMember(user)) throw fail('Join the club first.', 403); };
+  const isMember = user => hostOf(user) || !!db.prepare('SELECT 1 FROM book_club_members WHERE user_id = ?').get(user);
+  const mustBeMember = user => { if (!isMember(user)) throw fail('Only members can do that. Ask a host to add you.', 403); };
+  // Taking someone out of the club: their nominations withdrawn, RSVPs to coming meetings and ballots in an open vote dropped.
+  function removeMember(uid) {
+    db.transaction(() => {
+      db.prepare('DELETE FROM book_club_members WHERE user_id = ?').run(uid);
+      db.prepare("UPDATE book_club_pool SET status = 'withdrawn' WHERE status = 'pool' AND nominated_by = ?").run(uid);
+      db.prepare('DELETE FROM book_club_rsvp WHERE user_id = ? AND meeting_id IN (SELECT id FROM book_club_meetings WHERE starts_at >= ?)').run(uid, new Date(now()).toISOString());
+      db.prepare("DELETE FROM book_club_votes WHERE user_id = ? AND round_id IN (SELECT id FROM book_club_rounds WHERE status = 'open')").run(uid);
+    })();
+  }
   const nameOf = uid => { try { return db.prepare('SELECT username FROM users WHERE id = ?').get(uid)?.username || 'Someone'; } catch { return 'Someone'; } };
 
   // Members who cannot open a book (limited to other Books libraries, Settings › People).
@@ -143,7 +167,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     if (!b) return 0;
     try {
       return db.prepare(`SELECT COUNT(*) AS n FROM users u WHERE u.role <> 'admin' AND u.limit_books = 1 ${c.has('side') ? "AND u.side <> 'comics'" : ''}
-        AND u.id NOT IN (SELECT user_id FROM book_club_optout)
+        AND u.id IN (SELECT user_id FROM book_club_members)
         AND NOT EXISTS (SELECT 1 FROM user_libraries l WHERE l.user_id = u.id AND l.side = 'books' AND l.library_id = ?)`).get(String(b.library_id ?? '')).n;
     } catch { return 0; }
   }
@@ -190,8 +214,60 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     if (!r) return null;
     const round = r.round_id ? db.prepare('SELECT method, tied FROM book_club_rounds WHERE id = ?').get(r.round_id) : null;
     const meetings = db.prepare('SELECT COUNT(*) AS n FROM book_club_meetings WHERE read_id = ?').get(r.id).n;
-    return { id: r.id, status: r.status, chosenAt: r.chosen_at, finishedAt: r.finished_at || null, entry: entryOf(poolRow(r.pool_id), user, host),
-      chosenBy: round ? (round.method === 'vote' && round.tied ? 'vote, tie settled by the wheel' : round.method) : 'host', meetings };
+    const last = db.prepare('SELECT starts_at FROM book_club_meetings WHERE read_id = ? ORDER BY starts_at DESC LIMIT 1').get(r.id);
+    return { id: r.id, status: r.status, chosenAt: r.chosen_at, startedAt: r.started_at || null, finishedAt: r.finished_at || null, entry: entryOf(poolRow(r.pool_id), user, host),
+      chosenBy: round ? (round.method === 'vote' && round.tied ? 'vote, tie settled by the wheel' : round.method) : 'host', meetings,
+      metAt: last?.starts_at || null, rating: ratingOf(r.id, user), questions: questionsOf(r.id) };
+  }
+  // Ratings (stage 2): the average, how many, the reader's own, and the lines members left.
+  function ratingOf(readId, user) {
+    const rows = db.prepare('SELECT user_id, stars, line FROM book_club_ratings WHERE read_id = ? ORDER BY at').all(readId);
+    if (!rows.length) return { average: null, count: 0, mine: null, lines: [] };
+    const mine = rows.find(x => x.user_id === user);
+    return { average: Math.round(rows.reduce((n, x) => n + x.stars, 0) / rows.length * 10) / 10, count: rows.length, mine: mine ? { stars: mine.stars, line: mine.line || '' } : null,
+      lines: rows.filter(x => x.line).map(x => ({ name: x.user_id === user ? 'you' : nameOf(x.user_id), stars: x.stars, line: x.line })) };
+  }
+  // Mortimer's discussion questions (bookseller.js writes them on a host's click).
+  const questionsOf = readId => { const q = db.prepare('SELECT result, created_at FROM book_club_questions WHERE read_id = ?').get(readId); return q ? { ...parse(q.result, {}), at: q.created_at } : null; };
+
+  // ── Progress on the club's book (stage 2): each member's own choice; off by default ──
+  const sharingOf = uid => db.prepare('SELECT mode FROM book_club_sharing WHERE user_id = ?').get(uid)?.mode || 'off';
+  const readingOf = (uid, bookId) => { try { return db.prepare('SELECT fraction, finished FROM book_reading WHERE user_id = ? AND book_id = ?').get(uid, bookId) || null; } catch { return null; } };
+  // Where a member "should" be by now: from the day the book was chosen to its meeting.
+  function expected(read, meeting) {
+    if (!read?.started_at || !meeting) return null;
+    const a = Date.parse(read.started_at), b = Date.parse(meeting.starts_at);
+    if (!(b > a)) return null;
+    return Math.max(0, Math.min(1, (now() - a) / (b - a)));
+  }
+  function progressFor(read, user) {
+    const bookId = read ? poolRow(read.pool_id)?.book_id : null;
+    if (!bookId) return null;
+    const meeting = db.prepare('SELECT * FROM book_club_meetings WHERE read_id = ? AND starts_at >= ? ORDER BY starts_at LIMIT 1').get(read.id, new Date(now() - MEETING_GRACE_MS).toISOString());
+    const exp = expected(read, meeting);
+    const state = r => {
+      if (r?.finished) return 'finished';
+      const f = Number(r?.fraction) || 0;
+      if (!f) return 'not started';
+      if (exp == null) return 'reading';
+      return f >= exp - 0.1 ? 'on track' : 'behind';
+    };
+    const people = members().filter(m => m.member).map(m => {
+      const mode = sharingOf(m.id), mine = m.id === user;
+      if (mode === 'off' && !mine) return null;
+      const r = readingOf(m.id, bookId);
+      return { id: m.id, name: mine ? 'You' : m.name, mode, mine, state: state(r), ...(mode === 'full' || mine ? { fraction: r?.finished ? 1 : Math.round((Number(r?.fraction) || 0) * 100) / 100 } : {}) };
+    }).filter(Boolean);
+    // The reading plan (optional): minutes a day to finish by the meeting, for the reader.
+    let plan = null;
+    if (settings().plan && meeting) {
+      const r = readingOf(user, bookId), b = (() => { try { return db.prepare('SELECT pages, word_count FROM books WHERE id = ?').get(bookId); } catch { try { return db.prepare('SELECT pages FROM books WHERE id = ?').get(bookId); } catch { return null; } } })();
+      const total = b?.word_count > 0 ? minutesFor(b.word_count) : b?.pages > 0 ? minutesFor(b.pages * 275) : null;
+      const days = Math.max(0, Math.ceil((Date.parse(meeting.starts_at) - now()) / 86400000));
+      if (r?.finished) plan = { finished: true };
+      else if (total && days > 0) { const left = total * (1 - (Number(r?.fraction) || 0)); plan = { minutesPerDay: Math.max(1, Math.ceil(left / days)), daysLeft: days, minutesLeft: Math.round(left), by: meeting.starts_at }; }
+    }
+    return { expected: exp, meetingAt: meeting?.starts_at || null, people, plan };
   }
   // A chosen book: the current read when there is none, else the next one.
   function choose(poolId, roundId) {
@@ -266,11 +342,15 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const past = db.prepare("SELECT * FROM book_club_reads WHERE status = 'done' ORDER BY finished_at DESC LIMIT 12").all().map(r => readOf(r, user, false));
     const meeting = nextMeeting();
     const later = db.prepare('SELECT * FROM book_club_meetings WHERE starts_at >= ? ORDER BY starts_at LIMIT 6').all(new Date(now() - MEETING_GRACE_MS).toISOString());
+    const everyone = members(), cur = readRow('current');
     return {
       club: s,
-      me: { id: user, member: isMember(user), host, nominations: pool.filter(e => e.mine).length },
-      members: members().filter(m => m.member),
-      current: readOf(readRow('current'), user, host), next: readOf(readRow('next'), user, host),
+      me: { id: user, member: isMember(user), host, nominations: pool.filter(e => e.mine).length, sharing: sharingOf(user) },
+      members: everyone.filter(m => m.member),
+      // Hosts: the Books users not in the club yet, to add.
+      ...(host ? { others: everyone.filter(m => !m.member).map(m => ({ id: m.id, name: m.name })) } : {}),
+      current: readOf(cur, user, host), next: readOf(readRow('next'), user, host),
+      progress: isMember(user) ? progressFor(cur, user) : null,
       meeting: meetingOf(meeting, user), meetings: later.map(m => meetingOf(m, user)),
       round: roundOf(open || lastRound(), user),
       pool, past,
@@ -282,16 +362,54 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const user = userOf(req);
     due();
     const cur = readRow('current'), open = openRound();
+    // Members only (a reader not in the club gets no Home card).
     return { name: settings().name, member: isMember(user), current: cur ? entryOf(poolRow(cur.pool_id), user, false) : null, meeting: meetingOf(nextMeeting(), user),
       round: open ? { method: open.method, closesAt: open.closes_at || null } : null };
   }));
 
-  // Join or leave.
+  // Leave (a member). Joining is a host's choice (stage 2).
   app.post('/api/bookshelf/club/membership', requireAuth, send(req => {
     const user = userOf(req);
-    if (req.body?.member === false) db.prepare('INSERT OR IGNORE INTO book_club_optout (user_id) VALUES (?)').run(user);
-    else db.prepare('DELETE FROM book_club_optout WHERE user_id = ?').run(user);
-    return { member: isMember(user) };
+    if (req.body?.member !== false) { if (isMember(user)) return { member: true }; throw fail('Ask a host to add you to the club.', 403); }
+    if (hostOf(user)) throw fail('A host stays in the club they run. An admin can take away the Club host mark in Settings › People.', 409);
+    removeMember(user);
+    return { member: false };
+  }));
+  // Add or remove a member (hosts).
+  app.post('/api/bookshelf/club/members', requireAuth, send(req => {
+    if (!isHost(req)) throw fail('Only the club\'s host can add members.', 403);
+    const uid = String(req.body?.userId || '');
+    const m = members().find(x => x.id === uid);
+    if (!m) throw fail('That user cannot use the Books side.', 404);
+    if (!m.member) db.prepare('INSERT OR IGNORE INTO book_club_members (user_id, added_by) VALUES (?, ?)').run(uid, userOf(req));
+    return { members: members().filter(x => x.member) };
+  }));
+  app.delete('/api/bookshelf/club/members/:id', requireAuth, send(req => {
+    const uid = String(req.params.id), self = uid === userOf(req);
+    if (!self && !isHost(req)) throw fail('Only the club\'s host can remove members.', 403);
+    if (hostOf(uid)) throw fail('A host stays in the club they run. An admin can take away the Club host mark in Settings › People.', 409);
+    removeMember(uid);
+    return { members: members().filter(x => x.member) };
+  }));
+  // Sharing one's progress on the club's book: full, status (on track / behind) or off.
+  app.put('/api/bookshelf/club/sharing', requireAuth, send(req => {
+    const user = userOf(req), mode = req.body?.mode;
+    mustBeMember(user);
+    if (!['full', 'status', 'off'].includes(mode)) throw fail('Full, on track or behind, or off.');
+    db.prepare('INSERT OR REPLACE INTO book_club_sharing (user_id, mode) VALUES (?, ?)').run(user, mode);
+    return { sharing: mode };
+  }));
+  // Rate the current or a past book (members): 1–5 and an optional line; { stars: null } takes it back.
+  app.put('/api/bookshelf/club/reads/:id/rating', requireAuth, send(req => {
+    const user = userOf(req);
+    mustBeMember(user);
+    const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(req.params.id);
+    if (!r || r.status === 'next') throw fail('Rate the current book or a past one.', 404);
+    if (req.body?.stars === null) { db.prepare('DELETE FROM book_club_ratings WHERE read_id = ? AND user_id = ?').run(r.id, user); return { rating: ratingOf(r.id, user) }; }
+    const stars = Number(req.body?.stars);
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw fail('One to five stars.');
+    db.prepare("INSERT OR REPLACE INTO book_club_ratings (read_id, user_id, stars, line, at) VALUES (?, ?, ?, ?, datetime('now'))").run(r.id, user, stars, String(req.body?.line || '').trim().slice(0, 300) || null);
+    return { rating: ratingOf(r.id, user) };
   }));
 
   // Settings (host).
@@ -302,6 +420,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     if (b.place !== undefined) { const p = String(b.place || '').trim().slice(0, 500); if (p && /^[a-z]+:/i.test(p) && !/^https?:\/\//i.test(p)) throw fail('A place, or a link starting with https://'); setSetting('book_club_place', p); }
     if (b.poolLimit !== undefined) { const n = Number(b.poolLimit); if (!Number.isInteger(n) || n < 1 || n > 20) throw fail('Between 1 and 20 books each.'); setSetting('book_club_pool_limit', String(n)); }
     if (b.method !== undefined) { if (!['wheel', 'vote'].includes(b.method)) throw fail('The wheel or a vote.'); setSetting('book_club_method', b.method); }
+    if (b.plan !== undefined) setSetting('book_club_plan', b.plan ? '1' : '0');
     return { club: settings() };
   }));
 
@@ -490,7 +609,17 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="book-club-meeting.ics"', 'Cache-Control': 'no-store' }).send(body);
   });
 
-  return { settings, members, isHost: hostOf };
+  // For Mortimer (bookseller.js): is this user a host, a member; the club's current book and next meeting.
+  const brief = user => {
+    if (!isMember(user)) return null;
+    const cur = readRow('current'), nx = readRow('next'), m = nextMeeting();
+    const e = r => (r ? entryOf(poolRow(r.pool_id), user, false) : null);
+    return { name: settings().name, current: e(cur), next: e(nx), meeting: m ? { startsAt: m.starts_at, title: meetingOf(m, user).title } : null,
+      pool: inPool().map(r => entryOf(r, user, false)).map(x => ({ title: x.title, by: x.book ? (x.book.authors || []).map(a => a.name || a).join(', ') : (x.wanted?.authors || []).join(', '), book_id: x.book?.id })) };
+  };
+  const readForQuestions = readId => { const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(String(readId)); if (!r) return null; return { read: r, bookId: poolRow(r.pool_id)?.book_id || null, title: entryOf(poolRow(r.pool_id), '', false).title }; };
+  const saveQuestions = (readId, result, by) => db.prepare("INSERT OR REPLACE INTO book_club_questions (read_id, result, created_by, created_at) VALUES (?, ?, ?, datetime('now'))").run(String(readId), JSON.stringify(result), by || null);
+  return { settings, members, isHost: hostOf, isMember, brief, readForQuestions, saveQuestions, questionsOf };
 }
 
 module.exports = { registerClub, initClubSchema, icsOf };

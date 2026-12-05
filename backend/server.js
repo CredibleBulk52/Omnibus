@@ -1059,7 +1059,7 @@ const AI_ROUTES = ['/api/assistant/chat', '/api/events/generate', '/api/events/g
   '/api/series/:id/enrich', '/api/series/:id/create-json', '/api/monitor/mass-json', '/api/monitor/series/:id/create-series-json',
   '/api/monitor/series/:id/discover-annuals', '/api/monitor/series/:id/link-annual', '/api/monitor/series-json-refresh/run', '/api/admin/recaps',
   '/api/grouping/ai/ask', '/api/admin/crossovers/run',
-  '/api/admin/bookshelf/enricher/run', '/api/admin/bookshelf/books/:id/enrich', '/api/admin/bookshelf/genres/retag',
+  '/api/admin/bookshelf/enricher/run', '/api/books-assistant/club-questions', '/api/admin/bookshelf/books/:id/enrich', '/api/admin/bookshelf/genres/retag',
   '/api/books-assistant/chat', '/api/books-assistant/review'];
 app.use(AI_ROUTES, (req, res, next) => (req.method === 'POST' ? aiInfo.track(req, res, next) : next()));
 // Express step that makes the rest of a request one AI run (Usage & results, System log).

@@ -58,11 +58,11 @@ export function booksPageContext(pathname, search = '') {
   // Downloads: the tab, and the followed series' or author's card that is open (?group=).
   if (p === '/books/downloads') return { page: 'downloads', tab: q.get('tab') || 'series', ...(q.get('group') ? { followId: q.get('group') } : {}) };
   const first = p.split('/')[2];
-  return { page: { 'top-shelf': 'top_shelf', discover: 'discover', shelves: 'shelves', offline: 'offline', downloads: 'downloads', settings: 'settings' }[first] || 'other' };
+  return { page: { 'top-shelf': 'top_shelf', discover: 'discover', shelves: 'shelves', offline: 'offline', downloads: 'downloads', settings: 'settings', club: 'club' }[first] || 'other' };
 }
 const WHERE = { home: 'the Books home', book: 'this book', series: 'this series', author: 'this author', genre: 'this genre', tag: 'this tag', discover_shelf: 'this Discover shelf',
   shelf: 'this shelf', fiction: 'the Fiction Library', nonfiction: 'the Non-fiction Library', library: 'the library', admin: 'Manage library', top_shelf: 'the Top Shelf',
-  discover: 'Discover', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', settings: 'Settings' };
+  discover: 'Discover', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', settings: 'Settings', club: 'the Book Club' };
 
 // Two or three questions that fit the page, then the page tour (cached on the server for everyone). In the reader,
 // as on comics: the two recaps first; at the end of the book, what he thought and what next; for a selected passage,
@@ -84,6 +84,7 @@ const STARTERS = {
   discover: ['Find me something new I would like.', 'Which of these lists is worth my time?'],
   discover_shelf: ['Which of these should I get first?', 'Find me something like what I have read.'],
   shelves: ['What should I read next from my shelves?', 'Suggest a new shelf for me.'],
+  club: ['Which book in the pool would suit the club?', 'Suggest a book I could nominate.'],
   shelf: ['What should I add to this shelf?', 'What should I read next from it?'],
   downloads: ['What does each status mean?'],
   downloads_follow: ['Is this all the books I should read?', 'Which of these are extras I can skip?', 'What is still missing?'],
