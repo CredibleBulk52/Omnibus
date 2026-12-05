@@ -6,7 +6,7 @@ import { BookCard, useRequested } from '../discover/discoverParts';
 import Wheel from './Wheel';
 import FindBook from './FindBook';
 import { CLUB_CHANGED, clubSend } from './Nominate';
-import { Banner, Ticket, Charter, Lectern, Shelf, Ledger, Plaques, Bookplates, Memory, inkOf, when, fromNow, localInput } from './ClubRoom';
+import { Banner, Ticket, Charter, Lectern, Shelf, Ledger, Plaques, Members, Memory, when, fromNow, localInput } from './ClubRoom';
 import './club.css';
 import './clubRoom.css';
 
@@ -79,18 +79,14 @@ export default function ClubPage({ canDownload: allowed = false }) {
       {room.memory && <Memory memory={room.memory} />}
       {past.length > 0 && <Ledger past={past} stamps={room.stamps} member={me.member} onOpen={setOpenCard} onAct={act} />}
       {grown && room.milestones.length > 0 && <Plaques milestones={room.milestones} />}
-      {room.reads > 0 && room.plates.length > 0 && <Bookplates plates={room.plates} />}
-
-      <section className="bkr-section bkc-members" aria-labelledby="bkc-members">
-        <header className="bkr-head-row"><div><h2 className="bkr-h2" id="bkc-members">The roll</h2>
-          <p className="bkr-sub">{members.length} member{members.length === 1 ? '' : 's'}. Hosts: admins, and members marked Club host in Settings › People.</p></div></header>
-        <ul>{members.map(m => <li key={m.id}><span className="bkc-avatar" style={{ background: inkOf(m.name), color: '#22170A' }} aria-hidden="true">{m.name[0]?.toUpperCase()}</span>{m.name}{m.host && <small>host</small>}
-          {host && !m.host && <button type="button" className="bkc-remove" aria-label={`Remove ${m.name} from the club`} title="Remove from the club"
-            onClick={() => act(() => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }), `${m.name} is no longer in the club.`)}>×</button>}</li>)}</ul>
-        {host && <AddMember others={data.others || []} onAdd={uid => act(() => clubSend(`${API}/members`, { userId: uid }), 'Added to the club.')} />}
-        {me.member && !host && <button type="button" className="bks-linkbtn" onClick={() => act(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}>Leave the club</button>}
-        {host && <p className="bks-note">Removing someone withdraws their nominations and their RSVPs to coming meetings.</p>}
-      </section>
+      <Members members={members} plates={room.plates} me={me} host={host}
+        onRemove={m => act(() => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }), `${m.name} is no longer in the club.`)}>
+        <div className="bkr-members-foot">
+          {host && <AddMember others={data.others || []} onAdd={uid => act(() => clubSend(`${API}/members`, { userId: uid }), 'Added to the club.')} />}
+          {me.member && !host && <button type="button" className="bks-linkbtn" onClick={() => act(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}>Leave the club</button>}
+          {host && <p className="bks-note">Removing someone withdraws their nominations and their RSVPs to coming meetings.</p>}
+        </div>
+      </Members>
 
       {openCard && <BookCard item={openCard} canDownload={!!(data.canDownload || allowed)} onClose={() => setOpenCard(null)}
         requested={requested.has(String(openCard.title).toLowerCase())} onRequested={addRequested} />}

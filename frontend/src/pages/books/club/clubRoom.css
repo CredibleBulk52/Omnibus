@@ -227,3 +227,13 @@ a.bkr-read-title:hover { color: #6b231c; }
   .bkr-ticket.is-set, .bkr-slip { animation: none; }
   .bkr-spine, .bkr-ribbon { transition: none; }
 }
+
+/* The members as bookplates (one section with the roll), and a folded pitch. */
+.bkr-plates li { position: relative; }
+.bkr-plate-host { font: 700 10px var(--bk-sans); font-style: normal; letter-spacing: .14em; text-transform: uppercase; color: #7a2f28; margin-bottom: 2px; }
+.bkr-plate-remove { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: #7a2f28; font-size: 18px; line-height: 1; cursor: pointer; }
+.bkr-plate-remove:hover, .bkr-plate-remove:focus-visible { background: #7a2f2822; outline: none; }
+.bkr-members-foot { display: grid; gap: 8px; margin-top: 14px; }
+.bkr-members-foot > .bks-linkbtn { justify-self: start; }
+.bkr-slip-pitch { white-space: pre-line; overflow-wrap: anywhere; }
+.bkr-slip-pitch.is-folded { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

@@ -294,7 +294,7 @@ test('comics in the pool (2026-12-05): a series, an event, a run and a public li
   assert.equal((await call('ann', '/pool', 'POST', { comic: { kind: 'series', id: 'saga' } })).body.error, 'bob nominated that already.');
   assert.equal((await call('ann', '/pool', 'POST', { comic: { kind: 'list', id: 2 } })).status, 404, 'a private list');
   r = await call('ann', '/pool', 'POST', { comic: { kind: 'list', id: 1 } });
-  assert.deepEqual([r.body.entry.comic.label, r.body.entry.comic.count, r.body.entry.comic.link], ['Reading list', 2, '/reading-lists/1'], 'its own issue and the linked event’s owned one');
+  assert.deepEqual([r.body.entry.comic.label, r.body.entry.comic.count, r.body.entry.comic.link, r.body.entry.comic.cover], ['Reading list', 2, '/reading-lists/1', '/api/books/s3/thumbnail'], 'its own issue and the linked event’s owned one; the first issue’s cover');
   r = await call('ann', '/pool', 'POST', { comic: { kind: 'event', id: 'ev' } });
   assert.deepEqual([r.body.entry.comic.label, r.body.entry.comic.count, r.body.entry.comic.cover], ['Timeline event', 1, '/api/books/s2/thumbnail']);
   assert.equal((await call('root', '/pool', 'POST', { comic: { kind: 'run', id: 7 } })).body.entry.comic.title, 'The Saga run');

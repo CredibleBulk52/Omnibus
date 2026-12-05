@@ -67,7 +67,7 @@ function createClubComics(db) {
         const l = db.prepare('SELECT id, name, visibility FROM reading_lists WHERE id = ?').get(Number(id));
         if (!l || l.visibility === 'private') return null;
         const essential = l.visibility === 'essential';
-        return { kind, id: String(l.id), label: essential ? LABEL.essential : LABEL.list, title: l.name, sub: count, cover: `/api/reading-lists/${l.id}/cover`,
+        return { kind, id: String(l.id), label: essential ? LABEL.essential : LABEL.list, title: l.name, sub: count, cover: thumb || `/api/reading-lists/${l.id}/cover`,   // the first issue's cover (user, 2026-12-05)
           link: essential ? `/essentials/${l.id}` : `/reading-lists/${l.id}`, count: n };
       }
     } catch { /* an older database */ }

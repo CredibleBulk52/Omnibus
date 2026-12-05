@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson, authorLine } from '../booksApi';
 import { BookCover, clothFor } from '../BookCard';
@@ -258,7 +258,7 @@ export function Shelf({ pool, club, me, host, picked, onPick, onFind, onOpen, on
           <p className="bkr-paper-kicker">{sel.type === 'comic' ? `Comics · ${sel.comic.label}` : sel.type === 'wanted' ? 'Not in the library yet' : 'A book'}</p>
           <h3>{sel.type === 'book' && !sel.unavailable ? <Link to={`/books/book/${encodeURIComponent(sel.book.id)}`}>{sel.title}</Link> : sel.type === 'comic' && !sel.unavailable ? <Link to={sel.comic.link}>{sel.title}</Link> : sel.title}</h3>
           <p className="bkr-read-by">{byLine(sel)}</p>
-          {sel.pitch ? <p className="bkr-slip-pitch">“{sel.pitch}”</p> : <p className="bkr-paper-note">No pitch. {sel.mine ? 'Add one with Change.' : ''}</p>}
+          {sel.pitch ? <Pitch key={sel.id} text={sel.pitch} /> : <p className="bkr-paper-note">No pitch yet.</p>}
           <p className="bkr-paper-note">Nominated by {sel.mine ? 'you' : sel.nominatedBy.name}{sel.seconds?.count ? ` · seconded by ${sel.seconds.names.join(', ')}` : ''}</p>
           {sel.unavailable && <p className="bkr-paper-note is-warn">{sel.type === 'comic' ? 'Not in your Comics libraries.' : 'Not in your libraries.'}</p>}
           {host && sel.blocked > 0 && <p className="bkr-paper-note is-warn">{sel.blocked} member{sel.blocked === 1 ? '' : 's'} can’t open this.</p>}
@@ -274,6 +274,27 @@ export function Shelf({ pool, club, me, host, picked, onPick, onFind, onOpen, on
       {seconding && <p className="bkr-sub">Second the ones you’d like to read: each second makes a slice of the wheel bigger.</p>}
     </section>
   );
+}
+
+// A pitch, folded to three lines when it is long; "Read the whole pitch" opens it (user, 2026-12-05).
+function Pitch({ text }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const ref = useRef(null);
+  // Folded only when it is longer than three lines at this width.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return undefined;
+    const check = () => setLong(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(check) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [text, open]);
+  return <>
+    <p ref={ref} className={`bkr-slip-pitch${open ? '' : ' is-folded'}`}>“{text}”</p>
+    {(long || open) && <p><button type="button" className="bkr-link" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Show less' : 'Read the whole pitch'}</button></p>}
+  </>;
 }
 
 // ── The ledger of past reads. ──
@@ -325,19 +346,29 @@ export function Plaques({ milestones }) {
   );
 }
 
-// ── Members' bookplates. ──
-export function Bookplates({ plates }) {
+// ── The members, as bookplates (user, 2026-12-05: the bookplates and the roll in one section). ──
+// Every member has a plate from the day they join; its lines grow with every read. Hosts remove members from here.
+export function Members({ members, plates, me, host, onRemove, children }) {
+  const byId = new Map((plates || []).map(p => [p.id, p]));
   return (
-    <section className="bkr-section" aria-labelledby="bkr-plates">
-      <header className="bkr-head-row"><div><h2 className="bkr-h2" id="bkr-plates">Members’ bookplates</h2>
-        <p className="bkr-sub">Each member’s ex libris grows with every read.</p></div></header>
-      <ul className="bkr-plates">{plates.map(p => <li key={p.id} className="bkr-paper">
-        <small>Ex libris</small>
-        <b>{p.name}</b>
-        <span>{p.reads} read{p.reads === 1 ? '' : 's'} · {p.finished} finished</span>
-        <span>{p.chosen ? `${p.chosen} pick${p.chosen === 1 ? '' : 's'} chosen` : 'No picks chosen yet'}{p.seconds ? ` · ${p.seconds} second${p.seconds === 1 ? '' : 's'}` : ''}</span>
-        <i>{p.badge}</i>
-      </li>)}</ul>
+    <section className="bkr-section bkr-members-plates" aria-labelledby="bkr-plates">
+      <header className="bkr-head-row"><div><h2 className="bkr-h2" id="bkr-plates">The members</h2>
+        <p className="bkr-sub">{members.length} member{members.length === 1 ? '' : 's'}. Each ex libris grows with every read. Hosts: admins, and members marked Club host in Settings › People.</p></div></header>
+      <ul className="bkr-plates">{members.map(m => {
+        const p = byId.get(m.id), you = m.id === me.id;
+        return <li key={m.id} className="bkr-paper">
+          {host && !m.host && <button type="button" className="bkr-plate-remove" aria-label={`Remove ${m.name} from the club`} title="Remove from the club" onClick={() => onRemove(m)}>×</button>}
+          <small>Ex libris</small>
+          <b>{m.name}{you ? ' (you)' : ''}</b>
+          {m.host && <em className="bkr-plate-host">Host</em>}
+          {p?.reads ? <>
+            <span>{p.reads} read{p.reads === 1 ? '' : 's'} · {p.finished} finished</span>
+            <span>{p.chosen ? `${p.chosen} pick${p.chosen === 1 ? '' : 's'} chosen` : 'No picks chosen yet'}{p.seconds ? ` · ${p.seconds} second${p.seconds === 1 ? '' : 's'}` : ''}</span>
+          </> : <span>{p?.since ? `Joined ${monthYear(p.since)}` : 'New to the club'}</span>}
+          {p?.reads > 0 && <i>{p.badge}</i>}
+        </li>;
+      })}</ul>
+      {children}
     </section>
   );
 }

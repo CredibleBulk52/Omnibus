@@ -1,4 +1,4 @@
-import { landing, slices } from './Wheel';
+import { landing, slices, fitLabel } from './Wheel';
 
 // The wheel lands inside the chosen slice, the same spot for every member (2026-12-05; claude/BOOKS_CLUB_PLAN.md).
 test('landing: under the pointer is the chosen slice, the same for the same round', () => {
@@ -20,4 +20,13 @@ test('weighted slices: sized by weight, and the wheel still lands inside the cho
     const at = (360 - (landing(s, k, `r${k}`) % 360)) % 360;
     expect(at).toBeGreaterThanOrEqual(s[k].start); expect(at).toBeLessThan(s[k].start + s[k].size);
   }
+});
+
+test('labels fit between the hub and the rim: smaller type first, then an ellipsis', () => {
+  expect(fitLabel('Dune', 13)).toEqual({ size: 13, text: 'Dune' });
+  const mid = fitLabel('Leviathan Wakes Again', 13);
+  expect(mid.size).toBeLessThan(13); expect(mid.text).toBe('Leviathan Wakes Again');
+  const long = fitLabel('The Very Long Title of a Book That Goes On and On', 13);
+  expect(long.size).toBe(8.5); expect(long.text.endsWith('…')).toBe(true);
+  for (const f of [fitLabel('The Very Long Title of a Book That Goes On and On', 13), mid]) expect(f.text.length * f.size * 0.56).toBeLessThanOrEqual(112.5);
 });
