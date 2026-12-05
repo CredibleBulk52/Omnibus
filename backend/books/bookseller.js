@@ -449,6 +449,16 @@ function createBookseller(deps) {
   return { cfg, converse, chat, pageLine, runTool, findBook, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting };
 }
 
+// His picture as a 256 px square for the round face (2026-12-05): transparent edges trimmed, and a standing figure
+// (taller than wide) framed from the top, so the circle shows his head and shoulders rather than a small whole figure.
+async function framed(sharp, buf) {
+  let img = buf;
+  const meta = await sharp(buf).metadata();
+  if (meta.hasAlpha) { try { img = await sharp(buf).trim().toBuffer(); } catch { /* nothing to trim */ } }
+  const { width = 1, height = 1 } = await sharp(img).metadata();
+  return sharp(img).resize(256, 256, { fit: 'cover', position: height > width * 1.1 ? 'north' : 'centre' }).png().toBuffer();
+}
+
 function registerBookseller({ app, express = require('express'), requireAuth, requireAdmin, canDownload = () => false, ...deps }) {
   const B = createBookseller(deps);
   const userOf = req => String(req.user?.sub || req.user?.id || '');
@@ -478,7 +488,7 @@ function registerBookseller({ app, express = require('express'), requireAuth, re
     try {
       const buf = Buffer.isBuffer(req.body) ? req.body : null;
       if (!buf || buf.length < 100) return res.status(400).json({ error: 'Send an image.' });
-      const out = deps.sharp ? await deps.sharp(buf).resize(256, 256, { fit: 'cover' }).png().toBuffer() : buf;
+      const out = deps.sharp ? await framed(deps.sharp, buf) : buf;
       fs.writeFileSync(B.AVATAR_FILE, out);
       res.json({ ok: true, avatar: '/api/books-assistant/avatar' });
     } catch (e) { res.status(400).json({ error: `That image could not be used: ${e.message}` }); }

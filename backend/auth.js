@@ -108,6 +108,7 @@ module.exports.createAuth = function createAuth(deps) {
     /^\/books\/[^/]+\/thumbnail$/,         // issue covers
     /^\/collections\/[^/]+\/cover$/,       // box covers
     /^\/assistant\/avatar$/,               // assistant avatar (img src)
+    /^\/books-assistant\/avatar$/,         // the bookseller's picture (Books, 2026-12-05)
     /^\/bookshelf\/covers\/[^/]+$/,       // book covers (books side, 2026-11-25)
   ];
   const ADMIN_API_PREFIXES = ['/debug/', '/admin/', '/import/'];
