@@ -17,6 +17,7 @@ import { loadFinished } from './shelf/readState';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BooksSearch from './BooksSearch';
 import OfflineBooks from './OfflineBooks';
+import BooksAssistant from './assistant/BooksAssistant';
 import BkIcon from './icons';
 import { getJson, chosenLibrary, chooseLibrary, BOOKS_ATTENTION_EVENT } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
@@ -112,6 +113,8 @@ export default function BooksShell() {
           </Routes>
         </main>
       </div>
+      {/* The bookseller (2026-12-05; claude/BOOKS_ASSISTANT_DESIGN.md): on every Books page, once a library is open. */}
+      <BooksAssistant canDownload={canDownload} />
     </div>
   );
 }

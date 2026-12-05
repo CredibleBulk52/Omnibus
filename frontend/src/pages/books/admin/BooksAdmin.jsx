@@ -460,11 +460,62 @@ export function BooksSettingsPage() {
       <div className="admin-groups">
         {group('connections', 'Connections', 'Book sources (Hardcover, Google Books, Open Library) and their usage, comic sources and download services', <><ConnectionsSection compact /><BookSourcesUsage /></>)}
         {group('ai', 'AI', 'Provider keys, model choices and usage', <AiModelsSettings compact />)}
+        {group('bookseller', 'The bookseller', 'The Books assistant: his name, his picture, on or off', <BooksAssistantSettings />)}
         {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}
         {group('backups', 'Backups', 'Nightly database backups, a second copy, restore · API key encryption', <BackupsSection />)}
         {group('system', 'System', 'Restart and live logs', <><RestartSection /><LogsSection /></>)}
       </div>
       <SettingsStyles />
+    </div>
+  );
+}
+
+// The bookseller (2026-12-05; claude/BOOKS_ASSISTANT_DESIGN.md): his name, picture and switch. The day's question
+// limit, the month's budget and web search are Comic Book Guy's settings (one AI allowance per reader).
+export function BooksAssistantSettings() {
+  const [s, setS] = useState(null), [name, setName] = useState(''), [msg, setMsg] = useState(''), [error, setError] = useState(''), [v, setV] = useState(0);
+  const fileRef = useRef(null);
+  const changed = () => window.dispatchEvent(new Event('omnibus:books-assistant-changed'));
+  const load = useCallback(() => getJson('/api/books-assistant/status').then(d => { setS(d); setName(d.name || ''); }, e => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const put = async body => {
+    setError(''); setMsg('');
+    try { const d = await getJson('/api/books-assistant/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); setS(x => ({ ...x, ...d })); setName(d.name); setMsg('Saved.'); changed(); }
+    catch (e) { setError(e.message); }
+  };
+  const upload = async file => {
+    if (!file) return;
+    setError(''); setMsg('');
+    try { await getJson('/api/books-assistant/avatar', { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file }); setV(x => x + 1); await load(); setMsg('Picture saved.'); changed(); }
+    catch (e) { setError(e.message); }
+    if (fileRef.current) fileRef.current.value = '';
+  };
+  const reset = async () => {
+    setError(''); setMsg('');
+    try { await getJson('/api/books-assistant/avatar', { method: 'DELETE' }); await load(); setMsg('Back to his monogram.'); changed(); } catch (e) { setError(e.message); }
+  };
+  if (!s) return error ? <p className="bka-hint" role="alert">{error}</p> : <p className="bka-hint">Loading…</p>;
+  const mono = String(s.name || '').split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  return (
+    <div className="bka-bookseller">
+      <p className="bka-hint">A bookseller on every Books page: what to read next, a book's worth and length, where to start a series or an author, books the library lacks (with Want it or Request it), and a tour of each page. He answers questions; he never starts a download. The daily question limit, the monthly budget and web search are the Comic Book Guy settings (Comics › Settings › Comic Book Guy), shared by both.</p>
+      <div className="bka-switches">
+        <Switch label="Take questions" hint="Off hides his button for everyone." checked={!!s.enabled} onChange={enabled => put({ enabled })} />
+      </div>
+      <div className="bka-bookseller-row">
+        <span className="bka-bookseller-face" aria-hidden="true">{s.avatar ? <img src={`${s.avatar}?v=${v}`} alt="" /> : <span>{mono}</span>}</span>
+        <div className="bka-actions">
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={e => upload(e.target.files?.[0])} />
+          <button type="button" className="bks-btn" onClick={() => fileRef.current?.click()}>{s.avatar ? 'Change picture' : 'Upload a picture'}</button>
+          {s.avatar && <button type="button" className="bks-btn" onClick={reset}>Use the monogram</button>}
+        </div>
+      </div>
+      <form className="bka-bookseller-name" onSubmit={e => { e.preventDefault(); if (name.trim() && name.trim() !== s.name) put({ name: name.trim() }); }}>
+        <label className="bka-field">His name<input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
+        <button type="submit" className="bks-btn" disabled={!name.trim() || name.trim() === s.name}>Save name</button>
+      </form>
+      {msg && <p className="bka-hint" role="status">{msg}</p>}
+      {error && <p className="bka-hint bka-error" role="alert">{error}</p>}
     </div>
   );
 }

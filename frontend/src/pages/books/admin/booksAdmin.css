@@ -418,3 +418,14 @@
 .bka-terms li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .bka-terms small { flex-basis: 100%; color: var(--bk-soft); font-size: 12.5px; }
 .bka-terms-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--bk-line-strong); color: var(--bk-accent); font-size: 12px; font-weight: 600; text-align: center; }
+
+/* The bookseller's settings (2026-12-05). */
+.bka-bookseller-row { display: flex; align-items: center; gap: 16px; margin-top: 16px; }
+.bka-bookseller-row .bka-actions { margin-top: 0; }
+.bka-bookseller-face { display: grid; place-items: center; width: 64px; height: 64px; flex: none; border-radius: 50%; overflow: hidden; background: var(--bk-binding); box-shadow: 0 0 0 2px #a57c3a; }
+.bka-bookseller-face img { width: 100%; height: 100%; object-fit: cover; }
+.bka-bookseller-face span { font: 600 24px/1 var(--bk-serif); color: var(--bk-accent-hi); }
+.bka-bookseller-name { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; max-width: 480px; }
+.bka-bookseller-name .bka-field { flex: 1; min-width: 200px; }
+.bka-bookseller-name .bks-btn { margin-bottom: 1px; }
+

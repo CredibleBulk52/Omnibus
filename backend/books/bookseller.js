@@ -1,0 +1,497 @@
+'use strict';
+// ─── Books: the bookseller, Mortimer Vellum (2026-12-05; claude/BOOKS_ASSISTANT_DESIGN.md) ───
+// The Books side's assistant, built the way Comic Book Guy is (backend/assistant.js): the reader's question goes to
+// the model with his character (booksellerPersona.js), a PAGE line for what the reader has open, and a few lookup
+// tools that run against the Books database. He ends by calling `respond` with { answer, refs, picks }.
+//   refs   library books, series and authors: kept only when the id exists, shown as links.
+//   picks  books the library does not have, kept only when their key came back from discover_search or find_book in
+//          this question; shown as cards with Want it / Follow the series / Request it (Discover's actions).
+// Routing as on comics: Quick Answers (Settings › AI Models, quick_answer) is the first stop and may hand_off to Long
+// Answers (long_answer); Quick has one web_lookup, Long up to 3 web searches. Round 1 (user): persona, page tours,
+// what to read next, series and author guidance, questions about a book.
+//
+// Routes:
+//   GET  /api/books-assistant/status   enabled, name, avatar, today's usage
+//   POST /api/books-assistant/chat     { messages: [{ role, content, refs?, picks? }], context: { page, bookId, seriesId, authorId, shelfId, … } }
+//   GET  /api/books-assistant/avatar   public image (the user's own art; none → the app draws a monogram)
+//   POST /api/books-assistant/avatar   admin; raw image body       DELETE: back to the monogram
+//   PUT  /api/books-assistant/settings admin; { enabled, name }
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { DEFAULT_NAME, systemPrompt, PAGE_GUIDES, APP_GUIDE, TOUR_Q, HELP_INTENT } = require('./booksellerPersona');
+const { suggestBooks } = require('./bookSearch');
+const { createBookCards, synopsisOf } = require('./bookCards');
+const { titleKey, surname, mainPart } = require('./topShelf');
+
+const MAX_TURNS = 6, HISTORY_TURNS = 12, HISTORY_CHARS = 5000;
+const MAX_TOKENS = 2000, MAX_TOKENS_LONG = 4000, CALL_TIMEOUT_MS = 180000;
+const TOUR_TTL_DAYS = 7;
+const PHRASES_SHOWN = 8, PHRASES_KEPT = 40;
+const CATCHPHRASE = /\bsigh[.…\s]+very well\b|\bwell,?\s+actually\b/i;
+const STOCK_PHRASES = ['A defensible choice', 'Regrettably', 'One assumes', 'If you insist', 'Hm.', 'Sigh', 'annoyingly defensible', 'I dislike agreeing', 'Verdict', 'I concede'];
+const strip = t => String(t || '')
+  .replace(/cite(?:[^]*)+/g, '').replace(/[-]/g, '')
+  .replace(/<\/?(antml:)?cite[^>]*>/gi, '').replace(/^#{1,6}\s+/gm, '').replace(/[ \t]{2,}/g, ' ').trim();
+const clean = (v, n = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+function createBookseller(deps) {
+  const { db, getSetting, setSetting = null, logger, ai, modelFor, dataDir } = deps;
+  const webLookup = deps.webLookup || null;            // { lookup(question, opts) } (the shared Web Search task)
+  const hardcover = deps.hardcover || null;            // find_book
+  const discover = deps.discover || null;              // discover_search, cards for books not in the library
+  const topShelf = deps.topShelf || null;
+  const monitor = deps.monitor || null;                // downloads_status (read only)
+  const callModel = deps.callModel || ((body, meta) => ai.request(body, { timeout: CALL_TIMEOUT_MS, task: meta.task, source: meta.source || 'live', jobId: meta.jobId }));
+  const run = deps.aiRun || ((o, fn) => fn());
+  const estimateCost = deps.estimateCost || (() => 0);
+  const cards = createBookCards({ db, topShelf });
+  const AVATAR_FILE = path.join(dataDir || '.', 'books-assistant-avatar.png');
+
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, day TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')),
+      model TEXT, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cache_read INTEGER DEFAULT 0, cache_write INTEGER DEFAULT 0,
+      model_calls INTEGER DEFAULT 0, tool_calls INTEGER DEFAULT 0, escalated INTEGER DEFAULT 0, ok INTEGER DEFAULT 1, error TEXT);
+    CREATE TABLE IF NOT EXISTS ai_answer_cache (key TEXT PRIMARY KEY, reply TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS book_assistant_phrases (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, opening TEXT, ending TEXT, stock TEXT,
+      catchphrase INTEGER, created_at TEXT DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS book_assistant_phrases_user ON book_assistant_phrases(user_id, id);`);
+  for (const [col, type] of [['web_searches', 'INTEGER DEFAULT 0'], ['kind', 'TEXT']]) { try { db.exec(`ALTER TABLE ai_usage ADD COLUMN ${col} ${type}`); } catch { /* there */ } }
+
+  // Settings: his own name and switch; the day's limit, the month's cap and web search are shared with Comic Book Guy
+  // (one AI allowance per reader).
+  const cfg = () => ({
+    enabled: (getSetting('books_assistant_enabled') ?? 'true') !== 'false',
+    name: clean(getSetting('books_assistant_name'), 60) || DEFAULT_NAME,
+    dailyLimit: Math.max(0, parseInt(getSetting('assistant_daily_limit') ?? '20', 10) || 0),
+    monthlyCap: Math.max(0, parseFloat(getSetting('assistant_monthly_cap') ?? '0') || 0),
+    webSearch: (getSetting('assistant_web_search') ?? 'true') !== 'false',
+    quickModel: modelFor('quick_answer'),
+    longModel: modelFor('long_answer'),
+  });
+  const today = () => new Date().toISOString().slice(0, 10);
+  const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'`).get(userId, today()).n;
+  const monthCost = () => db.prepare('SELECT model, input_tokens, output_tokens, web_searches FROM ai_usage WHERE day >= ?').all(`${today().slice(0, 7)}-01`)
+    .reduce((t, r) => t + (estimateCost(r.model, { input_tokens: r.input_tokens || 0, output_tokens: r.output_tokens || 0 }) || 0) + (r.web_searches || 0) * 0.01, 0);
+
+  // ── The library, for the tools and the PAGE line ──
+  const q = {
+    book: db.prepare('SELECT id, title, subtitle, year, first_published, kind FROM books WHERE id = ?'),
+    authors: db.prepare(`SELECT p.id, p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`),
+    series: db.prepare('SELECT id, name FROM book_series WHERE id = ?'),
+    seriesBooks: db.prepare(`SELECT b.id, b.title, b.first_published, b.year, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ?
+      ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`),
+    person: db.prepare('SELECT id, name FROM book_people WHERE id = ?'),
+    personBooks: db.prepare(`SELECT b.id, b.title, b.first_published, b.year FROM book_credits c JOIN books b ON b.id = c.book_id WHERE c.person_id = ? AND c.role IN ('author', 'editor')
+      ORDER BY COALESCE(b.first_published, b.year), b.sort_title`),
+    shelf: db.prepare('SELECT id, name, kind, owner_id, visibility FROM book_shelves WHERE id = ?'),
+  };
+  const reading = (() => { try { return db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_reading WHERE user_id = ? AND book_id = ?'); } catch { return null; } })();
+  const byLine = id => q.authors.all(id).map(a => a.name).join(', ');
+  const year = b => Number(b.first_published || b.year) || null;
+  const bookLine = b => `"${b.title}"${byLine(b.id) ? ` by ${byLine(b.id)}` : ''}${year(b) ? ` (${year(b)})` : ''} [book_id ${b.id}]`;
+  const stateOf = (userId, id) => { const r = reading && userId ? reading.get(String(userId), id) : null; return !r ? null : r.finished ? 'finished' : r.fraction > 0 ? `${Math.round(r.fraction * 100)}% read` : null; };
+
+  function pageLine(ctx = {}, userId) {
+    const page = String(ctx.page || '');
+    try {
+      if (page === 'book' && ctx.bookId) {
+        const b = q.book.get(String(ctx.bookId));
+        if (b) { const s = stateOf(userId, b.id); return `PAGE: the reader has a book's page open: ${bookLine(b)}${s ? `; they have ${s === 'finished' ? 'finished it' : `read ${s.replace(' read', '')} of it`}` : '; not started'}. book_details gives the rest.`; }
+      }
+      if (page === 'series' && ctx.seriesId) {
+        const s = q.series.get(String(ctx.seriesId));
+        if (s) {
+          const list = q.seriesBooks.all(s.id);
+          const done = list.filter(b => stateOf(userId, b.id) === 'finished').length;
+          return `PAGE: the reader has a series page open: "${s.name}" [series_id ${s.id}], ${list.length} book${list.length === 1 ? '' : 's'} in the library${done ? `, ${done} finished by the reader` : ''}: ${list.slice(0, 25).map(b => `${b.position ? `#${b.position} ` : ''}"${b.title}" [book_id ${b.id}]`).join('; ')}.`;
+        }
+      }
+      if (page === 'author' && ctx.authorId) {
+        const p = q.person.get(String(ctx.authorId));
+        if (p) { const list = q.personBooks.all(p.id); return `PAGE: the reader has an author page open: ${p.name} [author_id ${p.id}], ${list.length} book${list.length === 1 ? '' : 's'} in the library: ${list.slice(0, 25).map(b => `"${b.title}" [book_id ${b.id}]`).join('; ')}.`; }
+      }
+      if (page === 'shelf' && ctx.shelfId) {
+        const s = q.shelf.get(String(ctx.shelfId));
+        if (s && (s.owner_id === String(userId) || s.visibility !== 'private')) return `PAGE: the reader has a shelf open: "${s.name}"${s.kind === 'nightstand' ? ' (their Nightstand)' : ''}.`;
+      }
+      if (page === 'discover_shelf') return `PAGE: a Discover shelf in full (books the library does not have): ${clean(ctx.label || ctx.shelf, 80)}.`;
+      if (page === 'reader' && ctx.bookId) {
+        const b = q.book.get(String(ctx.bookId));
+        if (b) { const s = stateOf(userId, b.id); return `PAGE: the reader is reading ${bookLine(b)}${s ? ` (${s})` : ''}. Nothing past their place.`; }
+      }
+    } catch (e) { logger?.warn?.('books-assistant', 'Page line failed', { error: e.message }); }
+    const names = { home: 'the Books home', fiction: 'the Fiction Library', nonfiction: 'the Non-fiction Library', library: 'the whole library list', top_shelf: 'the Top Shelf',
+      discover: 'Discover (books the library does not have)', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', search: 'search results', genre: 'a genre page', tag: 'a tag page',
+      admin: 'Manage library', settings: 'Books settings' };
+    return `PAGE: the reader is on ${names[page] || 'a Books page'}.${ctx.q ? ` They searched for "${clean(ctx.q, 80)}".` : ''}`;
+  }
+  const guideFor = (ctx, admin) => {
+    const g = PAGE_GUIDES[String(ctx?.page || '')] || '';
+    const keep = String(g).split('\n').filter(l => admin || !l.startsWith('[admin]')).map(l => l.replace(/^\[admin\]\s*/, '')).join(' ');
+    return `PAGE GUIDE (accurate description of Omnibus; explain from this, never invent buttons): ${keep} ${APP_GUIDE.replace('{NAME}', cfg().name)}`;
+  };
+
+  // ── Tools ──
+  const TOOL_DEFS = [
+    { name: 'library_search', description: 'Find books, series and authors in the library by title, name or words ("dune herbert", "mistborn").',
+      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } } },
+    { name: 'book_details', description: 'One library book: series and number, length and reading time, awards, adaptations, description (no spoilers in it beyond the blurb) and the reader\'s progress.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['book_id'], properties: { book_id: { type: 'string' } } } },
+    { name: 'series_books', description: 'A library series in order: every book the library has, its number and year, and what the reader has read.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['series_id'], properties: { series_id: { type: 'string' } } } },
+    { name: 'reading_history', description: 'The reader\'s reading: in progress, recently finished (with authors and genres), and their Nightstand. Only for questions about the reader.',
+      input_schema: { type: 'object', additionalProperties: false, properties: {} } },
+    { name: 'top_shelf', description: 'The library\'s own award winners and books adapted to screen (books the reader has, or the household has).',
+      input_schema: { type: 'object', additionalProperties: false, properties: {} } },
+    { name: 'discover_search', description: 'Books the library does NOT have that Omnibus knows: prize winners, books on screen, New York Times number ones since 1950, Hardcover\'s most read, free classics. Search by title, author, mood or genre ("cozy", "space opera"); "mood:dark" or "genre:horror" for that field only. Returns keys for picks.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } } },
+    { name: 'find_book', description: 'One book by title and author, wherever it is: in the library (a book_id for refs) or not (a key for picks, with a cover and blurb when found). Use it for a book you want to recommend that the library may not have.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['title'], properties: { title: { type: 'string' }, author: { type: 'string' } } } },
+    { name: 'downloads_status', description: 'Read only: the series and authors the library\'s downloader follows, and the books it has on Wanted. You never start a download; the reader does, from a pick\'s card.',
+      input_schema: { type: 'object', additionalProperties: false, properties: {} } },
+  ];
+  const WEB_LOOKUP = { name: 'web_lookup', description: 'Ask the web ONE plain, self-contained question (name the book, author or series) and get short notes. At most once per question, only when the library, the tools and your memory cannot answer.',
+    input_schema: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } } };
+  const HAND_OFF = { name: 'hand_off', description: 'Pass the question to Long Answers: a whole author or series explained, a detailed comparison, a reading path across many books.',
+    input_schema: { type: 'object', additionalProperties: false, required: ['reason'], properties: { reason: { type: 'string' } } } };
+  const RESPOND = { name: 'respond', description: 'Your final answer to the reader. Always end with this.',
+    input_schema: { type: 'object', additionalProperties: false, required: ['answer'], properties: {
+      answer: { type: 'string', description: 'The answer, in character, as plain prose (no ids, keys, links or headings).' },
+      refs: { type: 'array', maxItems: 12, description: 'Library items named in the answer, from the tools or the PAGE line.', items: { type: 'object', additionalProperties: false, required: ['type', 'id'],
+        properties: { type: { type: 'string', enum: ['book', 'series', 'author'] }, id: { type: 'string' } } } },
+      picks: { type: 'array', maxItems: 6, description: 'Keys of books the library does not have that you recommend (from discover_search or find_book), in the order you mention them.', items: { type: 'string' } } } } };
+
+  function runTool(name, input, st) {
+    const userId = st.userId;
+    if (name === 'library_search') {
+      const hits = suggestBooks(db, clean(input.query, 120), { limit: 12 });
+      return hits.length ? hits.map(h => ({ type: h.type, id: h.id, label: h.label, about: h.sub || undefined, reader: h.type === 'book' ? stateOf(userId, h.id) || undefined : undefined }))
+        : { note: 'Nothing in the library matches. Try another spelling, the author, or the series name.' };
+    }
+    if (name === 'book_details') {
+      const c = cards.card(String(input.book_id), userId);
+      if (!c) return { error: 'No such book in the library.' };
+      const b = q.book.get(c.id);
+      return { book_id: c.id, title: c.title, authors: c.authors, year: year(b), kind: b?.kind || undefined, series: c.series ? { series_id: c.series.id, name: c.series.name, number: c.series.position } : null,
+        length: c.minutes ? `${c.words ? `${c.words.toLocaleString()} words, ` : c.pages ? `${c.pages} pages, ` : ''}about ${Math.round(c.minutes / 60 * 10) / 10} hours to read${c.estimate === 'pages' ? ' (estimated from pages)' : ''}` : null,
+        description: synopsisOf(c.synopsis, 1500), awards: c.awards.list.map(a => `${a.name}, ${a.year}${a.result === 'won' ? '' : ` (${a.result})`}`), awards_total: c.awards.total,
+        adaptations: c.adaptations.list.map(a => `${a.kind === 'tv' ? 'TV series' : 'Film'}: ${a.title}${a.year ? ` (${a.year})` : ''}`),
+        reader: c.progress ? (c.progress.finished ? 'finished' : `${Math.round(c.progress.fraction * 100)}% read${c.progress.minutesLeft ? `, about ${Math.round(c.progress.minutesLeft / 6) / 10} hours left` : ''}`) : 'not started' };
+    }
+    if (name === 'series_books') {
+      const s = q.series.get(String(input.series_id));
+      if (!s) return { error: 'No such series in the library.' };
+      return { series_id: s.id, name: s.name, books: q.seriesBooks.all(s.id).map(b => ({ book_id: b.id, number: b.position || undefined, title: b.title, year: year(b) || undefined, reader: stateOf(userId, b.id) || undefined })),
+        note: 'Only the books the library has; numbers may skip where it lacks one.' };
+    }
+    if (name === 'reading_history') {
+      if (!reading) return { note: 'No reading recorded.' };
+      const rows = db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_reading WHERE user_id = ? ORDER BY COALESCE(finished_at, updated_at) DESC LIMIT 60').all(String(userId || ''));
+      const view = r => { const b = q.book.get(r.book_id); if (!b) return null; let genres = []; try { genres = JSON.parse(db.prepare('SELECT genres FROM books WHERE id = ?').get(b.id)?.genres || '[]').slice(0, 4); } catch { /* none */ }
+        return { book_id: b.id, title: b.title, authors: byLine(b.id) || undefined, genres: genres.length ? genres : undefined }; };
+      const nightstand = (() => { try {
+        const s = db.prepare("SELECT id FROM book_shelves WHERE owner_id = ? AND kind = 'nightstand'").get(String(userId || ''));
+        return s ? db.prepare('SELECT item_type, item_id, label FROM book_shelf_items WHERE shelf_id = ? AND item_type IN (\'book\', \'series\') ORDER BY position, added_at LIMIT 20').all(s.id)
+          .map(i => (i.item_type === 'book' ? { book_id: i.item_id, title: q.book.get(i.item_id)?.title || i.label } : { series_id: i.item_id, series: q.series.get(i.item_id)?.name || i.label })) : [];
+      } catch { return []; } })();
+      return { reading: rows.filter(r => !r.finished && r.fraction > 0).slice(0, 8).map(r => ({ ...view(r), progress: `${Math.round(r.fraction * 100)}%` })).filter(x => x.book_id),
+        finished: rows.filter(r => r.finished).slice(0, 30).map(view).filter(Boolean), nightstand,
+        note: rows.length ? undefined : 'The reader has not read anything in Omnibus yet.' };
+    }
+    if (name === 'top_shelf') {
+      if (!topShelf) return { note: 'The Top Shelf is not available.' };
+      const p = topShelf.page(null, userId);
+      const entry = e => (e.type === 'book' ? { book_id: e.book.id, title: e.title, author: e.author?.name, awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}${a.result === 'won' ? '' : ' (shortlist)'}`), reader: e.book.finished ? 'finished' : undefined }
+        : { series_id: e.series.id, series: e.title, author: e.author?.name, awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}`) });
+      return { groups: p.groups.map(g => ({ group: g.label, books: g.entries.slice(0, 12).map(entry) })),
+        on_screen: (p.adapted?.entries || []).slice(0, 15).map(e => ({ ...entry(e), screen: e.adaptation ? `${e.adaptation.kind === 'tv' ? 'TV' : 'Film'} ${e.adaptation.year || ''}`.trim() : undefined })) };
+    }
+    if (name === 'discover_search') {
+      if (!discover) return { note: 'Discover is not available.' };
+      const r = discover.search(null, userId, clean(input.query, 120), { limit: 10 });
+      if (!r.items.length) return { note: 'Nothing Discover knows matches. Moods and genres fill in as Discover looks books up; try a plainer word, or find_book for a particular book.' };
+      return { total: r.total, books: r.items.map(i => { st.picks.set(i.key, pickOf(i)); return describePick(i); }) };
+    }
+    if (name === 'downloads_status') {
+      if (!monitor || !st.canDownload) return { note: 'Downloads are not available to this reader.' };
+      try {
+        const follows = db.prepare("SELECT name, kind FROM book_download_follows ORDER BY name LIMIT 60").all();
+        const wanted = db.prepare("SELECT book, status FROM book_download_wanted WHERE status IN ('wanted', 'review', 'downloading', 'grabbed') ORDER BY rowid DESC LIMIT 30").all()
+          .map(w => { try { const b = JSON.parse(w.book); return { title: b.title, authors: (b.authors || []).join(', ') || undefined, status: w.status }; } catch { return null; } }).filter(Boolean);
+        return { following: follows.map(f => `${f.name} (${f.kind})`), wanted };
+      } catch (e) { return { note: `Downloads could not be read: ${e.message}` }; }
+    }
+    return { error: `Unknown tool ${name}` };
+  }
+
+  // A book not in the library, as the reader's card shows it (Discover's item shape), and as the model sees it.
+  const pickOf = i => ({ key: i.key, title: i.title, authors: i.authors || [], year: i.year || null, cover: i.cover || null, blurb: i.blurb || null, link: i.link || null, linkSource: i.linkSource || null,
+    awards: i.awards || undefined, adaptations: i.adaptations || undefined, weeks: i.weeks || undefined, kind: i.kind || undefined, readers: i.readers || undefined, free: i.free || undefined,
+    series: i.series || undefined, genres: i.genres || [], moods: i.moods || [] });
+  const describePick = i => ({ key: i.key, title: i.title, authors: (i.authors || []).join(', '), year: i.year || undefined,
+    why: [i.awards?.length ? i.awards.slice(0, 2).map(a => `${a.short} ${a.year}${a.result === 'shortlisted' ? ' (shortlist)' : ''}`).join(', ') : null,
+      i.adaptations?.length ? `${i.adaptations[0].kind === 'tv' ? 'TV series' : 'film'} ${i.adaptations[0].year || ''}`.trim() : null,
+      i.weeks ? `NYT #1 for ${i.weeks} week${i.weeks === 1 ? '' : 's'}` : null, i.readers ? `${i.readers.toLocaleString()} Hardcover readers` : null, i.free ? 'free at Project Gutenberg' : null]
+      .filter(Boolean).join('; ') || undefined,
+    moods: i.moods?.length ? i.moods.slice(0, 5) : undefined, genres: i.genres?.length ? i.genres.slice(0, 5) : undefined, series: i.series ? `a whole series: ${i.series.name}` : undefined,
+    blurb: i.blurb ? synopsisOf(i.blurb, 400) : undefined });
+
+  async function findBook(input, st) {
+    const title = clean(input.title, 200), author = clean(input.author, 120);
+    if (!title) return { error: 'Which book?' };
+    const want = new Set([titleKey(title), titleKey(mainPart(title))]);
+    const sn = surname(author);
+    // In the library?
+    const lib = suggestBooks(db, `${title} ${author}`.trim(), { limit: 8 }).filter(h => h.type === 'book');
+    const owned = lib.find(h => want.has(titleKey(h.label)) || want.has(titleKey(mainPart(h.label))));
+    if (owned) return { in_library: true, book_id: owned.id, title: owned.label, about: owned.sub || undefined, reader: stateOf(st.userId, owned.id) || undefined };
+    // Discover's pool, then Hardcover.
+    if (discover) {
+      const hit = discover.search(null, st.userId, title, { limit: 20 }).items.find(i => (want.has(titleKey(i.title)) || want.has(titleKey(mainPart(i.title)))) && (!sn || (i.authors || []).some(a => surname(a) === sn)));
+      if (hit) { st.picks.set(hit.key, pickOf(hit)); return { in_library: false, ...describePick(hit) }; }
+    }
+    if (hardcover) {
+      try {
+        const hits = (await hardcover.search({ title, author, limit: 5 })).filter(h => !h.error);
+        const same = hits.filter(h => (want.has(titleKey(h.title)) || want.has(titleKey(mainPart(h.title)))) && (!sn || (h.authors || []).some(a => surname(a.name) === sn)))
+          .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
+        if (same) {
+          const authors = (same.authors || []).map(a => a.name).filter(Boolean);
+          const item = { key: `${titleKey(mainPart(same.title))}|${surname(authors[0] || author)}`, title: same.title, authors, year: Number(same.firstPublished) || null,
+            cover: /^https:\/\//.test(same.coverUrl || '') ? same.coverUrl : null, blurb: synopsisOf(same.description, 900), link: same.url || null, linkSource: same.url ? 'hardcover' : null,
+            readers: same.popularity || undefined, genres: (same.subjects || []).slice(0, 6), moods: (same.raw?.search?.moods || []).slice(0, 6) };
+          st.picks.set(item.key, pickOf(item));
+          return { in_library: false, ...describePick(item), series: same.series?.[0]?.name ? `book ${same.series[0].position ?? '?'} of ${same.series[0].name}` : undefined };
+        }
+      } catch (e) { return { note: `Hardcover could not be asked (${e.message}). Recommend it by name only, with no pick.` }; }
+    }
+    return { not_found: true, note: 'Not in the library and not found. Recommend it by name only, with no pick, if you are sure it exists.' };
+  }
+
+  // ── His recent openings, endings and catchphrases (as Comic Book Guy's; his own table, so the two do not mix) ──
+  function phrasesOf(answer) {
+    const text = String(answer || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 40) return null;
+    const sentences = text.split(/(?<=[.!?…])\s+(?=["'“A-Z0-9])/).filter(Boolean);
+    const clip = (x, n, fromEnd) => { const w = x.split(' '); return w.length <= n ? x : fromEnd ? `…${w.slice(-n).join(' ')}` : `${w.slice(0, n).join(' ')}…`; };
+    const stock = STOCK_PHRASES.filter(p => new RegExp(`(^|\\W)${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\W|$)`, 'i').test(text));
+    return { opening: clip(sentences[0], 8, false), ending: sentences.length > 1 ? clip(sentences[sentences.length - 1], 12, true) : null, stock, catchphrase: CATCHPHRASE.test(text) ? 1 : 0 };
+  }
+  function rememberPhrases(userId, answer) {
+    const p = phrasesOf(answer); if (!p) return;
+    try {
+      db.prepare('INSERT INTO book_assistant_phrases (user_id, opening, ending, stock, catchphrase) VALUES (?,?,?,?,?)').run(userId || '', p.opening, p.ending, p.stock.join('|') || null, p.catchphrase);
+      db.prepare('DELETE FROM book_assistant_phrases WHERE user_id = ? AND id NOT IN (SELECT id FROM book_assistant_phrases WHERE user_id = ? ORDER BY id DESC LIMIT ?)').run(userId || '', userId || '', PHRASES_KEPT);
+    } catch (e) { logger?.warn?.('books-assistant', 'Could not save recent phrases', { error: e.message }); }
+  }
+  function recentNote(userId) {
+    try {
+      const rows = db.prepare('SELECT opening, ending, stock, catchphrase FROM book_assistant_phrases WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId || '', PHRASES_SHOWN);
+      const uniq = xs => [...new Set(xs.filter(Boolean))];
+      const o = uniq(rows.map(r => r.opening)), e = uniq(rows.map(r => r.ending));
+      const counts = new Map();
+      for (const r of rows) for (const p of String(r.stock || '').split('|').filter(Boolean)) counts.set(p, (counts.get(p) || 0) + 1);
+      const st = [...counts].sort((a, b) => b[1] - a[1]).map(([p, n]) => `"${p}"${n > 1 ? ` (${n} times)` : ''}`);
+      const since = rows.findIndex(r => r.catchphrase), without = since < 0 ? rows.length : since;
+      const cp = !rows.length ? '' : since === 0 ? 'Catchphrase: you used "Sigh… very well" or "Well, actually…" in your last answer; leave both out of this one.'
+        : without >= 2 ? `Catchphrase: due. Not in your last ${without} answers: work "Sigh… very well." (before doing something beneath you) or "Well, actually…" (before a correction) into this one where it fits, unless the reader is genuinely confused or an app problem is being fixed.` : '';
+      if (!o.length && !e.length && !st.length && !cp) return '';
+      return `RECENT CHARACTER PERFORMANCE (style only, not facts about the reader; fresh phrasing preferred)${o.length ? `\nRecent openings: ${o.map(x => `"${x}"`).join('; ')}` : ''}${e.length ? `\nRecent endings: ${e.map(x => `"${x}"`).join('; ')}` : ''}${st.length ? `\nStock phrases used lately: ${st.join('; ')}` : ''}${cp ? `\n${cp}` : ''}`;
+    } catch { return ''; }
+  }
+
+  // ── One question ──
+  async function converse({ messages, context = {}, userId = null, isAdminUser = false, canDownload = false, tour = false, source = 'live' }) {
+    const c = cfg();
+    let role = 'quick', model = c.quickModel, task = 'quick_answer', escalated = 0;
+    const jobId = crypto.randomUUID();
+    const meta = () => ({ task, source, jobId });
+    const lastUser = [...messages].reverse().find(m => m.role === 'user')?.content || '';
+    const help = tour || HELP_INTENT.test(lastUser);
+    const usage = { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, model_calls: 0, tool_calls: 0, web_searches: 0 };
+    const st = { userId, canDownload, picks: new Map(), lookups: 0 };
+    const toolLog = [];
+    const sources = new Map();
+
+    // The PAGE line, his performance note and (for a how-to) the page guide go with the question.
+    let ctxLine = pageLine(context, userId);
+    if (tour) ctxLine = `PAGE: the reader is on ${String(context.page || 'a Books page').replace(/_/g, ' ')}. Describe how to use this kind of page in general; do not name a specific book, series or shelf.\n${guideFor(context, isAdminUser)}`;
+    else {
+      if (help) ctxLine += `\n${guideFor(context, isAdminUser)}`;
+      ctxLine += '\n(Stay in character: your first sentence is your reaction to the question, not the answer.)';
+      const note = recentNote(userId);
+      if (note) ctxLine += `\n${note}`;
+    }
+    // History: the last turns; earlier answers carry what they linked and picked, so "it" and "that one" resolve.
+    const recent = messages.slice(-HISTORY_TURNS);
+    while (recent.length && recent[0].role !== 'user') recent.shift();   // the conversation sent to the model starts with the reader
+    const history = recent.map((m, i, all) => {
+      let text = String(m.content).slice(0, HISTORY_CHARS);
+      if (m.role === 'assistant') {
+        const linked = (m.refs || []).map(r => `${r.label || r.id} [${r.type}_id ${r.id}]`);
+        const picked = (m.picks || []).map(p => `${p.title || p.key} (not in the library)`);
+        if (linked.length || picked.length) text += `\n[Earlier answer linked: ${[...linked, ...picked].join('; ')}]`;
+      }
+      if (i === all.length - 1 && m.role === 'user') text = `${ctxLine}\n\nQUESTION: ${text}`;
+      return { role: m.role, content: text };
+    });
+    // Picks named earlier in the conversation stay usable.
+    for (const m of messages) if (m.role === 'assistant') for (const p of m.picks || []) if (p?.key && p.title) st.picks.set(String(p.key), pickOf(p));
+
+    const tools = () => {
+      let list = [...TOOL_DEFS];
+      if (role === 'quick' && c.webSearch && webLookup && st.lookups < 1) list.push(WEB_LOOKUP);
+      if (role === 'quick' && !tour) list.push(HAND_OFF);
+      list.push({ ...RESPOND, cache_control: { type: 'ephemeral' } });
+      if (role === 'long' && c.webSearch) {
+        const left = 3 - usage.web_searches;
+        if (left > 0 || usage.web_searches) list = [{ type: 'web_search_20250305', name: 'web_search', max_uses: Math.max(1, left), openai_search_context: 'low' }, ...list];
+      }
+      return list;
+    };
+    const system = () => [{ type: 'text', text: systemPrompt({ name: c.name, role, webSearch: c.webSearch }), cache_control: { type: 'ephemeral' } }];
+    let convo = history.slice();
+    const NUDGE = 'That is all the lookups for this question. Call respond now with your answer, using what you already found.';
+    let final = null;
+    for (let turn = 0; turn < MAX_TURNS && !final; turn++) {
+      const last = turn === MAX_TURNS - 1;
+      const msgs = last ? [...convo, { role: 'user', content: NUDGE }] : convo;
+      const data = await callModel({ model, max_tokens: role === 'long' ? MAX_TOKENS_LONG : MAX_TOKENS, system: system(), messages: msgs, tools: tools(), tool_choice: { type: 'auto' } }, meta());
+      usage.model_calls++;
+      usage.input_tokens += data.usage?.input_tokens || 0; usage.output_tokens += data.usage?.output_tokens || 0;
+      usage.cache_read += data.usage?.cache_read_input_tokens || 0; usage.cache_write += data.usage?.cache_creation_input_tokens || 0;
+      usage.web_searches += data.usage?.server_tool_use?.web_search_requests || 0;
+      const blocks = Array.isArray(data.content) ? data.content : [];
+      for (const b of blocks) if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) if (r?.url && !sources.has(r.url)) sources.set(r.url, r.title || r.url);
+      const uses = blocks.filter(b => b.type === 'tool_use');
+      const respond = uses.find(u => u.name === 'respond');
+      if (respond) { final = respond.input || {}; break; }
+      const hand = uses.find(u => u.name === 'hand_off');
+      if (hand && role === 'quick') {
+        role = 'long'; model = c.longModel; task = 'long_answer'; escalated = 1; toolLog.push('hand_off');
+        logger?.info?.('books-assistant', 'Handed off to Long Answers', { reason: clean(hand.input?.reason, 160) });
+        convo = history.slice();   // Long Answers starts clean (another provider cannot read the first stop's tool calls)
+        continue;
+      }
+      if (!uses.length) {
+        // A plain text reply: take it as the answer.
+        const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+        if (text) { final = { answer: text }; break; }
+        continue;
+      }
+      const results = [];
+      for (const u of uses) {
+        usage.tool_calls++; toolLog.push(u.name);
+        let out;
+        try {
+          if (u.name === 'web_lookup') {
+            st.lookups++;
+            const r = await webLookup.lookup(clean(u.input?.question, 400), { detail: 'short', source, jobId });
+            for (const s of (r.sources || []).slice(0, 6)) if (s?.url && !sources.has(s.url)) sources.set(s.url, s.title || s.url);
+            out = { notes: r.notes || '(The lookup found nothing.)' };
+          } else if (u.name === 'find_book') out = await findBook(u.input || {}, st);
+          else out = runTool(u.name, u.input || {}, st);
+        } catch (e) { out = { error: e.message }; }
+        results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 30000) });
+      }
+      convo = [...convo, { role: 'assistant', content: blocks }, { role: 'user', content: results }];
+    }
+    if (!final) final = { answer: 'Regrettably, the catalogue defeated me this time. Ask again, perhaps more plainly.' };
+
+    // Links only to things that exist; cards only for keys a tool returned (in this question or earlier turns).
+    const refs = [], seenRef = new Set();
+    for (const r of Array.isArray(final.refs) ? final.refs : []) {
+      const type = String(r?.type || ''), id = String(r?.id || '');
+      if (!id || seenRef.has(`${type}:${id}`)) continue;
+      const row = type === 'book' ? q.book.get(id) : type === 'series' ? q.series.get(id) : type === 'author' ? q.person.get(id) : null;
+      if (!row) continue;
+      seenRef.add(`${type}:${id}`);
+      refs.push({ type, id, label: type === 'book' ? row.title : row.name, url: type === 'book' ? `/books/book/${encodeURIComponent(id)}` : type === 'series' ? `/books/series/${encodeURIComponent(id)}` : `/books/author/${encodeURIComponent(id)}` });
+    }
+    const picks = [...new Set((Array.isArray(final.picks) ? final.picks : []).map(String))].map(k => st.picks.get(k)).filter(Boolean).slice(0, 6);
+    const answer = strip(final.answer);
+    const kind = tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick';
+    logger?.info?.('books-assistant', 'Answered', { route: role, tools: toolLog.join(',') || 'none', refs: refs.length, picks: picks.length, calls: usage.model_calls, web: usage.web_searches + st.lookups });
+    if (!tour && source === 'live') rememberPhrases(userId, answer);
+    return { reply: { answer, refs, picks, sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
+  }
+
+  const tourKey = (context, admin) => `books-tour|${String(context?.page || '')}|${admin ? 'admin' : 'user'}|${cfg().name}|${crypto.createHash('md5').update(systemPrompt({ name: cfg().name }) + JSON.stringify(PAGE_GUIDES) + APP_GUIDE).digest('hex').slice(0, 10)}`;
+
+  // The chat, as the route runs it (the limits, the cached tour, the usage row).
+  async function chat({ messages, context, userId, isAdminUser, canDownload }) {
+    const c = cfg();
+    if (!c.enabled) return { status: 403, body: { error: `${c.name} is not taking questions right now.` } };
+    const isTour = messages.length === 1 && messages[0].content.trim().toLowerCase() === TOUR_Q;
+    const counts = () => ({ used_today: usedToday(userId), daily_limit: c.dailyLimit, unlimited: !!isAdminUser });
+    if (isTour) {
+      const hit = db.prepare(`SELECT reply FROM ai_answer_cache WHERE key = ? AND created_at >= datetime('now', ?)`).get(tourKey(context, isAdminUser), `-${TOUR_TTL_DAYS} days`);
+      if (hit) { db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-help',1)`).run(userId, today()); return { status: 200, body: { ...JSON.parse(hit.reply), cached: true, ...counts() } }; }
+    }
+    if (!isAdminUser && c.dailyLimit && usedToday(userId) >= c.dailyLimit) return { status: 429, body: { error: `That is ${c.dailyLimit} questions today. The back room is closed until tomorrow.`, ...counts() } };
+    if (!isAdminUser && c.monthlyCap && monthCost() >= c.monthlyCap) return { status: 429, body: { error: `The month's budget is spent. ${c.name} has locked the back room until the 1st.`, ...counts() } };
+    try {
+      const out = await run({ label: `${c.name}: ${clean(messages[messages.length - 1].content, 80)}`, userId }, () => converse({ messages, context, userId, isAdminUser, canDownload, tour: isTour }));
+      db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, cache_read, cache_write, model_calls, tool_calls, escalated, web_searches, kind, ok)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(userId, today(), out.model, out.usage.input_tokens, out.usage.output_tokens, out.usage.cache_read, out.usage.cache_write,
+        out.usage.model_calls, out.usage.tool_calls, out.escalated, out.usage.web_searches, out.kind);
+      if (isTour && out.reply.answer) db.prepare(`INSERT INTO ai_answer_cache (key, reply, created_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET reply = excluded.reply, created_at = excluded.created_at`)
+        .run(tourKey(context, isAdminUser), JSON.stringify({ answer: out.reply.answer, refs: [], picks: [], sources: [] }));
+      return { status: 200, body: { ...out.reply, name: c.name, ...counts() } };
+    } catch (e) {
+      const msg = e.response?.data?.error?.message || e.message;
+      logger?.error?.('books-assistant', 'Chat failed', { error: msg });
+      db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok, error) VALUES (?,?,?,?,0,?)`).run(userId, today(), c.quickModel, 'books-quick', String(msg).slice(0, 300));
+      return { status: 502, body: { error: `${c.name} could not answer: ${msg}` } };
+    }
+  }
+  const hasAvatar = () => fs.existsSync(AVATAR_FILE);
+  return { cfg, converse, chat, pageLine, runTool, findBook, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting };
+}
+
+function registerBookseller({ app, express = require('express'), requireAuth, requireAdmin, canDownload = () => false, ...deps }) {
+  const B = createBookseller(deps);
+  const userOf = req => String(req.user?.sub || req.user?.id || '');
+  const admin = req => req.user?.role === 'admin';
+  app.get('/api/books-assistant/status', requireAuth, (req, res) => {
+    const c = B.cfg();
+    res.json({ enabled: c.enabled, name: c.name, avatar: B.hasAvatar() ? '/api/books-assistant/avatar' : null, used_today: B.usedToday(userOf(req)), daily_limit: c.dailyLimit, unlimited: admin(req) });
+  });
+  app.post('/api/books-assistant/chat', requireAuth, async (req, res) => {
+    const messages = (Array.isArray(req.body?.messages) ? req.body.messages : [])
+      .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+      .slice(-24)
+      .map(m => ({ role: m.role, content: m.content.slice(0, 8000),
+        refs: m.role === 'assistant' && Array.isArray(m.refs) ? m.refs.slice(0, 12).map(r => ({ type: clean(r?.type, 10), id: clean(r?.id, 80), label: clean(r?.label, 160) })) : undefined,
+        picks: m.role === 'assistant' && Array.isArray(m.picks) ? m.picks.slice(0, 6).map(p => ({ key: clean(p?.key, 200), title: clean(p?.title, 200), authors: Array.isArray(p?.authors) ? p.authors.slice(0, 4).map(a => clean(a, 100)) : [],
+          cover: /^https:\/\//.test(p?.cover || '') ? clean(p.cover, 500) : null, series: p?.series?.name ? { name: clean(p.series.name, 200) } : undefined })) : undefined }));
+    if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Ask a question.' });
+    const ctx = req.body?.context && typeof req.body.context === 'object' ? Object.fromEntries(Object.entries(req.body.context).slice(0, 12).map(([k, v]) => [clean(k, 30), clean(v, 200)])) : {};
+    const out = await B.chat({ messages, context: ctx, userId: userOf(req), isAdminUser: admin(req), canDownload: canDownload(req) });
+    res.status(out.status).json(out.body);
+  });
+  app.get('/api/books-assistant/avatar', (req, res) => {
+    if (!B.hasAvatar()) return res.status(404).end();
+    res.set('Cache-Control', 'no-cache').sendFile(B.AVATAR_FILE);
+  });
+  if (express) app.post('/api/books-assistant/avatar', requireAdmin, express.raw({ type: () => true, limit: '8mb' }), async (req, res) => {
+    try {
+      const buf = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!buf || buf.length < 100) return res.status(400).json({ error: 'Send an image.' });
+      const out = deps.sharp ? await deps.sharp(buf).resize(256, 256, { fit: 'cover' }).png().toBuffer() : buf;
+      fs.writeFileSync(B.AVATAR_FILE, out);
+      res.json({ ok: true, avatar: '/api/books-assistant/avatar' });
+    } catch (e) { res.status(400).json({ error: `That image could not be used: ${e.message}` }); }
+  });
+  app.delete('/api/books-assistant/avatar', requireAdmin, (req, res) => { try { fs.unlinkSync(B.AVATAR_FILE); } catch { /* none */ } res.json({ ok: true }); });
+  app.put('/api/books-assistant/settings', requireAdmin, (req, res) => {
+    if (!deps.setSetting) return res.status(501).json({ error: 'Settings cannot be saved here.' });
+    if (typeof req.body?.enabled === 'boolean') deps.setSetting('books_assistant_enabled', req.body.enabled ? 'true' : 'false');
+    if (typeof req.body?.name === 'string') deps.setSetting('books_assistant_name', clean(req.body.name, 60));
+    const c = B.cfg();
+    res.json({ enabled: c.enabled, name: c.name });
+  });
+  return B;
+}
+
+module.exports = { createBookseller, registerBookseller };

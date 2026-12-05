@@ -1,0 +1,69 @@
+/* The Books assistant (2026-12-05): his button and chat in the reading-room look. BooksAssistant.jsx. */
+.bks-as-fab { position: fixed; right: 22px; bottom: 22px; z-index: 65; display: flex; align-items: center; gap: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.bks-as-fab .bks-as-face { width: 58px; height: 58px; box-shadow: 0 6px 18px #000a, 0 0 0 2px #a57c3a; transition: transform .15s; }
+.bks-as-fab:hover .bks-as-face { transform: translateY(-2px); }
+.bks-as-fab-tag { position: absolute; top: -6px; left: -10px; padding: 2px 8px; border-radius: 10px; background: var(--bk-brass); color: var(--bk-on-brass); font: 700 11px/1.4 var(--bk-sans); letter-spacing: .06em; box-shadow: 0 2px 5px #0008; }
+
+.bks-as-face { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--bk-binding); }
+.bks-as-face img { width: 100%; height: 100%; object-fit: cover; }
+.bks-as-mono { font: 600 18px/1 var(--bk-serif); color: var(--bk-accent-hi); letter-spacing: .04em; text-shadow: 0 1px 0 #0009; }
+
+.bks-as { position: fixed; right: 22px; bottom: 22px; z-index: 66; display: flex; flex-direction: column; width: min(420px, calc(100vw - 32px)); height: min(660px, calc(100dvh - 44px));
+  border: 1px solid var(--bk-line-strong); border-radius: 12px; overflow: hidden; background: var(--bk-panel); color: var(--bk-text); box-shadow: 0 18px 50px #000c; font: 15px/1.5 var(--bk-sans); }
+.bks-as-head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; background: linear-gradient(rgba(12,10,8,.55), rgba(12,10,8,.7)), var(--bk-cherry-stain), var(--bk-wood) center / 500px, #38231e; border-bottom: 1px solid #0006; }
+.bks-as-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.bks-as-who strong { font: 600 18px/1.2 var(--bk-serif); color: var(--bk-paper); }
+.bks-as-who span { font-size: 12px; color: #d9c9a8; }
+.bks-as-btn { width: 34px; height: 34px; border: 1px solid #ffffff2a; border-radius: 8px; background: #0003; color: var(--bk-paper); font-size: 18px; line-height: 1; cursor: pointer; }
+.bks-as-btn:hover { background: #0006; }
+.bks-as-where { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--bk-muted); border-bottom: 1px solid var(--bk-line); background: var(--bk-band); }
+.bks-as-where b { color: var(--bk-soft); font-weight: 600; }
+
+.bks-as-body { position: relative; flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain; }
+.bks-as-say { margin: 0; padding: 11px 14px; border-radius: 4px 12px 12px 12px; background: radial-gradient(120% 90% at 30% 10%, #f4ead3, #e6d6b2 80%); color: var(--bk-paper-ink); font: 15px/1.55 var(--bk-serif); box-shadow: inset 0 0 18px #8a6a3422; align-self: flex-start; max-width: 100%; }
+.bks-as-say p { margin: 0; }
+.bks-as-say p + p { margin-top: .6em; }
+.bks-as-you { margin: 0; align-self: flex-end; max-width: 85%; padding: 9px 13px; border-radius: 12px 4px 12px 12px; background: var(--bk-binding); color: var(--bk-paper); white-space: pre-wrap; }
+.bks-as-him { display: flex; flex-direction: column; gap: 8px; }
+.bks-as-welcome { display: flex; flex-direction: column; gap: 12px; }
+.bks-as-starters { display: flex; flex-wrap: wrap; gap: 8px; }
+.bks-as-starters button { padding: 7px 12px; border: 1px solid var(--bk-line-strong); border-radius: 16px; background: transparent; color: var(--bk-soft); font: 13px/1.3 var(--bk-sans); cursor: pointer; text-align: left; }
+.bks-as-starters button:hover:not(:disabled) { border-color: var(--bk-accent); color: var(--bk-head); }
+.bks-as-thinking { display: flex; gap: 5px; padding: 14px; }
+.bks-as-thinking span { width: 7px; height: 7px; border-radius: 50%; background: #8a6a34; animation: bks-as-dot 1.2s infinite ease-in-out; }
+.bks-as-thinking span:nth-child(2) { animation-delay: .15s; }
+.bks-as-thinking span:nth-child(3) { animation-delay: .3s; }
+@keyframes bks-as-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .bks-as-thinking span { animation: none; opacity: .7; } .bks-as-fab .bks-as-face { transition: none; } }
+.bks-as-error { margin: 0; color: var(--bk-danger); font-size: 14px; }
+
+.bks-as-refs { display: flex; flex-wrap: wrap; gap: 6px; }
+.bks-as-ref { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 10px 4px 4px; border: 1px solid var(--bk-line-strong); border-radius: 6px; background: var(--bk-band); color: var(--bk-head); font: 13px/1.3 var(--bk-sans); cursor: pointer; text-align: left; }
+.bks-as-ref:hover { border-color: var(--bk-accent); }
+.bks-as-ref img { width: 26px; height: 38px; object-fit: cover; border-radius: 2px; flex: none; background: var(--bk-line); }
+.bks-as-ref-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; color: var(--bk-accent); }
+.bks-as-ref span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.bks-as-label { margin: 0 0 6px; font: 600 11px/1.3 var(--bk-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--bk-muted); }
+.bks-as-picks ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.bks-as-pick { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: var(--bk-head); text-align: left; cursor: pointer; }
+.bks-as-pick .bks-dc-img { width: 100%; aspect-ratio: 2 / 3; height: auto; border-radius: 3px; box-shadow: 0 4px 10px #0009; }
+.bks-as-pick:hover .bks-dc-img { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+.bks-as-pick-title { font: 600 13px/1.25 var(--bk-serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bks-as-pick-by { font-size: 12px; color: var(--bk-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-as-sources { margin: 0; font-size: 12px; color: var(--bk-muted); display: flex; flex-wrap: wrap; gap: 4px 8px; }
+
+.bks-as-input { display: flex; gap: 8px; align-items: flex-end; padding: 10px; border-top: 1px solid var(--bk-line); background: var(--bk-band); }
+.bks-as-input textarea { flex: 1; min-height: 40px; max-height: 120px; resize: none; padding: 9px 11px; border: 1px solid var(--bk-line-strong); border-radius: 8px; background: var(--bk-bg); color: var(--bk-head); font: inherit; }
+.bks-as-input textarea:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 1px; }
+.bks-as-input .bks-btn { min-height: 40px; }
+
+/* A book's card opens above the chat. */
+.bks-as-cardlayer .bks-dc-modal { z-index: 80; }
+
+@media (max-width: 767px) {
+  .bks-as-fab { right: 14px; bottom: 14px; }
+  .bks-as-fab .bks-as-face { width: 52px; height: 52px; }
+  .bks-as { inset: 0; width: 100%; height: 100dvh; border-radius: 0; border: 0; }
+}
+@media print { .bks-as-fab, .bks-as { display: none; } }
