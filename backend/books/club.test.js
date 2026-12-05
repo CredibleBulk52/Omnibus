@@ -213,3 +213,46 @@ test('progress (stage 2): shared by choice; on track or behind against the meeti
   r = await call('bob', '');
   assert.equal(r.body.past[0].rating.average, 4.5); assert.equal(r.body.past[0].metAt, '2026-12-15T12:00:00.000Z');
 });
+
+test('weighting (optional; equal by default): a fair share per member, seconds, and a vote that ends on a wheel sized by its votes', async t => {
+  // Tickets are 2520 a whole slice. Fair share [½, ½, 1] → [1260, 1260, 2520]: 2600 lands in the third.
+  // Seconds [2, 1] → [5040, 2520]: 6000 lands in the second.
+  const { call, tick } = setup(t, { draws: [2600, 6000] });
+  let r = await call('root', '');
+  assert.equal(r.body.club.weighting, 'equal'); assert.equal(r.body.club.voteSettle, 'top');
+  assert.equal((await call('root', '/settings', 'PUT', { weighting: 'loudest' })).status, 400);
+  await call('ann', '/pool', 'POST', { bookId: 'd' }); await call('ann', '/pool', 'POST', { bookId: 'h' }); await call('bob', '/pool', 'POST', { bookId: 'm' });
+  const [d, h, m] = (await call('ann', '')).body.pool.map(e => e.id);
+  // Seconds: a member, not the nominator; a second press takes it back.
+  assert.equal((await call('ann', `/pool/${d}/second`, 'POST')).status, 409);
+  assert.equal((await call('dee', `/pool/${d}/second`, 'POST')).status, 403, 'not in the club');
+  r = await call('bob', `/pool/${d}/second`, 'POST');
+  assert.deepEqual([r.body.entry.seconds.count, r.body.entry.seconds.mine], [1, true]);
+  await call('root', `/pool/${d}/second`, 'POST'); await call('root', `/pool/${d}/second`, 'POST');
+  r = await call('ann', '');
+  assert.deepEqual(r.body.pool.find(e => e.id === d).seconds, { count: 1, mine: false, names: ['bob'] });
+  // Fair share for this spin only: ann's two books share one member's worth.
+  r = await call('root', '/rounds', 'POST', { method: 'wheel', weighting: 'fair' });
+  assert.equal(r.body.round.weighting, 'fair'); assert.deepEqual(r.body.round.weights, [0.5, 0.5, 1]); assert.equal(r.body.round.chosen, m); assert.equal(r.body.round.seed, 2);
+  // Seconds as the club's default: Dune (seconded once) has twice Hyperion's slice.
+  await call('root', '/settings', 'PUT', { weighting: 'seconds' });
+  r = await call('root', '/rounds', 'POST', { method: 'wheel' });
+  assert.equal(r.body.round.weighting, 'seconds'); assert.deepEqual(r.body.round.weights, [2, 1]); assert.equal(r.body.round.chosen, h);
+
+  // A vote that ends on the wheel: Dune 2 votes, Middlemarch 1, Kant none (left off). [5040, 2520]: 5100 → Middlemarch.
+  const v = setup(t, { draws: [5100] });
+  await v.call('ann', '/pool', 'POST', { bookId: 'd' }); await v.call('bob', '/pool', 'POST', { bookId: 'k' }); await v.call('bob', '/pool', 'POST', { bookId: 'm' });
+  const [vd, vk, vm] = (await v.call('ann', '')).body.pool.map(e => e.id);
+  r = await v.call('root', '/rounds', 'POST', { method: 'vote', settle: 'wheel', closesAt: '2026-12-06T12:00:00Z' });
+  const rid = r.body.round.id;
+  assert.equal(r.body.round.weighting, 'votes');
+  await v.call('ann', `/rounds/${rid}/votes`, 'PUT', { poolIds: [vd, vm] });
+  await v.call('bob', `/rounds/${rid}/votes`, 'PUT', { poolIds: [vd] });
+  r = await v.call('root', `/rounds/${rid}/close`, 'POST');
+  r = await v.call('ann', '');
+  assert.deepEqual(r.body.round.entries.map(e => e.id), [vd, vm], 'a book with no votes is left off');
+  assert.deepEqual(r.body.round.weights, [2, 1]); assert.equal(r.body.round.chosen, vm); assert.equal(r.body.round.seed, 1);
+  assert.deepEqual(r.body.round.counts, { [vd]: 2, [vm]: 1 });
+  assert.equal(r.body.current.entry.title, 'Middlemarch');
+  void vk; void tick;
+});

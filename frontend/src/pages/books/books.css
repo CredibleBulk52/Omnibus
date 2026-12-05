@@ -896,6 +896,9 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-bookcase-titled .bks-book-menu { right: calc(50% - var(--bks-book-w) / 2 + 6px); bottom: auto; top: calc(var(--bks-book-w) * 1.5 - 38px); }
 .bks-shelf-slot:is(:hover, :focus-within) .bks-book-menu, .bks-book-menu.is-open { opacity: 1; transform: none; }
 .bks-book-menu:hover, .bks-book-menu.is-open { background: var(--bk-accent); color: var(--bk-on-accent); border-color: var(--bk-accent); }
+/* In the hover card's row (2026-12-05): beside Read, always shown. */
+.bks-book-menu.is-inline { position: static; opacity: 1; transform: none; width: 38px; height: 38px; margin-left: auto; color: var(--bk-paper-ink, #322d22); background: transparent; border-color: color-mix(in srgb, currentColor 35%, transparent); box-shadow: none; }
+.bks-menu-panel a.bks-menu-link { display: block; text-decoration: none; }
 .bks-book-menu:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
 @media (hover: none) { .bks-book-menu { opacity: .92; transform: none; width: 32px; height: 32px; } }
 .bks-menu-panel { position: fixed; z-index: 1300; width: 230px; padding: 6px; display: flex; flex-direction: column; gap: 2px;

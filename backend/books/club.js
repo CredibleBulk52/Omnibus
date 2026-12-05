@@ -31,6 +31,11 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const mainTitle = t => String(t || '').split(/\s*[:(]\s*/)[0];
 const METHODS = ['wheel', 'vote', 'host'];
+// How the wheel's slices are sized (2026-12-05, user: optional; equal by default): equal; a fair share per member (each
+// member's books share one member's worth of the wheel); seconds (1 + the members who seconded it). A vote can also end
+// on a wheel sized by its votes instead of going to the most votes.
+const WEIGHTINGS = ['equal', 'fair', 'seconds'];
+const SETTLES = ['top', 'wheel'];
 const RSVP = ['going', 'maybe', 'no'];
 const MEETING_GRACE_MS = 3 * 3600000;   // a meeting stays "next" for three hours after it starts
 // What a nominated book the library lacks keeps of its Discover card, small.
@@ -93,7 +98,12 @@ function initClubSchema(db) {
       created_at TEXT DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS book_club_rsvp (meeting_id TEXT NOT NULL, user_id TEXT NOT NULL, answer TEXT NOT NULL, at TEXT DEFAULT (datetime('now')), PRIMARY KEY (meeting_id, user_id));
+    CREATE TABLE IF NOT EXISTS book_club_seconds (pool_id TEXT NOT NULL, user_id TEXT NOT NULL, at TEXT DEFAULT (datetime('now')), PRIMARY KEY (pool_id, user_id));
   `);
+  // The wheel's weighting (2026-12-05): how the round's slices were sized, and the sizes, in the order of its entries.
+  const rc = new Set(db.prepare('PRAGMA table_info(book_club_rounds)').all().map(c => c.name));
+  if (!rc.has('weighting')) db.exec('ALTER TABLE book_club_rounds ADD COLUMN weighting TEXT');
+  if (!rc.has('weights')) db.exec('ALTER TABLE book_club_rounds ADD COLUMN weights TEXT');
   try {
     const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
     if (cols.size && !cols.has('club_host')) db.exec('ALTER TABLE users ADD COLUMN club_host INTEGER NOT NULL DEFAULT 0');
@@ -134,6 +144,8 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     poolLimit: Math.max(1, Math.min(20, Number(getSetting('book_club_pool_limit')) || 3)),
     method: METHODS.includes(getSetting('book_club_method')) && getSetting('book_club_method') !== 'host' ? getSetting('book_club_method') : 'wheel',
     plan: getSetting('book_club_plan') === '1',   // the reading plan (stage 2): off by default
+    weighting: WEIGHTINGS.includes(getSetting('book_club_weighting')) ? getSetting('book_club_weighting') : 'equal',
+    voteSettle: SETTLES.includes(getSetting('book_club_vote_settle')) ? getSetting('book_club_vote_settle') : 'top',
   });
 
   // ── Members: the hosts and the Books users a host added (Comics-only users are not on the Books side) ──
@@ -193,7 +205,9 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   }
   function entryOf(row, user, host) {
     row = arrive(row);
-    const base = { id: row.id, pitch: row.pitch || null, addedAt: row.added_at, status: row.status, nominatedBy: { id: row.nominated_by, name: nameOf(row.nominated_by) }, mine: row.nominated_by === user };
+    const sec = db.prepare('SELECT user_id FROM book_club_seconds WHERE pool_id = ?').all(row.id).map(r => r.user_id);
+    const base = { id: row.id, pitch: row.pitch || null, addedAt: row.added_at, status: row.status, nominatedBy: { id: row.nominated_by, name: nameOf(row.nominated_by) }, mine: row.nominated_by === user,
+      seconds: { count: sec.length, mine: sec.includes(user), names: sec.map(nameOf) } };
     if (row.book_id) {
       const card = cardsFor([row.book_id])[0];
       if (!card) { const w = parse(row.wanted, null); return w ? { ...base, type: 'wanted', title: w.title, wanted: { key: row.id, title: w.title, authors: w.author ? [w.author] : [], ...(w.pick || {}) } } : { ...base, type: 'gone', title: 'A book no longer in the library' }; }
@@ -284,9 +298,47 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   const openRound = () => db.prepare("SELECT * FROM book_club_rounds WHERE status = 'open' ORDER BY opened_at DESC LIMIT 1").get();
   const lastRound = () => db.prepare("SELECT * FROM book_club_rounds WHERE status = 'done' ORDER BY closed_at DESC LIMIT 1").get();
   // A vote whose time is up is settled when anyone looks.
+  // The slices' sizes for a round's entries (pool ids), in order. → [number]
+  function weightsFor(entries, how, roundId = null) {
+    if (how === 'fair') {
+      const by = entries.map(pid => poolRow(pid)?.nominated_by || ''), n = new Map();
+      for (const u of by) n.set(u, (n.get(u) || 0) + 1);
+      return by.map(u => 1 / n.get(u));
+    }
+    if (how === 'seconds') return entries.map(pid => 1 + db.prepare('SELECT COUNT(*) AS n FROM book_club_seconds WHERE pool_id = ?').get(pid).n);
+    if (how === 'votes') {
+      const c = new Map(entries.map(pid => [pid, 0]));
+      for (const v of db.prepare('SELECT pool_id FROM book_club_votes WHERE round_id = ?').all(roundId)) if (c.has(v.pool_id)) c.set(v.pool_id, c.get(v.pool_id) + 1);
+      const w = entries.map(pid => c.get(pid));
+      return w.some(Boolean) ? w : entries.map(() => 1);   // nobody voted: equal slices
+    }
+    return entries.map(() => 1);
+  }
+  // A weighted draw (a whole-number ticket in the total, so the injected random stays an integer draw). → index
+  function draw(weights) {
+    const tickets = weights.map(w => Math.round(w * 2520));   // 2520: divisible by 1..10, so fair shares stay exact
+    const total = tickets.reduce((a, b) => a + b, 0);
+    let t = random(total);
+    for (let i = 0; i < tickets.length; i++) { if (t < tickets[i]) return i; t -= tickets[i]; }
+    return tickets.length - 1;
+  }
+  const evenly = w => w.every(x => x === w[0]);
+
   function settle(r, by = null) {
     const entries = parse(r.entries, []).filter(pid => poolRow(pid)?.status === 'pool');
     if (!entries.length) { db.prepare("UPDATE book_club_rounds SET status = 'cancelled', closed_at = ? WHERE id = ?").run(new Date(now()).toISOString(), r.id); return null; }
+    // A vote that ends on a wheel sized by its votes (a book nobody ticked is left off).
+    if (r.weighting === 'votes') {
+      const all = weightsFor(entries, 'votes', r.id), on = entries.filter((_, i) => all[i] > 0), w = all.filter(x => x > 0);
+      const k = draw(w), chosen = on[k];
+      db.transaction(() => {
+        db.prepare("UPDATE book_club_rounds SET status = 'done', closed_at = ?, chosen_pool_id = ?, entries = ?, weights = ?, seed = ? WHERE id = ?")
+          .run(new Date(now()).toISOString(), chosen, JSON.stringify(on), JSON.stringify(w), k, r.id);
+        choose(chosen, r.id);
+      })();
+      logger?.info?.('books-club', 'A vote is settled on the wheel', { round: r.id, chosen, on: on.length, by });
+      return chosen;
+    }
     const counts = new Map(entries.map(pid => [pid, 0]));
     for (const v of db.prepare('SELECT pool_id FROM book_club_votes WHERE round_id = ?').all(r.id)) if (counts.has(v.pool_id)) counts.set(v.pool_id, counts.get(v.pool_id) + 1);
     const top = Math.max(...counts.values());
@@ -309,7 +361,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const entries = parse(r.entries, []);
     const titles = entries.map(pid => { const p = poolRow(pid); if (!p) return { id: pid, title: '?' }; const e = entryOf(p, user, false); return { id: pid, title: e.title, author: e.book?.authors?.[0]?.name || e.wanted?.authors?.[0] || null }; });
     const out = { id: r.id, method: r.method, status: r.status, openedAt: r.opened_at, closesAt: r.closes_at || null, closedAt: r.closed_at || null, entries: titles,
-      chosen: r.chosen_pool_id || null, tied: parse(r.tied, null), seed: r.seed ?? null };
+      chosen: r.chosen_pool_id || null, tied: parse(r.tied, null), seed: r.seed ?? null, weighting: r.weighting || 'equal', weights: parse(r.weights, null) };
     if (r.method === 'vote') {
       const votes = db.prepare('SELECT pool_id, user_id FROM book_club_votes WHERE round_id = ?').all(r.id);
       out.voters = new Set(votes.map(v => v.user_id)).size;
@@ -425,6 +477,8 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     if (b.poolLimit !== undefined) { const n = Number(b.poolLimit); if (!Number.isInteger(n) || n < 1 || n > 20) throw fail('Between 1 and 20 books each.'); setSetting('book_club_pool_limit', String(n)); }
     if (b.method !== undefined) { if (!['wheel', 'vote'].includes(b.method)) throw fail('The wheel or a vote.'); setSetting('book_club_method', b.method); }
     if (b.plan !== undefined) setSetting('book_club_plan', b.plan ? '1' : '0');
+    if (b.weighting !== undefined) { if (!WEIGHTINGS.includes(b.weighting)) throw fail('Equal slices, a fair share per member, or seconds.'); setSetting('book_club_weighting', b.weighting); }
+    if (b.voteSettle !== undefined) { if (!SETTLES.includes(b.voteSettle)) throw fail('The most votes, or a wheel sized by the votes.'); setSetting('book_club_vote_settle', b.voteSettle); }
     return { club: settings() };
   }));
 
@@ -475,6 +529,18 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     db.prepare('UPDATE book_club_pool SET status = ? WHERE id = ?').run(own ? 'withdrawn' : 'removed', r.id);
     return { ok: true };
   }));
+  // Second a nomination, or take a second back ({ on }); a member, not the one who nominated it. Seconds size the wheel
+  // only when the host weights it by seconds.
+  app.post('/api/bookshelf/club/pool/:id/second', requireAuth, send(req => {
+    const user = userOf(req), r = poolRow(req.params.id);
+    mustBeMember(user);
+    if (!r || r.status !== 'pool') throw fail('Not in the pool', 404);
+    if (r.nominated_by === user) throw fail('You nominated it, so it has your vote already.', 409);
+    const on = req.body?.on !== undefined ? !!req.body.on : !db.prepare('SELECT 1 FROM book_club_seconds WHERE pool_id = ? AND user_id = ?').get(r.id, user);
+    if (on) db.prepare('INSERT OR IGNORE INTO book_club_seconds (pool_id, user_id) VALUES (?, ?)').run(r.id, user);
+    else db.prepare('DELETE FROM book_club_seconds WHERE pool_id = ? AND user_id = ?').run(r.id, user);
+    return { entry: entryOf(poolRow(r.id), user, isHost(req)) };
+  }));
 
   // Start a round (host): { method: wheel | vote | host, exclude: [pool id], closesAt (vote), poolId (host's pick) }.
   // The wheel is drawn at once. → the round (with the draw)
@@ -497,10 +563,11 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       })();
     } else if (method === 'wheel') {
       if (entries.length < 2) throw fail('The wheel needs at least two books in the pool.');
-      const k = random(entries.length);
+      const how = WEIGHTINGS.includes(b.weighting) ? b.weighting : settings().weighting;
+      const w = weightsFor(entries, how), k = evenly(w) ? random(entries.length) : draw(w);
       db.transaction(() => {
-        db.prepare("INSERT INTO book_club_rounds (id, method, opened_by, entries, chosen_pool_id, seed, status, closed_at) VALUES (?, 'wheel', ?, ?, ?, ?, 'done', ?)")
-          .run(rid, user, JSON.stringify(entries), entries[k], k, new Date(now()).toISOString());
+        db.prepare("INSERT INTO book_club_rounds (id, method, opened_by, entries, chosen_pool_id, seed, status, closed_at, weighting, weights) VALUES (?, 'wheel', ?, ?, ?, ?, 'done', ?, ?, ?)")
+          .run(rid, user, JSON.stringify(entries), entries[k], k, new Date(now()).toISOString(), how, evenly(w) ? null : JSON.stringify(w));
         choose(entries[k], rid);
       })();
     } else {
@@ -508,7 +575,8 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       const closes = Date.parse(b.closesAt || '');
       if (!Number.isFinite(closes) || closes <= now()) throw fail('When should the vote close?');
       if (closes - now() > 60 * 86400000) throw fail('A vote can stay open for 60 days at most.');
-      db.prepare("INSERT INTO book_club_rounds (id, method, opened_by, entries, closes_at) VALUES (?, 'vote', ?, ?, ?)").run(rid, user, JSON.stringify(entries), new Date(closes).toISOString());
+      const ends = SETTLES.includes(b.settle) ? b.settle : settings().voteSettle;
+      db.prepare("INSERT INTO book_club_rounds (id, method, opened_by, entries, closes_at, weighting) VALUES (?, 'vote', ?, ?, ?, ?)").run(rid, user, JSON.stringify(entries), new Date(closes).toISOString(), ends === 'wheel' ? 'votes' : null);
     }
     logger?.info?.('books-club', 'A round is started', { round: rid, method, entries: entries.length });
     return { round: roundOf(db.prepare('SELECT * FROM book_club_rounds WHERE id = ?').get(rid), user) };

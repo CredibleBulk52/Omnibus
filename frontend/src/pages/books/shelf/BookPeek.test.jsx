@@ -30,8 +30,11 @@ test('resting on a book opens its card: synopsis, series, awards, screen, length
   expect(peek).not.toBeNull();
   expect(asked.filter(u => u.startsWith('/api/bookshelf/cards'))).toEqual(['/api/bookshelf/cards?ids=d']);
   const text = peek.textContent;
-  for (const s of ['Book 1 of Dune', 'Hugo 1966', 'Winner', '+1 more', 'Film · Dune (2021)', 'Set on the desert planet Arrakis.', '600 pages', '12 h 32 min to read', '25% read · 9 h 24 min left', 'Continue · 25%', '＋ Shelf…'])
+  for (const s of ['Book 1 of Dune', 'Hugo 1966', 'Winner', '+1 more', 'Film · Dune (2021)', 'Set on the desert planet Arrakis.', '600 pages', '12 h 32 min to read', '25% read · 9 h 24 min left', 'Continue · 25%'])
     expect(text).toContain(s);
+  // Only Read (and Listen, for audiobooks) on the card; the rest is in the ⋮ menu.
+  expect(text).not.toContain('Shelf…');
+  expect(peek.querySelector('.bks-book-menu.is-inline')).not.toBeNull();
   await act(async () => { slot.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })); vi.advanceTimersByTime(300); });
   expect(document.querySelector('.bks-peek')).toBeNull();
 });

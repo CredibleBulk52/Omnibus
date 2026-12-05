@@ -9,28 +9,37 @@ const reduced = () => typeof window !== 'undefined' && window.matchMedia?.('(pre
 const hash = s => { let h = 0; for (const ch of String(s || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
 const short = (t, n) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
 
-export function landing(count, chosen, roundId, turns = 6) {
-  const seg = 360 / count;
-  const jitter = ((hash(roundId) % 1000) / 1000 - 0.5) * seg * 0.6;
-  return turns * 360 + (360 - (chosen + 0.5) * seg) - jitter;
+// Each slice's start and size in degrees: equal, or sized by weights (2026-12-05, optional weighting).
+export function slices(entries) {
+  const w = entries.map(e => (Number(e.weight) > 0 ? Number(e.weight) : 1)), total = w.reduce((a, b) => a + b, 0) || 1;
+  let at = 0;
+  return w.map(x => { const s = { start: at, size: (x / total) * 360 }; at += s.size; return s; });
+}
+// The turn that leaves the chosen slice under the pointer. `shape`: a count (equal slices) or slices().
+export function landing(shape, chosen, roundId, turns = 6) {
+  const all = typeof shape === 'number' ? Array.from({ length: shape }, (_, i) => ({ start: i * 360 / shape, size: 360 / shape })) : shape;
+  const { start, size } = all[chosen];
+  const jitter = ((hash(roundId) % 1000) / 1000 - 0.5) * size * 0.6;
+  return turns * 360 + (360 - (start + size / 2)) - jitter;
 }
 
 export default function Wheel({ entries, chosen = null, roundId = null, spin = 0, onSpun = null, label = 'The wheel' }) {
-  const [angle, setAngle] = useState(() => (chosen != null && entries.length ? landing(entries.length, chosen, roundId, 0) : 0));
+  const shape = slices(entries);
+  const [angle, setAngle] = useState(() => (chosen != null && entries.length ? landing(shape, chosen, roundId, 0) : 0));
   const [moving, setMoving] = useState(false);
   const base = useRef(0);
   useEffect(() => {
     if (!spin || chosen == null || !entries.length) return undefined;
-    if (reduced()) { setMoving(false); setAngle(landing(entries.length, chosen, roundId, 0)); onSpun?.(); return undefined; }
+    if (reduced()) { setMoving(false); setAngle(landing(shape, chosen, roundId, 0)); onSpun?.(); return undefined; }
     // From where it stands, forward to the landing spot (several whole turns).
     const from = base.current % 360;
     setMoving(false); setAngle(from);
-    const t1 = requestAnimationFrame(() => requestAnimationFrame(() => { setMoving(true); setAngle(from - (from % 360) + landing(entries.length, chosen, roundId)); }));
+    const t1 = requestAnimationFrame(() => requestAnimationFrame(() => { setMoving(true); setAngle(from - (from % 360) + landing(shape, chosen, roundId)); }));
     const t2 = setTimeout(() => { setMoving(false); onSpun?.(); }, 5600);
     return () => { cancelAnimationFrame(t1); clearTimeout(t2); };
   }, [spin]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { base.current = angle; }, [angle]);
-  const n = Math.max(1, entries.length), seg = 360 / n;
+  const n = Math.max(1, entries.length);
   const font = n <= 6 ? 13 : n <= 10 ? 11.5 : n <= 16 ? 10 : 8.5, chars = n <= 6 ? 22 : n <= 12 ? 20 : 16;
   const point = (deg, r = R) => { const a = (deg - 90) * Math.PI / 180; return [C + r * Math.cos(a), C + r * Math.sin(a)]; };
   return (
@@ -39,16 +48,19 @@ export default function Wheel({ entries, chosen = null, roundId = null, spin = 0
       <svg viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-hidden="true">
         <g style={{ transform: `rotate(${angle}deg)`, transformOrigin: '50% 50%', transition: moving ? 'transform 5.5s cubic-bezier(.12,.62,.08,1)' : 'none' }}>
           {entries.map((e, i) => {
-            const [x1, y1] = point(i * seg), [x2, y2] = point((i + 1) * seg);
+            const { start, size: seg } = shape[i];
+            const [x1, y1] = point(start), [x2, y2] = point(start + seg);
             const [a, b] = clothFor(e.title);
-            const mid = i * seg + seg / 2;
+            const mid = start + seg / 2;
+            // A slice too thin for its title shows none (the list beside the wheel names every book).
+            const fits = seg >= 7, size = Math.min(font, seg * 1.6);
             return <g key={e.id}>
               {n === 1 ? <circle cx={C} cy={C} r={R} fill={a} />
                 : <path d={`M${C},${C} L${x1},${y1} A${R},${R} 0 ${seg > 180 ? 1 : 0} 1 ${x2},${y2} Z`} fill={i % 2 ? b : a} stroke="#0008" strokeWidth="1" />}
               {/* Read from the hub outwards; on the left half, turned over so it is not upside down at rest. */}
-              {mid > 180
-                ? <text x={C - 26} y={C} textAnchor="end" transform={`rotate(${mid + 90} ${C} ${C})`} fontSize={font} className={chosen === i && !moving ? 'is-chosen' : ''} dominantBaseline="middle">{short(e.title, chars)}</text>
-                : <text x={C + 26} y={C} transform={`rotate(${mid - 90} ${C} ${C})`} fontSize={font} className={chosen === i && !moving ? 'is-chosen' : ''} dominantBaseline="middle">{short(e.title, chars)}</text>}
+              {!fits ? null : mid > 180
+                ? <text x={C - 26} y={C} textAnchor="end" transform={`rotate(${mid + 90} ${C} ${C})`} fontSize={size} className={chosen === i && !moving ? 'is-chosen' : ''} dominantBaseline="middle">{short(e.title, chars)}</text>
+                : <text x={C + 26} y={C} transform={`rotate(${mid - 90} ${C} ${C})`} fontSize={size} className={chosen === i && !moving ? 'is-chosen' : ''} dominantBaseline="middle">{short(e.title, chars)}</text>}
             </g>;
           })}
         </g>

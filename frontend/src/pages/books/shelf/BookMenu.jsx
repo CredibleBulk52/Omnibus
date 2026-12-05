@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { markRead, useFinished } from './readState';
 import { useShelf } from './shelfContext';
-import AddToShelf from './AddToShelf';
+import AddToShelf, { SHELVES_CHANGED } from './AddToShelf';
 import Nominate from '../club/Nominate';
+import { useClubSummary } from '../club/NominateButton';
+import { getJson } from '../booksApi';
 
 // ─── ⋮ on a book's cover (2026-12-01; user: the same menu as comics, with add to and remove from a shelf) ───
 // Mark as read / unread, Add to a shelf…, and on one of the reader's own shelves, Remove from this shelf. The panel is
@@ -44,10 +46,24 @@ export function MenuPanel({ anchor, onClose, heading, children }) {
     </div>, booksLayer());
 }
 
-export default function BookMenu({ book, finished: given }) {
+// ⋮ also opens from the hover card (2026-12-05, user: the card keeps Read and Listen; the Nightstand, the book club and
+// shelves are in this menu, as on the thumbnail). inline: drawn in a row, not over a cover. onHold(true|false): the
+// card stays open while the menu or one of its dialogs is open.
+export default function BookMenu({ book, finished: given, inline = false, onHold = null }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [nominating, setNominating] = useState(false);   // the book club (2026-12-05)
+  const [stand, setStand] = useState(null);   // on the Nightstand? (read when the menu opens)
+  const club = useClubSummary();
+  const clubState = club?.books?.[book.id];
+  const holding = open || adding || nominating, first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } onHold?.(holding); }, [holding]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    getJson(`/api/bookshelf/books/${encodeURIComponent(book.id)}/shelves`).then(d => { if (live) setStand(!!d?.shelves?.find(s => s.kind === 'nightstand')?.hasBook); }, () => {});
+    return () => { live = false; };
+  }, [open, book.id]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const toggle = useRef(null);
@@ -62,14 +78,20 @@ export default function BookMenu({ book, finished: given }) {
     setBusy(false);
   }
   return <>
-    <button type="button" ref={toggle} className={`bks-book-menu${open ? ' is-open' : ''}`} aria-label={`More for ${book.title}`} aria-haspopup="menu" aria-expanded={open}
+    <button type="button" ref={toggle} className={`bks-book-menu${inline ? ' is-inline' : ''}${open ? ' is-open' : ''}`} aria-label={`More for ${book.title}`} aria-haspopup="menu" aria-expanded={open}
       onClick={e => { stop(e); setNote(''); setOpen(o => !o); }}><span aria-hidden="true">⋮</span></button>
     {open && <MenuPanel anchor={toggle} heading={book.title} onClose={() => setOpen(false)}>
       {finished
         ? <button type="button" role="menuitem" disabled={busy} onClick={() => act(() => markRead(book.id, false))}>↺ Mark as unread</button>
         : <button type="button" role="menuitem" disabled={busy} onClick={() => act(() => markRead(book.id, true))}>✓ Mark as read</button>}
+      {stand !== null && <button type="button" role="menuitem" disabled={busy} onClick={() => act(async () => {
+        if (stand) await getJson(`/api/bookshelf/shelves/nightstand/items/book/${encodeURIComponent(book.id)}`, { method: 'DELETE' });
+        else await getJson('/api/bookshelf/shelves/nightstand/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'book', id: book.id }) });
+        window.dispatchEvent(new Event(SHELVES_CHANGED));
+      })}>{stand ? '− Take off my Nightstand' : '＋ Put on my Nightstand'}</button>}
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setAdding(true); }}>＋ Add to a shelf…</button>
-      <button type="button" role="menuitem" onClick={() => { setOpen(false); setNominating(true); }}>☆ Nominate for the book club…</button>
+      {club?.member && (clubState ? <a role="menuitem" className="bks-menu-link" href="/books/club" onClick={() => setOpen(false)}>{clubState === 'pool' ? '★ In the club’s pool' : clubState === 'reading' ? '★ The club’s book' : '★ Read by the club'}</a>
+        : <button type="button" role="menuitem" onClick={() => { setOpen(false); setNominating(true); }}>☆ Nominate for the book club…</button>)}
       {removable && <button type="button" role="menuitem" className="bks-menu-danger" disabled={busy} onClick={() => act(() => shelf.remove(book))}>− Remove from this shelf</button>}
       {note && <div className="bks-menu-note" role="alert">{note}</div>}
     </MenuPanel>}

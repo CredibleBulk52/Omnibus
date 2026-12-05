@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { getJson } from '../booksApi';
 import { booksLayer } from './BookMenu';
-import AddToShelf, { SHELVES_CHANGED } from './AddToShelf';
-import NightstandButton from './NightstandButton';
-import NominateButton from '../club/NominateButton';
+import BookMenu from './BookMenu';
 import ListenButton from '../reader/ListenButton';
-import { peekCard, knownCard, forgetCards, duration } from './peekData';
+import { peekCard, knownCard, duration } from './peekData';
 import './bookPeek.css';
 
 // ─── A book's hover card (2026-12-04; user: synopsis, awards and adaptations, length and reading time, actions) ───
@@ -21,15 +18,11 @@ function Card({ id, title, anchor, onEnter, onLeave, onClose, onHold }) {
   const navigate = useNavigate();
   const [card, setCard] = useState(() => knownCard(id));
   const [error, setError] = useState('');
-  const [shelves, setShelves] = useState(null);
-  const [adding, setAdding] = useState(false);
   const [pos, setPos] = useState(null);
   const box = useRef(null);
   useEffect(() => {
     let live = true;
     if (card === undefined) peekCard(id).then(c => { if (live) setCard(c); }, e => { if (live) setError(e.message || 'Could not load this book.'); });
-    const loadShelves = () => getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/shelves`).then(d => { if (live) setShelves(d); }, () => {});
-    loadShelves();
     return () => { live = false; };
   }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Beside the cover: to its right when there is room, else its left; kept on screen.
@@ -39,7 +32,7 @@ function Card({ id, title, anchor, onEnter, onLeave, onClose, onHold }) {
     const left = right ? r.right + 12 : Math.max(8, r.left - 12 - w);
     const top = Math.max(8, Math.min(r.top - 8, window.innerHeight - h - 8));
     setPos({ left, top, side: right ? 'right' : 'left' });
-  }, [anchor, card, shelves]);
+  }, [anchor, card]);
   useEffect(() => {
     const key = e => { if (e.key === 'Escape') onClose(true); };
     // A tap elsewhere closes it (on a phone there is no pointer leaving).
@@ -51,10 +44,6 @@ function Card({ id, title, anchor, onEnter, onLeave, onClose, onHold }) {
     window.addEventListener('resize', onClose);
     return () => { document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', outside); window.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', onClose); };
   }, [onClose, anchor]);
-  const changed = useCallback(async () => {
-    forgetCards();
-    try { setShelves(await getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/shelves`)); } catch { /* keep */ }
-  }, [id]);
 
   const c = card;
   const p = c?.progress;
@@ -93,13 +82,10 @@ function Card({ id, title, anchor, onEnter, onLeave, onClose, onHold }) {
         <div className="bks-peek-actions">
           {c.readable && <button type="button" className="bks-btn bks-btn-primary" onClick={() => { onClose(); navigate(`/books/read/${encodeURIComponent(id)}`); }}>{readLabel}</button>}
           <ListenButton book={{ id, listenable: !!c.listenable }} className="bks-btn bks-btn-primary" onGo={onClose} />
-          {shelves && <NightstandButton bookId={id} info={shelves} onChanged={changed} />}
-          <NominateButton bookId={id} title={c?.title || title} className="bks-btn" onOpen={() => onHold(true)} onClose={() => onHold(false)} />
-          <button type="button" className="bks-btn" onClick={() => { onHold(true); setAdding(true); }}>＋ Shelf…</button>
+          {/* The rest in the ⋮ menu, as on the thumbnail (user, 2026-12-05): Nightstand, shelves, the book club, read marks. */}
+          <BookMenu book={{ id, title: c?.title || title }} finished={!!p?.finished} inline onHold={onHold} />
         </div>
       </>}
-      {/* While the shelf picker is open the card stays (the pointer is over the picker, not the card). */}
-      {adding && <AddToShelf bookId={id} title={c?.title || title} onClose={() => { setAdding(false); onHold(false); window.dispatchEvent(new Event(SHELVES_CHANGED)); }} />}
     </div>, booksLayer());
 }
 
