@@ -51,6 +51,26 @@ function numberedSeries(label) {
   return match && { name:norm(match[1]), position:Number(match[2]) };
 }
 
+// A label after the title that names one of the book's series in its own words (2026-12-05, user: "The Path of Daggers:
+// Book Eight of 'The Wheel of Time' (Wheel of Time Other 8)" was held for review): the series it names, and the number
+// it carries (digits or a word), checked like any other.
+const SPELLED = { one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15,
+  sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, first:1, second:2, third:3, fourth:4, fifth:5, sixth:6, seventh:7, eighth:8, ninth:9, tenth:10 };
+function seriesInLabel(text, series) {
+  for (const name of series) {
+    const plain = name.replace(/^(?:the|a|an) /,'');
+    if (plain.length < 4 || !(' '+text+' ').includes(' '+plain+' ')) continue;
+    const rest = (' '+text+' ').replace(' '+plain+' ',' ').trim();
+    const digits = rest.match(/(?:^|\s)(\d+(?:\.\d+)?)(?:\s|$)/);
+    const word = rest.split(' ').find(w => SPELLED[w]);
+    const position = digits && Number(digits[1]) < 300 ? Number(digits[1]) : word ? SPELLED[word] : null;
+    return { name, position };
+  }
+  return null;
+}
+// Words after a title that name no other book (user, same day: "New Spring: The Novel").
+const GENERIC_LABEL = /^(?:(?:a|the) )?(?:novel|novella)$|^(?:\d+(?:st|nd|rd|th) )?anniversary edition$/;
+
 function titleEvidence(title, book, series) {
   const subtitle = norm(book.subtitle);
   const numbers = [];
@@ -60,10 +80,12 @@ function titleEvidence(title, book, series) {
     if (!tail) break;
     const label = tail[1] || tail[2] || tail[3];
     const text = norm(label), numbered = numberedSeries(label);
+    const named = !(numbered && series.has(numbered.name)) && !series.has(text) ? seriesInLabel(text, series) : null;
     if (numbered && series.has(numbered.name)) {
       numbers.push(numbered);
-    } else if (text !== subtitle && !series.has(text)
-      && !/^(?:a novel|(?:\d+(?:st|nd|rd|th) )?anniversary edition)$/.test(text)) {
+    } else if (named) {
+      if (named.position != null) numbers.push(named);
+    } else if (text !== subtitle && !series.has(text) && !GENERIC_LABEL.test(text)) {
       break;
     }
     value = value.slice(0,tail.index).trim();

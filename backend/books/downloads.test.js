@@ -267,3 +267,17 @@ test('catalog retains positions alongside the series they belong to for ebook ve
     assert.equal(sameBook(wanted,{...file,title:'Winter Sea (Coastal Stories Book 2)'}),false);
   } finally { db.close(); }
 });
+
+// User, 2026-12-05: two Wheel of Time downloads held for review over the words after their titles.
+test('words after a title that name the book\'s own series, with its number in digits or words, or say "The Novel", are not another book', () => {
+  const daggers = { title:'The Path of Daggers', authors:['Robert Jordan'], series:['The Wheel of Time'], position:8, isbns:[] };
+  const file = title => ({ title, authors:['Robert Jordan'] });
+  for (const title of ["The Path of Daggers: Book Eight of 'The Wheel of Time' (Wheel of Time Other 8)", 'The Path of Daggers (Wheel of Time 8)', 'The Path of Daggers: Wheel of Time, Book 8',
+    'The Path of Daggers (The Wheel of Time)']) assert.ok(sameBook(daggers,file(title)),title);
+  for (const title of ["The Path of Daggers: Book Nine of 'The Wheel of Time'", 'The Path of Daggers (Wheel of Time 9)', 'The Path of Daggers (Shannara 8)', 'The Path of Daggers: A Companion'])
+    assert.equal(sameBook(daggers,file(title)),false,title);
+  const spring = { title:'New Spring', authors:['Robert Jordan'], series:['The Wheel of Time'], isbns:[] };
+  assert.ok(sameBook(spring,file('New Spring: The Novel')));
+  assert.ok(sameBook(spring,file('New Spring: A Novel')));
+  assert.equal(sameBook(spring,file('New Spring: The Graphic Novel')),false);
+});
