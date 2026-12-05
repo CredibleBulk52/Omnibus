@@ -8,6 +8,8 @@ import './booksAssistant.css';
 // On a followed series or author, a release waiting for a choice, and a book's record (Manage book). He advises; the
 // admin decides; nothing here starts or changes a download. A record's flags on fixable fields have Apply (the user's
 // choice), which is the same edit as Manage book's Edit (the field is then locked). The latest review is shown again.
+// A follow's flags can change its list too (user, 2026-12-05: "his review caught some good stuff but I have no way to
+// apply his fixes"): put a book back on the list, set one aside as an extra, or renumber it. Nothing is downloaded.
 // subject: follow | release | record. nameOf(target): what a flag is about, as the page names it (a book, a release).
 const VERDICT = { fine: 'Looks right', check: 'Worth a look', problem: 'Something is wrong' };
 const FIELD = { title: 'Title', subtitle: 'Subtitle', authors: 'Authors', series: 'Series', seriesIndex: 'Series number', firstPublished: 'First published', language: 'Language', kind: 'Fiction or non-fiction', other: 'Other' };
@@ -31,7 +33,10 @@ export default function SecondOpinion({ subject, id, releases = null, nameOf = n
   }
   async function apply(flag, i) {
     setApplied(a => ({ ...a, [i]: 'busy' }));
-    try { await send(`/api/admin/bookshelf/books/${encodeURIComponent(id)}`, { fields: flag.fix }, 'PUT'); setApplied(a => ({ ...a, [i]: 'done' })); await onApplied?.(); }
+    // The fix the server built: the Manage book edit (a record), or a change to a follow's list. (A review kept from before
+    // 2026-12-05 holds a record's fields only.)
+    const fix = flag.fix.url ? flag.fix : { method: 'PUT', url: `/api/admin/bookshelf/books/${encodeURIComponent(id)}`, body: { fields: flag.fix } };
+    try { await send(fix.url, fix.body, fix.method); setApplied(a => ({ ...a, [i]: 'done' })); await onApplied?.(); }
     catch (e) { setApplied(a => ({ ...a, [i]: e.message })); }
   }
   const label = t => (subject === 'record' ? FIELD[t] || t : nameOf?.(t) || t);
@@ -55,7 +60,7 @@ export default function SecondOpinion({ subject, id, releases = null, nameOf = n
                 {f.suggested != null && <span className="bks-so-suggest"> → {f.suggested || '(none)'}</span>}
                 <p>{f.note}</p>
                 {f.fix && (applied[i] === 'done' ? <span className="bks-so-done">Applied ✓</span>
-                  : <button type="button" className="bks-btn" disabled={applied[i] === 'busy'} onClick={() => apply(f, i)}>{applied[i] === 'busy' ? 'Applying…' : 'Apply'}</button>)}
+                  : <button type="button" className="bks-btn" disabled={applied[i] === 'busy'} onClick={() => apply(f, i)}>{applied[i] === 'busy' ? 'Applying…' : f.fix.label || 'Apply'}</button>)}
                 {applied[i] && !['busy', 'done'].includes(applied[i]) && <p className="bks-as-error" role="alert">{applied[i]}</p>}
               </div>
             </li>))}</ul>}

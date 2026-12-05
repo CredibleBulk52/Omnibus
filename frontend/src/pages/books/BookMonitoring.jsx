@@ -106,7 +106,7 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
               {languages.options.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}<option value="any">Any language</option></select></label>}</div>
           {g.checked && <small>Last checked {new Date(g.checked).toLocaleString()}</small>}{g.error && <BkError>{g.error}</BkError>}
           {/* The bookseller's second opinion on the book list (2026-12-05, round 3; admins; advice only). */}
-          {g.checked && books?.length > 0 && <SecondOpinion subject="follow" id={g.id} what={'the books of ' + g.name}
+          {g.checked && books?.length > 0 && <SecondOpinion subject="follow" id={g.id} what={'the books of ' + g.name} onApplied={() => setRev(n => n+1)}
             nameOf={t => { const b = books.find(x => String(x.id) === t); return b ? (b.position != null ? '#' + b.position + ' · ' : '') + b.title : t; }} />}
           {!books ? <BkLoading /> : books.length ? <>
             <div className="bks-dl-actions"><label>Show <select value={filter} onChange={e => setFilter(e.target.value)}>

@@ -35,7 +35,7 @@ const CATCHPHRASE = /\bsigh[.…\s]+very well\b|\bwell,?\s+actually\b/i;
 const STOCK_PHRASES = ['A defensible choice', 'Regrettably', 'One assumes', 'If you insist', 'Hm.', 'Sigh', 'annoyingly defensible', 'I dislike agreeing', 'Verdict', 'I concede'];
 const strip = t => String(t || '')
   .replace(/cite(?:[^]*)+/g, '').replace(/[-]/g, '')
-  .replace(/<\/?(antml:)?cite[^>]*>/gi, '').replace(/^#{1,6}\s+/gm, '').replace(/[ \t]{2,}/g, ' ').trim();
+  .replace(/<\/?(antml:)?cite[^>]*>/gi, '').replace(/\bcite(?:turn\d+(?:search|news|view|fetch)\d+)+/g, '').replace(/^#{1,6}\s+/gm, '').replace(/[ \t]{2,}/g, ' ').trim();
 const clean = (v, n = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 function createBookseller(deps) {

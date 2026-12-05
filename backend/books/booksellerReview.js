@@ -20,7 +20,10 @@ const { sampleText } = require('./textLanguage');
 const REVIEWED_PROTOCOLS = new Set(['torrent', 'usenet']);
 const FIXABLE = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'firstPublished', 'language', 'kind'];
 const MAX_TURNS = 4;
-const clean = (v, n = 300) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+// Web search's citation markers (private-use characters, or their text when those are lost) never reach the page.
+const uncite = t => String(t ?? '').replace(/\uE200cite(?:\uE202[^\uE200\uE201\uE202]*)+\uE201/g, '').replace(/[\uE200-\uE2FF]/g, '')
+  .replace(/\bcite(?:turn\d+(?:search|news|view|fetch)\d+)+/g, '').replace(/<\/?(antml:)?cite[^>]*>/gi, '');
+const clean = (v, n = 300) => uncite(v).replace(/\s+/g, ' ').replace(/\s+([.,;:])/g, '$1').trim().slice(0, n);
 
 const VERDICT = { name: 'verdict', description: 'Your second opinion. Always end with this.',
   input_schema: { type: 'object', additionalProperties: false, required: ['verdict', 'summary', 'flags'], properties: {
@@ -30,10 +33,11 @@ const VERDICT = { name: 'verdict', description: 'Your second opinion. Always end
       target: { type: 'string', description: 'What the flag is about: a book id (follow), a release id (release), or a field name or "other" (record).' },
       label: { type: 'string', description: 'A word or two: Translation, Unfinished, Anthology, Continuation, Companion, Duplicate, Wrong number, Other series, Wrong book, Other language, Abridged, Box set, Sample, Best, Wrong field…' },
       note: { type: 'string', description: 'One or two plain sentences: what is wrong and how you know, and how sure you are.' },
-      suggested: { type: 'string', description: 'Record only: the corrected value for the field.' } } } } } } };
+      suggested: { type: 'string', description: 'Record: the corrected value for the field. Follow, with action renumber: the right number (empty for none).' },
+      action: { type: 'string', enum: ['restore', 'set_aside', 'renumber'], description: 'Follow only, when a change to the list would fix it: restore (a book wrongly set aside as an extra goes back on the list), set_aside (a book that is not part of the series goes to the extras; label says why), renumber (its number is wrong; suggested has the right one).' } } } } } } };
 
 const GUIDE = {
-  follow: 'Review the book list of a followed series or author against what you know (search the web when unsure). Flag books that are translations or other-language editions; unfinished, abandoned or unpublished works; anthologies, collections, box sets or omnibuses; continuations by another writer; companions, guides, short stories or novellas outside the main sequence; duplicates of another listed book; wrong numbers or order; books that belong to another series. target = the book\'s id. Books marked extra are already set aside; mention them only if one is wrongly set aside.',
+  follow: 'Review the book list of a followed series or author against what you know (search the web when unsure). Flag books that are translations or other-language editions; unfinished, abandoned or unpublished works; anthologies, collections, box sets or omnibuses; continuations by another writer; companions, guides, short stories or novellas outside the main sequence; duplicates of another listed book; wrong numbers or order; books that belong to another series; and main books missing from the list. target = the book\'s id (for a book missing from the list, target "other"). Books marked extra are already set aside: flag one only when it is wrongly set aside (action restore). When a change to the list fixes a flag, give its action: restore, set_aside (with label as the reason) or renumber (suggested = the right number, empty for none). Keep only one record of each book on the list: for duplicates, restore or keep the plain English record and set the others aside.',
   release: 'Review the releases offered for the wanted book. Flag a release that is the wrong book or edition, in another language, abridged or an audiobook, a box set or collection posing as one book, a sample, by the wrong author, or an odd size or format for an ebook. target = the release id. When one release is clearly the right one, add a flag with label "Best" for it. Only what the titles, sizes and formats support.',
   record: 'Review the book\'s record against its own first pages (FROM THE FILE) and what you know: title, subtitle, authors, series and number, first published year, language, fiction or non-fiction. Flag only what looks wrong. For a fixable field give target = the field (one of title, subtitle, authors, series, seriesIndex, firstPublished, language, kind) and suggested = the corrected value: authors as "Name; Name", series as the series name (empty to remove it), seriesIndex as a number, firstPublished as a year, language as a two-letter code, kind as fiction or nonfiction. Anything else: target "other", no suggested.',
 };
@@ -55,10 +59,19 @@ function createReviewer({ db, callModel, cfg, logger = null, monitor = null, get
     if (subject === 'follow') {
       const f = db.prepare('SELECT id, kind, name, language FROM book_download_follows WHERE id = ?').get(String(id));
       if (!f || !monitor?.membersOf) return { error: 'That follow was not found.' };
-      const members = monitor.membersOf(f.id).slice(0, 120).map(m => ({ id: String(m.id ?? m.work), title: clean(m.title, 200), authors: (m.authors || []).map(a => clean(typeof a === 'string' ? a : a?.name, 80)).filter(Boolean),
-        number: m.position ?? undefined, released: m.released || undefined, language: m.language || undefined, extra: m.extra || undefined, owned: m.owned ? true : undefined }));
-      if (!members.length) return { error: 'This follow has no books listed yet. Check it first.' };
-      return { ids: new Set(members.map(m => m.id)), text: `FOLLOWED ${f.kind.toUpperCase()}: "${f.name}"${f.language ? ` (language wanted: ${f.language})` : ''}\nBOOKS (${members.length}):\n${JSON.stringify(members)}` };
+      // Every book on the list first, then the extras; other-language titles and editions (often hundreds) only counted
+      // beyond the first 40, so the list itself is never cut short (2026-12-05: Wheel of Time stopped at #8).
+      const all = monitor.membersOf(f.id);
+      if (!all.length) return { error: 'This follow has no books listed yet. Check it first.' };
+      const view = m => ({ id: String(m.id ?? m.work), title: clean(m.title, 160), authors: (m.authors || []).map(a => clean(typeof a === 'string' ? a : a?.name, 60)).filter(Boolean),
+        number: m.position ?? undefined, released: m.released || undefined, extra: m.extra || undefined, owned: m.owned ? true : undefined });
+      const listed = all.filter(m => !m.extra).slice(0, 200).map(view);
+      const foreign = /language|translation|edition/i;
+      const extras = [...all.filter(m => m.extra && !foreign.test(m.extra)), ...all.filter(m => m.extra && foreign.test(m.extra))].slice(0, 80).map(view);
+      const rest = all.filter(m => m.extra).length - extras.length;
+      const members = [...listed, ...extras];
+      return { members: new Map(all.map(m => [String(m.id ?? m.work), m])), followId: f.id, ids: new Set([...members.map(m => m.id), 'other']),
+        text: `FOLLOWED ${f.kind.toUpperCase()}: "${f.name}"${f.language ? ` (language wanted: ${f.language})` : ''}\nON THE LIST (${listed.length}):\n${JSON.stringify(listed)}\nSET ASIDE AS EXTRAS (${extras.length}${rest > 0 ? `, and ${rest} more other-language titles and editions not shown` : ''}):\n${JSON.stringify(extras)}` };
     }
     if (subject === 'release') {
       const w = db.prepare('SELECT id, book, language FROM book_download_wanted WHERE id = ?').get(String(id));
@@ -142,8 +155,18 @@ function createReviewer({ db, callModel, cfg, logger = null, monitor = null, get
       const flag = { target: String(f.target), label: clean(f.label, 40), note: clean(f.note, 600) };
       if (subject === 'record' && f.suggested != null && FIXABLE.includes(flag.target)) {
         flag.suggested = clean(f.suggested, 300);
-        const fix = fixFor(m.record, { ...flag, suggested: f.suggested });
-        if (fix) flag.fix = fix;
+        const fields = fixFor(m.record, { ...flag, suggested: f.suggested });
+        if (fields) flag.fix = { method: 'PUT', url: `/api/admin/bookshelf/books/${encodeURIComponent(String(id))}`, body: { fields } };
+      }
+      // A follow's list, changed by hand (downloadMonitoring.js, members/:work): only what the book's state allows.
+      if (subject === 'follow' && f.action && m.members.has(flag.target)) {
+        const member = m.members.get(flag.target), url = `/api/book-downloads/monitor/${encodeURIComponent(m.followId)}/members/${encodeURIComponent(flag.target)}`;
+        if (f.action === 'restore' && member.extra) flag.fix = { method: 'POST', url, body: { extra: null }, label: 'Put back on the list' };
+        else if (f.action === 'set_aside' && !member.extra) flag.fix = { method: 'POST', url, body: { extra: `${flag.label} (by hand)`.slice(0, 80) }, label: 'Set aside' };
+        else if (f.action === 'renumber') {
+          const n = String(f.suggested ?? '').trim();
+          if (n === '' || /^\d+(\.\d+)?$/.test(n)) { flag.suggested = n || '(none)'; flag.fix = { method: 'POST', url, body: { position: n === '' ? null : Number(n) }, label: n === '' ? 'Remove the number' : `Number it #${n}` }; }
+        }
       }
       return flag;
     });

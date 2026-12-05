@@ -48,6 +48,12 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   // One series or author kept by Hardcover under more than one record (2026-11-30: "Aubrey Maturin Novels" and "Aubrey &
   // Maturin series", both Patrick O'Brian's): followed together, their books merged.
   db.exec('CREATE TABLE IF NOT EXISTS book_download_follow_aliases (follow TEXT NOT NULL, external TEXT NOT NULL, name TEXT, PRIMARY KEY(follow, external))');
+  // Choices made by hand on a follow's list (2026-12-05, the bookseller's second opinion: "restore #4", "set Snow aside"):
+  // a book set aside as an extra or put back, and a number changed. Kept through every check, which would otherwise
+  // decide again from Hardcover's records.
+  db.exec(`CREATE TABLE IF NOT EXISTS book_download_member_choices (follow TEXT NOT NULL, work TEXT NOT NULL,
+    has_extra INTEGER NOT NULL DEFAULT 0, extra TEXT, has_position INTEGER NOT NULL DEFAULT 0, position REAL, at INTEGER, PRIMARY KEY(follow, work))`);
+  const choiceOf = db.prepare('SELECT * FROM book_download_member_choices WHERE follow=? AND work=?');
   const log = db.prepare('INSERT INTO book_download_events(wanted,title,status,message,at) VALUES (?,?,?,?,?)');
   const follows = db.prepare('SELECT * FROM book_download_follows WHERE id=?');
   const memberList = db.prepare(`SELECT m.*,w.book,NULLIF(j.status,'imported') AS status FROM book_download_members m
@@ -158,8 +164,10 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
           seen.add(book.id);
           // A date in a year no printed book has (Hardcover: "Omertà", 0020-01-01) is no date.
           const date = /^\d{4}-\d\d-\d\d$/.test(hit.releaseDate) && Number(hit.releaseDate.slice(0, 4)) >= 1450 ? hit.releaseDate : null;
-          const extra = own.get(hit) || listed.get(hit) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
-          upsert.run(id,book.id,hit.position ?? null,date,extra);
+          const choice = choiceOf.get(id, book.id);
+          const extra = choice?.has_extra ? choice.extra || null
+            : own.get(hit) || listed.get(hit) || (quiet && hit.readers != null && hit.readers < quiet && !(date && date >= current.since) ? 'Little-read record' : null);
+          upsert.run(id,book.id,choice?.has_position ? choice.position : hit.position ?? null,date,extra);
           if (!extra && current.future && date && date >= current.since && date <= today() && !handled.get(id,book.id).handled) enqueue(current,book,date);
         }
         db.prepare('DELETE FROM book_download_members WHERE follow=? AND work NOT IN (SELECT value FROM json_each(?))').run(id,JSON.stringify([...seen]));
@@ -321,12 +329,37 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     })();
     return { ok:true };
   }));
+  // One book on a follow's list, changed by hand: { extra: 'reason' } sets it aside, { extra: null } puts it back on the
+  // list, { position: n | null } changes its number. Nothing is wanted or downloaded by this; Fill missing and new
+  // releases then treat it as they would any book on the list.
+  app.post(api+'/:id/members/:work', access, handle(req => {
+    const group = requireFollow(req.params.id), work = String(req.params.work), b = req.body || {};
+    const row = db.prepare('SELECT * FROM book_download_members WHERE follow=? AND work=?').get(group.id, work);
+    if (!row) throw fault('That book is not on this list.', 404);
+    const hasExtra = Object.prototype.hasOwnProperty.call(b, 'extra'), hasPosition = Object.prototype.hasOwnProperty.call(b, 'position');
+    if (!hasExtra && !hasPosition) throw fault('Nothing to change.', 400);
+    const extra = hasExtra ? (b.extra == null || b.extra === '' ? null : String(b.extra).slice(0, 80)) : null;
+    const position = hasPosition ? (b.position == null || b.position === '' ? null : Number(b.position)) : null;
+    if (hasPosition && position != null && !Number.isFinite(position)) throw fault('A number, or none.', 400);
+    const old = choiceOf.get(group.id, work);
+    db.transaction(() => {
+      db.prepare(`INSERT INTO book_download_member_choices (follow, work, has_extra, extra, has_position, position, at) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(follow, work) DO UPDATE SET has_extra=excluded.has_extra, extra=excluded.extra, has_position=excluded.has_position, position=excluded.position, at=excluded.at`)
+        .run(group.id, work, hasExtra || old?.has_extra ? 1 : 0, hasExtra ? extra : old?.extra ?? null, hasPosition || old?.has_position ? 1 : 0, hasPosition ? position : old?.position ?? null, Date.now());
+      if (hasExtra) db.prepare('UPDATE book_download_members SET extra=? WHERE follow=? AND work=?').run(extra, group.id, work);
+      if (hasPosition) db.prepare('UPDATE book_download_members SET position=? WHERE follow=? AND work=?').run(position, group.id, work);
+      const title = (() => { try { return JSON.parse(db.prepare('SELECT book FROM book_download_works WHERE id=?').get(work)?.book || '{}').title; } catch { return null; } })() || work;
+      log.run(group.id, group.name, 'edited', `${title}: ${hasExtra ? (extra ? `set aside (${extra})` : 'put back on the list') : ''}${hasExtra && hasPosition ? ', ' : ''}${hasPosition ? `number ${position ?? 'none'}` : ''}, by hand.`, Date.now());
+    })();
+    return { ok: true };
+  }));
   app.delete(api+'/:id', access, handle(req => {
     db.transaction(() => {
       const group = follows.get(req.params.id);
       if (group) log.run(group.id,group.name,'unfollowed','Stopped following '+group.kind+'.',Date.now());
       db.prepare('DELETE FROM book_download_members WHERE follow=?').run(req.params.id);
       db.prepare('DELETE FROM book_download_follow_aliases WHERE follow=?').run(req.params.id);
+      db.prepare('DELETE FROM book_download_member_choices WHERE follow=?').run(req.params.id);
       db.prepare('DELETE FROM book_download_follows WHERE id=?').run(req.params.id);
     })();
     return { ok:true };

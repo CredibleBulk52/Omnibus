@@ -18,7 +18,8 @@ async function mount(el) {
 
 test('second opinion: admins only; his review with flags; Apply sends the record edit', async () => {
   const review = { subject: 'record', id: 'b1', verdict: 'problem', summary: 'Well, actually… book three.', at: '2026-12-05T10:00:00Z',
-    flags: [{ target: 'seriesIndex', label: 'Wrong number', note: 'It is book 3.', suggested: '3', fix: { seriesList: [{ name: 'Children of Time', position: '3', main: true }] } }, { target: 'other', label: 'Cover', note: 'Odd cover.' }] };
+    flags: [{ target: 'seriesIndex', label: 'Wrong number', note: 'It is book 3.', suggested: '3', fix: { method: 'PUT', url: '/api/admin/bookshelf/books/b1', body: { fields: { seriesList: [{ name: 'Children of Time', position: '3', main: true }] } } } },
+      { target: 'other', label: 'Cover', note: 'Odd cover.' }] };
   const calls = stub(url => (url === '/api/books-assistant/status' ? { enabled: true, admin: true, name: 'Mortimer Vellum' } : url.startsWith('/api/books-assistant/review') ? { review } : { ok: true }));
   const applied = [];
   const v = await mount(<SecondOpinion subject="record" id="b1" onApplied={() => applied.push(1)} />);
@@ -51,5 +52,20 @@ test('a proposed shelf saves the library books and the gaps, then opens', async 
   expect(saved).toEqual(['sh1']);
   await act(async () => v.host.querySelector('.bks-as-shelf-foot button').click());
   expect(went).toEqual(['/books/shelves/sh1']);
+  v.done();
+});
+
+test('a follow\'s flags change the list: the fix the server built, with its label', async () => {
+  const review = { subject: 'follow', id: 'f1', verdict: 'problem', summary: 'Hm.', at: '2026-12-05T10:00:00Z',
+    flags: [{ target: 'm4', label: 'Restore book #4', note: 'The fourth novel.', fix: { method: 'POST', url: '/api/book-downloads/monitor/f1/members/m4', body: { extra: null }, label: 'Put back on the list' } }] };
+  const calls = stub(url => (url === '/api/books-assistant/status' ? { enabled: true, admin: true, name: 'Mortimer Vellum' } : url.startsWith('/api/books-assistant/review') ? { review } : { ok: true }));
+  const applied = [];
+  const v = await mount(<SecondOpinion subject="follow" id="f1" nameOf={t => (t === 'm4' ? '#4 · The Shadow Rising' : t)} onApplied={() => applied.push(1)} />);
+  expect(v.host.querySelector('.bks-so-flags strong').textContent).toBe('#4 · The Shadow Rising');
+  const btn = v.host.querySelector('.bks-so-flags button');
+  expect(btn.textContent).toBe('Put back on the list');
+  await act(async () => btn.click());
+  expect(calls.at(-1)).toEqual(['/api/book-downloads/monitor/f1/members/m4', 'POST', { extra: null }]);
+  expect(applied).toHaveLength(1);
   v.done();
 });
