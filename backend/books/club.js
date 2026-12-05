@@ -141,7 +141,8 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   const settings = () => ({
     name: getSetting('book_club_name') || 'Book Club',
     place: getSetting('book_club_place') || '',
-    poolLimit: Math.max(1, Math.min(20, Number(getSetting('book_club_pool_limit')) || 3)),
+    // Books each member may have in the pool; '0' stored = no limit (null), 2026-12-05.
+    poolLimit: getSetting('book_club_pool_limit') === '0' ? null : Math.max(1, Math.min(20, Number(getSetting('book_club_pool_limit')) || 3)),
     method: METHODS.includes(getSetting('book_club_method')) && getSetting('book_club_method') !== 'host' ? getSetting('book_club_method') : 'wheel',
     plan: getSetting('book_club_plan') === '1',   // the reading plan (stage 2): off by default
     weighting: WEIGHTINGS.includes(getSetting('book_club_weighting')) ? getSetting('book_club_weighting') : 'equal',
@@ -474,7 +475,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const b = req.body || {};
     if (b.name !== undefined) setSetting('book_club_name', String(b.name || '').trim().slice(0, 80) || 'Book Club');
     if (b.place !== undefined) { const p = String(b.place || '').trim().slice(0, 500); if (p && /^[a-z]+:/i.test(p) && !/^https?:\/\//i.test(p)) throw fail('A place, or a link starting with https://'); setSetting('book_club_place', p); }
-    if (b.poolLimit !== undefined) { const n = Number(b.poolLimit); if (!Number.isInteger(n) || n < 1 || n > 20) throw fail('Between 1 and 20 books each.'); setSetting('book_club_pool_limit', String(n)); }
+    if (b.poolLimit !== undefined) { const n = b.poolLimit === null ? 0 : Number(b.poolLimit); if (!Number.isInteger(n) || n < 0 || n > 20) throw fail('Between 1 and 20 books each, or no limit.'); setSetting('book_club_pool_limit', String(n)); }
     if (b.method !== undefined) { if (!['wheel', 'vote'].includes(b.method)) throw fail('The wheel or a vote.'); setSetting('book_club_method', b.method); }
     if (b.plan !== undefined) setSetting('book_club_plan', b.plan ? '1' : '0');
     if (b.weighting !== undefined) { if (!WEIGHTINGS.includes(b.weighting)) throw fail('Equal slices, a fair share per member, or seconds.'); setSetting('book_club_weighting', b.weighting); }
@@ -488,7 +489,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     mustBeMember(user);
     const mine = db.prepare("SELECT COUNT(*) AS n FROM book_club_pool WHERE status = 'pool' AND nominated_by = ?").get(user).n;
     const limit = settings().poolLimit;
-    if (mine >= limit && !isHost(req)) throw fail(`You have ${mine} book${mine === 1 ? '' : 's'} in the pool already (the limit is ${limit}). Withdraw one to nominate another.`, 409);
+    if (limit != null && mine >= limit && !isHost(req)) throw fail(`You have ${mine} book${mine === 1 ? '' : 's'} in the pool already (the limit is ${limit}). Withdraw one to nominate another.`, 409);
     const pitch = String(b.pitch || '').trim().slice(0, 400) || null;
     let bookId = null, wanted = null, key;
     if (b.bookId) {

@@ -60,7 +60,13 @@
 .bks-dc-done { margin: 0; padding: 8px 12px; border-radius: 4px; background: #8a6a3422; font-size: 14px; }
 .bks-dc-done a, .bks-dc-hc { color: #7a2f28; }
 .bks-dc-error { margin: 0; color: #9a2c22; font-size: 13px; }
-.bks-dc-hc { display: inline-block; margin-top: 14px; font-size: 13px; }
+.bks-dc-hc { display: inline-block; margin-top: 14px; font: 600 14px var(--bk-sans); text-decoration: underline; text-underline-offset: 3px; }
+.bks-dc-card a.bks-dc-hc { color: #6b231c; }
+.bks-dc-card a.bks-dc-hc:hover, .bks-dc-card a.bks-dc-hc:focus-visible { color: #3d120d; }
+/* Nominate for the book club, on the paper card: dark ink, outlined (gold on cream was too faint, user 2026-12-05). */
+.bks-dc-club .bks-linkbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 14px; border: 1px solid #6b231c88; border-radius: 6px;
+  background: #fff8; color: #5a1e18; font: 600 14px var(--bk-sans); text-decoration: none; }
+.bks-dc-club .bks-linkbtn:hover, .bks-dc-club .bks-linkbtn:focus-visible { background: #fffc; border-color: #6b231c; color: #3d120d; }
 @media (max-width: 560px) {
   .bks-dc-card { grid-template-columns: minmax(0, 1fr); padding: 22px 18px; }
   .bks-dc-card-cover { width: 120px; }

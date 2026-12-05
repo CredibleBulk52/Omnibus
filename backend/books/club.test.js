@@ -256,3 +256,14 @@ test('weighting (optional; equal by default): a fair share per member, seconds, 
   assert.equal(r.body.current.entry.title, 'Middlemarch');
   void vk; void tick;
 });
+
+test('pool limit: no limit when the host says so', async t => {
+  const { call } = setup(t);
+  assert.equal((await call('root', '/settings', 'PUT', { poolLimit: 1 })).body.club.poolLimit, 1);
+  await call('ann', '/pool', 'POST', { bookId: 'd' });
+  assert.equal((await call('ann', '/pool', 'POST', { bookId: 'h' })).status, 409);
+  assert.equal((await call('root', '/settings', 'PUT', { poolLimit: null })).body.club.poolLimit, null);
+  assert.equal((await call('ann', '/pool', 'POST', { bookId: 'h' })).status, 200);
+  assert.equal((await call('ann', '/pool', 'POST', { bookId: 'm' })).status, 200);
+  assert.equal((await call('root', '/settings', 'PUT', { poolLimit: 21 })).status, 400);
+});

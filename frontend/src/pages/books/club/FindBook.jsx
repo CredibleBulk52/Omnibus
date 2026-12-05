@@ -77,7 +77,7 @@ export default function FindBook({ pool, left, onClose }) {
           <button type="button" className="bks-iconbtn" aria-label="Close" onClick={onClose}>×</button>
         </header>
         <input type="search" className="bkc-find-input" value={q} onChange={e => setQ(e.target.value)} placeholder="Title, author or series" aria-label="Search for a book" />
-        <p className="bks-note">{full ? 'Your share of the pool is full. Withdraw a book to nominate another.' : `You can nominate ${left} more.`}</p>
+        <p className="bks-note">{full ? 'Your share of the pool is full. Withdraw a book to nominate another.' : left === Infinity ? 'Nominate as many as you like.' : `You can nominate ${left} more.`}</p>
         <div className="bkc-find-results" aria-live="polite" aria-busy={busy}>
           {!found ? (q.trim().length >= 2 ? <p className="bks-note">Searching…</p> : null) : <>
             <h3 className="bkc-find-h">In the library</h3>

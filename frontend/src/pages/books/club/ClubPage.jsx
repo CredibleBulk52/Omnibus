@@ -90,10 +90,10 @@ export default function ClubPage({ canDownload: allowed = false }) {
       <section className="bkc-section" aria-labelledby="bkc-pool">
         <header className="bkc-section-head">
           <h2 className="bks-h2" id="bkc-pool">The pool <small>{pool.length} book{pool.length === 1 ? '' : 's'}</small></h2>
-          <p className="bks-note">Nominate from a book’s ⋮ menu or its page, or from <Link to="/books/discover">Discover</Link>. You have {me.nominations} of {club.poolLimit}.{club.weighting === 'seconds' ? ' Second the books you would like to read: each second makes a book’s slice of the wheel bigger.' : ''}</p>
+          <p className="bks-note">Nominate from a book’s ⋮ menu or its page, or from <Link to="/books/discover">Discover</Link>. {club.poolLimit == null ? `You have ${me.nominations} in the pool.` : `You have ${me.nominations} of ${club.poolLimit}.`}{club.weighting === 'seconds' ? ' Second the books you would like to read: each second makes a book’s slice of the wheel bigger.' : ''}</p>
           {me.member && <p><button type="button" className="bks-btn bks-btn-primary bkc-find-btn" onClick={() => setFinding(true)}>Find a book to nominate</button></p>}
         </header>
-        {finding && <FindBook pool={pool} left={club.poolLimit - me.nominations} onClose={() => setFinding(false)} />}
+        {finding && <FindBook pool={pool} left={club.poolLimit == null ? Infinity : club.poolLimit - me.nominations} onClose={() => setFinding(false)} />}
         {pool.length === 0 ? <p className="bkc-empty">The pool is empty. Nominate a book you would like the club to read.</p> : (
           <ol className="bkc-pool">{pool.map(e => <li key={e.id} className={e.unavailable ? 'is-unavailable' : ''}>
             <EntryCover entry={e} onOpen={setOpenCard} />
@@ -337,7 +337,7 @@ function ClubSettings({ club, onSaved }) {
   useEffect(() => { if (open) setForm(club); }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
   async function save(e) {
     e.preventDefault(); setError('');
-    try { await clubSend('/api/bookshelf/club/settings', { name: form.name, place: form.place, poolLimit: Number(form.poolLimit), method: form.method, plan: !!form.plan, weighting: form.weighting || 'equal', voteSettle: form.voteSettle || 'top' }, 'PUT'); setOpen(false); onSaved(); }
+    try { await clubSend('/api/bookshelf/club/settings', { name: form.name, place: form.place, poolLimit: form.poolLimit == null ? null : Number(form.poolLimit), method: form.method, plan: !!form.plan, weighting: form.weighting || 'equal', voteSettle: form.voteSettle || 'top' }, 'PUT'); setOpen(false); onSaved(); }
     catch (e2) { setError(e2.message); }
   }
   return <div className="bkc-settings-wrap">
@@ -345,7 +345,9 @@ function ClubSettings({ club, onSaved }) {
     {open && <form className="bkc-panel bkc-settings bkc-form" onSubmit={save}>
       <label className="bkc-field"><span>Club name</span><input value={form.name} maxLength={80} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
       <label className="bkc-field"><span>Where you meet <small>(your Discord link)</small></span><input value={form.place} maxLength={500} placeholder="https://discord.gg/…" onChange={e => setForm(f => ({ ...f, place: e.target.value }))} /></label>
-      <label className="bkc-field"><span>Books each member may have in the pool</span><input type="number" min={1} max={20} value={form.poolLimit} onChange={e => setForm(f => ({ ...f, poolLimit: e.target.value }))} /></label>
+      <div className="bkc-field"><span>Books each member may have in the pool</span>
+        <span className="bkc-limit">{form.poolLimit != null && <input type="number" min={1} max={20} value={form.poolLimit} aria-label="Books each member may have in the pool" onChange={e => setForm(f => ({ ...f, poolLimit: e.target.value }))} />}
+          <label className="bkc-check-inline"><input type="checkbox" checked={form.poolLimit == null} onChange={e => setForm(f => ({ ...f, poolLimit: e.target.checked ? null : 3 }))} /> No limit</label></span></div>
       <label className="bkc-field"><span>Choose books with</span><select value={form.method} onChange={e => setForm(f => ({ ...f, method: e.target.value }))}><option value="wheel">The wheel</option><option value="vote">A vote</option></select></label>
       <label className="bkc-field"><span>The wheel’s slices <small>(the host can change it for each spin)</small></span><select value={form.weighting || 'equal'} onChange={e => setForm(f => ({ ...f, weighting: e.target.value }))}>
         <option value="equal">Equal</option><option value="fair">A fair share per member</option><option value="seconds">Bigger with each second (members can second books)</option></select></label>

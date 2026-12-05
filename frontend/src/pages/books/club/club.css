@@ -102,7 +102,7 @@ a.bkc-read-title:hover { color: var(--bk-accent-hi); }
 .bkc-past { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .bkc-past li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; }
 .bkc-past small { display: block; color: var(--bk-muted); }
-.bks-dc-club { margin: 6px 0 0; }
+.bks-dc-club { margin: 10px 0 0; }
 
 /* Books Home */
 .bkc-home { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 16px; align-items: center; margin: 0 0 26px; padding: 16px 18px; border-radius: 12px;
@@ -206,3 +206,9 @@ a.bkc-read-title:hover { color: var(--bk-accent-hi); }
 .bkc-shares li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bkc-shares li b { font-weight: 600; color: var(--bk-accent); font-variant-numeric: tabular-nums; }
 .bkc-second.is-on { color: var(--bk-accent); }
+
+/* Pool limit, or none. */
+.bkc-limit { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.bkc-limit input[type=number] { width: 90px; }
+.bkc-check-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.bkc-limit .bkc-check-inline input { width: auto; padding: 0; }
