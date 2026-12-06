@@ -36,7 +36,7 @@ test('compact connections preserves fields, every service test, and excludes AI 
 });
 
 // One card per download client (2026-12-05): the Books category sits on the SABnzbd and qBittorrent cards (saved through
-// the ebook route), the client's Test checks Books too, and audiobooks show as coming.
+// the ebook route), the client's Test checks Books too, and the audiobook categories are there (2026-12-06).
 test('client cards hold every kind\'s category, save Books through the ebook route and test Books', async () => {
  const api='/api/settings/ebook-downloads';
  const fields=Object.fromEntries(['sab_category','qbt_category','sab_client_dir','qbt_client_dir','libgen_url','aa_url','client_cleanup'].map(key => ['books_'+key,{value:'',source:'Default'}]));
@@ -57,7 +57,9 @@ test('client cards hold every kind\'s category, save Books through the ebook rou
  expect(input.value).toBe('books');
  expect(host.querySelector('#cat-qbittorrent_category').value).toBe('manga');
  expect(host.querySelector('#cat-sabnzbd_manga_category').placeholder).toBe('same as comics');
- expect([...host.querySelectorAll('[aria-label="Audiobooks category"]')].map(i=>i.disabled)).toEqual([true,true]);
+ // Audiobook categories (2026-12-06): saved with the ebook settings, like Books.
+ expect(host.querySelector('#cat-books_sab_audio_category')).not.toBeNull();
+ expect(host.querySelector('#cat-books_qbt_audio_category').placeholder).toBe('audiobooks');
  expect(host.querySelector('#connection-books_qbt_client_dir')).toBeNull();
  expect(host.querySelector('#connection-books_aa_url')).not.toBeNull();
  expect(host.textContent).toContain('Settings › Folders');

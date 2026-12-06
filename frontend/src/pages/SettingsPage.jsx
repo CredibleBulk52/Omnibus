@@ -723,7 +723,7 @@ export function ConnectionsSection({ compact = false } = {}) {
           {catRow('Comics', 'sabnzbd_category', 'comics')}
           {catRow('Manga', 'sabnzbd_manga_category', 'same as comics')}
           {catRow('Books', 'books_sab_category', 'books', true)}
-          {catRow('Audiobooks', null)}
+          {catRow('Audiobooks', 'books_sab_audio_category', 'audiobooks', true)}
           <p className="form-hint">Each category must exist in SABnzbd (Config › Categories). Folders: <FoldersLink />.</p>
           {clientTest('sab')}
         </div>
@@ -754,7 +754,7 @@ export function ConnectionsSection({ compact = false } = {}) {
           {catRow('Comics', 'qbittorrent_comic_category', 'comics')}
           {catRow('Manga', 'qbittorrent_category', 'manga')}
           {catRow('Books', 'books_qbt_category', 'books', true)}
-          {catRow('Audiobooks', null)}
+          {catRow('Audiobooks', 'books_qbt_audio_category', 'audiobooks', true)}
           <p className="form-hint">Each category must exist in qBittorrent (right-click Categories › Add). Folders: <FoldersLink />.</p>
           {clientTest('qbt')}
         </div>

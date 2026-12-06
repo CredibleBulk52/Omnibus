@@ -19,7 +19,7 @@ function separateLists(a, b) {
   return (LIST_WORDS.test(x) || LIST_WORDS.test(y)) && nameWords(x) !== nameWords(y);
 }
 
-function registerMonitoring({ app, access, db, handle, fault, source, catalog, owned, add, startWorker, defaultLanguage = () => 'en' }) {
+function registerMonitoring({ app, access, db, handle, fault, source, catalog, owned, add, startWorker, defaultLanguage = () => 'en', asAudio = b => ({ ...b, id: b.id + '~audio', work: b.id, format: 'audio' }) }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_follows (
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, external TEXT NOT NULL, name TEXT NOT NULL,
@@ -41,6 +41,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   // The language wanted of a followed series or author (2026-12-02, releaseLanguage.js): a code, 'any', or empty for
   // the default in Settings › Ebook downloads.
   if (!db.prepare('PRAGMA table_info(book_download_follows)').all().some(c => c.name === 'language')) db.exec('ALTER TABLE book_download_follows ADD COLUMN language TEXT');
+  // What a follow wants of each book (2026-12-06, audiobooks): 'ebook' (the default), 'audio' or 'ebook,audio'. Fill
+  // missing and Want selected ask each time (the follow's choice preselected).
+  if (!db.prepare('PRAGMA table_info(book_download_follows)').all().some(c => c.name === 'formats')) db.exec("ALTER TABLE book_download_follows ADD COLUMN formats TEXT NOT NULL DEFAULT 'ebook'");
   if (!db.prepare('PRAGMA table_info(book_download_follows)').all().some(c => c.name === 'image')) {
     db.exec('ALTER TABLE book_download_follows ADD COLUMN image TEXT');
     db.exec('UPDATE book_download_follows SET due=0');
@@ -56,8 +59,8 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   const choiceOf = db.prepare('SELECT * FROM book_download_member_choices WHERE follow=? AND work=?');
   const log = db.prepare('INSERT INTO book_download_events(wanted,title,status,message,at) VALUES (?,?,?,?,?)');
   const follows = db.prepare('SELECT * FROM book_download_follows WHERE id=?');
-  const memberList = db.prepare(`SELECT m.*,w.book,NULLIF(j.status,'imported') AS status FROM book_download_members m
-    JOIN book_download_works w ON w.id=m.work LEFT JOIN book_download_wanted j ON j.id=m.work
+  const memberList = db.prepare(`SELECT m.*,w.book,NULLIF(j.status,'imported') AS status,NULLIF(ja.status,'imported') AS audio_status FROM book_download_members m
+    JOIN book_download_works w ON w.id=m.work LEFT JOIN book_download_wanted j ON j.id=m.work LEFT JOIN book_download_wanted ja ON ja.id=m.work || '~audio'
     WHERE follow=? ORDER BY position IS NULL,position,released IS NULL,released,json_extract(w.book,'$.title')`);
   const pending = new Set(), searchHits = new Map();
   const kindOf = kind => {
@@ -97,8 +100,19 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     }
     return null;
   }
-  function enqueue(group, book, released) {
-    if (!owned(book)) add(book, group.id, group.name, released);
+  const formatsOf = v => { const f = String(v || 'ebook').split(',').filter(x => ['ebook', 'audio'].includes(x)); return f.length ? [...new Set(f)] : ['ebook']; };
+  const checkFormats = v => {
+    if (v == null) return null;
+    const list = Array.isArray(v) ? v.map(String) : String(v).split(',');
+    if (!list.length || list.some(x => !['ebook', 'audio'].includes(x))) throw fault('Choose ebook, audiobook or both.', 400);
+    return [...new Set(list)];
+  };
+  // formats: what to want of it (the follow's own unless asked).
+  function enqueue(group, book, released, formats = formatsOf(group.formats)) {
+    for (const f of formats) {
+      const wanted = f === 'audio' ? asAudio(book) : book;
+      if (!owned(wanted)) add(wanted, group.id, group.name, released);
+    }
     db.prepare('UPDATE book_download_members SET handled=1 WHERE follow=? AND work=?').run(group.id, book.id);
   }
   async function refresh(id) {
@@ -287,20 +301,22 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   // A follow's books with what the library has of them (the same rows as the Downloads page).
   const membersOf = id => memberList.all(id).map(row => {
     const book = JSON.parse(row.book);
-    return { ...book, work: row.work, position: row.position, released: row.released, owned: owned(book), status: row.status, upcoming: row.released > today(), extra: row.extra || null };
+    return { ...book, work: row.work, position: row.position, released: row.released, owned: owned(book), status: row.status, upcoming: row.released > today(), extra: row.extra || null,
+      ownedAudio: owned(asAudio(book)), audioStatus: row.audio_status || null };
   });
-  const fillOne = (id, work) => {
+  const fillOne = (id, work, formats) => {
     const group = requireFollow(id);
     const row = memberList.all(id).find(r => r.work === work);
     if (!row) throw fault('That book is not in the followed series.',404);
     if (row.extra === 'Not published yet') throw fault('That book is not published yet, so there is nothing real to download.',400);
-    enqueue(group, JSON.parse(row.book), row.released);
+    enqueue(group, JSON.parse(row.book), row.released, checkFormats(formats) || undefined);
   };
   app.get(api+'/:id/books', access, handle(req => {
     requireFollow(req.params.id);
     return memberList.all(req.params.id).map(row => {
       const book = JSON.parse(row.book);
-      return { ...book, position:row.position, released:row.released, owned:owned(book), status:row.status, upcoming:row.released > today(), extra:row.extra || null };
+      return { ...book, position:row.position, released:row.released, owned:owned(book), status:row.status, upcoming:row.released > today(), extra:row.extra || null,
+        ownedAudio:owned(asAudio(book)), audioStatus:row.audio_status || null };
     });
   }));
   app.post(api+'/:id/refresh', access, handle(async req => { await refresh(req.params.id); return { ok:true }; }));
@@ -321,15 +337,23 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
       AND id IN (SELECT work FROM book_download_reasons WHERE origin=?)`).run(req.params.id);
     return { ok:true, language };
   }));
+  // What a follow wants of its books from now on (new releases; preselected in Fill missing).
+  app.post(api+'/:id/formats', access, handle(req => {
+    requireFollow(req.params.id);
+    const formats = checkFormats(req.body?.formats);
+    if (!formats) throw fault('Choose ebook, audiobook or both.', 400);
+    db.prepare('UPDATE book_download_follows SET formats=? WHERE id=?').run(formats.join(','), req.params.id);
+    return { ok:true, formats };
+  }));
   app.post(api+'/:id/fill', access, handle(req => {
     const group = requireFollow(req.params.id);
-    const ids = req.body?.ids;
+    const ids = req.body?.ids, formats = checkFormats(req.body?.formats) || undefined;
     if (ids !== 'all' && !Array.isArray(ids)) throw fault('Choose books to add.',400);
     const selected = new Set(Array.isArray(ids) ? ids : []);
     db.transaction(() => {
       for (const row of memberList.all(group.id)) {
         if (ids === 'all' ? row.released > today() || !!row.extra : !selected.has(row.work)) continue;
-        enqueue(group,JSON.parse(row.book),row.released);
+        enqueue(group,JSON.parse(row.book),row.released,formats);
       }
     })();
     return { ok:true };

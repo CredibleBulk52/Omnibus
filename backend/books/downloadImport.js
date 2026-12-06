@@ -17,8 +17,9 @@ function inside(root, file) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-async function completedPath(protocol, reported, env = process.env, getSetting) {
-  const { client, mount } = bookMapping(protocol, getSetting, env);
+async function completedPath(protocol, reported, env = process.env, getSetting, kind = 'ebook') {
+  const { client, mount } = bookMapping(protocol, getSetting, env, kind);
+  if (!mount) throw Error('Choose where Omnibus reads finished audiobook downloads in Settings › Folders.');
   const prefix = client.replace(/\\/g, '/').replace(/\/+$/, '');
   const clientPath = String(reported || '').replace(/\\/g, '/');
   if (!clientPath.startsWith(prefix + '/') || clientPath.split('/').includes('..')) throw Error('The client path is outside its configured completed books folder.');

@@ -62,16 +62,27 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     } catch (e) { setError(e.message); } finally { setWorking(false); }
   }
   const button = (text,fn,disabled=false) => <button type="button" className="bks-btn" onClick={fn} disabled={working || disabled}>{text}</button>;
-  const fill = ids => action('/'+open+'/fill',{ids},() => setSelected([]));
+  // What this follow wants of its books (2026-12-06): ebook, audiobook or both; new releases follow it, and Fill missing
+  // and Want selected use it (the menu beside them).
+  const formats = String(current?.formats || 'ebook').split(',');
+  const wantsAudio = formats.includes('audio'), wantsEbook = formats.includes('ebook');
+  const lacking = b => (wantsEbook && !b.owned && !b.status) || (wantsAudio && !b.ownedAudio && !b.audioStatus);
+  const fill = ids => action('/'+open+'/fill',{ids,formats},() => setSelected([]));
+  const what = wantsAudio && wantsEbook ? 'ebooks and audiobooks' : wantsAudio ? 'audiobooks' : 'titles';
   async function fillAll() {
-    const count = books?.filter(b => !b.owned && !b.status && !b.upcoming && !b.extra).length || 0;
-    if (count && await confirm({title:'Fill missing books?',message:'Add '+count+' missing titles from '+current.name+' to Wanted?',confirmLabel:'Add missing books'})) await fill('all');
+    const count = books?.filter(b => lacking(b) && !b.upcoming && !b.extra).length || 0;
+    if (count && await confirm({title:'Fill missing books?',message:'Add '+count+' missing '+what+' from '+current.name+' to Wanted?',confirmLabel:'Add missing books'})) await fill('all');
   }
   async function unfollow(group) {
     if (await confirm({title:'Stop following '+group.name+'?',message:'Existing book requests stay in Wanted.',confirmLabel:'Unfollow',danger:true}))
       await action('/'+group.id,null,() => expand(null),'DELETE');
   }
   const state = b => b.owned ? 'Owned' : b.status ? 'Requested' : b.upcoming ? 'Upcoming' : 'Missing';
+  // The Show menu, over the formats wanted.
+  const shows = (b, f) => f === 'Upcoming' ? b.upcoming : f === 'Missing' ? lacking(b) && !b.upcoming
+    : f === 'Requested' ? (wantsEbook && !!b.status) || (wantsAudio && !!b.audioStatus)
+    : f === 'Owned' ? (!wantsEbook || !!b.owned) && (!wantsAudio || !!b.ownedAudio) : true;
+  const audioState = b => b.ownedAudio ? 'Owned' : b.audioStatus ? 'Requested' : b.upcoming ? 'Upcoming' : 'Missing';
   return <section aria-label={kind === 'series' ? 'Monitored series' : 'Monitored authors'}>
     {error && <BkError>{error}</BkError>}
     {finding && <section className="bks-dl-picker"><form className="bks-dl-search" onSubmit={search}>
@@ -111,8 +122,11 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
           {!books ? <BkLoading /> : books.length ? <>
             <div className="bks-dl-actions"><label>Show <select value={filter} onChange={e => setFilter(e.target.value)}>
               {['All','Owned','Missing','Upcoming','Requested'].map(x => <option key={x}>{x}</option>)}</select></label>
+              <label>Want <select value={formats.join(',')} disabled={working} aria-label={'What to want of '+g.name}
+                onChange={e => action('/'+g.id+'/formats',{formats:e.target.value.split(',')})}>
+                <option value="ebook">Ebooks</option><option value="audio">Audiobooks</option><option value="ebook,audio">Both</option></select></label>
               {button('Want selected'+(selected.length ? ' ('+selected.length+')' : ''),() => fill(selected),!selected.length)}
-              {button('Fill missing',fillAll,!books.some(b => state(b)==='Missing' && !b.extra))}
+              {button('Fill missing',fillAll,!books.some(b => lacking(b) && !b.upcoming && !b.extra))}
               {books.some(b => b.extra) && <label><input type="checkbox" checked={extras} onChange={e => setExtras(e.target.checked)} /> Show extras ({books.filter(b => b.extra).length})</label>}</div>
             {kind === 'series' && !extras && (gaps => gaps.length > 3
               // Many numbers (user, Dune: a line for each filled the page): one line for all of them.
@@ -120,8 +134,8 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
               : gaps.map(gap => <p className="bks-dl-gap" key={gap.number}>
                 #{gap.number} is listed only as {gap.books.length === 1 ? 'a record' : 'records'} set aside as extras: {gap.books.slice(0, 3).map(b => '“' + b.title + '” (' + b.extra + ')').join(', ')}{gap.books.length > 3 ? ', …' : ''}.
                 {' '}Tick Show extras to see or pick {gap.books.length === 1 ? 'it' : 'one'}.</p>))(numbersOnlyInExtras(books))}
-            <ul className="bks-dl-list">{books.filter(b => (extras || !b.extra) && (filter==='All' || (filter==='Upcoming' ? b.upcoming : state(b)===filter))).map(b =>
-              <li className="bks-dl-release bks-dl-member" key={b.id}><input type="checkbox" aria-label={'Select '+b.title} disabled={!!b.owned || !!b.status}
+            <ul className="bks-dl-list">{books.filter(b => (extras || !b.extra) && (filter==='All' || shows(b, filter))).map(b =>
+              <li className="bks-dl-release bks-dl-member" key={b.id}><input type="checkbox" aria-label={'Select '+b.title} disabled={!lacking(b)}
                 checked={selected.includes(b.id)} onChange={e => setSelected(old => e.target.checked ? [...old,b.id] : old.filter(id => id!==b.id))} />
                 <span className="bks-dl-jacket bks-dl-thumb" aria-hidden="true">{b.cover && <img src={b.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}</span>
                 <div className="bks-dl-copy">
@@ -129,7 +143,8 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
                     {b.position != null && '#'+b.position+' · '}{b.title}</button>{b.extra && <small className="bks-dl-extra">{b.extra}</small>}
                   {about===b.id && <p className="bks-dl-about">{b.description || 'No description from Hardcover yet.'}</p>}
                 </div>
-                <span className="bks-dl-state">{b.released && b.released+' · '}{b.owned ? <Link to={'/books/book/'+encodeURIComponent(b.owned)}>Owned</Link> : state(b)}</span></li>)}</ul>
+                <span className="bks-dl-state">{b.released && b.released+' · '}{wantsEbook && (b.owned ? <Link to={'/books/book/'+encodeURIComponent(b.owned)}>Owned</Link> : state(b))}
+                  {wantsAudio && <>{wantsEbook && ' · '}<span className="bks-dl-audio-state">Audiobook: {b.ownedAudio ? <Link to={'/books/book/'+encodeURIComponent(b.ownedAudio)}>Owned</Link> : audioState(b)}</span></>}</span></li>)}</ul>
           </> : <BkEmpty title={g.checked ? 'No books listed yet' : 'Bibliography pending'} />}</div>}</li>)}</ul>}
   </section>;
 }

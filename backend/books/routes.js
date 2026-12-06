@@ -58,7 +58,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   require('./readerRoutes').registerReaderRoutes({ app, db, requireAuth, getRoot, logger });
   // The audiobook player (listenRoutes.js, 2026-12-06): the listener's place and the parts, streamed.
   require('./listenRoutes').registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger });
-  const downloads = require('./downloadRoutes').registerBookDownloads({ app, db, metadata, scanner, getRoot, getSetting, logger,
+  const downloads = require('./downloadRoutes').registerBookDownloads({ app, db, metadata, scanner, getRoot, getSetting, logger, getAudioRoot, audioScanner,
     access: deps.requireDownloadAccess || requireAdmin, logAccess: requireAdmin, qbtLogin: deps.qbtLogin });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };

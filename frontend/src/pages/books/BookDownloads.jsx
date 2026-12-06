@@ -215,7 +215,7 @@ export default function BookDownloads() {
         headers: { 'Content-Type': 'application/json' }, body: browserChoice ? JSON.stringify(browserChoice) : release ? JSON.stringify({ release }) : undefined });
       sequence.current++; setPicker(null); await refresh(); setTab(queueStates.includes(result.status) || (action === 'retry' && queueStates.includes(byId.get(book.id)?.status)) ? 'Queue' : 'Wanted');
       const feedback = { want: 'Added to Wanted', grab: 'Release selected', retry: 'Check queued', remove: 'Request removed', 'confirm-file':'Confirmed file queued for import', reject:'Release rejected' };
-      setNotice(feedback[action] + ' · ' + book.title);
+      setNotice(feedback[action] + ' · ' + book.title + (book.format === 'audio' ? ' (audiobook)' : ''));
     } catch (err) { setError(err.message); }
     finally { setWorking(false); }
   }
@@ -259,7 +259,7 @@ export default function BookDownloads() {
   function releasePicker(book) {
     if (picker?.book.id !== book.id) return null;
     return <section className="bks-dl-picker" aria-label={'Releases for ' + book.title}>
-      <div className="bks-dl-subhead"><h3>Releases for {book.title}</h3>{button('Close', () => { sequence.current++; setPicker(null); })}</div>
+      <div className="bks-dl-subhead"><h3>{book.format === 'audio' ? 'Audiobook releases' : 'Releases'} for {book.title}</h3>{button('Close', () => { sequence.current++; setPicker(null); })}</div>
       {picker.warnings?.map(warning => <p key={warning} className="bks-dl-doubt" role="status">{warning}</p>)}
       {picker.info && <div className="bks-dl-actions bks-dl-language"><label>Language <select value={picker.language || ''} disabled={working} onChange={e => pickLanguage(book, e.target.value)}>
         {picker.info.options.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}<option value="any">Any language</option></select></label>
@@ -329,11 +329,18 @@ export default function BookDownloads() {
       {isAdmin() && <Link className="bks-back" to="/books/settings?group=connections">Connection settings</Link>}
       {searching && <BkLoading label="Searching Hardcover…" />}
       {hits && (hits.length ? <ul className="bks-dl-list">{hits.map(book => {
+        // The ebook and the audiobook are wanted apart (2026-12-06): each its own state and buttons.
+        const audio = { ...book, id: book.id + '~audio', work: book.id, format: 'audio' };
         const job = byId.get(book.id), libraryId = book.owned || job?.book_id;
+        const ajob = byId.get(audio.id), audioId = book.ownedAudio || ajob?.book_id;
         return <li key={book.id}><div className="bks-dl-row"><Jacket book={book} /><div className="bks-dl-copy"><strong>{book.title}</strong><small>{[book.position != null && '#' + book.position, book.authors.join(', '), book.year, book.publisher, book.language && (LANGUAGE_NAME[book.language] || book.language)].filter(Boolean).join(' · ')}</small></div>
-          <div className="bks-dl-actions">{libraryId ? view(libraryId) : job ? <span>{labels[job.status]}</span> :
-            <>{button('Want book', () => act(book, 'want'), true)}{button('Releases', () => openPicker(book))}</>}</div></div>
-          {!job && releasePicker(book)}</li>;
+          <div className="bks-dl-formats">
+            <div className="bks-dl-actions"><span className="bks-dl-format">Ebook</span>{libraryId ? view(libraryId) : job ? <span>{labels[job.status]}</span> :
+              <>{button('Want ebook', () => act(book, 'want'), true)}{button('Releases', () => openPicker(book))}</>}</div>
+            <div className="bks-dl-actions"><span className="bks-dl-format">Audiobook</span>{audioId ? (libraryId === audioId ? <span>In your library</span> : view(audioId)) : ajob ? <span>{labels[ajob.status]}</span> :
+              <>{button('Want audiobook', () => act(audio, 'want'))}{button('Releases', () => openPicker(audio))}</>}</div>
+          </div></div>
+          {!job && releasePicker(book)}{!ajob && releasePicker(audio)}</li>;
       })}</ul> : <BkEmpty title="No books found" />)}
     </section>}
     <section aria-label="Book requests">
@@ -352,7 +359,7 @@ export default function BookDownloads() {
         sections.filter(section => section.rows.length).map(section => <section className="bks-dl-section" key={section.title}>
           <h3>{section.title} <small>{section.rows.length}</small></h3>
           <ul className="bks-dl-list">{section.rows.map(job => <li key={job.id} id={'request-'+job.id}><div className="bks-dl-job"><Jacket book={job.book} />
-          <div className="bks-dl-copy"><strong>{job.book.title}</strong><small>{job.book.authors.join(', ')}</small>
+          <div className="bks-dl-copy"><strong>{job.book.title}{job.book.format === 'audio' && <span className="bks-dl-format bks-dl-format-audio">Audiobook</span>}</strong><small>{job.book.authors.join(', ')}</small>
             {tab==='Wanted' && job.reasons?.length > 0 && <small className="bks-dl-origin">{job.reasons.join(' · ')}</small>}
             {job.language?.wanted && languages && job.language.wanted !== languages.default && <small className="bks-dl-origin">Wanted in: {languageLabel(job.language.wanted, languages)}</small>}
             {job.release_title && <small className="bks-dl-origin">{tab === 'Wanted' ? 'Last release · ' : ''}{job.evidence?.source || directName[job.protocol] || clientName(job.protocol)} · {job.release_title}</small>}

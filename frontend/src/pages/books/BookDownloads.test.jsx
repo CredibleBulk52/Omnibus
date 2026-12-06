@@ -129,7 +129,7 @@ test('author monitoring leaves the backlist unselected and sends only the chosen
     expect(host.textContent).toContain('Want future releases');
     await act(async () => south.click());
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent.startsWith('Want selected')).click());
-    expect(requests).toEqual([{ids:['work1']}]);
+    expect(requests).toEqual([{ids:['work1'],formats:['ebook']}]);   // ebooks unless the follow wants audiobooks (2026-12-06)
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 

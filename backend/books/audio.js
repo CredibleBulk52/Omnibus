@@ -424,4 +424,4 @@ function createAudioScanner({ db, logger = null, getRoot, probeFile = probe, aft
   return { scan, isRunning: () => !!running, last: () => last };
 }
 
-module.exports = { readAudioLibrary, applyAudio, createAudioScanner, audioOf, attach, detach, reviewList, dismissReview, pictureOf, probe, cleanName, partBase, partNo, ordered };
+module.exports = { readAudioLibrary, applyAudio, createAudioScanner, audioOf, attach, detach, reviewList, dismissReview, pictureOf, probe, cleanName, partBase, partNo, ordered, copyIdFor };

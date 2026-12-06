@@ -13,7 +13,8 @@ function registerBookConnections({ app, db, getSetting, secrets, requireAdmin, q
       fields[key] = { source, configured: !!value };
       if (!secrets.isSecret(key)) fields[key].value = value;
     }
-    return { fields, sab: bookMapping('usenet', getSetting, env), qbt: bookMapping('torrent', getSetting, env) };
+    return { fields, sab: bookMapping('usenet', getSetting, env), qbt: bookMapping('torrent', getSetting, env),
+      sab_audio: bookMapping('usenet', getSetting, env, 'audio'), qbt_audio: bookMapping('torrent', getSetting, env, 'audio') };
   }
   app.get(api, requireAdmin, (req, res) => res.set('Cache-Control', 'no-store').json(describe()));
   const write = db.transaction(entries => {

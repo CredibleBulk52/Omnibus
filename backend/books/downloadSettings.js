@@ -21,6 +21,14 @@ const definitions = {
   // The language of automatic downloads (2026-12-02, releaseLanguage.js): a code, or 'any'. A followed series or
   // author, or one wanted book, may have its own.
   books_download_language: ['en', 'language'],
+  // Audiobook downloads (2026-12-06, claude/BOOKS_AUDIOBOOKS_PLAN.md stage 4): their own category in each client, and
+  // their own completed folders (Settings › Folders), as for ebooks.
+  books_sab_audio_category: ['audiobooks', 'category'],
+  books_sab_audio_client_dir: ['/downloads/audiobooks', 'path'],
+  books_sab_audio_local_dir: ['', 'local'],
+  books_qbt_audio_category: ['audiobooks', 'category'],
+  books_qbt_audio_client_dir: ['/downloads/audiobooks', 'path'],
+  books_qbt_audio_local_dir: ['', 'local'],
 };
 // The folders a chosen download folder may be in: the shared downloads folder and the book download mounts.
 const LOCAL_ROOTS = ['/downloads', '/book-downloads'];
@@ -49,20 +57,22 @@ function autoLocal(client, env = process.env) {
 }
 
 const exists = p => { try { return require('node:fs').statSync(p).isDirectory(); } catch { return false; } };
-function bookMapping(protocol, getSetting, env = process.env) {
+// kind: 'ebook' (the default) or 'audio' (the audiobook category and folders).
+function bookMapping(protocol, getSetting, env = process.env, kind = 'ebook') {
   const type = protocol === 'usenet' ? 'sab' : 'qbt';
-  const prefix = 'books_' + type;
+  const audio = kind === 'audio';
+  const prefix = 'books_' + type + (audio ? '_audio' : '');
   const local = resolveSetting(prefix + '_local_dir', getSetting, env).value;
   const client = resolveSetting(prefix + '_client_dir', getSetting, env).value;
   // A separate ebook mount set up in .env (BOOKS_SAB_HOST_DIR …) still comes first; the worked-out folder only when it is there.
-  const explicitMount = env[prefix.toUpperCase() + '_MOUNT'] || (env[prefix.toUpperCase() + '_HOST_DIR'] ? '/book-downloads/' + type : '');
+  const explicitMount = audio ? '' : env[prefix.toUpperCase() + '_MOUNT'] || (env[prefix.toUpperCase() + '_HOST_DIR'] ? '/book-downloads/' + type : '');
   const guess = !local && !explicitMount ? autoLocal(client, env) : null;
   const auto = guess && exists(guess) ? guess : null;
   return {
     category: resolveSetting(prefix + '_category', getSetting, env).value,
     client,
-    mount: local || explicitMount || auto || '/book-downloads/' + type,
-    host: local || auto ? '' : env[prefix.toUpperCase() + '_HOST_DIR'] || '',
+    mount: local || explicitMount || auto || (audio ? '' : '/book-downloads/' + type),
+    host: local || auto || audio ? '' : env[prefix.toUpperCase() + '_HOST_DIR'] || '',
     chosen: !!local,
     auto: !!auto,
   };

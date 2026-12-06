@@ -13,7 +13,17 @@ const { judgeLanguage, wantedLanguage, languageName, OPTIONS: LANGUAGE_OPTIONS }
 const { createDownloadCatalog } = require('./downloadCatalog');
 const { registerMonitoring } = require('./downloadMonitoring');
 const { createDirect } = require('./downloadDirect');
+const { importAudiobook } = require('./audioImport');
 
+// Audiobooks (2026-12-06; claude/BOOKS_AUDIOBOOKS_PLAN.md stage 4): an audiobook is wanted as a request of its own,
+// beside the ebook's, with the work's id and "~audio" (book.format 'audio', book.work the work's id). It is searched in
+// Prowlarr's audiobook category, sent to each client's audiobook category, and filed into the audiobook folder
+// (audioImport.js); "owned" means the library has an audio copy of the book.
+const AUDIO = '~audio';
+const isAudioId = id => String(id).endsWith(AUDIO);
+const workOf = id => String(id).slice(0, isAudioId(id) ? -AUDIO.length : undefined);
+const asAudio = book => (book.format === 'audio' ? book : { ...book, id: book.id + AUDIO, work: book.id, format: 'audio' });
+const kindOf = book => (book?.format === 'audio' ? 'audio' : 'ebook');
 const minute = 60000;
 const api = '/api/book-downloads';
 const editable = new Set(['wanted', 'review', 'setup', 'import-review','transfer-review','pick-release']);
@@ -30,7 +40,8 @@ function cache() {
 }
 
 function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot, logger = null,
-  clients = createClients(getSetting, qbtLogin), resolvePath = (protocol, file) => completedPath(protocol, file, process.env, getSetting),
+  clients = createClients(getSetting, qbtLogin), resolvePath = (protocol, file, kind) => completedPath(protocol, file, process.env, getSetting, kind),
+  getAudioRoot = () => null, audioScanner = null,
   direct = createDirect({ db, getSetting }), startWorker = true,
   reviewRoot = path.join(path.dirname(process.env.DB_PATH || '/appdata/omnibus.db'),'ebook-import-review') }) {
   db.exec(`
@@ -72,31 +83,36 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }
   const catalog = createDownloadCatalog(db), releases = cache(), busy = new Set();
   const read = id => db.prepare('SELECT * FROM book_download_wanted WHERE id=?').get(id);
-  const ownedById = db.prepare("SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE c.kind='ebook' AND ((i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?)))) LIMIT 1");
-  const ownedByAlias = db.prepare(`SELECT i.book_id FROM book_download_ids a
-    JOIN book_identifiers i ON i.scheme=a.scheme AND i.value=a.value
-    WHERE a.work=? AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=i.book_id AND c.kind='ebook') LIMIT 1`);
-  const ownedByIsbn = db.prepare(`SELECT b.id AS book_id FROM books b WHERE isbn IN (SELECT value FROM json_each(?))
-    AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='ebook') LIMIT 1`);
-  const ownedByTitle = db.prepare(`SELECT b.id,b.title,b.subtitle,p.name,s.name AS series,e.position AS seriesIndex
-    FROM book_credits a JOIN book_people p ON p.id=a.person_id JOIN books b ON b.id=a.book_id
-    LEFT JOIN book_series_entries e ON e.book_id=b.id LEFT JOIN book_series s ON s.id=e.series_id
-    WHERE a.role IN ('author','editor') AND b.id IN
-      (SELECT book_id FROM book_credits WHERE person_id IN (SELECT value FROM json_each(?)) UNION SELECT ?)
-      AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='ebook') ORDER BY b.id`);
-  const importedCopy = db.prepare(`SELECT w.book_id FROM book_download_wanted w
-    JOIN book_copies c ON c.book_id=w.book_id AND c.kind='ebook' WHERE w.id=? AND w.status='imported' LIMIT 1`);
+  // What the library has of a book, as an ebook or (kind 'audio') an audiobook.
+  const ownedQueries = kind => ({
+    byId: db.prepare(`SELECT c.book_id FROM book_copies c JOIN book_identifiers i ON i.book_id=c.book_id WHERE c.kind='${kind}' AND ((i.scheme='hardcover' AND i.value=?) OR (i.scheme='google' AND i.value=?) OR (i.scheme='isbn' AND i.value IN (SELECT value FROM json_each(?)))) LIMIT 1`),
+    byAlias: db.prepare(`SELECT i.book_id FROM book_download_ids a
+      JOIN book_identifiers i ON i.scheme=a.scheme AND i.value=a.value
+      WHERE a.work=? AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=i.book_id AND c.kind='${kind}') LIMIT 1`),
+    byIsbn: db.prepare(`SELECT b.id AS book_id FROM books b WHERE isbn IN (SELECT value FROM json_each(?))
+      AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='${kind}') LIMIT 1`),
+    byTitle: db.prepare(`SELECT b.id,b.title,b.subtitle,p.name,s.name AS series,e.position AS seriesIndex
+      FROM book_credits a JOIN book_people p ON p.id=a.person_id JOIN books b ON b.id=a.book_id
+      LEFT JOIN book_series_entries e ON e.book_id=b.id LEFT JOIN book_series s ON s.id=e.series_id
+      WHERE a.role IN ('author','editor') AND b.id IN
+        (SELECT book_id FROM book_credits WHERE person_id IN (SELECT value FROM json_each(?)) UNION SELECT ?)
+        AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id=b.id AND c.kind='${kind}') ORDER BY b.id`),
+    imported: db.prepare(`SELECT w.book_id FROM book_download_wanted w
+      JOIN book_copies c ON c.book_id=w.book_id AND c.kind='${kind}' WHERE w.id=? AND w.status='imported' LIMIT 1`),
+  });
+  const OWNED = { ebook: ownedQueries('ebook'), audio: ownedQueries('audio') };
   function owned(book) {
-    const imported = importedCopy.get(book.id);
+    const Q = OWNED[kindOf(book)], work = book.work || book.id;
+    const imported = Q.imported.get(book.id);
     if (imported) return imported.book_id;
     const isbns = JSON.stringify(book.isbns || []);
-    const byId = ownedById.get(book.ids?.hardcover || '',book.ids?.google || '',isbns) || ownedByAlias.get(book.id)
-      || (book.isbns?.length && ownedByIsbn.get(isbns));
+    const byId = Q.byId.get(book.ids?.hardcover || '',book.ids?.google || '',isbns) || Q.byAlias.get(work)
+      || (book.isbns?.length && Q.byIsbn.get(isbns));
     if (byId) return byId.book_id;
     if (!book.authors.length) return null;
     const people = book.authors.map(author => normalizePerson(author)?.name || author);
     const matches = new Map();
-    for (const row of ownedByTitle.all(JSON.stringify(people.map(personIdFor)),bookIdFor(book.title,people[0]))) {
+    for (const row of Q.byTitle.all(JSON.stringify(people.map(personIdFor)),bookIdFor(book.title,people[0]))) {
       if (row.subtitle && book.subtitle && norm(row.subtitle) !== norm(book.subtitle)) continue;
       if (!matches.has(row.id)) matches.set(row.id,{authors:new Set(),entries:[]});
       const match = matches.get(row.id);
@@ -139,7 +155,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   const fault = (message, status = 409) => Object.assign(Error(message), { status });
   function bookOf(id) {
     const row = read(id);
-    const book = row ? JSON.parse(row.book) : catalog.get(id);
+    const work = row ? null : catalog.get(workOf(id));
+    const book = row ? JSON.parse(row.book) : work && (isAudioId(id) ? asAudio(work) : work);
     if (!book) throw fault('Search again to refresh this title.', 404);
     return book;
   }
@@ -162,7 +179,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }
   async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id)) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
-    const sources = [...direct.enabled];
+    const sources = kindOf(book) === 'audio' ? [] : [...direct.enabled];   // the direct sources have ebooks only
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
     const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : direct.search(s,book)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
@@ -207,9 +224,9 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       update(row.id, manual ? 'pick-release' : 'wanted', `${why}${removed ? ` Removed the job from ${CLIENT[row.protocol]}.` : ''} ${next}`, 0, { progress: 0, progress_at: null, searches: 0, cleanup_pending:null });
     })();
   }
-  const prepare = protocol => direct.handles(protocol) ? Promise.resolve() : clients.prepare(protocol);
+  const prepare = (protocol, kind = 'ebook') => direct.handles(protocol) ? Promise.resolve() : clients.prepare(protocol, kind);
   async function grab(book, release, ready = false) {
-    try { if (!ready) await prepare(release.protocol); }
+    try { if (!ready) await prepare(release.protocol, kindOf(book)); }
     catch (e) { return update(book.id, 'setup', note(e, 'Check the download client connection and books category.'), 15 * minute); }
     const token = 'omnibus-book-' + randomUUID();
     const inLibrary = owned(book);
@@ -218,6 +235,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const others = db.prepare("SELECT book,release_id,evidence FROM book_download_wanted WHERE id<>? AND status IN ('tracking','unconfirmed','importing','import-review','transfer-review')").all(book.id);
     for (const other of others) {
       const activeBook = JSON.parse(other.book);
+      if (kindOf(activeBook) !== kindOf(book)) continue;   // the ebook and the audiobook of a book are two requests
       if (other.release_id === release.id || (release.hash && release.hash === JSON.parse(other.evidence)?.checksum)) {
         return update(book.id,'wanted','Another request is already acquiring this release.',15*minute);
       }
@@ -259,7 +277,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       let setupMessage;
       for (const release of list) {
         if (!release.confident || unavailable.has(release.protocol)) continue;
-        try { await prepare(release.protocol); }
+        try { await prepare(release.protocol, kindOf(book)); }
         catch (e) {
           unavailable.add(release.protocol);
           setupMessage = note(e, 'Check the ebook client connection and category.');
@@ -311,9 +329,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         // (downloaded and the client unpacking it: looked at again sooner, to import it as soon as it is ready)
         return update(row.id, 'tracking', transfer.message || 'Downloading', transfer.post ? 5000 : 15000, { progress, progress_at: since, client_id: transfer.id || row.client_id });
       }
-      update(row.id, 'importing', 'Verifying the downloaded ebook.', 0, { completed: transfer.file, progress: 100 });
+      update(row.id, 'importing', kindOf(book) === 'audio' ? 'Checking the downloaded audiobook.' : 'Verifying the downloaded ebook.', 0, { completed: transfer.file, progress: 100 });
       row = read(row.id);
     }
+    if (row.status === 'importing' && kindOf(book) === 'audio') return importAudio(row, book);
     if (row.status === 'importing') {
       try {
         const present = owned(book);
@@ -353,6 +372,29 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         : handoff === 'nothing' ? 'Imported. Automatic lookup is off: look it up from Manage library or its metadata page.' : 'Imported. Looking it up now.', 0);
     }
   }
+  // An audiobook: copied into the audiobook folder, which is then read again; attached to the book when the library
+  // has its ebook (audioImport.js).
+  async function importAudio(row, book) {
+    let filed, id;
+    try {
+      const present = owned(book);
+      if (present) return update(row.id,'imported','Already in your library. Skipped a second import.',0,{ book_id:present, cleaned:null });
+      const file = await resolvePath(row.protocol, row.completed, 'audio');
+      filed = await importAudiobook({ book, completed: file, getAudioRoot, db, libraryBookId: owned({ ...book, id: book.work, format: undefined }), logger });
+      await audioScanner?.scan();
+      id = db.prepare('SELECT book_id FROM book_copies WHERE id=?').get(filed.copyId)?.book_id;
+      if (!id) throw Object.assign(Error('Filed in the audiobook folder, but reading the folder did not find it. Read the audiobook folder from Manage library.'), { review: true });
+    } catch (e) {
+      if (e.reject) return giveUp(row, e.message);
+      return update(row.id, 'import-review', note(e, 'Check the completed audiobook folder and its permissions, then retry the import.'), 0);
+    }
+    db.transaction(() => {
+      const put = db.prepare('INSERT OR IGNORE INTO book_identifiers (book_id,scheme,value) VALUES (?,?,?)');
+      for (const [scheme,value] of Object.entries(book.ids || {})) put.run(id,scheme,value);
+      let rel = filed.folder; try { rel = path.relative(getAudioRoot(), filed.folder); } catch { /* as is */ }
+      update(row.id, 'imported', `Imported into the audiobook folder as ${rel} (${filed.parts} ${filed.parts === 1 ? 'file' : 'files'}).`, 0, { book_id: id, followed: '{}', follow_until: 0 });
+    })();
+  }
   async function clearReview(id) {
     try { await fs.rm(reviewDirectory(reviewRoot,id),{recursive:true,force:true}); }
     catch (error) { logger?.warn?.('books-download','Could not remove retained review copies.',{id,error:error.message}); }
@@ -362,7 +404,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   const firstCopy = db.prepare("SELECT path FROM book_copies WHERE book_id = ? ORDER BY kind = 'audio', format LIMIT 1");
   const lastAnswer = db.prepare("SELECT status, applied FROM book_ai_answers WHERE book_id = ? AND status <> 'reset' ORDER BY id DESC LIMIT 1");
   function followUp() {
-    const rows = db.prepare("SELECT * FROM book_download_wanted WHERE status='imported' AND book_id IS NOT NULL AND follow_until > ?").all(Date.now());
+    const rows = db.prepare("SELECT * FROM book_download_wanted WHERE status='imported' AND book_id IS NOT NULL AND follow_until > ? AND id NOT LIKE '%~audio'").all(Date.now());
     for (const row of rows) {
       const seen = (() => { try { return JSON.parse(row.followed || '{}'); } catch { return {}; } })();
       const b = bookState.get(row.book_id);
@@ -438,7 +480,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     try { res.json(await fn(req)); }
     catch (e) { res.status(e.status >= 400 && e.status < 600 ? e.status : 502).json({ error: note(e, 'The provider could not complete this request. Check Connections in Settings.') }); }
   };
-  const monitor = registerMonitoring({ app,access,db,handle,fault,source:metadata.lookup.sources.hardcover,catalog,owned,add,startWorker,defaultLanguage });
+  const monitor = registerMonitoring({ app,access,db,handle,fault,source:metadata.lookup.sources.hardcover,catalog,owned,add,startWorker,defaultLanguage,asAudio });
   // Find a book (2026-11-30, user: an advanced search). q alone: Hardcover and Google, as before. More options:
   // title, author, isbn, series (that series' books in order), publisher, yearFrom/yearTo, language, hideOwned, hideWanted.
   // Hardcover's search has no publisher or language, so those filters apply where a source states them.
@@ -493,7 +535,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         if (!book) continue;
         const at = position.get(provider + '/' + hit.sourceId);
         const prev = matches.get(book.id);
-        matches.set(book.id, { ...book, owned:owned(book), wanted:!!db.prepare("SELECT 1 FROM book_download_wanted WHERE id=? AND status<>'imported'").get(book.id), ...(at != null || prev?.position != null ? { position: at ?? prev.position, series: seriesName } : {}) });
+        const wantedNow = id => !!db.prepare("SELECT 1 FROM book_download_wanted WHERE id=? AND status<>'imported'").get(id);
+        matches.set(book.id, { ...book, owned:owned(book), wanted:wantedNow(book.id), ownedAudio:owned(asAudio(book)), wantedAudio:wantedNow(book.id + AUDIO), ...(at != null || prev?.position != null ? { position: at ?? prev.position, series: seriesName } : {}) });
       }
     }
     if (requests.length && errors.length === requests.length) throw fault(errors.join(' '),502);
@@ -560,17 +603,24 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (['wanted','review'].includes(row.status)) db.prepare('UPDATE book_download_wanted SET due=0, searches=0 WHERE id=?').run(row.id);
     return { ok:true, language:{ own:language, wanted:languageFor(row.id) } };
   }));
+  // formats: ['ebook'], ['audio'] or both (2026-12-06); none: the format of the id (an id ending "~audio" is the audiobook).
   app.post(api + '/:id/want', access, handle(req => {
-    const book = bookOf(req.params.id);
-    if (owned(book)) throw fault('This ebook is already in your library.');
-    add(book);
-    const language = wantedLanguage(req.body?.language);
-    if (language) db.prepare('UPDATE book_download_wanted SET language=? WHERE id=? AND language IS NULL').run(language, book.id);
-    return { ok:true };
+    const base = bookOf(workOf(req.params.id));
+    const asked = Array.isArray(req.body?.formats) && req.body.formats.length ? [...new Set(req.body.formats.map(String))] : [isAudioId(req.params.id) ? 'audio' : 'ebook'];
+    if (asked.some(f => !['ebook', 'audio'].includes(f))) throw fault('Choose ebook, audiobook or both.', 400);
+    const language = wantedLanguage(req.body?.language), added = [];
+    for (const f of asked) {
+      const book = f === 'audio' ? asAudio(base) : base;
+      if (owned(book)) continue;
+      add(book); added.push(f);
+      if (language) db.prepare('UPDATE book_download_wanted SET language=? WHERE id=? AND language IS NULL').run(language, book.id);
+    }
+    if (!added.length) throw fault(asked.length > 1 ? 'The ebook and the audiobook are both in your library.' : asked[0] === 'audio' ? 'This audiobook is already in your library.' : 'This ebook is already in your library.');
+    return { ok:true, added };
   }));
   app.post(api + '/:id/grab', access, handle(async req => {
     const id = req.params.id, book = bookOf(id), row = read(id);
-    if (owned(book)) throw fault('This ebook is already in your library.');
+    if (owned(book)) throw fault(kindOf(book) === 'audio' ? 'This audiobook is already in your library.' : 'This ebook is already in your library.');
     if (busy.has(id) || (row && row.status !== 'imported' && !editable.has(row.status))) throw fault('This request is already active. Refresh Wanted.');
     const release = req.body?.archiveRecord ? direct.browserRelease(book, req.body.archiveRecord, req.body.format) : releases.get(id + '/' + String(req.body?.release));
     if (!release) throw fault('Refresh Releases before choosing a download.');

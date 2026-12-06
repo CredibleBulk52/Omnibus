@@ -3,6 +3,7 @@ const axios = require('axios');
 const { bookMapping } = require('./downloadSettings');
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
+const { rankAudioReleases } = require('./audioReleases');
 
 const formats = ['epub', 'azw3', 'mobi', 'pdf'];
 // qBittorrent states: downloading (a torrent that should be moving) and stopped at its seeding limit (v4 "paused", v5 "stopped").
@@ -102,22 +103,26 @@ function daysSincePosting(date) {
 
 function createClients(getSetting, qbtLogin, http = axios) {
   const setting = (key, env) => getSetting(key) || process.env[env];
-  const category = protocol => bookMapping(protocol, getSetting).category;
+  // kind: 'ebook' or 'audio' (an audiobook's own category in each client, 2026-12-06).
+  const category = (protocol, kind = 'ebook') => bookMapping(protocol, getSetting, process.env, kind).category;
+  const what = kind => (kind === 'audio' ? 'audiobook' : 'ebook');
   async function search(book) {
     const base = setting('prowlarr_url', 'PROWLARR_URL'), key = setting('prowlarr_api_key', 'PROWLARR_API_KEY');
     if (!base || !key) throw Error('Connect Prowlarr in Settings.');
+    // An audiobook (book.format 'audio'): Prowlarr's audiobook category, ranked for audio (audioReleases.js).
+    const audio = book.format === 'audio', rank = audio ? rankAudioReleases : rankReleases;
     const find = async query => (await http.get(base.replace(/\/$/, '') + '/api/v1/search', {
-      params: { query, categories: '7020', type: 'search', limit: 100 }, headers: { 'X-Api-Key': key }, timeout: 45000
+      params: { query, categories: audio ? '3030' : '7020', type: 'search', limit: 100 }, headers: { 'X-Api-Key': key }, timeout: 45000
     })).data;
     const results = await find([book.title, book.authors[0]].filter(Boolean).join(' '));
-    if (!rankReleases(book,results).some(r => r.confident)) {
-      const alternatives = [...new Set([...(book.isbns || []).slice(0,2), book.authors.length && book.title])].filter(Boolean);
+    if (!rank(book,results).some(r => r.confident)) {
+      const alternatives = [...new Set([...(audio ? [] : (book.isbns || []).slice(0,2)), book.authors.length && book.title])].filter(Boolean);
       for (const query of alternatives) {
         results.push(...await find(query));
-        if (rankReleases(book,results).some(r => r.confident)) break;
+        if (rank(book,results).some(r => r.confident)) break;
       }
     }
-    return rankReleases(book, results);
+    return rank(book, results);
   }
   async function sab(params) {
     const base = setting('sabnzbd_url', 'SABNZBD_URL'), key = setting('sabnzbd_api_key', 'SABNZBD_API_KEY');
@@ -130,17 +135,17 @@ function createClients(getSetting, qbtLogin, http = axios) {
     const { url, qbtHeaders } = await qbtLogin();
     return http.create({ baseURL: url.replace(/\/$/, '') + '/api/v2/', headers: qbtHeaders, timeout: 20000 });
   }
-  async function prepare(protocol) {
-    const cat = category(protocol);
+  async function prepare(protocol, kind = 'ebook') {
+    const cat = category(protocol, kind);
     if (protocol === 'usenet') {
-      if (!(await sab({ mode: 'get_cats' })).categories?.includes(cat)) throw Error('Create the ebook category in SABnzbd: ' + cat);
+      if (!(await sab({ mode: 'get_cats' })).categories?.includes(cat)) throw Error(`Create the ${what(kind)} category in SABnzbd: ` + cat);
       return;
     }
     const client = await qbt();
-    if (!Object.hasOwn((await client.get('torrents/categories')).data, cat)) throw Error('Create the ebook category in qBittorrent: ' + cat);
+    if (!Object.hasOwn((await client.get('torrents/categories')).data, cat)) throw Error(`Create the ${what(kind)} category in qBittorrent: ` + cat);
   }
-  async function completedSample(protocol) {
-    const cat = category(protocol);
+  async function completedSample(protocol, kind = 'ebook') {
+    const cat = category(protocol, kind);
     if (protocol === 'usenet') {
       const { history } = await sab({ mode: 'history', category: cat, limit: 50 });
       return history?.slots?.find(job => job.category === cat && job.status === 'Completed' && job.storage)?.storage;
@@ -151,11 +156,11 @@ function createClients(getSetting, qbtLogin, http = axios) {
   }
   async function submit(release, token) {
     if (release.protocol === 'usenet') {
-      const data = await sab({ mode: 'addurl', name: release.url, nzbname: token, cat: category('usenet') });
+      const data = await sab({ mode: 'addurl', name: release.url, nzbname: token, cat: category('usenet', release.kind) });
       return data.nzo_ids?.[0] || '';
     }
     const client = await qbt();
-    const mapping = bookMapping('torrent', getSetting);
+    const mapping = bookMapping('torrent', getSetting, process.env, release.kind);
     const form = new URLSearchParams({ urls: release.url, category: mapping.category, tags: token, savepath: mapping.client });
     const { data } = await client.post('torrents/add', form);
     if (String(data).trim() !== 'Ok.') throw Error('qBittorrent did not confirm the download.');

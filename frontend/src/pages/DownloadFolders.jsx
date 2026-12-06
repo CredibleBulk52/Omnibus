@@ -18,6 +18,9 @@ const ROWS = [
     clientNote: 'Omnibus downloads these itself.' },
   { id: 'book_sab', label: 'Ebooks from SABnzbd', read: 'books_sab_local_dir', client: 'books_sab_client_dir', book: 'sab' },
   { id: 'book_qbt', label: 'Ebooks from qBittorrent', read: 'books_qbt_local_dir', client: 'books_qbt_client_dir', book: 'qbt' },
+  // Audiobooks (2026-12-06): their own client categories and folders.
+  { id: 'audio_sab', label: 'Audiobooks from SABnzbd', read: 'books_sab_audio_local_dir', client: 'books_sab_audio_client_dir', book: 'sab_audio', audio: true },
+  { id: 'audio_qbt', label: 'Audiobooks from qBittorrent', read: 'books_qbt_audio_local_dir', client: 'books_qbt_audio_client_dir', book: 'qbt_audio', audio: true },
 ];
 const BOOK_KEYS = new Set(ROWS.filter(r => r.book).flatMap(r => [r.read, r.client]));
 
@@ -41,7 +44,7 @@ export default function DownloadFolders({ roles }) {
   const changed = Object.keys(draft).length > 0;
   // Where Omnibus reads a row now: its setting, else the default (for ebooks, the separate ebook folder an older setup
   // shared with Docker from .env: /book-downloads/sab or /qbt).
-  const reads = r => value(r.read) || (r.book ? book?.[r.book]?.mount || `/book-downloads/${r.book}` : r.fallback);
+  const reads = r => value(r.read) || (r.book ? book?.[r.book]?.mount || (r.audio ? '' : `/book-downloads/${r.book}`) : r.fallback);
   async function save() {
     setBusy(true); setError(''); setMsg('');
     try {
@@ -73,7 +76,7 @@ export default function DownloadFolders({ roles }) {
           <tr key={r.id}>
             <th scope="row">{r.label}</th>
             <td>
-              <code>{here}</code>{r.book && !value(r.read) ? <small className="a-block">{book?.[r.book]?.auto && !(r.client in draft)
+              {here ? <code>{here}</code> : <span className="a-dim">Not chosen</span>}{r.book && !value(r.read) ? <small className="a-block">{book?.[r.book]?.auto && !(r.client in draft)
                 ? 'Worked out from where the client saves.' : 'Not chosen, and not found from where the client saves: choose it with Browse.'}</small> : null}
               {drive && <small className="a-block">On the drive: <code>{drive}</code></small>}
               <span className="a-flex a-gap-6 a-mt-4">
