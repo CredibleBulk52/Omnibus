@@ -5,6 +5,7 @@
 // too. Ranking: m4b → m4a/AAC → mp3 → opus/ogg → FLAC; unabridged first; an abridged edition is never picked.
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
+const onlySeriesLabel = (...a) => require('./downloadClients').onlySeriesLabel(...a);   // (required late: downloadClients requires this file)
 
 const AUDIO_FORMATS = ['m4b', 'm4a', 'aac', 'mp3', 'opus', 'ogg', 'flac'];
 const FORMAT_SCORE = { m4b: 60, m4a: 50, aac: 50, mp3: 40, opus: 30, ogg: 30, flac: 20 };
@@ -51,6 +52,7 @@ function rankAudioReleases(book, results) {
     const doubts = [];
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
+    if (!isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g)) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = count(hit.seeders);
       if (seeders == null) doubts.push('seeders not reported');

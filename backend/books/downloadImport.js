@@ -71,11 +71,13 @@ function numberedSeries(label) {
 // it carries (digits or a word), checked like any other.
 const SPELLED = { one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15,
   sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, first:1, second:2, third:3, fourth:4, fifth:5, sixth:6, seventh:7, eighth:8, ninth:9, tenth:10 };
+// (2026-12-06, user: "All in Scarlet Uniform (Napoleonic War 4)" for the series Napoleonic Wars: a plural is the same name.)
+const singular = text => text.split(' ').map(w => (w.length > 3 ? w.replace(/s$/,'') : w)).join(' ');
 function seriesInLabel(text, series) {
   for (const name of series) {
-    const plain = name.replace(/^(?:the|a|an) /,'');
-    if (plain.length < 4 || !(' '+text+' ').includes(' '+plain+' ')) continue;
-    const rest = (' '+text+' ').replace(' '+plain+' ',' ').trim();
+    const plain = singular(name.replace(/^(?:the|a|an) /,'')), loose = singular(text);
+    if (plain.length < 4 || !(' '+loose+' ').includes(' '+plain+' ')) continue;
+    const rest = (' '+loose+' ').replace(' '+plain+' ',' ').trim();
     const digits = rest.match(/(?:^|\s)(\d+(?:\.\d+)?)(?:\s|$)/);
     const word = rest.split(' ').find(w => SPELLED[w]);
     const position = digits && Number(digits[1]) < 300 ? Number(digits[1]) : word ? SPELLED[word] : null;
@@ -89,7 +91,8 @@ const GENERIC_LABEL = /^(?:(?:a|the) )?(?:novel|novella)$|^(?:\d+(?:st|nd|rd|th)
 function titleEvidence(title, book, series) {
   const subtitle = norm(book.subtitle);
   const numbers = [];
-  let value = String(title || '').trim();
+  // A library's inverted article in the middle (2026-12-06, user: "New Complete Dog Book, The, 23rd Edition").
+  let value = String(title || '').trim().replace(/^([^,:()[\]]+),\s*(the|a|an)\s*,\s*/i, '$2 $1, ');
   while (value) {
     const tail = value.match(/\s*[([]([^()[\]]+)[)\]]$|\s*:\s*([^:]+)$|\s+(\d+(?:st|nd|rd|th) anniversary edition)$/i);
     if (!tail) break;
@@ -98,6 +101,9 @@ function titleEvidence(title, book, series) {
     const named = !(numbered && series.has(numbered.name)) && !series.has(text) ? seriesInLabel(text, series) : null;
     if (numbered && series.has(numbered.name)) {
       numbers.push(numbered);
+    } else if (numbered && !series.size && /[([]/.test(tail[0])) {
+      // The catalog names no series: a numbered series label in brackets after the title says nothing against it
+      // (2026-12-06, user: "The Silence of the Lambs (Hannibal Lecter Book 2)" for a book with no series given).
     } else if (named) {
       if (named.position != null) numbers.push(named);
     } else if (text !== subtitle && !series.has(text) && !GENERIC_LABEL.test(text)) {
@@ -124,7 +130,14 @@ function sameBook(book, embedded) {
   if (!embedded) return false;
   const expected = new Set((book.isbns || []).map(isbn13).filter(Boolean));
   if ([embedded.isbn, ...(embedded.isbns || [])].some(v => expected.has(isbn13(v)))) return true;
-  const person = a => norm(normalizePerson(a?.name || a)?.name);
+  // (2026-12-06, user: files crediting "The American Kennel Club The American Kennel Club" and "Watford, Chris, 1963-":
+  // a leading "the", a name written twice and a library's life dates are not part of the name.)
+  const person = a => {
+    const words = norm(normalizePerson(a?.name || a)?.name).split(' ').filter(w => w && w !== 'the' && !/^\d{4}$/.test(w));
+    const half = words.length / 2;
+    // (in any order: "Watford, Chris, 1963-" is not turned round as "Watford, Chris" is)
+    return (half >= 1 && Number.isInteger(half) && words.slice(0, half).join(' ') === words.slice(half).join(' ') ? words.slice(0, half) : words).sort().join(' ');
+  };
   const authors = new Set((embedded.authors || []).map(person).filter(Boolean));
   if (!(book.authors || []).some(a => authors.has(person(a)))) return false;
 
@@ -141,12 +154,25 @@ function sameBook(book, embedded) {
     // The file's title opens with a series label and what follows is the wanted title. The label must be one of the
     // book's series, where the catalog names any (another series' label is another book, as with a label in brackets
     // after the title); its number is then checked like any other. A bare number counts for the book's one series.
-    const head = headLabel(stated), plain = name => name.replace(/^(?:the|a|an) /,'');
+    // (2026-12-06, user: "02 The Encircling Sea": a bare number and a space, taken only for a book in one series, whose
+    // number it must match.)
+    const spaced = series.size === 1 && String(stated).trim().match(/^(\d{1,3})\s+(\S.*)$/);
+    const head = headLabel(stated) || (spaced ? { name:null, position:Number(spaced[1]), rest:spaced[2] } : null), plain = name => name.replace(/^(?:the|a|an) /,'');
     const known = head?.name ? [...series].find(name => plain(name) === plain(head.name)) : series.size === 1 ? [...series][0] : null;
     if (head && (known || !series.size)) {
       const rest = titleEvidence(head.rest,book,series);
       if (rest.title === wanted.title) file = { title:rest.title, numbers:[...rest.numbers, ...(known ? [{name:known, position:head.position}] : [])] };
     }
+  }
+  if (wanted.title && wanted.title !== file.title && file.title) {
+    // The file gives only the main title of a catalog title with a long second part (2026-12-06, user: "Babel" for
+    // "Babel: Or the Necessity of Violence: An Arcane History of …"). Not when the main title is the book's series
+    // name, and not for a short second part ("Dune: The Machine Crusade" is not "Dune").
+    const colon = String(book.title || '').indexOf(':');
+    const main = colon > 0 ? titleEvidence(book.title.slice(0, colon), { ...book, subtitle:null }, series).title : null;
+    const second = colon > 0 ? norm(book.title.slice(colon + 1)).split(' ').filter(Boolean).length : 0;
+    const plain = name => name.replace(/^(?:the|a|an) /,'');
+    if (main && main === file.title && second >= 4 && ![...series].some(name => plain(name) === main)) file = { ...file, title:wanted.title };
   }
   if (!wanted.title || wanted.title !== file.title) return false;
 

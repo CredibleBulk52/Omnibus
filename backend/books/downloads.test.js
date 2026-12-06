@@ -281,3 +281,34 @@ test('words after a title that name the book\'s own series, with its number in d
   assert.ok(sameBook(spring,file('New Spring: A Novel')));
   assert.equal(sameBook(spring,file('New Spring: The Graphic Novel')),false);
 });
+
+// Files held for review that were the book (user, 2026-12-06), and one release that was not.
+test('import identity: main title only, inverted article, doubled or dated author, plural series, no catalog series, bare number', () => {
+  const same = (book, title, authors) => sameBook({ isbns:[], ...book }, { title, authors });
+  assert.ok(same({ title:'Babel: Or the Necessity of Violence: An Arcane History of the Oxford Translators’ Revolution', authors:['R.F. Kuang'] }, 'Babel', ['R. F. Kuang']));
+  assert.equal(same({ title:'Dune: The Machine Crusade', authors:['Frank Herbert'] }, 'Dune', ['Frank Herbert']), false);
+  assert.equal(same({ title:'Mistborn: The Hero of Ages Again Today', authors:['B S'], series:['Mistborn'] }, 'Mistborn', ['B S']), false);
+  assert.ok(same({ title:'The New Complete Dog Book, 23rd Edition', authors:['American Kennel Club'] }, 'New Complete Dog Book, The, 23rd Edition', ['American Kennel Club']));
+  assert.ok(same({ title:'Citizen Canine', authors:['American Kennel Club'] }, 'Citizen Canine', ['The American Kennel Club The American Kennel Club']));
+  assert.ok(same({ title:'Moon', authors:['CHRIS WATFORD'] }, 'Moon', ['Watford, Chris, 1963-']));
+  assert.equal(same({ title:'Moon', authors:['Chris Watford'] }, 'Moon', ['Chris Watson']), false);
+  const scarlet = { title:'All in Scarlet Uniform', authors:['Adrian Goldsworthy'], series:['Napoleonic Wars'], seriesPositions:{ 'Napoleonic Wars':4 } };
+  assert.ok(same(scarlet, 'All in Scarlet Uniform (Napoleonic War 4)', ['Adrian Goldsworthy']));
+  assert.equal(same(scarlet, 'All in Scarlet Uniform (Napoleonic War 3)', ['Adrian Goldsworthy']), false);
+  assert.ok(same({ title:'The Silence of the Lambs', authors:['Thomas Harris'] }, 'The Silence of the Lambs (Hannibal Lecter Book 2)', ['Thomas Harris']));
+  assert.equal(same({ title:'The Silence of the Lambs', authors:['Thomas Harris'] }, 'The Silence of the Lambs: A Study Guide', ['Thomas Harris']), false);
+  const sea = { title:'The Encircling Sea', authors:['Adrian Goldsworthy'], series:['Vindolanda'], seriesPositions:{ Vindolanda:2 } };
+  assert.ok(same(sea, '02 The Encircling Sea', ['Adrian Goldsworthy']));
+  assert.equal(same(sea, '03 The Encircling Sea', ['Adrian Goldsworthy']), false);
+  assert.equal(same({ title:'Ambergris', authors:['Jeff VanderMeer'], series:['Ambergris'] }, 'City of Saints and Madmen', ['Jeff VanderMeer']), false);
+});
+
+test('a release that names the wanted title only as its series label is not picked on its own', () => {
+  const ambergris = { title:'Ambergris', subtitle:'City of Saints and Madmen, Shriek, Finch', authors:['Jeff VanderMeer'], series:['Ambergris'], isbns:[] };
+  for (const title of ['Jeff VanderMeer - [Ambergris 01] - City of Saints and Madmen (retail) (epub)', 'Jeff VanderMeer - Ambergris 01 - City of Saints and Madmen (epub)']) {
+    const [row] = rankReleases(ambergris, [hit(title)]);
+    assert.equal(row.confident, false, title); assert.ok(row.doubts.includes('title only as a series label'), title);
+  }
+  assert.ok(rankReleases(ambergris, [hit('Jeff VanderMeer - Ambergris (retail) (epub)')])[0].confident);
+  assert.ok(rankReleases({ title:'Dune', authors:['Frank Herbert'], series:['Dune'], isbns:[] }, [hit('Frank Herbert - Dune 01 - Dune (epub)')])[0].confident);
+});

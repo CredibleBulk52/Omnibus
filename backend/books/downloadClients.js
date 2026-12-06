@@ -26,6 +26,18 @@ const LABEL = { epub: 'EPUB', azw3: 'AZW3', mobi: 'MOBI', pdf: 'PDF' };
 const tokens = text => norm(text).split(' ').filter(Boolean);
 
 // → releases, best first, each with why (what speaks for it) and doubts (why it is not picked on its own).
+// Is the title named only as a series label (2026-12-06, user: "Jeff VanderMeer - [Ambergris 01] - City of Saints and
+// Madmen" was picked for the book "Ambergris")? Only in brackets, or only as "Title 01 - another title". → true or false.
+function onlySeriesLabel(title, wanted, brackets = /\[[^\]]*\]|\{[^}]*\}/g) {
+  const outside = ' ' + norm(String(title || '').replace(brackets, ' ')) + ' ', at = ' ' + wanted + ' ';
+  if (!wanted || !outside.includes(at)) return true;
+  for (let i = outside.indexOf(at); i >= 0; i = outside.indexOf(at, i + 1)) {
+    const after = outside.slice(i + at.length).trim().split(' ');
+    if (!(/^\d{1,3}$/.test(after[0]) && after.length > 1 && after[1])) return false;   // named as the title somewhere
+  }
+  return true;
+}
+
 function rankReleases(book, results) {
   const found = new Map();
   const wanted = norm(book.title);
@@ -63,6 +75,7 @@ function rankReleases(book, results) {
     if (!format) doubts.push('format not named');
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
+    if (!isbn && onlySeriesLabel(title, wanted)) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = reportedCount(hit.seeders);
       if (seeders == null) doubts.push('seeders not reported');
@@ -247,5 +260,5 @@ function createClients(getSetting, qbtLogin, http = axios) {
   }
   return { search, prepare, submit, poll, remove, cleanup, completedSample, configured: () => !!(setting('prowlarr_url','PROWLARR_URL') && setting('prowlarr_api_key','PROWLARR_API_KEY')) };
 }
-module.exports = { createClients, rankReleases, formats, norm };
+module.exports = { createClients, rankReleases, formats, norm, onlySeriesLabel };
 
