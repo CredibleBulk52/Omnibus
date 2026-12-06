@@ -78,7 +78,7 @@ function createBookseller(deps) {
   const today = () => new Date().toISOString().slice(0, 10);
   // Questions asked today (recap notes and second opinions are spending, not questions: counted in the month's budget only).
   const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
-    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club')`).get(userId, today()).n;
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club', 'cbg-club')`).get(userId, today()).n;
   const monthCost = () => db.prepare('SELECT model, input_tokens, output_tokens, web_searches FROM ai_usage WHERE day >= ?').all(`${today().slice(0, 7)}-01`)
     .reduce((t, r) => t + (estimateCost(r.model, { input_tokens: r.input_tokens || 0, output_tokens: r.output_tokens || 0 }) || 0) + (r.web_searches || 0) * 0.01, 0);
 

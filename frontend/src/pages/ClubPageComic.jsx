@@ -192,7 +192,7 @@ function Splash({ read, next, progress, me, host, onAct }) {
           : plan?.minutesPerDay ? <p className="ccl-small">To finish by the meeting: about <b>{plan.minutesPerDay} minute{plan.minutesPerDay === 1 ? '' : 's'} a day</b>.</p>
             : plan?.issuesPerDay ? <p className="ccl-small">To finish by the meeting: about <b>{plan.issuesPerDay} issue{plan.issuesPerDay === 1 ? '' : 's'} a day</b> ({plan.issuesLeft} left).</p> : null}
         {me.member && <div className="ccl-rate"><RateRead read={read} onAct={onAct} /></div>}
-        {read.questions && <QuestionsComic questions={read.questions} />}
+        {(read.questions || host) && <QuestionsComic questions={read.questions} readId={read.id} host={host} onAct={onAct} />}
         {next && <NextIssue read={next} host={host} onAct={onAct} />}
       </div>
     </section>
@@ -225,10 +225,44 @@ function Bubble({ name, who, text, after }) {
       {(long || open) && <button type="button" className="ccl-link" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Show less' : 'Read the whole pitch'}</button>}</div>
   </div>;
 }
-function QuestionsComic({ questions }) {
-  return <details className="ccl-questions"><summary>Discussion questions <small>(spoilers — for after reading)</small></summary>
-    {questions.intro && <p>{questions.intro}</p>}
-    <ol>{questions.questions.map((q, i) => <li key={i}>{q.about && <b>{q.about}: </b>}{q.question}</li>)}</ol></details>;
+// Comic Book Guy's status (his name and face), once per page load.
+let cbgStatus = null;
+function useCbg() {
+  const [s, setS] = useState(cbgStatus);
+  useEffect(() => {
+    if (cbgStatus) return undefined;
+    let live = true;
+    fetch('/api/assistant/status').then(r => (r.ok ? r.json() : { enabled: false })).catch(() => ({ enabled: false }))
+      .then(d => { cbgStatus = d; if (live) setS(d); });
+    return () => { live = false; };
+  }, []);
+  return s;
+}
+// The discussion questions (user 2026-12-05: Comic Book Guy does Mortimer's job here). Hidden behind a fold (they talk
+// about the ending). A host asks him for them; one set per read, shared with the Books side and signed by its writer.
+function questionsBy(q) {
+  const cbg = q.by === 'cbg', name = q.byName || (cbg ? 'Comic Book Guy' : 'Mortimer Vellum');
+  return `From ${name}${q.from === 'text' ? (cbg ? ', from the notes kept on its issues' : ', after reading the whole book') : (cbg ? ', from the issues’ summaries and what he knows of it' : ', from the book’s description and what he knows of it')}.`;
+}
+function QuestionsComic({ questions, readId, host, onAct }) {
+  const cbg = useCbg();
+  const [busy, setBusy] = useState(false);
+  const name = cbg?.name || 'Comic Book Guy', first = name.split(' ')[0] === 'Comic' ? name : name.split(' ')[0];
+  async function ask() {
+    setBusy(true);
+    await onAct(() => clubSend('/api/assistant/club-questions', { readId }), 'The discussion questions are ready.');
+    setBusy(false);
+  }
+  return <div className="ccl-questions-wrap">
+    {questions && <details className="ccl-questions"><summary>Discussion questions <small>(spoilers — for after reading)</small></summary>
+      {questions.intro && <p className="ccl-q-intro">{questions.intro}</p>}
+      <ol>{questions.questions.map((q, i) => <li key={i}>{q.about && <b>{q.about}: </b>}{q.question}</li>)}</ol>
+      <p className="ccl-small">{questionsBy(questions)}</p></details>}
+    {host && readId && cbg?.enabled && <button type="button" className="ccl-btn ccl-ask-q" disabled={busy} onClick={ask}
+      title="He reads what is kept on the issues, then writes the questions in his own inimitable voice">
+      <span className="ccl-cbg-face" aria-hidden="true">{cbg.avatar_url ? <img src={cbg.avatar_url} alt="" draggable={false} /> : name[0]}</span>
+      {busy ? `${first} is reading…` : questions ? `Ask ${first} for new questions` : `Ask ${first} for discussion questions`}</button>}
+  </div>;
 }
 
 // ── The long box: the nominations as cards; one pops out with its pitch. ──

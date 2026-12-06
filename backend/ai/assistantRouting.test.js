@@ -518,3 +518,16 @@ test('page guides: every page the bubble can name has a guide; admin lines only 
   assert.ok(/Continue Reading/.test(guideFor({ page: 'home' }, false)));
 });
 
+
+test('the Book Club page: he knows the club\'s read, meeting, who\'s where and the long box (2026-12-05)', async () => {
+  const club = { isHost: () => true, brief: () => ({ name: 'The Thursday Readers', current: { title: 'Watchmen', type: 'comic', comic: { label: 'Series' } }, next: null,
+    meeting: { startsAt: '2026-12-13T01:00:00Z' }, progress: [{ name: 'You', state: 'reading', pct: 40, issues: '5 of 12' }, { name: 'bob', state: 'behind', pct: null }],
+    pool: [{ title: 'Dune', by: 'Frank Herbert' }] }) };
+  const { a, calls } = setup(() => reply(use('respond', { answer: 'Watchmen. Obviously.', refs: [] })), { club });
+  await a.converse({ messages: [{ role: 'user', content: 'how far is everyone?' }], context: { page: 'club' }, userId: 'admin' });
+  const sent = JSON.stringify(calls[0]);
+  assert.match(sent, /CLUB: \\"The Thursday Readers\\": reading \\"Watchmen\\" \(comics, series\)/);
+  assert.match(sent, /You: 40% \(5 of 12 issues\); bob: behind/);
+  assert.match(sent, /In the long box[^.]*Dune/);
+  assert.ok(a._internal.PAGE_GUIDES.club.length > 80);
+});

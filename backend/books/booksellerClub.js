@@ -60,7 +60,7 @@ Finish with the questions tool.`;
         .run(userId, today(), c.longModel, usage.input_tokens, usage.output_tokens, usage.model_calls);
     } catch { /* usage table absent (tests) */ }
     logger?.info?.('books-club', 'Discussion questions', { book: bookId, from, questions: questions.length });
-    return { status: 200, body: { intro: clean(out.intro, 600), questions, from, model: c.longModel } };
+    return { status: 200, body: { intro: clean(out.intro, 600), questions, from, by: 'bookseller', byName: c.name, model: c.longModel } };
   }
   return { write };
 }

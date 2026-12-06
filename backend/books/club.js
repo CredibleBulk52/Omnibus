@@ -919,15 +919,26 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="book-club-meeting.ics"', 'Cache-Control': 'no-store' }).send(body);
   });
 
-  // For Mortimer (bookseller.js): is this user a host, a member; the club's current book and next meeting.
+  // For Mortimer (bookseller.js) and Comic Book Guy (assistant.js): is this user a host, a member; the club's current
+  // book and next meeting; who's where in it (each member's own sharing choice, as on the page).
   const brief = user => {
     if (!isMember(user)) return null;
     const cur = readRow('current'), nx = readRow('next'), m = nextMeeting();
     const e = r => (r ? entryOf(poolRow(r.pool_id), user, false) : null);
-    return { name: settings().name, current: e(cur), next: e(nx), meeting: m ? { startsAt: m.starts_at, title: meetingOf(m, user).title } : null,
+    let progress = null;
+    try { progress = cur ? (progressFor(cur, user)?.people || []).map(p => ({ name: p.name, state: p.state, pct: p.fraction != null ? Math.round(p.fraction * 100) : null, issues: p.issues || null })) : null; } catch { progress = null; }
+    return { name: settings().name, current: e(cur), next: e(nx), meeting: m ? { startsAt: m.starts_at, title: meetingOf(m, user).title } : null, progress,
       pool: inPool().map(r => entryOf(r, user, false)).map(x => ({ title: x.title, by: x.book ? (x.book.authors || []).map(a => a.name || a).join(', ') : x.comic ? `comics, ${x.comic.label.toLowerCase()}` : (x.wanted?.authors || []).join(', '), book_id: x.book?.id })) };
   };
-  const readForQuestions = readId => { const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(String(readId)); if (!r) return null; const e = entryOf(poolRow(r.pool_id), '', false); return { read: r, bookId: poolRow(r.pool_id)?.book_id || null, title: e.comic ? `${e.title} (comics: ${e.comic.label.toLowerCase()}, ${e.comic.sub})` : e.title }; };
+  // The read for discussion questions; a comic carries its kind, id and owned issues (for Comic Book Guy, 2026-12-05).
+  const readForQuestions = readId => {
+    const r = db.prepare('SELECT * FROM book_club_reads WHERE id = ?').get(String(readId)); if (!r) return null;
+    const row = poolRow(r.pool_id), e = entryOf(row, '', false);
+    let issues = [];
+    if (row?.kind) { try { issues = C.issues(row.kind, row.ref_id); } catch { issues = []; } }
+    return { read: r, bookId: row?.book_id || null, title: e.comic ? `${e.title} (comics: ${e.comic.label.toLowerCase()}, ${e.comic.sub})` : e.title,
+      comic: row?.kind ? { kind: row.kind, id: row.ref_id, title: e.title, label: e.comic?.label || row.kind, sub: e.comic?.sub || '', issues } : null };
+  };
   const saveQuestions = (readId, result, by) => db.prepare("INSERT OR REPLACE INTO book_club_questions (read_id, result, created_by, created_at) VALUES (?, ?, ?, datetime('now'))").run(String(readId), JSON.stringify(result), by || null);
   return { settings, members, isHost: hostOf, isMember, brief, readForQuestions, saveQuestions, questionsOf };
 }

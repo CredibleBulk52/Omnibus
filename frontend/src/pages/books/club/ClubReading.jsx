@@ -51,7 +51,8 @@ export function Questions({ questions, readId = null, host = false, onAct = null
         <summary>Discussion questions <small>(spoilers — for after reading)</small></summary>
         {questions.intro && <p className="bkc-q-intro">{questions.intro}</p>}
         <ol>{questions.questions.map((q, i) => <li key={i}>{q.about && <span className="bkc-tag">{q.about}</span>} {q.question}</li>)}</ol>
-        <p className="bks-note">From {name}{questions.from === 'text' ? ', after reading the whole book' : ', from the book’s description and what he knows of it'}.</p>
+        <p className="bks-note">{questions.by === 'cbg' ? `From ${questions.byName || 'Comic Book Guy'}${questions.from === 'text' ? ', from the notes kept on its issues' : ', from the summaries and what he knows of it'}.`
+          : <>From {questions.byName || name}{questions.from === 'text' ? ', after reading the whole book' : ', from the book’s description and what he knows of it'}.</>}</p>
       </details>}
       {host && readId && status?.enabled && <button type="button" className="bks-btn bkc-ask-q" disabled={busy} onClick={ask}
         title={hasText ? 'He reads the whole book once (notes are kept), then writes the questions' : 'From the description and what he knows'}>

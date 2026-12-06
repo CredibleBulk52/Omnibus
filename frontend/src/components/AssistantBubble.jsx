@@ -33,7 +33,7 @@ const PAGE_LABEL = {
   top_shelf: 'Top Shelf', top_shelf_category: 'this Top Shelf shelf', canon_run: 'this Top Shelf run',
   timeline: 'Timeline', event: 'this event', essentials: 'Essentials', reading_lists: 'Reading Lists',
   reading_list: 'this reading list', search: 'Search',
-  editor: 'the editor', my_requests: 'My requests', appearance: 'Appearance',
+  editor: 'the editor', my_requests: 'My requests', appearance: 'Appearance', club: 'the Book Club',
 };
 const OTHER_LABEL = { downloads: 'Downloads', offline: 'Offline', settings: 'Settings',
   'cv-admin': 'Library', library: 'Library' };
@@ -60,6 +60,7 @@ export function pageContext(pathname, search) {
   if (pathname === '/search') return { page: 'search', q: q.get('q') || undefined };
   if (pathname === '/my-requests') return { page: 'my_requests' };
   if (pathname === '/appearance') return { page: 'appearance' };
+  if (pathname === '/club') return { page: 'club' };   // the book club (2026-12-05): he knows its read, meeting and long box
   const first = pathname.split('/')[1];
   return { page: 'other', label: OTHER_LABEL[first] || first };
 }
@@ -86,6 +87,7 @@ const STARTERS = {
   reading_lists:      ['Build me a reading list.', 'What should I add to my lists?'],
   reading_list:       ['Is anything missing from this list?', 'Is this the right order?', 'What should I read after this?'],
   search:             ['Help me find something I half-remember.'],
+  club:               ['Which pick in the long box should we read next?', 'How far along is everyone?', 'What should we talk about at the meeting?'],
   reader:             [QUICK_RECAP, FULL_RECAP, 'Who is on this page?'],
   // Reader, on the end-of-issue card.
   reader_end:         ['What did you think of this issue?', 'What should I read next?', 'What did I miss in this issue?'],

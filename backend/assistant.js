@@ -67,6 +67,7 @@ module.exports = function createAssistant(deps) {
   const bookIndex = deps.bookIndex || null;
   const readingLists = deps.readingLists || null;
   const recaps = deps.recaps || null;              // story_so_far (recaps/; RECAPS_DESIGN.md)
+  const club = deps.club || null;                  // the book club (books/club.js): his club page and discussion questions
   const recapProgress = new Map();                 // userId → { done, total, label }: the chat's progress line
   const getPageImage = deps.getPageImage || null;
   // Models come from Settings → AI Models (Quick Answers / Reading List Generator / Long Answers).
@@ -151,7 +152,7 @@ module.exports = function createAssistant(deps) {
   const today = () => new Date().toISOString().slice(0, 10);
   // The Books bookseller shares the table (2026-12-05): his recap notes and second opinions are not questions.
   const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
-    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club')`).get(userId, today()).n;
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club', 'cbg-club')`).get(userId, today()).n;
   const isAdmin = req => req.user?.role === 'admin';
 
   // List prices (USD per million tokens) from modelCatalog.js, for the usage panel. Estimates only.
@@ -1128,6 +1129,8 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
     reader: `The reader: tap or click the page sides (or use the arrow keys, swipe or the mouse wheel) to turn pages; tap the middle to show the top bar: ← Back, the page count, the all-pages grid, fullscreen (F), Settings (fit Width / Height / Original, tap zones, swipe, right-to-left for manga), + Reading List, ⚑ Report a problem and Ask, which opens me (tick "Show him this page" to let me see the page). Your place is saved as you read. At the end of an issue, the Read Next card offers the next issue in the series, event, run or list you came from, with its solicit and why it matters; in an event it may offer one-time detours (Next essential, Next recommended) without changing your path.`,
     search: `Search: finds things across every library by title or name. Result tabs: Series, Issues, Events, Lists and Top Shelf. ▶ Read opens an issue; click any result to open it. A series result's ⋮ marks it read or unread or adds it to a box.`,
     my_requests: `My requests: what you have asked the admin for and what you have reported. Requests lists the missing issues and series you asked for, each with its status (Open, Added, Declined, or In the library once it arrives) and a link to its page; ✉ Request a series asks for a new one (+ Add a series instead, when you may download). Problem reports lists your ⚑ reports (File problem, Wrong information, Reading order, Other) and whether the admin has fixed or closed them; ⚑ Report a problem files a new one.`,
+    club: `The Book Club: one club shared with the Books side. The hero shows the club, its members and the next meeting (a countdown, Join on Discord, Going / Maybe / Can't make it, Add to calendar). The room tab: this issue's read (Read it or Continue, the pitch, your rating, and the discussion questions, which the host asks you to write), the long box of nominations (a book or a comic series, event, run or reading list; + Find a book or comic nominates; a card pops out with its pitch and +1), and the wheel of fate or a vote, which the host runs. The Back issues & roll call tab: past reads graded by the club, the Hall of heroes milestones, and the roll call cards with each member's progress in the current read (each member chooses Hidden, On track or behind, or How far I am). Comics nominate from a series, event, run or reading list page too (☆ Nominate for book club).
+[admin] Hosts (admins, and members marked Club host) set meetings, run the wheel or vote, put a read back in the long box, clear the history and change the club's settings (⚙).`,
     appearance: `Appearance: your own look for Omnibus; changes show straight away across the app. Presets are ten comic-inspired themes, each with colours and banner artwork. Your colours sets the base, secondary, highlight and text colours and the banner lettering; Banner artwork turns a theme's motifs on or off; Use Secondary for actions colours the buttons; Make readable fixes colours that are hard to read; Reset to default undoes it all. Reading pages: Use character and cover colours lets reading lists, events and runs keep their own palettes instead of yours.
 [admin] Admin view: View Omnibus as a regular user (the pill in the top bar switches back).`,
     other_offline: `Offline: comics saved on this device to read without a connection. Save one from a series page (hover an issue, then Save Offline); remove them here to free space.`,
@@ -1150,7 +1153,7 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
   const TOUR_PAGES = { home: 'the Home page', series: 'a series page', series_index: 'the Series page', collections: 'the Comic Box page', collection: 'a comic box',
     top_shelf: 'the Top Shelf page', top_shelf_category: 'a Top Shelf category', canon_run: 'a Top Shelf run', timeline: 'the Timeline page', event: 'a Timeline event',
     essentials: 'the Essentials page', reading_lists: 'the Reading Lists page', reading_list: 'a reading list', search: 'the Search page', reader: 'the reader',
-    editor: 'the editor', my_requests: 'the My requests page', appearance: 'the Appearance page' };
+    editor: 'the editor', my_requests: 'the My requests page', appearance: 'the Appearance page', club: 'the Book Club page' };
   const tourPageName = ctx => TOUR_PAGES[ctx?.page] || (ctx?.label ? `the ${String(ctx.label).slice(0, 40)} page` : 'a page of Omnibus');
   // Changes whenever his instructions or the page guides change, so cached
   // tours never outlive the text they were written from.
@@ -1324,6 +1327,17 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
           L.push(`The editor for ${({ list: 'a reading list', event: 'a Timeline event', run: 'a Top Shelf run' })[ctx.kind] || 'a reading order'}.`);
           break;
         case 'my_requests': L.push('My requests page.'); break;
+        case 'club': {   // The book club (2026-12-05): its read, meeting, long box and who's where (each member's own sharing).
+          L.push('The Book Club page.');
+          const b = club?.brief(String(userId || ''));
+          if (!b) { L.push('The reader is not in the club.'); break; }
+          const one = e => (e ? `"${String(e.title).slice(0, 120)}" (${e.type === 'comic' ? `comics, ${String(e.comic?.label || '').toLowerCase()}` : 'a novel'})` : null);
+          L.push(`CLUB: "${String(b.name || 'The book club').slice(0, 80)}": ${[b.current ? `reading ${one(b.current)}` : 'no read chosen yet', b.next ? `next up ${one(b.next)}` : null,
+            b.meeting ? `next meeting ${new Date(b.meeting.startsAt).toUTCString()}` : 'no meeting set'].filter(Boolean).join('; ')}.`);
+          if (b.progress?.length) L.push(`Who's where in the current read: ${b.progress.map(p => `${p.name}: ${p.pct != null ? `${p.pct}%${p.issues ? ` (${p.issues} issues)` : ''}` : p.state}`).join('; ')}.`);
+          if (b.pool?.length) L.push(`In the long box (nominated, not yet chosen): ${b.pool.slice(0, 30).map(p => `"${String(p.title).slice(0, 100)}"${p.by ? ` (${String(p.by).slice(0, 80)})` : ''}`).join('; ')}.`);
+          break;
+        }
         case 'appearance': L.push('Appearance page.'); break;
         default:
           if (ctx.label) L.push(`${String(ctx.label).slice(0, 60)} page.`);
@@ -2407,6 +2421,23 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
       .run(id, row.user_id, rating, down ? String(req.body?.question || '').slice(0, 2000) : null, down ? String(req.body?.answer || '').slice(0, 6000) : null,
         down ? String(req.body?.page || '').slice(0, 120) : null);
     res.json({ ok: true, rating });
+  });
+
+  // ── The book club's discussion questions (assistantClub.js, 2026-12-05): a host's click; in his voice ──
+  const clubQuestions = club ? require('./assistantClub').createCbgClubQuestions({ db, callModel, cfg, recaps, logger, today }) : null;
+  if (clubQuestions) app.post('/api/assistant/club-questions', requireAuth, async (req, res) => {
+    const userId = req.user?.sub || '';
+    if (!club.isHost(userId)) return res.status(403).json({ error: 'Only the club\'s host can ask for discussion questions.' });
+    const c = cfg();
+    if (!c.enabled) return res.status(403).json({ error: `${c.name} is off right now.` });
+    if (!hasKey()) return res.status(503).json({ error: 'No API key is set for his model (Settings → AI Models).' });
+    const r = club.readForQuestions(req.body?.readId);
+    if (!r) return res.status(404).json({ error: 'Which read?' });
+    const out = await clubQuestions.write({ title: r.title, bookId: r.bookId, comic: r.comic, userId });
+    if (out.status !== 200) return res.status(out.status).json(out.body);
+    mtd.at = 0;
+    club.saveQuestions(r.read.id, out.body, userId);
+    res.json({ questions: club.questionsOf(r.read.id) });
   });
 
   // Avatar: user-uploaded file in the data volume, else the Omnibus logo.

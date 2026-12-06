@@ -6354,7 +6354,7 @@ const { resolveCanonRun, canonResolveResults } = require('./topShelf').registerT
 require('./canonGenerator').registerCanonGenerator({ ai, aiInfo, aiRunStep, app, db, filterRunsByCategory: (...a) => filterRunsByCategory(...a), forGptPrompt, getAnthropicKey, logger, modelCatalog, requireAdmin, setAiJobOutcome });
 
 // ─── Books side (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md): catalogue, folder scan, Books pages' routes ───
-require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, requireDownloadAccess, mayDownload: auth.mayDownload, qbtLogin, sharp: require('sharp'),
+const bookRoutes = require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, requireDownloadAccess, mayDownload: auth.mayDownload, qbtLogin, sharp: require('sharp'),
   // The book enricher (books/enricher.js, task 'book_enricher'): the shared AI client, so its calls show in Usage and the AI activity feed.
   ai, aiReady: (task = 'book_enricher') => { try { return hasAiProvider(aiModels.providerOfModel(aiRouting.modelFor(task))); } catch { return false; } },
   callCost: x => { const u = x?.usage || {}; try { return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0; } catch { return 0; } },
@@ -6946,6 +6946,7 @@ const assistant = require('./assistant')({
   modelFor: id => aiRouting.modelFor(id), pick: id => aiRouting.pick(id), aiRequest: (body, opts) => ai.request(body, opts), aiComplete: opts => ai.complete(opts), aiRun: (o, fn) => ai.run(o, fn), webLookup, modelCatalog, getOpenAIKey, setAiJobOutcome,
   getPageImage: (...args) => getPageImageForAssistant(...args),
   dataDir: path.dirname(DB_PATH), recaps,
+  club: bookRoutes?.club || null,   // the book club: his club page and discussion questions (assistantClub.js)
 });
 
 app.post('/api/reading-lists-admin/refresh', requireAdmin, (req, res) => {

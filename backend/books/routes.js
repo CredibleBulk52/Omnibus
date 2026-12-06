@@ -353,5 +353,5 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       notes: byLevel });
   });
 
-  return { scanner, metadata };
+  return { scanner, metadata, club };
 };
