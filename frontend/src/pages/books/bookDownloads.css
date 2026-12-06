@@ -185,8 +185,8 @@ a.bks-pill-link:hover { border-color: #8CC59A; }
 .bks-dl-settings { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.1rem; margin: -.8rem -1rem .6rem; padding: .6rem 1rem; background: #14171A; border-bottom: 1px solid var(--bk-line); font-size: .86rem; color: var(--bk-soft); }
 .bks-dl-settings label { display: inline-flex; align-items: center; gap: .35rem; }
 .bks-dl-settings select { padding: .25rem .4rem !important; }
-.bks-dl-members { border-top: 1px solid var(--bk-line-strong); }
-.bks-dl-members .bks-dl-member { display: grid; grid-template-columns: 1.3rem 2.1rem minmax(0,1fr) 10.5rem 17rem 4.6rem; gap: .9rem; align-items: center; padding: .65rem .3rem; border-top: 1px solid var(--bk-line); }
+.bks-dl-members { container-type: inline-size; border-top: 1px solid var(--bk-line-strong); }
+.bks-dl-members .bks-dl-member { display: grid; grid-template-columns: 1.3rem 2.1rem minmax(0,1fr) repeat(2, 15rem) 4.6rem; gap: .9rem; align-items: center; padding: .65rem .3rem; border-top: 1px solid var(--bk-line); }
 .bks-dl-members .bks-dl-member > input[type=checkbox] { margin: 0; }
 .bks-dl-members .bks-dl-member-head { padding-block: .4rem; border-top: 0; font-size: .68rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
 .bks-dl-member .bks-dl-copy small { display: block; color: var(--bk-muted); font-size: .8rem; }
@@ -200,12 +200,14 @@ a.bks-pill-link:hover { border-color: #8CC59A; }
 @media (max-width: 760px) {
   .bks-dl-have { margin-left: 0; grid-template-columns: auto 6rem auto; }
   .bks-dl-group { flex-wrap: wrap; }
+  .bks-dl-settings-end, .bks-dl-toolbar-end { margin-left: 0; }
+}
+@container (max-width: 60rem) {
   .bks-dl-members .bks-dl-member { grid-template-columns: 1.3rem 2.1rem minmax(0,1fr); gap: .45rem .7rem; }
   .bks-dl-members .bks-dl-member-head { display: none; }
   .bks-dl-member > .bks-dl-cell, .bks-dl-member > .bks-dl-cell-end { grid-column: 3; text-align: left; }
   .bks-dl-member > .bks-dl-cell { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .bks-dl-member > .bks-dl-cell::before { content: attr(data-label); flex: 0 0 5.4rem; color: var(--bk-muted); font-size: .8rem; }
-  .bks-dl-settings-end, .bks-dl-toolbar-end { margin-left: 0; }
 }
 /* Wanted: Grab on its own; the import check side by side. */
 .bks-dl-auto { font-size: .82rem; color: var(--bk-soft); }

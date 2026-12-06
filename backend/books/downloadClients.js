@@ -1,6 +1,7 @@
 'use strict';
 const axios = require('axios');
 const { bookMapping } = require('./downloadSettings');
+const { packLabel } = require('./releasePack');
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
 const { rankAudioReleases } = require('./audioReleases');
@@ -73,6 +74,7 @@ function rankReleases(book, results, { loose = false } = {}) {
     const unknown = rest.filter(w => !EXTRA.has(w) && !allowed.has(w) && !/^\d{1,4}$/.test(w));
     const size = Number(hit.size) || 0;
     const doubts = [];
+    if (packLabel(title, book)) doubts.push('possible multi-book release');
     if (!format) doubts.push('format not named');
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));

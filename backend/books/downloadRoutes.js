@@ -200,7 +200,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       }
     }
     const rows = found.map(r => judgeLanguage(r, book, language))
-      .sort((a,b) => b.score-a.score || b.availability-a.availability);
+      .sort((a,b) => Number(!!b.confident) - Number(!!a.confident)
+        || Number(a.format === 'pdf') - Number(b.format === 'pdf')
+        || (direct.memberDownloads && (Number(b.protocol === 'anna') - Number(a.protocol === 'anna')
+          || Number(b.format === 'epub') - Number(a.format === 'epub')))
+        || b.score-a.score || b.availability-a.availability);
     if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
     const choices = rows.filter(r => !bad.has(r.id));
@@ -280,12 +284,6 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       let list;
       try { list = await choices(book); }
       catch (e) { return update(row.id, 'wanted', note(e, 'Prowlarr search failed. Will retry in 15 minutes.'), 15 * minute); }
-      if (direct.memberDownloads) {
-        // Stable sort keeps the existing match scores within each preference.
-        list.sort((a,b) => Number(a.format === 'pdf') - Number(b.format === 'pdf')
-          || Number(b.protocol === 'anna') - Number(a.protocol === 'anna')
-          || Number(b.format === 'epub') - Number(a.format === 'epub'));
-      }
       if (row.manual_only) {
         const [wait, when, searches] = nextSearch(row), n = list.length;
         return update(row.id, n ? 'review' : 'wanted', n ? `${n} ${n === 1 ? 'release' : 'releases'} found. You pick: choose one in Releases. Searching again ${when}.`

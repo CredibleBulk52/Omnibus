@@ -318,3 +318,21 @@ test('a release that names the wanted title only as its series label is not pick
   assert.ok(rankReleases(ambergris, [hit('Jeff VanderMeer - Ambergris (retail) (epub)')])[0].confident);
   assert.ok(rankReleases({ title:'Dune', authors:['Frank Herbert'], series:['Dune'], isbns:[] }, [hit('Frank Herbert - Dune 01 - Dune (epub)')])[0].confident);
 });
+
+test('ebook and audiobook promotion distinguishes an Eragon single from a full-series release', () => {
+  const { rankAudioReleases } = require('./audioReleases');
+  const wanted = { title:'Eragon', authors:['Christopher Paolini'], isbns:[] };
+  for (const rank of [rankReleases, rankAudioReleases]) {
+    const format = rank === rankReleases ? 'EPUB' : 'MP3';
+    const rows = rank(wanted, ['Full Eragon Series', 'Eragon [Books 1–4]', 'Eragon'].map(title => ({
+      ...hit(title + ' - Christopher Paolini [' + format + ']', 'torrent'), seeders:12, size:100*1024*1024
+    })));
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].title, 'Eragon - Christopher Paolini [' + format + ']');
+    assert.deepEqual(rows.map(r => r.confident), [true,false,false]);
+    assert.ok(rows.slice(1).every(r => r.doubts.includes('possible multi-book release')));
+  }
+  const { packLabel } = require('./releasePack');
+  assert.equal(packLabel('The Complete Roman Army - Adrian Goldsworthy', {title:'The Complete Roman Army'}), false);
+  assert.equal(packLabel('The Complete Collection [EPUB]', {title:'The Complete Collection'}), false);
+});

@@ -276,10 +276,10 @@ test('Releases lists PDFs last and keeps thin torrents and other-language releas
   const book = { id:'w0',title:'Moon Library',authors:['Alex Smith'] };
   const languages = { default:'en', options:[{code:'en',name:'English'},{code:'es',name:'Spanish'}] };
   const release = (id, title, extra = {}) => ({ id, title, indexer:'Test', protocol:'usenet', size:123456, format:'epub', confident:true, why:[], doubts:[], ...extra });
-  const rows = [release('p1','Moon Library PDF',{format:'pdf'}), release('e1','Moon Library EPUB'), release('t1','Moon Library EPUB thin',{protocol:'torrent',seeders:2,fewSeeders:true,confident:false,doubts:['only 2 seeders']}),
+  const rows = [release('e1','Moon Library EPUB'), release('t1','Moon Library EPUB thin',{protocol:'torrent',seeders:2,fewSeeders:true,confident:false,doubts:['only 2 seeders']}),
     release('t2','Moon Library EPUB seeded',{protocol:'torrent',seeders:40}), release('t3','Moon Library EPUB uncounted',{protocol:'torrent',seeders:null,confident:false,doubts:['seeders not reported']}),
     release('m1','Moon Library MOBI',{format:'mobi'}), release('s1','Moon Library (Spanish) EPUB',{otherLanguage:true,languageName:'Spanish',confident:false}),
-    release('s2','Moon Library (Spanish) thin',{protocol:'torrent',seeders:1,fewSeeders:true,otherLanguage:true,languageName:'Spanish',confident:false}), release('p2','Moon Library PDF thin',{format:'pdf',protocol:'torrent',seeders:0,fewSeeders:true,confident:false})];
+    release('s2','Moon Library (Spanish) thin',{protocol:'torrent',seeders:1,fewSeeders:true,otherLanguage:true,languageName:'Spanish',confident:false}), release('p1','Moon Library PDF',{format:'pdf'}), release('p2','Moon Library PDF thin',{format:'pdf',protocol:'torrent',seeders:0,fewSeeders:true,confident:false})];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   vi.stubGlobal('fetch',vi.fn(async url => {
     if (url.includes('/releases')) return {ok:true,json:async () => ({ rows, warnings:[], language:{ wanted:'en', own:null, default:'en', options:languages.options } })};

@@ -3,6 +3,7 @@
 // Prowlarr's audiobook category (3030). The same tests as an ebook release (downloadClients.js rankReleases): the title,
 // the author, nothing else in the name, size, seeders; then what an audiobook needs. User: "m4b, then mp3"; opus and AAC
 // too. Ranking: m4b → m4a/AAC → mp3 → opus/ogg → FLAC; unabridged first; an abridged edition is never picked.
+const { packLabel } = require('./releasePack');
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
 const onlySeriesLabel = (...a) => require('./downloadClients').onlySeriesLabel(...a);   // (required late: downloadClients requires this file)
@@ -52,6 +53,7 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     const unknown = rest.filter(w => !EXTRA.has(w) && !allowed.has(w) && !/^\d{1,4}$/.test(w) && !/^\d{2,3}k(bps)?$/.test(w));
     const size = Number(hit.size) || 0;
     const doubts = [];
+    if (packLabel(title, book)) doubts.push('possible multi-book release');
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
     if (!titled) doubts.push('title differs');
@@ -60,7 +62,6 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
       const seeders = count(hit.seeders);
       if (seeders == null) {
         if (!fromAudioBookBay || !author || !format || !hit.language) doubts.push('seeders not reported');
-        if (fromAudioBookBay && /\b(collection|bundle|omnibus|books?\s+\d+\s*[-–]\s*\d+)\b/i.test(title)) doubts.push('possible multi-book release');
       }
       else if (seeders === 0) doubts.push('no seeders');
       else if (seeders < MIN_SEEDERS) doubts.push('only ' + seeders + (seeders === 1 ? ' seeder' : ' seeders'));

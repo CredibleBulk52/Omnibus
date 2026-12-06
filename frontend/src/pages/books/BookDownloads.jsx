@@ -332,7 +332,7 @@ export default function BookDownloads() {
         const tried = picker.rows.filter(r => r.previouslyTried && !r.otherLanguage && !r.fewSeeders);
         const hidden = other.length + thin.length + tried.length, count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
         const inView = picker.showOther ? picker.rows : picker.rows.filter(r => !r.otherLanguage && !r.fewSeeders && !r.previouslyTried);
-        const shown = [...inView.filter(r => r.format !== 'pdf'), ...inView.filter(r => r.format === 'pdf')];
+        const shown = inView;
         // Best match: the release Omnibus would grab on its own (the server's order; confident, in the language, not set aside).
         const bestId = picker.rows.find(r => r.confident && !r.otherLanguage && !r.fewSeeders && !r.previouslyTried)?.id || null;
         const what = [other.length && count(other.length, 'release', 'releases') + ' not in ' + languageLabel(picker.language, picker.info),
