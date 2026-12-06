@@ -25,10 +25,20 @@ function libraryForPath(libs, root, file) {
 function assignLibraries(db, root, ids = null) {
   let libs; try { libs = listOf(db); } catch { return 0; }
   const rows = ids ? ids.map(id => ({ id })) : db.prepare('SELECT id FROM books').all();
-  const first = db.prepare('SELECT path FROM book_copies WHERE book_id = ? ORDER BY format LIMIT 1');
+  // An ebook's file says where the book is; a book that is only an audiobook (2026-12-05; its files are in the
+  // audiobook folder) goes in the library for its kind, or the one an admin pinned it to.
+  const first = db.prepare("SELECT path FROM book_copies WHERE book_id = ? AND kind <> 'audio' ORDER BY format LIMIT 1");
+  const audioOnly = db.prepare("SELECT b.kind, b.library_pin, b.library_id FROM books b WHERE b.id = ? AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id = b.id AND c.kind = 'audio')");
   const set = db.prepare('UPDATE books SET library_id = ? WHERE id = ? AND COALESCE(library_id, \'\') <> COALESCE(?, \'\')');
   let n = 0;
-  db.transaction(() => { for (const r of rows) { const p = first.get(r.id)?.path; const l = p ? libraryForPath(libs, root, p) : null; n += set.run(l?.id || null, r.id, l?.id || null).changes; } })();
+  db.transaction(() => {
+    for (const r of rows) {
+      const p = first.get(r.id)?.path;
+      let l = p ? libraryForPath(libs, root, p) : null;
+      if (!p) { const b = audioOnly.get(r.id); if (b) l = (b.library_pin && libs.find(x => x.id === b.library_pin)) || (b.kind && libs.find(x => x.kind === b.kind)) || null; }
+      n += set.run(l?.id || null, r.id, l?.id || null).changes;
+    }
+  })();
   return n;
 }
 // Where a book belongs. → library row or null (no libraries, or none fits: it stays where it is)

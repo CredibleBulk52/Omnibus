@@ -29,6 +29,11 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // The books folder: Settings › books_path, else BOOKS_PATH, else /books (docker-compose.test.yml mounts it).
   const getRoot = () => getSetting('books_path') || process.env.BOOKS_PATH || '/books';
   const scanner = createBookScanner({ db, logger, getRoot });
+  // Audiobooks (audio.js, 2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md): Settings › audiobooks_path, else AUDIOBOOKS_PATH,
+  // else /audiobooks. Read after each books scan; an audiobook joins its book as another copy.
+  const AUD = require('./audio');
+  const getAudioRoot = () => getSetting('audiobooks_path') || process.env.AUDIOBOOKS_PATH || '/audiobooks';
+  const audioScanner = AUD.createAudioScanner({ db, logger, getRoot: getAudioRoot, afterApply: () => require('./libraries').assignLibraries(db, getRoot()) });
   // Metadata: lookups, review, edits, the writer and the automatic flow (metadataRoutes.js, 2026-11-26). Books
   // settings are plain settings rows; the Hardcover token and Google Books key are saved through the shared
   // Settings › Connections, which encrypts them.
@@ -203,8 +208,10 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const b = db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id);
     if (!b) return res.status(404).json({ error: 'Book not found' });
     const root = path.resolve(getRoot());
-    const copies = db.prepare('SELECT id, format, path, size, identified_by FROM book_copies WHERE book_id = ? ORDER BY format').all(b.id)
-      .map(c => ({ id: c.id, format: c.format, size: c.size, file: path.basename(c.path), folder: req.user?.role === 'admin' ? path.relative(root, path.dirname(c.path)) || '.' : undefined }));
+    const aroot = path.resolve(getAudioRoot());
+    const copies = db.prepare("SELECT id, kind, format, path, size, identified_by FROM book_copies WHERE book_id = ? ORDER BY kind = 'audio', format").all(b.id)
+      .map(c => ({ id: c.id, kind: c.kind || 'ebook', format: c.format, size: c.size, file: path.basename(c.path),
+        folder: req.user?.role === 'admin' ? path.relative(c.kind === 'audio' ? aroot : root, path.dirname(c.path)) || '.' : undefined }));
     const series = seriesOf.all(b.id).map(s => {
       const list = db.prepare(`SELECT b.id, b.title, e.position FROM book_series_entries e JOIN books b ON b.id = e.book_id WHERE e.series_id = ? ORDER BY e.sort IS NULL, e.sort, COALESCE(b.first_published, b.year) IS NULL, COALESCE(b.first_published, b.year), b.sort_title`).all(s.id);
       const i = list.findIndex(x => x.id === b.id);
@@ -214,6 +221,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date, shelving: classifier.viewOf(b.id),
       ...detailShelves(b, series.length > 0, libOf(req)),
       isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
+      // Its audiobooks (2026-12-05): length, chapters, narrators; for an admin, how each found this book.
+      audio: AUD.audioOf(db, b.id).map(a => ({ ...a, how: req.user?.role === 'admin' ? a.how : undefined })),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
       // The standard record's other fields (2026-11-26).
       line: b.line ? { name: b.line, number: b.line_index || null } : null, firstPublished: b.first_published || null, pages: b.pages || null,
@@ -323,7 +332,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
       const file = path.join(coverDir, `${req.params.id.replace(/[^\w-]/g, '')}-${key}.jpg`);
       if (!fs.existsSync(file)) {
         // cover.jpg beside the file, the EPUB's cover image, or a PDF's first page ("pdf:1", drawn by poppler).
-        const input = c.cover_path ? await fs.promises.readFile(c.cover_path) : c.cover_entry === 'pdf:1' ? await firstPageImage(c.path) : await readZipEntry(c.path, c.cover_entry);
+        // An audiobook's own picture, in its first part (2026-12-05).
+        const input = c.cover_path ? await fs.promises.readFile(c.cover_path) : c.cover_entry === 'pdf:1' ? await firstPageImage(c.path)
+          : c.cover_entry === 'audio' ? await AUD.pictureOf(c.path) : await readZipEntry(c.path, c.cover_entry);
         if (!input) return res.status(404).end();
         const out = await sharp(input).rotate().resize({ height: 720, withoutEnlargement: true }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
         await fs.promises.mkdir(coverDir, { recursive: true });
@@ -338,10 +349,26 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     }
   });
 
+  // Audiobooks (2026-12-05): the folder, the last read, the ones to check; read again; attach, detach, dismiss.
+  app.get('/api/admin/bookshelf/audio', requireAdmin, (req, res) => {
+    const root = getAudioRoot();
+    res.json({ root, rootFound: fs.existsSync(root), scanning: audioScanner.isRunning(), last: audioScanner.last(), review: AUD.reviewList(db),
+      count: db.prepare("SELECT COUNT(*) AS n FROM book_copies WHERE kind = 'audio'").get().n });
+  });
+  app.post('/api/admin/bookshelf/audio/scan', requireAdmin, (req, res) => {
+    if (audioScanner.isRunning()) return res.json({ started: false, running: true });
+    audioScanner.scan().then(r => { if (r && !r.error && !r.skipped) metadata.afterScan(); });
+    res.json({ started: true, running: true });
+  });
+  const audioAct = fn => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'That did not work. Please try again.' }); } };
+  app.post('/api/admin/bookshelf/audio/:copyId/attach', requireAdmin, audioAct(req => AUD.attach(db, req.params.copyId, String(req.body?.bookId || ''))));
+  app.post('/api/admin/bookshelf/audio/:copyId/detach', requireAdmin, audioAct(req => AUD.detach(db, req.params.copyId)));
+  app.post('/api/admin/bookshelf/audio/:copyId/dismiss', requireAdmin, audioAct(req => ({ dismissed: AUD.dismissReview(db, req.params.copyId) })));
+
   // Scan: start one (it runs in the background; the page polls the report).
   app.post('/api/admin/bookshelf/scan', requireAdmin, (req, res) => {
     if (scanner.isRunning()) return res.json({ started: false, running: true });
-    scanner.scan().then(r => { if (r && !r.error) metadata.afterScan(); });
+    scanner.scan().then(async r => { await audioScanner.scan(); if (r && !r.error) metadata.afterScan(); });
     res.json({ started: true, running: true });
   });
   app.get('/api/admin/bookshelf/scan', requireAdmin, (req, res) => {

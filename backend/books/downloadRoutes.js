@@ -359,7 +359,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }
   // What happened to imported books since the last check (see followed above). Each step is reported once.
   const bookState = db.prepare('SELECT title, metadata_status, looked_up_at, ai_enriched_at, written_at FROM books WHERE id = ?');
-  const firstCopy = db.prepare('SELECT path FROM book_copies WHERE book_id = ? ORDER BY format LIMIT 1');
+  const firstCopy = db.prepare("SELECT path FROM book_copies WHERE book_id = ? ORDER BY kind = 'audio', format LIMIT 1");
   const lastAnswer = db.prepare("SELECT status, applied FROM book_ai_answers WHERE book_id = ? AND status <> 'reset' ORDER BY id DESC LIMIT 1");
   function followUp() {
     const rows = db.prepare("SELECT * FROM book_download_wanted WHERE status='imported' AND book_id IS NOT NULL AND follow_until > ?").all(Date.now());

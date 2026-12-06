@@ -41,7 +41,7 @@ function stmts(db) {
       series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1'),
       also: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 0 ORDER BY s.name'),
       ids: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme'),
-      copies: db.prepare('SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? ORDER BY format') };
+      copies: db.prepare("SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? AND kind <> 'audio' ORDER BY format") };   // metadata.opf beside the ebooks only
     STMTS.set(db, s);
   }
   return s;

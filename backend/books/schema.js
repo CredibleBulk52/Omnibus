@@ -172,6 +172,33 @@ function initBooksSchema(db) {
       undone     INTEGER DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS book_moves_batch ON book_moves(batch);
+    -- Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md): an audio copy is one book_copies row (kind 'audio', path =
+    -- its first part); its parts, length, chapters and narrators are here. Narrators stay off book_credits, so author
+    -- lists and pages are unchanged.
+    CREATE TABLE IF NOT EXISTS book_audio (
+      copy_id    TEXT PRIMARY KEY,
+      folder     TEXT,                 -- the folder its parts are in
+      parts      TEXT NOT NULL,        -- JSON [{ path, size, duration }] in playing order
+      duration   REAL,                 -- seconds, all parts
+      chapters   TEXT,                 -- JSON [{ title, start, end }] in seconds on the whole timeline
+      narrators  TEXT,                 -- JSON ["name"]
+      sidecar    TEXT,                 -- the metadata.json it was read from (Audiobookshelf's), if any
+      abridged   INTEGER,
+      title      TEXT,                 -- what its files call it (the book's own title may differ)
+      author     TEXT
+    );
+    -- Each audio file's tags as last read (its size and time say whether to read it again): a rescan of 500 parts reads none.
+    CREATE TABLE IF NOT EXISTS book_audio_probe (path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, tags TEXT NOT NULL);
+    -- How an audio copy found its book: matched by the scan, or attached / detached by an admin (kept across scans).
+    -- A copy the scan could not place for sure keeps its own book and names the likely one (candidate) for review.
+    CREATE TABLE IF NOT EXISTS book_audio_links (
+      copy_id    TEXT PRIMARY KEY,
+      book_id    TEXT,                 -- the admin's choice (null: the scan decides)
+      how        TEXT,                 -- matched | new | attached | detached
+      candidate  TEXT,                 -- a book it may belong to, for review
+      dismissed  INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
     -- Duplicate groups an admin said are not duplicates (Library care › Duplicate copies).
     CREATE TABLE IF NOT EXISTS book_duplicate_dismissed (
       key        TEXT PRIMARY KEY,                   -- the group's key (sorted book ids)

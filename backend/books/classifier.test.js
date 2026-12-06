@@ -350,3 +350,35 @@ test('cleanup (2026-12-02): the retired shelving table goes, its call numbers st
   C.createClassifier({ db: fresh });
   assert.deepEqual(require('./callNumbers').createCallNumbers(fresh).callNumbersOf({ id: 'x' }), []);
 });
+
+test('suggested terms (2026-12-05): an admin adds one to the scheme (a subject, a shelf, a tag) or dismisses it; kept across restarts; no relabel', () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags) VALUES ('p1', 'The Dog Who Knew', 'dog who knew', 'nonfiction', '[]', '[]'), ('p2', 'Cat Sense', 'cat sense', 'nonfiction', '[]', '[]');`);
+  let K = C.createClassifier({ db });
+  const prop = (item, terms) => db.prepare("INSERT INTO book_classify_answers (item, book_ids, answer) VALUES (?, ?, ?)").run(item, JSON.stringify([item]), JSON.stringify({ propose: terms.map(term => ({ term, why: 'no fit' })) }));
+  prop('p1', ['Pets & Animals', 'Dog training']); prop('p2', ['Pets & Animals', 'Feline lore']);
+  const version = G.genreVersion();
+  try {
+    assert.deepEqual(K.suggestedTerms().map(t => [t.term, t.count]), [['Pets & Animals', 2], ['Dog training', 1], ['Feline lore', 1]]);
+    assert.throws(() => K.addTerm({ term: 'Dog training', as: 'shelf' }), /Which subject/);
+    assert.throws(() => K.addTerm({ term: 'History', as: 'subject' }), /already on the lists/);
+    const out = K.addTerm({ term: 'Pets & Animals', as: 'subject', note: 'Living with and caring for animals' });
+    assert.deepEqual(out.terms.map(t => t.term), ['Dog training', 'Feline lore'], 'an added term leaves the suggestions');
+    assert.ok(S.subject('Pets & Animals') && G.taxonomy().genreOf.get('pets & animals').kind === 'nonfiction');
+    assert.match(C.vocabulary(), /Pets & Animals — Living with and caring for animals/);
+    K.addTerm({ term: 'Dog training', as: 'shelf', parent: 'Pets & Animals', note: 'Training and behaviour' });
+    assert.deepEqual(S.subject('Pets & Animals')[2], ['Dog training']);
+    assert.equal(G.taxonomy().tagOf.get('dog training').group, 'Shelf');
+    assert.deepEqual(K.dismissTerm('Feline lore').terms, []);
+    assert.equal(G.genreVersion(), version, 'adding terms relabels nothing');
+    // A restart: the lists come back from the setting.
+    S.setAdded([]);
+    assert.equal(S.subject('Pets & Animals'), null);
+    K = C.createClassifier({ db });
+    assert.deepEqual(S.subject('Pets & Animals')[2], ['Dog training']);
+    assert.deepEqual(K.added().map(a => [a.term, a.as, a.parent || null, a.items]), [['Pets & Animals', 'subject', null, ['p1', 'p2']], ['Dog training', 'shelf', 'Pets & Animals', ['p1']]]);
+    assert.deepEqual(K.suggestedTerms(), [], 'the dismissed term stays dismissed');
+  } finally { S.setAdded([]); }
+});

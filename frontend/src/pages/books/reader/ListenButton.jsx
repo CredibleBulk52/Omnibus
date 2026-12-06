@@ -10,9 +10,11 @@ export function canListenBook(book) {
     || (book.formats || []).some(f => AUDIO.includes(String(f).toLowerCase())));
 }
 
+// The player is stage 2 (claude/BOOKS_AUDIOBOOKS_PLAN.md): until it is built, Listen stays hidden even for books with audio.
+export const PLAYER_READY = false;
 export default function ListenButton({ book, label = 'Listen', className = 'bks-btn bks-btn-primary bks-read-btn bks-listen-btn', onGo = null }) {
   const navigate = useNavigate();
-  if (!canListenBook(book)) return null;
+  if (!PLAYER_READY || !canListenBook(book)) return null;
   return <button type="button" className={className} onClick={() => { onGo?.(); navigate(`/books/listen/${encodeURIComponent(book.id)}`); }}>
     {label}</button>;
 }

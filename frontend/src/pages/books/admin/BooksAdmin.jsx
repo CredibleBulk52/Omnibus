@@ -10,7 +10,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, CatalogPanel } from './LibraryCare';
+import { EnricherPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, CatalogPanel, AudiobooksPanel } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -309,6 +309,7 @@ export function BooksLibraryAdmin() {
           g ? `${plural(g.authors || 0, 'author')}${g.sameAuthors ? ` · ${g.sameAuthors} to check` : ''}` : null)}
         {group('details', 'Books without details', 'Books never looked up, or missing a description, cover, genres or author', <div className="bka-group-body"><WithoutDetailsPanel /></div>,
           g ? plural(g.withoutDetails, 'book') : null)}
+        {group('audiobooks', 'Audiobooks', 'The audiobook folder: each audiobook joins its book as another copy; the ones to check', <div className="bka-group-body"><AudiobooksPanel onChanged={load} /></div>)}
         {group('catalog', 'Catalog', 'Genres, subjects and shelves: the classifier for new books and the rest of the library, its answers to check, suggested terms, and the scheme', <div className="bka-group-body"><CatalogPanel /></div>,
           g ? `${(g.genres.genres || 0)} genres and subjects · ${(g.genres.tags || 0)} tags` : null)}
 

@@ -1350,3 +1350,10 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
   .bks-banner-aside { grid-column: 1; justify-self: center; justify-content: center; font-size: 11px; }
   .bks-sign > .bks-banner-wrap { justify-self: center; max-width: 100%; }
 }
+
+/* A book's audiobook, for an admin: attach it to another book or detach it (AudioFacts.jsx, 2026-12-05). */
+.bks-audio-fix { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.bks-audio-find { display: grid; gap: 6px; min-width: min(320px, 100%); }
+.bks-audio-find input { min-height: 36px; }
+.bks-audio-find ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bks-audio-err { color: var(--bk-danger); }

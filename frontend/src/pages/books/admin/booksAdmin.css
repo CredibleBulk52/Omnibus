@@ -434,3 +434,10 @@
 .bka-bookseller-usage-head select { background: var(--bk-bg); border: 1px solid var(--bk-line-strong); border-radius: 8px; color: var(--bk-text); padding: 6px 8px; font: inherit; }
 .bka-bookseller-usage .bka-field { max-width: 220px; }
 
+/* Adding a suggested term to the scheme (2026-12-05). */
+.bka-term-form { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; margin: 6px 0 4px; padding: 12px 14px; border: 1px solid var(--bk-line-strong); border-radius: 10px; background: var(--bk-panel); }
+.bka-term-form label { display: grid; gap: 4px; font-size: 13px; color: var(--bk-soft); }
+.bka-term-form input, .bka-term-form select { min-height: 36px; }
+.bka-term-form .bka-term-note { grid-column: 1 / -1; }
+.bka-term-form .bka-actions { grid-column: 1 / -1; }
+.bka-added small { flex-basis: auto; }

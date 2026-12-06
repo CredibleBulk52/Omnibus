@@ -172,6 +172,13 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     logger?.info?.('books-classifier', 'Trial answers removed', { answers: gone });
   }
   const PL = P.createCallNumbers(db, logger);
+  // Terms an admin added from the suggestions, and the ones dismissed (2026-12-05): read once at start.
+  const settingOf = k => { try { return db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null; } catch { return null; } };
+  const putSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
+  const DISMISSED = 'books_scheme_dismissed';
+  const addedList = () => G.readAdded(settingOf);
+  const dismissedSet = () => { try { return new Set(JSON.parse(settingOf(DISMISSED) || '[]').map(t => String(t).toLowerCase())); } catch { return new Set(); } };
+  S.setAdded(addedList());
   const book = id => db.prepare('SELECT id, title, subtitle, kind, genres, tags, description, first_published, year, publisher, line, isbn, pages FROM books WHERE id = ?').get(id);
   const authorsOf = id => db.prepare("SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position").all(id).map(r => r.name);
   const subjectsOf = id => {
@@ -618,15 +625,15 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   cutoverOnce();
   // Terms the classifier suggested (cutover step 4, 2026-12-02; user: suggested terms are added in a new version):
   // each with how many books or series asked for it, from the latest answer of each item.
-  function suggestedTerms() {
+  function suggestedTerms({ all = false } = {}) {
     const latest = db.prepare(`SELECT a.* FROM book_classify_answers a WHERE a.answer IS NOT NULL
       AND a.id = (SELECT MAX(b.id) FROM book_classify_answers b WHERE b.item = a.item AND b.answer IS NOT NULL) ORDER BY a.id`).all();
-    const T = G.taxonomy(), terms = new Map();
+    const T = G.taxonomy(), terms = new Map(), gone = dismissedSet();
     for (const r of latest) {
       const ids = parse(r.book_ids, []);
       for (const p of parse(r.answer, {}).propose || []) {
         const term = clip(p.term, 40), k = term.toLowerCase();
-        if (!term || T.tagOf.has(k) || T.genreOf.has(k)) continue;   // already on the lists
+        if (!term || (!all && (T.tagOf.has(k) || T.genreOf.has(k) || gone.has(k)))) continue;   // already on the lists, or dismissed
         const t = terms.get(k) || terms.set(k, { term, count: 0, books: [], items: [], why: p.why || '' }).get(k);
         t.count++; t.items.push(r.item);
         if (t.books.length < 6) t.books.push({ id: ids[0], title: titleOf(r.item, ids) });
@@ -634,7 +641,40 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     }
     return [...terms.values()].sort((a, b) => b.count - a.count || a.term.localeCompare(b.term));
   }
-  return { classify, itemsFor, runBacklog, backlogItems, stop, suggestedTerms, reviewList, applyReview, dismissReview, undoRun, runs, summary, booksUnder, classOf, perItem,
+  // ── Accepting a suggested term (2026-12-05; user: "a way to accept and add them to the dictionary"). An admin
+  // places it: a new non-fiction subject, a shelf or a topic in a subject, a tag in a fiction genre, or a tag for any
+  // fiction genre, with a short note the classifier reads. Nothing is asked of the AI here: "Classify again" is its own
+  // click. A dismissed term stops showing among the suggestions.
+  function addTerm({ term, as, parent = null, note = '' } = {}) {
+    const fail = m => Object.assign(new Error(m), { status: 400 });
+    const name = clip(String(term || '').replace(/\s+/g, ' ').trim(), 40), k = name.toLowerCase();
+    if (!name) throw fail('Which term?');
+    if (!S.ADD_AS.includes(as)) throw fail('Add it as a subject, a shelf, a topic or a fiction tag.');
+    const T = G.taxonomy();
+    if (T.tagOf.has(k) || T.genreOf.has(k) || S.subject(name) || S.fiction(name)) throw fail(`"${name}" is already on the lists.`);
+    let p = null;
+    if (as === 'shelf' || as === 'topic') { p = S.subject(parent)?.[0]; if (!p) throw fail('Which subject does it belong to?'); }
+    if (as === 'tag') { p = S.fiction(parent)?.[0]; if (!p) throw fail('Which fiction genre does it belong to?'); }
+    const entry = { term: name, as, ...(p ? { parent: p } : {}), note: clip(String(note || '').replace(/\s+/g, ' ').trim(), 160), at: new Date().toISOString() };
+    const list = [...addedList(), entry];
+    putSetting(G.ADDED_SETTING, JSON.stringify(list));
+    S.setAdded(list);
+    logger?.info?.('books-classifier', 'A suggested term was added to the scheme', { term: name, as, parent: p });
+    return { added: entry, terms: suggestedTerms(), scheme: schemeFor() };
+  }
+  function dismissTerm(term) {
+    const k = String(term || '').trim().toLowerCase();
+    if (!k) throw Object.assign(new Error('Which term?'), { status: 400 });
+    const gone = dismissedSet(); gone.add(k);
+    putSetting(DISMISSED, JSON.stringify([...gone].slice(-500)));
+    return { terms: suggestedTerms() };
+  }
+  // The added terms, each with the books that asked for it (for "Classify its books again").
+  function added() {
+    const asks = new Map(suggestedTerms({ all: true }).map(t => [t.term.toLowerCase(), t]));
+    return addedList().map(a => { const t = asks.get(a.term.toLowerCase()); return { ...a, count: t?.count || 0, items: t?.items || [] }; });
+  }
+  return { addTerm, dismissTerm, added, classify, itemsFor, runBacklog, backlogItems, stop, suggestedTerms, reviewList, applyReview, dismissReview, undoRun, runs, summary, booksUnder, classOf, perItem,
     projectBook, labelsFrom, setByAdmin, classifyBookAgain, classifyItemsAgain, clearAdmin, viewOf, schemeFor, cutoverOnce, runImports, importIds, busy: () => !!job?.running,
     job: () => job, ready: () => !!aiReady(TASK), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; } };
 }
@@ -650,7 +690,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
     const backlog = C.backlogItems(), per = C.perItem();
     return { ready: C.ready(), model: C.model(),
       backlog: { items: backlog.length, books: backlog.reduce((n, it) => n + it.bookIds.length, 0), estimate: backlog.length * per },
-      job: C.job(), review: C.reviewList(), runs: C.runs(), summary: C.summary(), terms: C.suggestedTerms(),
+      job: C.job(), review: C.reviewList(), runs: C.runs(), summary: C.summary(), terms: C.suggestedTerms(), added: C.added(), scheme: C.schemeFor(),
       // The post-processor's switch (cutover step 3): new books classified once each after a scan.
       auto: (() => { try { return db.prepare("SELECT value FROM settings WHERE key = 'books_auto_classify'").get()?.value !== '0'; } catch { return true; } })() };
   }));
@@ -663,6 +703,9 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
   app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
   app.post('/api/admin/bookshelf/classify/again', requireAdmin, send(req => ({ job: C.classifyItemsAgain(req.body?.items, { userId: user(req), label: req.body?.term ? `Book classifier: the books that suggested "${String(req.body.term).slice(0, 40)}"` : null }) })));
+  // Suggested terms (2026-12-05): add one to the scheme, or dismiss it.
+  app.post('/api/admin/bookshelf/classify/terms', requireAdmin, send(req => C.addTerm(req.body || {})));
+  app.post('/api/admin/bookshelf/classify/terms/dismiss', requireAdmin, send(req => C.dismissTerm(req.body?.term)));
   // The book page (step 2): where a book stands, changed by an admin, or sent back to the classifier.
   app.get('/api/admin/bookshelf/classify/scheme', requireAdmin, send(() => C.schemeFor()));
   app.put('/api/admin/bookshelf/books/:id/class', requireAdmin, send(req => ({ shelving: C.setByAdmin(String(req.params.id), req.body || {}) })));

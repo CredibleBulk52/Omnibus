@@ -110,6 +110,29 @@ function lccSubject(c) {
   return null;
 }
 
+// ── Terms an admin added from the classifier's suggestions (2026-12-05; genres.js setAdded keeps the lists in step).
+// The scheme's arrays are changed in place, so every reader of FICTION, FICTION_ANY, SUBJECTS and SHELF_NOTES sees them.
+const clone = x => JSON.parse(JSON.stringify(x));
+const BASE = { FICTION: clone(FICTION), FICTION_ANY: FICTION_ANY.slice(), SUBJECTS: clone(SUBJECTS), SHELF_NOTES: { ...SHELF_NOTES } };
+const ADD_AS = ['subject', 'shelf', 'topic', 'tag', 'any'];
+function setAdded(list) {
+  const add = (Array.isArray(list) ? list : []).filter(a => a && a.term && ADD_AS.includes(a.as));
+  FICTION.splice(0, FICTION.length, ...clone(BASE.FICTION));
+  FICTION_ANY.splice(0, FICTION_ANY.length, ...BASE.FICTION_ANY);
+  SUBJECTS.splice(0, SUBJECTS.length, ...clone(BASE.SUBJECTS));
+  for (const k of Object.keys(SHELF_NOTES)) if (!(k in BASE.SHELF_NOTES)) delete SHELF_NOTES[k];
+  for (const a of add) {
+    const into = list2 => list2.find(x => x[0] === a.parent);
+    if (a.as === 'subject') SUBJECTS.push([a.term, String(a.note || ''), [], []]);
+    else if (a.as === 'shelf' && into(SUBJECTS)) into(SUBJECTS)[2].push(a.term);
+    else if (a.as === 'topic' && into(SUBJECTS)) into(SUBJECTS)[3].push(a.term);
+    else if (a.as === 'tag' && into(FICTION)) into(FICTION)[2].push(a.term);
+    else if (a.as === 'any') FICTION_ANY.push(a.term);
+    if (a.note && a.as !== 'subject') SHELF_NOTES[a.term] = String(a.note).slice(0, 160);
+  }
+  G.setAdded(add);
+}
+
 // ── Look-ups ──
 const fiction = name => FICTION.find(g => g[0].toLowerCase() === String(name || '').trim().toLowerCase()) || null;
 const subject = name => SUBJECTS.find(s => s[0].toLowerCase() === String(name || '').trim().toLowerCase()) || null;
@@ -135,4 +158,4 @@ function vocabulary() {
   return lines.join('\n');
 }
 
-module.exports = { SOCIAL, FICTION, FICTION_ANY, FORMS, PERIODS, PERIOD_GENRES, SUBJECTS, FROM_GENRE, AUDIENCE_VIEWS, SHELF_NOTES, places, regionOf, lccSubject, fiction, subject, named, neverPair, vocabulary };
+module.exports = { setAdded, ADD_AS, SOCIAL, FICTION, FICTION_ANY, FORMS, PERIODS, PERIOD_GENRES, SUBJECTS, FROM_GENRE, AUDIENCE_VIEWS, SHELF_NOTES, places, regionOf, lccSubject, fiction, subject, named, neverPair, vocabulary };

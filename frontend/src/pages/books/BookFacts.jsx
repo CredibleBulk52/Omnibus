@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { fileSize, shelfLabels, shelfOf } from './booksApi';
 import ShelvingRow from './ShelvingRow';
+import AudioFacts from './AudioFacts';
 
 // The book page's Metadata tab (2026-12-01; user: "sparse and not useful"): what a reader looks for, in groups:
 // this edition, who made it, its series, where it is shelved, your reading, the library's copy and its identifiers
@@ -86,10 +87,11 @@ export default function BookFacts({ book, mine, admin }) {
     <Group title="In this library" rows={[
       ['Library', book.library],
       ['Added', date(book.addedAt)],
-      ['Formats', book.copies.length > 0 && `${book.copies.map(c => `${c.format.toUpperCase()} (${fileSize(c.size)})`).join(', ')}${book.copies.length > 1 ? ` · ${fileSize(size)} in all` : ''}`],
+      ['Formats', book.copies.length > 0 && `${book.copies.map(c => `${c.kind === 'audio' ? 'Audiobook, ' : ''}${c.format.toUpperCase()} (${fileSize(c.size)})`).join(', ')}${book.copies.length > 1 ? ` · ${fileSize(size)} in all` : ''}`],
       ['Details from', sources.join(', ')],
       ['Title identified from', admin && (FILE_SOURCES[book.identifiedBy] || book.identifiedBy)],
     ]} />
+    <AudioFacts book={book} admin={admin} Group={Group} />
     {ids.length > 0 && <Group title="Identifiers" collapsible rows={ids.map(({ scheme, value }) => {
       const href = ID_LINKS[scheme]?.(value);
       return [ID_NAMES[scheme] || scheme, href ? <a href={href} target="_blank" rel="noopener noreferrer">{value}</a> : value];

@@ -212,7 +212,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
   }
 
   // ── Evidence ─────────────────────────────────────────────────────
-  const copiesOf = id => db.prepare('SELECT path, format FROM book_copies WHERE book_id = ? ORDER BY format').all(id);
+  const copiesOf = id => db.prepare("SELECT path, format FROM book_copies WHERE book_id = ? AND kind <> 'audio' ORDER BY format").all(id);
   async function bookText(id) {
     for (const c of copiesOf(id)) {
       try {

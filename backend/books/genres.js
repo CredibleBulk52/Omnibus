@@ -234,6 +234,24 @@ const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const tidyName = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 40);
 const wordsRe = words => { const w = (words || []).map(tidyName).filter(Boolean); return w.length ? new RegExp(`(?:^|\\b)(?:${w.map(esc).join('|')})(?:\\b|$)`, 'i') : null; };
 let saved = null, cache = null;
+// ── Terms an admin added from the classifier's suggestions (2026-12-05; user: "a way to accept them and add them to
+// the dictionary", Pets & Animals). Kept in the setting books_scheme_added: [{ term, as, parent, note }], as =
+// subject | shelf | topic | tag (a fiction genre's) | any (any fiction genre). They join the built-in lists without
+// changing genreVersion(), so no book is relabelled by rules and no classifier answer is asked again unasked.
+const BASE_GENRES = DEFAULT_GENRES.slice(), BASE_TAGS = DEFAULT_TAGS.slice();
+const ADDED_SETTING = 'books_scheme_added';
+function readAdded(getSetting) { try { const v = JSON.parse(getSetting(ADDED_SETTING) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
+function setAdded(list) {
+  const add = (Array.isArray(list) ? list : []).filter(a => a && a.term);
+  const note = a => (a.note ? { note: String(a.note).slice(0, 160) } : {});
+  DEFAULT_GENRES.splice(0, DEFAULT_GENRES.length, ...BASE_GENRES, ...add.filter(a => a.as === 'subject').map(a => [a.term, 'nonfiction', null, String(a.note || '')]));
+  DEFAULT_TAGS.splice(0, DEFAULT_TAGS.length, ...BASE_TAGS, ...add.filter(a => a.as !== 'subject').map(a => (
+    a.as === 'shelf' ? [a.term, a.parent, null, { ...SHELF, ...note(a) }]
+      : a.as === 'topic' ? [a.term, a.parent, null, { ...NF, ...note(a) }]
+        : a.as === 'tag' ? [a.term, a.parent, null, { ...FIC, ...note(a) }]
+          : [a.term, null, null, { ...FIC, ...note(a) }])));
+  cache = null;
+}
 function defaults() {
   return {
     genres: DEFAULT_GENRES.map(([name, kind, , note]) => ({ id: name, name, kind, note, words: [] })),
@@ -393,6 +411,7 @@ function saveLists() {
 }
 // At start: the saved lists, and books put on them once after the lists changed (the 2026-11-27 split too).
 function initTaxonomy(db, getSetting, setSetting) {
+  setAdded(readAdded(getSetting));
   // Lists an admin edited before the scheme are no longer used (2026-12-02); the setting is cleared once.
   if (getSetting('books_taxonomy')) setSetting('books_taxonomy', '');
   setTaxonomy(null);
@@ -452,4 +471,4 @@ const GENRE_VERSION = BASE_VERSION;
 // An old genre or tag name → today's (rule shelves' values at the cutover, 2026-12-02); null when it is not old.
 const currentName = (name, field) => (field === 'genre' ? RENAMED[name] : TAG_RENAMED[name]) || null;
 
-module.exports = { currentName, nonfictionTagsOnce, newTagsFor, relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };
+module.exports = { setAdded, readAdded, ADDED_SETTING, currentName, nonfictionTagsOnce, newTagsFor, relabelBooks, saveLists, initTaxonomy, GENRES, GENRE_VERSION, DEFAULT_GENRES, DEFAULT_TAGS, MAX_GENRES, MAX_TAGS, mapSubjects, settle, relabel, changesBetween, taxonomy, lists, genreVersion, setTaxonomy, check, defaults };
