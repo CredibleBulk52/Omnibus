@@ -8,6 +8,7 @@ const { bookIdFor, personIdFor } = require('./scanner');
 const { isbn13, normalizePerson } = require('./standard');
 const { norm } = require('./downloadClients');
 const { resolveSetting } = require('./downloadSettings');
+const { catalogEvidence } = require('./releaseCatalogEvidence');
 const { judgeLanguage, wantedLanguage, languageName, OPTIONS: LANGUAGE_OPTIONS } = require('./releaseLanguage');
 
 const { createDownloadCatalog } = require('./downloadCatalog');
@@ -183,6 +184,21 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }
   // query: the person's own search words (Releases, 2026-12-06), for Prowlarr; releases whose title differs are shown, doubted.
   async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id), query = null) {
+    // Use the current catalog entry even for audiobook jobs queued before a metadata refresh.
+    const work = book.work || workOf(book.id);
+    const entry = catalog.get(work);
+    book = { ...book, ...entry, id: book.id, work: book.work, format: book.format };
+    const positions = { ...book.seriesPositions };
+    const membership = db.prepare(`SELECT f.name,m.position,c.has_position FROM book_download_members m
+      JOIN book_download_follows f ON f.id=m.follow
+      LEFT JOIN book_download_member_choices c ON c.follow=m.follow AND c.work=m.work
+      WHERE m.work=? AND f.kind='series'`).all(work);
+    for (const { name, position, has_position } of membership) {
+      const key = Object.keys(positions).find(s => norm(s) === norm(name)) || name;
+      if (position != null) positions[key] = position;
+      else if (has_position) delete positions[key];
+    }
+    book.seriesPositions = positions;
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
     const sources = kindOf(book) === 'audio' ? [] : [...direct.enabled];   // the direct sources have ebooks only
     if (kindOf(book) === 'audio' && abb.enabled) sources.push('AudioBookBay');
@@ -199,7 +215,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         found.push({...release, id:'anna-'+release.hash, protocol:'anna', indexer:'Anna’s Archive (LibGen record)'});
       }
     }
-    const rows = found.map(r => judgeLanguage(r, book, language))
+    const rows = found.map(r => judgeLanguage(catalogEvidence(r, book), book, language))
       .sort((a,b) => Number(!!b.confident) - Number(!!a.confident)
         || Number(a.format === 'pdf') - Number(b.format === 'pdf')
         || (direct.memberDownloads && (Number(b.protocol === 'anna') - Number(a.protocol === 'anna')

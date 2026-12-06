@@ -19,7 +19,7 @@ test('put back, set aside and renumbered by hand, and still so after the next ch
   };
   const app = express(); app.use(express.json());
   const worker = registerBookDownloads({ app, db, startWorker: false, metadata: { lookup: { sources: { hardcover } } },
-    access: (req, res, next) => next(), logAccess: (req, res) => res.sendStatus(403), clients: {} });
+    access: (req, res, next) => next(), logAccess: (req, res) => res.sendStatus(403), clients: { search: async book => [{ id:'fixture', title:book.title + ' - The Wheel of Time 4', score:1100, confident:true, protocol:'torrent' }] } });
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
   const call = async (url, body) => { const r = await fetch('http://127.0.0.1:' + server.address().port + '/api/book-downloads' + url,
     { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
@@ -38,6 +38,16 @@ test('put back, set aside and renumbered by hand, and still so after the next ch
   books = (await call('/monitor/' + follow.id + '/books')).body;
   const by = t2 => books.find(b => b.title.startsWith(t2));
   assert.deepEqual([by('The Shadow Rising').extra, by('Snow').extra, by('Snow').position, by('The Eye of the World').position], [null, 'Prologue excerpt (by hand)', null, 1]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_wanted').get().n, 0, 'nothing wanted');
   assert.match(db.prepare("SELECT message FROM book_download_events WHERE status = 'edited' ORDER BY seq DESC").get().message, /Snow: number none, by hand/);
+  const work = id('The Eye of the World');
+  for (const key of [work, work + '~audio']) {
+    const [release] = (await call('/' + key + '/releases')).body;
+    assert.equal(release.confident, false);
+    assert.ok(release.doubts.includes('The Wheel of Time: release says 4, catalog says 1'));
+  }
+  await call('/monitor/' + follow.id + '/members/' + work, {position:4});
+  const [corrected] = (await call('/' + work + '~audio/releases')).body;
+  assert.equal(corrected.confident,true);
+  assert.ok(corrected.why.includes('The Wheel of Time #4 matches'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_wanted').get().n, 0, 'nothing wanted');
 });
