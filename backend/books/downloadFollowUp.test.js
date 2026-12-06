@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const Database = require('better-sqlite3');
 const express = require('express');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const { initBooksSchema } = require('./schema');
 const { createBookScanner } = require('./scanner');
 const { registerMetadataRoutes } = require('./metadataRoutes');
@@ -26,7 +26,7 @@ function setup(t) {
   return { db, library, received, logger, lines, scanner, metadata, get };
 }
 async function epub(dir, title) {
-  const out = fs.createWriteStream(path.join(dir, 'b.epub')), z = archiver('zip'); z.pipe(out);
+  const out = fs.createWriteStream(path.join(dir, 'b.epub')), z = new ZipArchive(); z.pipe(out);
   z.append('<container><rootfiles><rootfile full-path="meta.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
   z.append(`<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title><dc:creator>Alex Smith</dc:creator></metadata></package>`, { name: 'meta.opf' });
   await z.finalize(); await new Promise(r => out.on('close', r));

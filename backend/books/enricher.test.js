@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const Database = require('better-sqlite3');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const sharp = require('sharp');
 const { initBooksSchema } = require('./schema');
 const { createLookupLane } = require('./sources/lane');
@@ -19,7 +19,7 @@ const BLURB = 'Captain Blite and Agent Cormac thought they had defeated the male
 const GOOGLE_DESC = `Neal Asher's second suspenseful space opera returns. "Balls-to-the-walls levels of exuberance" —Locus Magazine. FORGE A NEW FUTURE. OR BE CONSUMED BY THE PAST. ${BLURB}`;
 
 async function epub(file, html) {
-  const out = fs.createWriteStream(file), z = archiver('zip');
+  const out = fs.createWriteStream(file), z = new ZipArchive();
   const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
   z.pipe(out);
   z.append('application/epub+zip', { name: 'mimetype', store: true });

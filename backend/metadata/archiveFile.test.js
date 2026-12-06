@@ -5,7 +5,7 @@ const {Readable}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const {randomBytes,createHash}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
-const archiver=require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const {fingerprintFile}=require('./archiveFile');
 const {inspectArchive}=require('./archiveValidation');
 const {prepareValidatedArchive}=require('./archiveStaging');
@@ -19,7 +19,7 @@ function fixture(t){
   return root;
 }
 async function zipFile(target,entries){
-  const archive=archiver('zip',{store:true});
+  const archive=new ZipArchive({store:true});
   const done=pipeline(archive,fs.createWriteStream(target,{flags:'wx'}));
   for(const [name,bytes] of entries)archive.append(bytes,{name});
   await Promise.all([archive.finalize(),done]);

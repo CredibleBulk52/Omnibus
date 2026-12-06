@@ -19,7 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const yauzl = require('yauzl');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const N = require('./names');
 const S = require('./sidecars');
 
@@ -208,7 +208,7 @@ async function writeEpub(file, r, progress = {}) {
     // here it takes well under a second). It replaces the book only after it reads back.
     tmp = path.join(os.tmpdir(), `omnibus-epub-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.epub`);
     progress.step = 'writing the new copy';
-    const out = fs.createWriteStream(tmp), a = archiver('zip', { zlib: { level: 6 } });
+    const out = fs.createWriteStream(tmp), a = new ZipArchive({ zlib: { level: 6 } });
     const closed = new Promise((resolve, reject) => { out.on('close', resolve); out.on('error', reject); a.on('error', reject); });
     a.pipe(out);
     // mimetype first and stored, as EPUB requires; every other entry copied in its order, the package replaced.

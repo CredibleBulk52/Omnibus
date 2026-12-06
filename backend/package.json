@@ -8,7 +8,7 @@
     "test": "node ../scripts/run-node-tests.cjs backend"
   },
   "dependencies": {
-    "archiver": "^6.0.0",
+    "archiver": "^8.0.0",
     "axios": "^1.6.0",
     "better-sqlite3": "^11.10.0",
     "cors": "^2.8.5",

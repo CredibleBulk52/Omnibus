@@ -13,8 +13,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 
-let Database = null, sharp = null, archiver = null;
-try { Database = require('better-sqlite3'); sharp = require('sharp'); archiver = require('archiver'); } catch {}
+let Database = null, sharp = null, ZipArchive = null;
+try { Database = require('better-sqlite3'); sharp = require('sharp'); ZipArchive = require('archiver').ZipArchive; } catch {}
 let has7z = false;
 try { execFileSync('7z', ['i'], { stdio: 'ignore' }); has7z = true; } catch {}
 
@@ -22,7 +22,7 @@ async function cbz(file, colour) {
   const page = await sharp({ create: { width: 400, height: 600, channels: 3, background: colour } }).jpeg().toBuffer();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(file); const zip = archiver('zip');
+    const out = fs.createWriteStream(file); const zip = new ZipArchive();
     out.on('close', resolve); zip.on('error', reject); zip.pipe(out);
     zip.append(page, { name: '001.jpg' }); zip.append(page, { name: '002.jpg' }); zip.finalize();
   });
@@ -42,7 +42,7 @@ async function until(check, ms, what) {
   throw new Error(`Timed out: ${what}`);
 }
 
-test('a scan makes every missing cover again, also in folders that have not changed', { skip: !Database || !sharp || !archiver || !has7z ? 'needs better-sqlite3, sharp, archiver and 7z' : false, timeout: 120000 }, async t => {
+test('a scan makes every missing cover again, also in folders that have not changed', { skip: !Database || !sharp || !ZipArchive || !has7z ? 'needs better-sqlite3, sharp, archiver and 7z' : false, timeout: 120000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibus-covers-'));
   const lib = path.join(dir, 'comics', 'Lib');
   await cbz(path.join(lib, 'Alpha (2020)', 'Alpha 001.cbz'), '#c03030');

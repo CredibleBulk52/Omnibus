@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const sharp = require('sharp');
 const Database = require('better-sqlite3');
 const express = require('express');
@@ -77,7 +77,7 @@ test('sidecars: Calibre metadata.opf and Audiobookshelf metadata.json', async ()
 // ─── A small library like D:\Books ─────────────────────────────────
 async function epub(file, { title, author, series, index, cover = true }) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  const out = fs.createWriteStream(file), z = archiver('zip');
+  const out = fs.createWriteStream(file), z = new ZipArchive();
   const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
   z.pipe(out);
   z.append('application/epub+zip', { name: 'mimetype', store: true });

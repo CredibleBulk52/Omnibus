@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const express = require('express');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
@@ -14,7 +14,7 @@ const { createWordCounter, minutesFor } = require('./wordCount');
 const { registerBookCards, synopsisOf } = require('./bookCards');
 
 async function epub(file, chapters) {
-  const out = fs.createWriteStream(file), z = archiver('zip');
+  const out = fs.createWriteStream(file), z = new ZipArchive();
   const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
   z.pipe(out);
   z.append('application/epub+zip', { name: 'mimetype', store: true });

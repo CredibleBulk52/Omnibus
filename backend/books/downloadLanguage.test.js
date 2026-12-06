@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { once } = require('node:events');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const express = require('express');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
@@ -38,7 +38,7 @@ async function setup(t, { hits, settings = {}, files = null }) {
   const again = async () => { db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick(); return row(); };
   async function epub(name, title, language) {
     const out = fs.createWriteStream(path.join(received, name));
-    const done = once(out, 'close'), zip = archiver('zip');
+    const done = once(out, 'close'), zip = new ZipArchive();
     zip.pipe(out);
     zip.append('<container><rootfiles><rootfile full-path="meta.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
     zip.append('<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + title + '</dc:title><dc:creator>Alex Smith</dc:creator>'

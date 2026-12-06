@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { createBookScanner } = require('./scanner');
@@ -43,7 +43,7 @@ async function setup(t) {
 }
 // An EPUB (a zip) whose package file is not well-formed: an "&" in the title, as careless EPUBs have.
 async function brokenEpub(file) {
-  const out = fs.createWriteStream(file), done = once(out, 'close'), zip = archiver('zip');
+  const out = fs.createWriteStream(file), done = once(out, 'close'), zip = new ZipArchive();
   zip.pipe(out);
   zip.append('<container><rootfiles><rootfile full-path="meta.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
   zip.append('<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Fire & Ice</dc:title></metadata>', { name: 'meta.opf' });

@@ -155,11 +155,11 @@ test('a place by chapter: the audiobook\'s or the reader\'s chapter matched by n
 });
 
 test('an EPUB cut by its table of contents, anchors inside a file included', async t => {
-  const archiver = require('archiver');
+  const ZipArchive = require('archiver').ZipArchive;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toc-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'b.epub');
   await new Promise((res, rej) => {
-    const out = fs.createWriteStream(file), z = archiver('zip'); out.on('close', res); z.on('error', rej); z.pipe(out);
+    const out = fs.createWriteStream(file), z = new ZipArchive(); out.on('close', res); z.on('error', rej); z.pipe(out);
     z.append('application/epub+zip', { name: 'mimetype', store: true });
     z.append('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
     z.append(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>

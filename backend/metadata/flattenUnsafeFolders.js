@@ -9,7 +9,7 @@
 // backupDir. The rules mirror archiveValidationCore.js safeName().
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const yauzl = require('yauzl');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 
 const UNSAFE = /[\\\x00-\x1f\x7f:\ufffd]/;
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -92,7 +92,7 @@ function plan(entries) {
 async function writeZip(target, files) {
   await new Promise((resolve, reject) => {
     const output = fs.createWriteStream(target, { flags: 'wx', mode: 0o644 });
-    const zip = archiver('zip', { store: true });
+    const zip = new ZipArchive({ store: true });
     output.on('close', resolve); output.on('error', reject); zip.on('error', reject);
     zip.pipe(output);
     for (const f of files) zip.append(f.data, { name: f.base, date: f.date });

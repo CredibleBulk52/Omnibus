@@ -58,7 +58,6 @@ function spawn(...args) {
   return proc;
 }
 const { createCbzFromDir, extractArchive } = require('./metadata/archiveTools').createArchiveTools({ run: execFileAsync });
-const archiver = require('archiver');
 const cron = require('node-cron');
 const crypto = require('crypto');
 const yaml = require('js-yaml');

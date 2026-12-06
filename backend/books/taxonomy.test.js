@@ -115,7 +115,7 @@ test('the scheme\'s lists are fixed (2026-12-02): admin-edited lists are dropped
 });
 
 test('the scan: a Kindle file\'s header and copyright page; an EPUB\'s copyright page at the back; subjects onto the lists', async t => {
-  const archiver = require('archiver');
+  const ZipArchive = require('archiver').ZipArchive;
   const { readLibrary } = require('./scanner');
   G.setTaxonomy(null);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-scan-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -126,7 +126,7 @@ test('the scan: a Kindle file\'s header and copyright page; an EPUB\'s copyright
   fs.mkdirSync(path.join(root, 'Adrian Tchaikovsky'));
   const file = path.join(root, 'Adrian Tchaikovsky', 'Elder Race.epub');
   await new Promise((res, rej) => {
-    const out = fs.createWriteStream(file), z = archiver('zip'); out.on('close', res); z.on('error', rej); z.pipe(out);
+    const out = fs.createWriteStream(file), z = new ZipArchive(); out.on('close', res); z.on('error', rej); z.pipe(out);
     z.append('application/epub+zip', { name: 'mimetype', store: true });
     z.append('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', { name: 'META-INF/container.xml' });
     const docs = Array.from({ length: 14 }, (_, i) => i);

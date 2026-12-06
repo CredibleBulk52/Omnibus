@@ -6,7 +6,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const sharp = require('sharp');
 const { createArchiveTools } = require('./archiveTools');
 const { createArchiveToolRunner } = require('./archiveToolRunner');
@@ -31,7 +31,7 @@ function fixture(t) {
 }
 function zip(entries) {
   return new Promise((resolve, reject) => {
-    const archive = archiver('zip'), chunks = [];
+    const archive = new ZipArchive(), chunks = [];
     archive.on('error', reject); archive.on('data', c => chunks.push(c)); archive.on('end', () => resolve(Buffer.concat(chunks)));
     for (const [name, data] of entries) archive.append(data, { name });
     archive.finalize().catch(reject);

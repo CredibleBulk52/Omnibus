@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const yauzl = require('yauzl');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
@@ -16,7 +16,7 @@ const S = require('./sidecars');
 const has = c => { try { execFileSync(c, ['-ver'], { stdio: 'ignore' }); return true; } catch (e) { return e.code !== 'ENOENT'; } };
 async function epub(file, { title, author, extra = {} }) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  const out = fs.createWriteStream(file), z = archiver('zip');
+  const out = fs.createWriteStream(file), z = new ZipArchive();
   const done = new Promise((res, rej) => { out.on('close', res); z.on('error', rej); });
   z.pipe(out);
   z.append('application/epub+zip', { name: 'mimetype', store: true });

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { once } = require('node:events');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const Database = require('better-sqlite3');
 const express = require('express');
 const { rankReleases, createClients } = require('./downloadClients');
@@ -133,7 +133,7 @@ for (const mode of ['retry','confirm','manual']) test('restart reconciles one su
   fs.mkdirSync(library); fs.mkdirSync(received);
   async function epub(title, author = 'Alex Smith') {
     const out = fs.createWriteStream(path.join(received, 'received.epub'));
-    const done = once(out, 'close'), zip = archiver('zip');
+    const done = once(out, 'close'), zip = new ZipArchive();
     zip.pipe(out);
     zip.append('<container><rootfiles><rootfile full-path="meta.opf"/></rootfiles></container>', { name: 'META-INF/container.xml' });
     zip.append('<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + title + '</dc:title>' + (author ? '<dc:creator>'+author+'</dc:creator>' : '') + '</metadata></package>', { name: 'meta.opf' });

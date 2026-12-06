@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');const {spawnSync}=require('node:child_process');
-const archiver=require('archiver'),sharp=require('sharp');
+const ZipArchive = require('archiver').ZipArchive,sharp=require('sharp');
 const {createWorkJournal,initializeWorkJournal}=require('./workJournal');
 const {initializeBookFinalization}=require('./bookFinalization');
 const {createReprocessingService}=require('./reprocessingService');
@@ -13,7 +13,7 @@ const {createLibraryAccess}=require('./libraryAccess');
 const binary=process.env.OMNIBUS_TEST_7Z||'7z',tar=process.env.OMNIBUS_TEST_BSDTAR||(process.platform==='win32'?path.join(process.env.SystemRoot,'System32','tar.exe'):'bsdtar');
 const real={skip:!!spawnSync(binary,[],{windowsHide:true}).error||!!spawnSync(tar,['--version'],{windowsHide:true}).error};
 const xml='<ComicInfo><Series>Example</Series><Number>2</Number><Web>https://comicvine.gamespot.com/issue/4000-123/</Web><Title>Keep title</Title><Pages><Page Image="0" Bookmark="cover"/></Pages><Extra>keep</Extra></ComicInfo>';
-function zip(entries){return new Promise((resolve,reject)=>{const a=archiver('zip'),chunks=[];a.on('data',c=>chunks.push(c));a.on('error',reject);a.on('end',()=>resolve(Buffer.concat(chunks)));for(const [name,data]of entries)a.append(data,{name});a.finalize().catch(reject);});}
+function zip(entries){return new Promise((resolve,reject)=>{const a=new ZipArchive(),chunks=[];a.on('data',c=>chunks.push(c));a.on('error',reject);a.on('end',()=>resolve(Buffer.concat(chunks)));for(const [name,data]of entries)a.append(data,{name});a.finalize().catch(reject);});}
 async function fixture(t,{rar=false,linked=true,sourceXml=xml,failTask=null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'omnibus-workflow-test-')),library=path.join(root,'library'),scratch=path.join(root,'scratch');fs.mkdirSync(library);fs.mkdirSync(scratch);
  const image=await sharp({create:{width:4,height:3,channels:3,background:'#abcdef'}}).png().toBuffer();

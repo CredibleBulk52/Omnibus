@@ -7,7 +7,7 @@ const os = require('node:os');
 const { createHash, randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const sharp = require('sharp');
 const { initializeWorkJournal, createWorkJournal, SCHEMA_VERSION } = require('./workJournal');
 const { prepareJournalArchive } = require('./archivePreparationJob');
@@ -27,7 +27,7 @@ const metadata = { bookId: 'one', cvIssueId: '123', plan: planMetadataMerge({ bo
 const page = () => sharp({ create: { width: 3, height: 2, channels: 3, background: '#4080c0' } }).png().toBuffer();
 function zip(entries) {
   return new Promise((resolve, reject) => {
-    const archive = archiver('zip'), chunks = [];
+    const archive = new ZipArchive(), chunks = [];
     archive.on('error', reject); archive.on('data', c => chunks.push(c)); archive.on('end', () => resolve(Buffer.concat(chunks)));
     for (const [name, value] of entries) archive.append(value, { name });
     archive.finalize().catch(reject);

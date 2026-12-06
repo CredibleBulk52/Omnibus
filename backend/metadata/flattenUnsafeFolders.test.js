@@ -2,13 +2,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const yauzl = require('yauzl');
 const { flattenUnsafeFolders } = require('./flattenUnsafeFolders');
 
 function makeZip(file, members) {
   return new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(file), zip = archiver('zip', { store: true });
+    const out = fs.createWriteStream(file), zip = new ZipArchive({ store: true });
     out.on('close', resolve); zip.on('error', reject); zip.pipe(out);
     for (const [name, data] of members) zip.append(Buffer.from(data), { name });
     zip.finalize();

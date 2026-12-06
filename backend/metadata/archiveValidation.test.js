@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const archiver = require('archiver');
+const ZipArchive = require('archiver').ZipArchive;
 const sharp = require('sharp');
 const { inspectArchiveBuffer, validateCandidateBuffer, DEFAULT_LIMITS } = require('./archiveValidationCore');
 const { inspectArchive, validateArchiveCandidate } = require('./archiveValidation');
@@ -13,7 +13,7 @@ const code = expected => error => error.code === expected;
 // 7z/unrar/bsdtar commands; archiver here creates synthetic fixtures only.
 function zip(entries, { store = false } = {}) {
   return new Promise((resolve, reject) => {
-    const output = archiver('zip', { store }); const chunks = [];
+    const output = new ZipArchive({ store }); const chunks = [];
     output.on('error', reject); output.on('data', chunk => chunks.push(chunk));
     output.on('end', () => resolve(Buffer.concat(chunks)));
     for (const [name, data] of entries) output.append(data, { name, date: new Date('2000-01-01T00:00:00Z') });
