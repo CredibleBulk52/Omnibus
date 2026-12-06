@@ -16,6 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { recordFor } = require('./writer');
 const { sampleText } = require('./textLanguage');
+const STD = require('./standard');
 
 const REVIEWED_PROTOCOLS = new Set(['torrent', 'usenet']);
 const FIXABLE = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'firstPublished', 'language', 'kind'];
@@ -39,7 +40,7 @@ const VERDICT = { name: 'verdict', description: 'Your second opinion. Always end
 const GUIDE = {
   follow: 'Review the book list of a followed series or author against what you know (search the web when unsure). Flag books that are translations or other-language editions; unfinished, abandoned or unpublished works; anthologies, collections, box sets or omnibuses; continuations by another writer; companions, guides, short stories or novellas outside the main sequence; duplicates of another listed book; wrong numbers or order; books that belong to another series; and main books missing from the list. target = the book\'s id (for a book missing from the list, target "other"). Books marked extra are already set aside: flag one only when it is wrongly set aside (action restore). When a change to the list fixes a flag, give its action: restore, set_aside (with label as the reason) or renumber (suggested = the right number, empty for none). Keep only one record of each book on the list: for duplicates, restore or keep the plain English record and set the others aside.',
   release: 'Review the releases offered for the wanted book. Flag a release that is the wrong book or edition, in another language, abridged or an audiobook, a box set or collection posing as one book, a sample, by the wrong author, or an odd size or format for an ebook. target = the release id. When one release is clearly the right one, add a flag with label "Best" for it. Only what the titles, sizes and formats support.',
-  record: 'Review the book\'s record against its own first pages (FROM THE FILE) and what you know: title, subtitle, authors, series and number, first published year, language, fiction or non-fiction. Flag only what looks wrong. For a fixable field give target = the field (one of title, subtitle, authors, series, seriesIndex, firstPublished, language, kind) and suggested = the corrected value: authors as "Name; Name", series as the series name (empty to remove it), seriesIndex as a number, firstPublished as a year, language as a two-letter code, kind as fiction or nonfiction. Anything else: target "other", no suggested.',
+  record: 'Review the book\'s record against its own first pages (FROM THE FILE) and what you know: title, subtitle, authors, series and number, first published year, language, fiction or non-fiction. Flag only what looks wrong. For a fixable field give target = the field (one of title, subtitle, authors, series, seriesIndex, firstPublished, language, kind) and suggested = the corrected value: authors as "Name; Name", series as the series name (empty to remove it), seriesIndex as a number, firstPublished as a year, language as a two-letter code, kind as fiction or nonfiction. Anything else: target "other", no suggested. Be judicious with subtitles: many records carry junk ones. A subtitle that is in another language, repeats the series or its number, is a bare number, is a review, blurb or tagline, or only says "A Novel" is wrong: flag it with suggested empty (remove it). Suggest a subtitle only when the book\'s own title page prints it.',
 };
 
 function systemText(name) {
@@ -151,7 +152,15 @@ function createReviewer({ db, callModel, cfg, logger = null, monitor = null, get
       return { status: 502, body: { error: `${c.name} could not review it: ${e.response?.data?.error?.message || e.message}` } };
     }
     if (!out) return { status: 502, body: { error: `${c.name} gave no verdict. Try again.` } };
-    const flags = (Array.isArray(out.flags) ? out.flags : []).filter(f => m.ids.has(String(f?.target))).slice(0, 40).map(f => {
+    // Subtitles (2026-12-06, user: be judicious): a suggested subtitle that is junk is not offered; a junk subtitle on the
+    // record is flagged for removal even when the model let it pass.
+    const junkOf = v => (m.record ? STD.junkSubtitle(v, { title: m.record.title, series: m.record.series, line: m.record.line, language: m.record.language || 'en' }) : null);
+    const raw = (Array.isArray(out.flags) ? out.flags : []).filter(f => !(subject === 'record' && f?.target === 'subtitle' && clean(f.suggested, 300) && junkOf(f.suggested)));
+    if (subject === 'record' && m.record.subtitle && !(m.record.locked || []).includes('subtitle') && !raw.some(f => f?.target === 'subtitle')) {
+      const junk = junkOf(m.record.subtitle);
+      if (junk) raw.push({ target: 'subtitle', label: 'Junk subtitle', note: `"${clean(m.record.subtitle, 120)}" is ${junk}.`, suggested: '' });
+    }
+    const flags = raw.filter(f => m.ids.has(String(f?.target))).slice(0, 40).map(f => {
       const flag = { target: String(f.target), label: clean(f.label, 40), note: clean(f.note, 600) };
       if (subject === 'record' && f.suggested != null && FIXABLE.includes(flag.target)) {
         flag.suggested = clean(f.suggested, 300);

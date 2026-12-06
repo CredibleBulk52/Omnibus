@@ -269,6 +269,7 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       '"changes": every field that is empty or wrong, with the right value and its evidence. Fields: title, subtitle, authors (list of names), series, seriesIndex, firstPublished (the year the work first came out, in any edition or country), year (this file\'s edition), publisher, language (2-letter code), pages, isbn. '
         + 'isbn, publisher, pages and year describe the edition of THIS file: give them only from the book\'s own pages (copyright page), its file name (evidence "file") or the record marked "same ISBN" — never from another edition; pages alone may come from a print record of the same publisher as this file (an ebook has no page count of its own). '
         + 'For firstPublished the earliest year any record or the pages show. A publisher\'s line (like "Very Short Introductions") is not a series, and its tagline ("A Very Short Introduction") is not a subtitle. '
+        + 'subtitle: only the book\'s own subtitle as printed on its title page or cover; never the series name or number, a translated or other-language title, a review, blurb or tagline, a number, or words like "A Novel". Many records carry such junk: leave the subtitle out rather than give one of those. '
         + 'A record may list several series, each with its own numbers: series and seriesIndex must be one name with its own number from one record, never a name from one list and a number from another; a reading order ("… (Chronological Order)") is not a series. Leave out fields that are right.',
       '"description": tidy the best description available: keep the publisher\'s text about the book; remove review quotes, praise and award lines, all-capital taglines, "about the author" and "about the series" text and links. '
         + 'action "clean" with "from" the record it came from (C1… or "current"); "write" only when no record and no current description exists: from the pages when they make clear what it is about ("from": "page"), else from what you know of this book ("from": "knowledge"; only when you are sure which book it is) — 2-4 plain, factual sentences, no spoilers, no praise; or "keep".',
@@ -474,6 +475,10 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
           log.push({ ...ch, status: 'rejected', why: 'the series comes from the matched records' }); continue;
         }
         if (field === 'subtitle' && STD.lineFromSubtitle(ch.value)) { log.push({ ...ch, status: 'rejected', why: 'a publisher\'s line, not a subtitle' }); continue; }
+        if (field === 'subtitle') {
+          const junk = STD.junkSubtitle(ch.value, { title: rec.title || b.title, series: rec.series || L.facts(id)?.series || null, line: b.line, language: b.language || 'en' });
+          if (junk) { log.push({ ...ch, status: 'rejected', why: junk }); continue; }
+        }
         const now = current(id, field);
         if (norm(field, now) != null && norm(field, now) === norm(field, ch.value)) continue;   // already right
         // The file name counts as the book's own (2026-11-27: "…-2009-Derecho-Internacional-Mexico-Porrua.pdf" named
@@ -507,6 +512,11 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         else rec[field] = String(ch.value);
         log.push({ ...ch, was: now ?? null, status: empty ? 'filled' : 'corrected' });
         markAs(field);
+      }
+      // A junk subtitle already on the record goes (2026-12-06, user: other languages, the series again, "5", a review).
+      if (rec.subtitle === undefined && b.subtitle && !locked.has('subtitle')) {
+        const junk = STD.junkSubtitle(b.subtitle, { title: rec.title || b.title, series: rec.series || L.facts(id)?.series || null, line: b.line, language: b.language || 'en' });
+        if (junk) { rec.subtitle = null; log.push({ field: 'subtitle', value: null, was: b.subtitle, status: 'corrected', why: `removed: ${junk}` }); markAs('subtitle'); }
       }
       // A number given with a series that was a line is the line's number; a number with no series at all (the
       // book has a line and no series) is the line's too.

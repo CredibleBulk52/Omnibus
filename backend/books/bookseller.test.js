@@ -9,6 +9,8 @@ const { initShelvesSchema } = require('./shelfRoutes');
 const { createBookseller } = require('./bookseller');
 const { systemPrompt } = require('./booksellerPersona');
 
+// A message's text (the end of the conversation is sent as blocks, cache-marked, 2026-12-06).
+const txt = c => (typeof c === 'string' ? c : c.map(b => b.text ?? b.content ?? '').join(''));
 function setup({ settings = {}, story = undefined } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db); initShelvesSchema(db);
   db.exec(`CREATE TABLE IF NOT EXISTS book_reading (user_id TEXT, book_id TEXT, fraction REAL, finished INTEGER, updated_at TEXT, finished_at TEXT, PRIMARY KEY (user_id, book_id));
@@ -58,7 +60,7 @@ test('a question: tools run against the library, links only to real ids, cards o
   assert.equal(calls.length, 3);
   assert.equal(calls[0].body.model, 'quick-model');
   assert.equal(calls[0].meta.task, 'quick_answer');
-  const q = calls[0].body.messages.at(-1).content;
+  const q = txt(calls[0].body.messages.at(-1).content);
   assert.match(q, /PAGE: the reader has a book's page open: "Dune" by Frank Herbert \(1965\) \[book_id d1\]; they have finished it/);
   assert.match(q, /your first sentence is your reaction/);
   assert.ok(calls[0].body.tools.some(t => t.name === 'web_lookup') && calls[0].body.tools.some(t => t.name === 'hand_off'));
@@ -102,7 +104,7 @@ test('Discover\'s books come back as cards; picks named earlier stay usable', as
   const again = await B.converse({ messages: [{ role: 'user', content: 'Something cozy?' }, { role: 'assistant', content: 'The Thursday Murder Club.', picks: out.reply.picks },
     { role: 'user', content: 'Tell me more about it' }], context: {}, userId: 'ann' });
   assert.deepEqual(again.reply.picks.map(p => p.title), ['The Thursday Murder Club']);
-  assert.match(calls[0].body.messages[1].content, /Earlier answer linked: The Thursday Murder Club \(not in the library\)/);
+  assert.match(txt(calls[0].body.messages[1].content), /Earlier answer linked: The Thursday Murder Club \(not in the library\)/);
 });
 
 test('catchphrases are paced: due after two answers without one, resting after one', async () => {
@@ -121,8 +123,8 @@ test('the chat: a page tour is cached for everyone on that kind of page; the day
   const tour = { messages: [{ role: 'user', content: 'How do I use this page?' }], context: { page: 'discover' }, userId: 'ann', isAdminUser: false };
   const a = await B.chat(tour);
   assert.equal(a.status, 200);
-  assert.match(calls[0].body.messages[0].content, /PAGE GUIDE \(accurate description of Omnibus/);
-  assert.match(calls[0].body.messages[0].content, /Mood and Genre menus/);
+  assert.match(txt(calls[0].body.messages[0].content), /PAGE GUIDE \(accurate description of Omnibus/);
+  assert.match(txt(calls[0].body.messages[0].content), /Mood and Genre menus/);
   assert.ok(!calls[0].body.tools.some(t => t.name === 'hand_off'));
   const b = await B.chat({ ...tour, userId: 'bo' });
   assert.deepEqual([b.status, b.body.cached, calls.length], [200, true, 1]);
@@ -157,15 +159,17 @@ test('in the reader: the page line with the place and a selected passage; the st
     passages: async (id, query, o) => { asked.push(['passages', id, query, o]); return { query, mentions_so_far: 3, passages: [] }; },
     progressOf: () => null,
   };
-  const { B } = setup({ story });
+  const { B, db } = setup({ story });
+  db.prepare("INSERT INTO book_copies (id, book_id, format, path) VALUES ('e-d1', 'd1', 'epub', '/books/dune.epub'), ('e-d2', 'd2', 'epub', '/books/messiah.epub')").run();
   const ctx = { page: 'reader', bookId: 'd1', fraction: '0.4', chapter: 'Book One', format: 'epub', pageText: 'The sand moved beneath', quote: 'the Kwisatz Haderach' };
-  assert.equal(B.pageLine(ctx, 'ann'), 'PAGE: the reader is reading "Dune" by Frank Herbert (1965) [book_id d1] in the reader, 40% through, in "Book One". Nothing past their place. story_so_far and passages default to this book and stop at their place.'
+  assert.equal(B.pageLine(ctx, 'ann'), 'PAGE: the reader is reading "Dune" by Frank Herbert (1965) [book_id d1] in the reader, 40% through, in "Book One". Nothing past their place. story_so_far, story_detail and passages default to this book and stop at their place.'
+    + '\nON THE PAGE NOW (the text on the reader\'s screen): "The sand moved beneath"'
     + '\nSELECTED PASSAGE (the reader selected this text and asks about it): "the Kwisatz Haderach"');
   calls = []; script = [toolUse('passages', { query: 'Kwisatz Haderach' }), toolUse('story_so_far', {}), toolUse('respond', { answer: 'Hm. A prophecy, as far as you have read.' })];
   await B.converse({ messages: [{ role: 'user', content: 'Who is this?' }], context: ctx, userId: 'ann' });
   assert.ok(calls[0].body.tools.some(t => t.name === 'story_so_far') && calls[0].body.tools.some(t => t.name === 'passages'));
-  assert.deepEqual(asked[0], ['passages', 'd1', 'Kwisatz Haderach', { format: 'epub', pageText: 'The sand moved beneath', fraction: 0.4 }]);
-  assert.deepEqual(asked[1][2], { format: 'epub', pageText: 'The sand moved beneath', fraction: 0.4, userId: 'ann', title: 'Dune' });
+  assert.deepEqual(asked[0], ['passages', 'd1', 'Kwisatz Haderach', { format: 'epub', pageText: 'The sand moved beneath', fraction: 0.4, chapter: { label: 'Book One' } }]);
+  assert.deepEqual(asked[1][2], { format: 'epub', pageText: 'The sand moved beneath', fraction: 0.4, chapter: { label: 'Book One' }, userId: 'ann', title: 'Dune' });
   assert.match(calls[2].body.messages.at(-1).content[0].content, /Paul arrives on Arrakis/);
   // Another book: the whole of it when finished; a book not started needs whole: true.
   const st = { userId: 'ann', picks: new Map(), context: ctx };
@@ -216,7 +220,7 @@ test('a proposed shelf: library books that exist and books it lacks by tool keys
   calls = []; script = [toolUse('respond', { answer: 'Hm.' })];
   await B.converse({ messages: [{ role: 'user', content: 'Make me a shelf' }, { role: 'assistant', content: 'A shelf.', shelf: ['Dune [book_id d1]', 'The Name of the Wind (not in the library) [key name of the wind|rothfuss]'] },
     { role: 'user', content: 'Add one more' }], context: {}, userId: 'ann' });
-  assert.match(calls[0].body.messages[1].content, /\[Earlier answer proposed a shelf: Dune \[book_id d1\]; The Name of the Wind \(not in the library\)/);
+  assert.match(txt(calls[0].body.messages[1].content), /\[Earlier answer proposed a shelf: Dune \[book_id d1\]; The Name of the Wind \(not in the library\)/);
   // One book is not a shelf.
   calls = []; script = [toolUse('respond', { answer: 'Hm.', shelf: { name: 'Lonely', books: [{ book_id: 'd1' }] } })];
   assert.equal((await B.converse({ messages: [{ role: 'user', content: 'A shelf' }], context: {}, userId: 'ann' })).reply.proposed_shelf, null);
@@ -246,4 +250,61 @@ test('recap notes and second opinions count in the month\'s budget, not as quest
   const day = new Date().toISOString().slice(0, 10);
   db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, kind, ok) VALUES ('ann', ?, 'm', 5000, 300, 'books-notes', 1), ('ann', ?, 'm', 10, 10, 'books-quick', 1), ('ann', ?, 'm', 10, 10, 'books-review', 1)`).run(day, day, day);
   assert.equal(B.usedToday('ann'), 1);
+});
+
+test('listening, the page, notes, fewer tools in a book, the conversation cached, a full recap kept (2026-12-06)', async () => {
+  const asked = [];
+  const story = {
+    storySoFar: async (id, o) => { asked.push(['story', id, o]); return { through: '20%', parts: [] }; },
+    storyDetail: async (id, ch, o) => { asked.push(['detail', id, ch, o]); return { chapters: ch, parts: [{ part: 'Chapter 4', notes: 'The trial.' }] }; },
+    passages: async () => ({ mentions_so_far: 0, passages: [] }),
+    placeOf: async (id, o) => ({ key: 'c:1:toc', part: Math.floor((o.fraction || 0) * 10) }),
+    progressOf: () => null,
+  };
+  const { B, db } = setup({ story });
+  db.prepare("INSERT INTO book_copies (id, book_id, format, path, kind) VALUES ('e-d2', 'd2', 'epub', '/b/m.epub', 'ebook'), ('a-d2', 'd2', 'm4b', '/a/m.m4b', 'audio')").run();
+  // The player page and the mini player.
+  const listen = { page: 'listen', bookId: 'd2', listenBookId: 'd2', listenChapter: 'Chapter 12', listenChapterIndex: '11', listenChapterCount: '40', listenPosition: '3600', listenDuration: '18000', listenWithin: '0.5' };
+  assert.equal(B.pageLine(listen, 'ann'), 'PAGE: the reader is listening to "Dune Messiah" by Frank Herbert (1969) [book_id d2] in the audiobook player, chapter "Chapter 12" (12 of 40), 1:00:00 of 5:00:00 (20%). Nothing past their place. story_so_far, story_detail and passages default to this book and stop at their place (found in the ebook\'s text by the chapter).');
+  const st = { userId: 'ann', picks: new Map(), context: listen };
+  await B.storyTool('story_so_far', {}, st);
+  assert.deepEqual(asked.at(-1)[2], { fraction: 0.2, chapter: { label: 'Chapter 12', within: 0.5 }, userId: 'ann', title: 'Dune Messiah' }, 'the live place, by chapter');
+  // Not playing now: the saved listening place, found by its chapter.
+  db.exec(`INSERT INTO book_audio (copy_id, parts, duration, chapters) VALUES ('a-d2', '[]', 1000, '[{"title":"Chapter 1","start":0,"end":400},{"title":"Chapter 2","start":400,"end":1000}]');
+    INSERT INTO book_listening (user_id, book_id, copy_id, position, duration, fraction) VALUES ('ann', 'd2', 'a-d2', 700, 1000, 0.7);`);
+  await B.storyTool('story_detail', { chapter: '1', book_id: 'd2' }, { ...st, context: { page: 'home' } });
+  assert.deepEqual(asked.at(-1).slice(0, 3), ['detail', 'd2', '1']);
+  assert.deepEqual(asked.at(-1)[3].chapter, { label: 'Chapter 2', within: 0.5 });
+  // A book with no ebook: no text.
+  db.prepare("INSERT INTO books (id, title, sort_title) VALUES ('au', 'Heard Only', 'heard only')").run();
+  db.prepare("INSERT INTO book_listening (user_id, book_id, copy_id, position, duration, fraction) VALUES ('ann', 'au', 'x', 5, 10, 0.5)").run();
+  assert.match((await B.storyTool('story_so_far', { book_id: 'au' }, st)).note, /no ebook/);
+  // Now playing, on another page.
+  assert.match(B.pageLine({ page: 'home' }), /^PAGE: the reader is on the Books home/);
+  calls = []; script = [toolUse('respond', { answer: 'Hm.' })];
+  await B.converse({ messages: [{ role: 'user', content: 'What am I listening to?' }], context: { page: 'home', listenBookId: 'd2', listenChapter: 'Chapter 12', listenPosition: '60', listenDuration: '18000' }, userId: 'ann' });
+  assert.match(txt(calls[0].body.messages[0].content), /NOW PLAYING \(the audiobook in the mini player\): "Dune Messiah"/);
+  assert.ok(calls[0].body.tools.some(t => t.name === 'downloads_status'));
+  // My notes: the notepad and the highlights.
+  db.exec(`CREATE TABLE IF NOT EXISTS book_listen_notes (user_id TEXT, book_id TEXT, text TEXT, updated_at TEXT, PRIMARY KEY (user_id, book_id));
+    INSERT INTO book_listen_notes (user_id, book_id, text) VALUES ('ann', 'd2', 'Who is Bijaz?');
+    CREATE TABLE IF NOT EXISTS book_annotations (id TEXT PRIMARY KEY, user_id TEXT, book_id TEXT, format TEXT, kind TEXT, cfi TEXT, text TEXT, note TEXT, color TEXT, chapter TEXT, fraction REAL, created_at TEXT, updated_at TEXT);
+    INSERT INTO book_annotations (id, user_id, book_id, kind, cfi, text, note, chapter, fraction) VALUES ('h1', 'ann', 'd2', 'highlight', 'x', 'the Tleilaxu', 'look up', 'Chapter 3', 0.1);`);
+  const n = B.myNotes({}, st);
+  assert.equal(n.notepad, 'Who is Bijaz?');
+  assert.deepEqual(n.marks, [{ kind: 'highlight', chapter: 'Chapter 3', at: '10%', text: 'the Tleilaxu', note: 'look up' }]);
+  // In a book: no downloads tools; story_detail and my_notes offered; every step's conversation end is cache-marked.
+  calls = []; script = [toolUse('story_detail', { chapter: '4' }), toolUse('respond', { answer: 'The trial, then.' })];
+  await B.converse({ messages: [{ role: 'user', content: 'What happened at the trial?' }], context: listen, userId: 'ann' });
+  const names = calls[0].body.tools.map(t => t.name);
+  assert.ok(!names.includes('downloads_status') && names.includes('story_detail') && names.includes('my_notes'));
+  assert.equal(calls[1].body.messages.at(-1).content.at(-1).cache_control.type, 'ephemeral');
+  assert.equal(calls[1].body.messages[0].content.at(-1).cache_control.type, 'ephemeral', 'the previous step\'s end stays marked');
+  // Full recap: kept for the same place in the same book (any reader).
+  db.exec("CREATE TABLE IF NOT EXISTS ai_answer_cache (key TEXT PRIMARY KEY, reply TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')))");
+  calls = []; script = [toolUse('respond', { answer: 'Sigh… very well. Everything so far.' })];
+  const first = await B.chat({ messages: [{ role: 'user', content: 'Full recap' }], context: listen, userId: 'ann' });
+  assert.equal(first.status, 200); assert.equal(calls.length, 1);
+  const again = await B.chat({ messages: [{ role: 'user', content: 'Full recap' }], context: listen, userId: 'bo' });
+  assert.equal(again.body.cached, true); assert.equal(again.body.answer, 'Sigh… very well. Everything so far.'); assert.equal(calls.length, 1, 'no model call');
 });

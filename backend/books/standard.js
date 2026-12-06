@@ -9,6 +9,7 @@
 //   junk ("admin", "dokumen.pub the-globalization-…-9780192898142", "Soliman, Samer(Author)"), and a
 //   publisher's line used as a series (Very Short Introductions, 103 books).
 const { tidy, titleKey, splitPeople, personName } = require('./names');
+const { looksForeign } = require('./language');
 
 // ── Capitals ───────────────────────────────────────────────────────
 const SMALL = new Set(['a', 'an', 'the', 'and', 'but', 'or', 'nor', 'for', 'so', 'yet', 'as', 'at', 'by', 'in', 'of', 'off', 'on', 'per', 'to', 'up', 'via', 'vs', 'from', 'into', 'onto', 'with', 'over']);
@@ -48,10 +49,38 @@ function isJunkTitle(t) {
 const SUBTITLE_NOISE = /^(a novel|a novella|novel|a memoir|a thriller|a mystery|a romance|stories|a story)$/i;
 const wordCount = s => String(s || '').trim().split(/\s+/).filter(Boolean).length;
 
+// Is a subtitle junk? (2026-12-06, user: many non-fiction books, and some fiction, carry subtitles in another language,
+// the series again, a bare number ("5"), or the start of a review ("a sweet and sweeping story of the ancient Roman
+// conflict betwee…")). → the reason, or null for a real subtitle. language: the book's text language; another language
+// is judged only for English books whose own title is not in another language. Used by every source (normalizeTitle,
+// the lookups' merge), the enricher and the second opinion; existing subtitles are swept once (subtitleSweep).
+const PRAISE = /\b(sweet|sweeping|gripping|stunning|masterful|masterpiece|brilliant|captivating|unforgettable|page[- ]turner|best[- ]?sell\w*|must[- ]read|riveting|spellbinding|breathtaking|acclaimed|award[- ]winning|heart[- ]?warming|heart[- ]?breaking|unputdownable|compelling|enthralling|evocative|haunting|lyrical|tour de force|now a major|from the (?:author|creator|bestselling)|reviews?|praise for|five stars?|\d stars?)\b/i;
+const KIND_LINE = /^(?:an?\s+)?(?:[\p{L}'’.-]+\s+){0,5}(?:novel|novella|thriller|mystery|romance|saga|story|tale|adventure|book)$/iu;
+const NUMBER_ONLY = /^(?:(?:book|bk|vol(?:ume)?|part|no|number|issue|episode|#)\.?\s*)?(?:\d+(?:\.\d+)?|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/i;
+function junkSubtitle(sub, { title = '', series = null, line = null, language: lang = null } = {}) {
+  const s = tidy(String(sub ?? '')).replace(/^[\s:;,–—-]+|[\s:;,–—-]+$/g, '');
+  if (!s) return null;
+  const key = titleKey(s);
+  if (!key || NUMBER_ONLY.test(s.replace(/[()[\]]/g, '').trim())) return 'a number, not a subtitle';
+  if (title && key === titleKey(title)) return 'the title again';
+  const names = [series, line].filter(Boolean).map(n => titleKey(n).replace(/^the /, '')).filter(n => n.length >= 3);
+  // The series named again with a word that says so ("An Expanse Novella", "Dragonriders of Pern, Book 16"), or a
+  // subtitle that is mostly the series' name; a real subtitle may name the place or person the series is named after
+  // ("Moreta: Dragonlady of Pern", "I, Claudius: From the Autobiography of Tiberius Claudius …").
+  const marked = /\b(?:book|novel|novella|novelette|story|stories|tales?|series|saga|trilogy|volume|vol|part|chronicles?|collection|fiction)\b|#\s*\d/i.test(s) || (wordCount(s) <= 8 && /\d/.test(s));
+  if (names.some(n => key.includes(n) && (marked || n.length >= key.length * 0.5))) return 'the series again';
+  if (/\b(?:series|trilogy|duology|quartet|cycle|sequence|saga)\b.*\b(?:book|volume|vol|part|no|number|#)\s*\d+/i.test(s) || /\b(?:book|volume|part)\s+(?:\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of|in)\s+(?:the\s+)?\S/i.test(s)) return 'the series again';
+  if (/(?:…|\.\.\.)$/.test(s) || /!/.test(s) || PRAISE.test(s)) return 'a review or blurb, not a subtitle';
+  if (s.length > 300) return 'a review or blurb, not a subtitle';
+  if (SUBTITLE_NOISE.test(s) || (KIND_LINE.test(s) && wordCount(s) <= 6 && !/\bof\b/i.test(s))) return 'only says what kind of book it is';
+  if ((!lang || language(lang) === 'en') && looksForeign(s) && !looksForeign(title)) return lang ? 'another language' : null;
+  return null;
+}
+
 // → { title, subtitle }. `subtitle` given by the source wins; `series` and `line` names are removed from the
 // title's tail and dropped as subtitles. A colon splits title from subtitle when what follows has 3+ words
 // ("Star Wars: Thrawn" stays whole; lookups give the real split when a source has it).
-function normalizeTitle(rawTitle, { subtitle = null, series = null, line = null } = {}) {
+function normalizeTitle(rawTitle, { subtitle = null, series = null, line = null, keepSubtitle = false } = {}) {
   // Junk is kept as it is (marked by isJunkTitle) for a lookup or an edit to replace.
   if (isJunkTitle(rawTitle)) return { title: String(rawTitle || '').trim(), subtitle: subtitle ? tidy(subtitle) : null };
   // Calibre writes ":" as "_" in names ("Science and Religion_A Very Short Introduction"): one "_" between words.
@@ -91,6 +120,7 @@ function normalizeTitle(rawTitle, { subtitle = null, series = null, line = null 
     const rest = names.reduce((k, n) => (n ? k.replace(n, ' ') : k), titleKey(sub)).replace(/\s+/g, ' ').trim();
     const seriesTail = names.length > 0 && rest !== titleKey(sub) && /^(?:(?:the )?series )?(?:book|volume|vol|part|no|number)?\s*\d+(?:\s\d+)?$/.test(rest);
     if (lineName || seriesTail || titleKey(sub) === titleKey(t) || names.includes(titleKey(sub)) || SUBTITLE_NOISE.test(sub)) sub = null;
+    else if (!keepSubtitle && junkSubtitle(sub, { title: t, series, line })) sub = null;   // Omnibus's own record was judged already
   }
   return { title: fixCase(t), subtitle: sub ? fixCase(sub) : null, ...(lineName ? { line: lineName } : {}) };
 }
@@ -256,7 +286,7 @@ function standardize(f) {
   const people = normalizePeople((f.authors || []).map(a => a.name || a));
   const authors = people.filter(p => p.role === 'author' || p.role === 'editor');
   const series = f.series ? seriesName(f.series) : null;
-  const { title, subtitle, line } = normalizeTitle(f.title, { subtitle: f.subtitle, series });
+  const { title, subtitle, line } = normalizeTitle(f.title, { subtitle: f.subtitle, series, keepSubtitle: !!f.omnibus });
   // The subtitle names a publisher's line (2026-11-26): the book's line; a "series" of that line is its line number.
   const seriesIsLine = !!(line && !f.line && series && isPublisherLine(series));
   const lineFields = line && !f.line ? (seriesIsLine ? { line, lineIndex: position(f.seriesIndex) } : { line }) : {};
@@ -270,4 +300,4 @@ function standardize(f) {
 }
 
 module.exports = { samePublisher, titleCase, fixCase, normalizeTitle, sortTitle, isJunkTitle, normalizePerson, normalizePeople, isbn13, isbnsInText, language, validYear,
-  position, cleanDescription, seriesName, isPublisherLine, standardize, KNOWN_LINES, lineFromSubtitle, publisherName, isoDate, isPlaceholderDescription };
+  position, cleanDescription, seriesName, junkSubtitle, isPublisherLine, standardize, KNOWN_LINES, lineFromSubtitle, publisherName, isoDate, isPlaceholderDescription };

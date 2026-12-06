@@ -114,15 +114,15 @@ test('edition facts from the record with the book\'s own ISBN, all from that one
 
 test('corrections: two sources agreeing, or a value from the file name; a rewrite is not a tidy', async t => {
   const { db, E, book, cand } = await setup(t, () => ({
-    changes: [{ field: 'firstPublished', value: '2011', evidence: ['C1', 'C2'] }, { field: 'subtitle', value: 'A Novel', evidence: ['C1'] }],
+    changes: [{ field: 'firstPublished', value: '2011', evidence: ['C1', 'C2'] }, { field: 'subtitle', value: 'Ships of the Belt', evidence: ['C1'] }],
     description: { action: 'clean', from: 'C1', text: 'An entirely different summary that the model wrote by itself about wars between ships and lost colonies in deep space.' } }));
   await book('lw', 'Leviathan Wakes', 'James S. A. Corey', { description: null, sources: '{"firstPublished":"openlibrary","subtitle":"file"}' });
   db.prepare("UPDATE books SET first_published = 2010, subtitle = 'Expanse 1' WHERE id = 'lw'").run();
-  cand('lw', 'google', 'g1', { title: 'Leviathan Wakes', subtitle: 'A Novel', editionDate: '2011-06-15', description: BLURB, sure: true });
+  cand('lw', 'google', 'g1', { title: 'Leviathan Wakes', subtitle: 'Ships of the Belt', editionDate: '2011-06-15', description: BLURB, sure: true });
   cand('lw', 'hardcover', 'h1', { title: 'Leviathan Wakes', firstPublished: 2011 });
   const r = await E.enrichBook('lw');
   const b = fields(db, 'lw');
-  assert.equal(b.first_published, 2011); assert.equal(b.subtitle, 'A Novel');
+  assert.equal(b.first_published, 2011); assert.equal(b.subtitle, 'Ships of the Belt');
   assert.equal(b.description, null, 'the tidy was not the source\'s words');
   assert.ok(r.log.some(l => l.field === 'description' && l.status === 'rejected'));
 });

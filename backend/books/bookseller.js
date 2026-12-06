@@ -146,17 +146,41 @@ function createBookseller(deps) {
       if (page === 'reader' && ctx.bookId) {
         const b = q.book.get(String(ctx.bookId));
         if (b) {
-          const f = Number(ctx.fraction), where = [Number.isFinite(f) && f > 0 ? `${Math.round(f * 100)}% through` : null, ctx.chapter ? `in "${clean(ctx.chapter, 80)}"` : null].filter(Boolean).join(', ');
-          const quote = clean(ctx.quote, 1500);
-          return `PAGE: the reader is reading ${bookLine(b)} in the reader${where ? `, ${where}` : ''}. Nothing past their place. story_so_far and passages default to this book and stop at their place.`
+          // 2026-12-06: the chapter as "N of M" from the book's contents, and the page itself (user: "can he read current
+          // displayed page like comic book guy?").
+          const f = Number(ctx.fraction), n = Number(ctx.chapterIndex), m = Number(ctx.chapterCount);
+          const ofM = Number.isInteger(n) && m > 0 ? ` (chapter ${n + 1} of ${m} in the contents)` : '';
+          const where = [Number.isFinite(f) && f > 0 ? `${Math.round(f * 100)}% through` : null, ctx.chapter ? `in "${clean(ctx.chapter, 80)}"${ofM}` : null].filter(Boolean).join(', ');
+          const quote = clean(ctx.quote, 1500), onPage = clean(ctx.pageText, 4000);
+          return `PAGE: the reader is reading ${bookLine(b)} in the reader${where ? `, ${where}` : ''}. Nothing past their place. story_so_far, story_detail and passages default to this book and stop at their place.`
+            + (onPage ? `\nON THE PAGE NOW (the text on the reader's screen): "${onPage}"` : '')
             + (quote ? `\nSELECTED PASSAGE (the reader selected this text and asks about it): "${quote}"` : '');
         }
+      }
+      if (page === 'listen' && ctx.bookId) {
+        const b = q.book.get(String(ctx.bookId));
+        if (b) return `PAGE: the reader is listening to ${bookLine(b)} in the audiobook player, ${listenWhere(ctx)}. Nothing past their place. story_so_far, story_detail and passages default to this book and stop at their place (found in the ebook's text by the chapter).${hasText(b.id) ? '' : ' This book has no ebook in the library, so its text cannot be read.'}`;
       }
     } catch (e) { logger?.warn?.('books-assistant', 'Page line failed', { error: e.message }); }
     const names = { home: 'the Books home', fiction: 'the Fiction Library', nonfiction: 'the Non-fiction Library', library: 'the whole library list', top_shelf: 'the Top Shelf',
       discover: 'Discover (books the library does not have)', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', search: 'search results', genre: 'a genre page', tag: 'a tag page',
       admin: 'Manage library', settings: 'Books settings', club: 'the Book Club page' };
     return `PAGE: the reader is on ${names[page] || 'a Books page'}.${ctx.q ? ` They searched for "${clean(ctx.q, 80)}".` : ''}`;
+  }
+  // Where a listener is: "chapter "Chapter 12" (12 of 40), 3:02:11 of 14:20:05 (21%)" (the player's context, 2026-12-06).
+  const hms = s => { s = Math.max(0, Math.floor(Number(s) || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`; };
+  function listenWhere(ctx) {
+    const n = Number(ctx.listenChapterIndex ?? ctx.chapterIndex), m = Number(ctx.listenChapterCount ?? ctx.chapterCount), pos = Number(ctx.listenPosition), len = Number(ctx.listenDuration);
+    const title = clean(ctx.listenChapter ?? ctx.chapter, 80);
+    return [title ? `chapter "${title}"${Number.isInteger(n) && m > 0 ? ` (${n + 1} of ${m})` : ''}` : null,
+      len > 0 ? `${hms(pos)} of ${hms(len)} (${Math.round((pos / len) * 100)}%)` : null].filter(Boolean).join(', ') || 'place unknown';
+  }
+  const hasText = id => { try { return !!db.prepare("SELECT 1 FROM book_copies WHERE book_id = ? AND lower(format) IN ('epub','azw3','mobi','azw','pdf') LIMIT 1").get(String(id)); } catch { return false; } };
+  // The audiobook playing in the mini player, on any other page (2026-12-06).
+  function nowPlayingLine(ctx = {}) {
+    if (!ctx.listenBookId || (ctx.page === 'listen' && ctx.bookId === ctx.listenBookId)) return '';
+    const b = q.book.get(String(ctx.listenBookId));
+    return b ? `\nNOW PLAYING (the audiobook in the mini player): ${bookLine(b)}, ${listenWhere(ctx)}.` : '';
   }
   const guideFor = (ctx, admin) => {
     const g = PAGE_GUIDES[String(ctx?.page || '')] || '';
@@ -194,6 +218,10 @@ function createBookseller(deps) {
       input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' }, whole: { type: 'boolean', description: 'The whole book: only when the reader asked for all of a book they have not finished in Omnibus.' } } } },
     { name: 'passages', description: 'Where a name or a phrase appears in the part of a book the reader has read: how often, and the first and latest mentions with the text around them. In the reader it defaults to the open book.',
       input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string', description: 'A name ("Mrs Danvers") or a few exact words.' }, book_id: { type: 'string' } } } },
+    { name: 'story_detail', description: 'One earlier chapter of a book in detail (story_so_far gives far stretches only as summaries): the notes on that chapter, up to the reader\'s place. By its number or name as the contents give it ("4", "Prologue"), or a span ("3-5"). In the reader or player it defaults to the open book.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['chapter'], properties: { chapter: { type: 'string' }, book_id: { type: 'string' } } } },
+    { name: 'my_notes', description: 'The reader\'s own notes on a book: the audiobook player\'s notepad, and their ebook highlights, notes and bookmarks (with chapter and place). Only when the reader asks about their notes, highlights or bookmarks.',
+      input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' } } } },
   ];
   const WEB_LOOKUP = { name: 'web_lookup', description: 'Ask the web ONE plain, self-contained question (name the book, author or series) and get short notes. At most once per question, only when the library, the tools and your memory cannot answer.',
     input_schema: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } } };
@@ -360,23 +388,64 @@ function createBookseller(deps) {
     moods: i.moods?.length ? i.moods.slice(0, 5) : undefined, genres: i.genres?.length ? i.genres.slice(0, 5) : undefined, series: i.series ? `a whole series: ${i.series.name}` : undefined,
     blurb: i.blurb ? synopsisOf(i.blurb, 400) : undefined });
 
+  // The listener's saved place as a chapter and how far into it (the player's chapters, book_audio), for a book that is
+  // not playing now (2026-12-06).
+  function savedListening(userId, id) {
+    try {
+      const l = db.prepare('SELECT copy_id, position, fraction, finished FROM book_listening WHERE user_id = ? AND book_id = ?').get(String(userId), id);
+      if (!l) return null;
+      const a = db.prepare('SELECT chapters, duration FROM book_audio WHERE copy_id = ?').get(l.copy_id);
+      const chs = (() => { try { return JSON.parse(a?.chapters || '[]'); } catch { return []; } })();
+      const i = chs.findIndex((c, k) => l.position >= c.start && l.position < (c.end ?? chs[k + 1]?.start ?? Infinity));
+      const c = chs[i];
+      return { fraction: l.fraction, finished: !!l.finished, chapter: c ? { label: c.title, within: (l.position - c.start) / Math.max(1, (c.end ?? a.duration) - c.start) } : null };
+    } catch { return null; }
+  }
+  // The open book and the place: the reader's page, the player's chapter, else the saved place (the further of reading
+  // and listening; listening found by its chapter).
+  function placeFor(id, input, st) {
+    const ctx = st.context || {};
+    const n = v => (Number.isFinite(Number(v)) ? Number(v) : undefined);
+    if (ctx.page === 'reader' && ctx.bookId === id) return { format: ctx.format || undefined, pageText: ctx.pageText || undefined, fraction: Number(ctx.fraction) || 0, chapter: ctx.chapter ? { label: ctx.chapter } : undefined };
+    const live = ctx.listenBookId === id ? ctx : ctx.page === 'listen' && ctx.bookId === id ? ctx : null;
+    if (live && n(live.listenDuration) > 0) {
+      const chapter = live.listenChapter ? { label: live.listenChapter, within: n(live.listenWithin) ?? 0 } : undefined;
+      return { fraction: n(live.listenPosition) / n(live.listenDuration), chapter };
+    }
+    const r = reading && st.userId ? reading.get(String(st.userId), id) : null;
+    if (r?.finished || input.whole) return { whole: true };
+    const l = st.userId ? savedListening(st.userId, id) : null;
+    if (l && !l.finished && l.fraction > 0 && l.fraction >= (r?.fraction || 0) - 0.001) return { fraction: l.fraction, chapter: l.chapter || undefined };
+    if (r?.fraction > 0) return { fraction: r.fraction };
+    return null;
+  }
+  const openBook = ctx => (['reader', 'listen'].includes(ctx.page) && ctx.bookId ? String(ctx.bookId) : ctx.listenBookId ? String(ctx.listenBookId) : '');
+
+  // The reader's own notes on a book: the player's notepad, the ebook's highlights, notes and bookmarks.
+  function myNotes(input, st) {
+    const id = String(input.book_id || openBook(st.context || {}) || '');
+    const b = id && q.book.get(id);
+    if (!b) return { error: 'Which book? Give its book_id.' };
+    const user = String(st.userId || '');
+    let pad = ''; try { pad = db.prepare('SELECT text FROM book_listen_notes WHERE user_id = ? AND book_id = ?').get(user, id)?.text || ''; } catch { /* none */ }
+    let marks = []; try { marks = db.prepare('SELECT kind, text, note, chapter, fraction FROM book_annotations WHERE user_id = ? AND book_id = ? ORDER BY fraction, created_at LIMIT 80').all(user, id); } catch { /* none */ }
+    return { book: b.title, notepad: pad ? clean(pad, 6000) : undefined,
+      marks: marks.map(m => ({ kind: m.kind, chapter: m.chapter || undefined, at: m.fraction != null ? `${Math.round(m.fraction * 100)}%` : undefined, text: m.text ? clean(m.text, 400) : undefined, note: m.note ? clean(m.note, 600) : undefined })),
+      note: !pad && !marks.length ? 'The reader has no notes, highlights or bookmarks in this book.' : undefined };
+  }
+
   async function storyTool(name, input, st) {
     if (!story) return { note: 'The story so far is not available here.' };
     const ctx = st.context || {};
-    const open = ctx.page === 'reader' && ctx.bookId ? String(ctx.bookId) : '';
-    const id = String(input.book_id || open || '');
+    const id = String(input.book_id || openBook(ctx) || '');
     if (!id) return { error: 'Which book? Give its book_id.' };
     const b = q.book.get(id);
     if (!b) return { error: 'No such book in the library.' };
-    let place;
-    if (id === open) place = { format: ctx.format || undefined, pageText: ctx.pageText || undefined, fraction: Number(ctx.fraction) || 0 };
-    else {
-      const r = reading && st.userId ? reading.get(String(st.userId), id) : null;
-      if (r?.finished || input.whole) place = { whole: true };
-      else if (r?.fraction > 0) place = { fraction: r.fraction };
-      else return { note: `The reader has not started "${b.title}" in Omnibus. Recap it only if they asked for the whole book: call again with whole: true.` };
-    }
+    const place = placeFor(id, input, st);
+    if (!place) return { note: `The reader has not started "${b.title}" in Omnibus. Recap it only if they asked for the whole book: call again with whole: true.` };
+    if (!hasText(id)) return { note: `"${b.title}" has no ebook in the library, so its text cannot be read. Answer only from what the reader tells you.` };
     if (name === 'passages') return { book: b.title, ...(await story.passages(id, clean(input.query, 120), place.whole ? { fraction: 1.01 } : place)) };
+    if (name === 'story_detail') return { book: b.title, ...(await story.storyDetail(id, clean(input.chapter, 40), { ...place, userId: st.userId, title: b.title })) };
     const r = await story.storySoFar(id, { ...place, userId: st.userId, title: b.title });
     if (r.error) return r;
     const total = r.parts.reduce((t, p) => t + p.notes.length, 0);
@@ -472,7 +541,7 @@ function createBookseller(deps) {
     const sources = new Map();
 
     // The PAGE line, his performance note and (for a how-to) the page guide go with the question.
-    let ctxLine = pageLine(context, userId) + clubLine(userId, context?.page === 'club');
+    let ctxLine = pageLine(context, userId) + nowPlayingLine(context) + clubLine(userId, context?.page === 'club');
     if (tour) ctxLine = `PAGE: the reader is on ${String(context.page || 'a Books page').replace(/_/g, ' ')}. Describe how to use this kind of page in general; do not name a specific book, series or shelf.\n${guideFor(context, isAdminUser)}`;
     else {
       if (help) ctxLine += `\n${guideFor(context, isAdminUser)}`;
@@ -497,8 +566,11 @@ function createBookseller(deps) {
     // Picks named earlier in the conversation stay usable.
     for (const m of messages) if (m.role === 'assistant') for (const p of m.picks || []) if (p?.key && p.title) st.picks.set(String(p.key), pickOf(p));
 
+    // In the reader and the player only what a reading question needs (2026-12-06, cost): no downloads tools.
+    const inBook = ['reader', 'listen'].includes(String(context?.page || ''));
+    const pageTools = inBook ? TOOL_DEFS.filter(t => !['downloads_status', 'followed_books'].includes(t.name)) : TOOL_DEFS;
     const tools = () => {
-      let list = story ? [...TOOL_DEFS, ...STORY_TOOLS] : [...TOOL_DEFS];
+      let list = story ? [...pageTools, ...STORY_TOOLS] : [...pageTools];
       if (role === 'quick' && c.webSearch && webLookup && st.lookups < 1) list.push(WEB_LOOKUP);
       if (role === 'quick' && !tour) list.push(HAND_OFF);
       list.push({ ...RESPOND, cache_control: { type: 'ephemeral' } });
@@ -512,9 +584,28 @@ function createBookseller(deps) {
     let convo = history.slice();
     const NUDGE = 'That is all the lookups for this question. Call respond now with your answer, using what you already found.';
     let final = null;
+    // The conversation is cached as it grows (2026-12-06, as Comic Book Guy's): the end of what each call sends is
+    // marked, and the previous call's end stays marked, so each lookup step reads the conversation so far from the cache
+    // (a tenth of the price on Claude; the other providers cache by themselves). Marks go on copies.
+    const markLast = msg => {
+      const blocks = typeof msg.content === 'string' ? [{ type: 'text', text: msg.content }] : msg.content.map(x => ({ ...x }));
+      for (let k = blocks.length - 1; k >= 0; k--) {
+        const bk = blocks[k];
+        if (['text', 'tool_result', 'tool_use'].includes(bk.type) && !(bk.type === 'text' && !String(bk.text || '').trim())) { blocks[k] = { ...bk, cache_control: { type: 'ephemeral' } }; break; }
+      }
+      return { ...msg, content: blocks };
+    };
+    let prevEnd = -1;
+    const cacheMarked = msgs => {
+      const out = msgs.slice(), end = out.length - 1;
+      if (end >= 0) out[end] = markLast(out[end]);
+      if (prevEnd >= 0 && prevEnd < end) out[prevEnd] = markLast(out[prevEnd]);
+      prevEnd = end;
+      return out;
+    };
     for (let turn = 0; turn < MAX_TURNS && !final; turn++) {
       const last = turn === MAX_TURNS - 1;
-      const msgs = last ? [...convo, { role: 'user', content: NUDGE }] : convo;
+      const msgs = last ? [...cacheMarked(convo), { role: 'user', content: NUDGE }] : cacheMarked(convo);
       const data = await callModel({ model, max_tokens: role === 'long' ? MAX_TOKENS_LONG : MAX_TOKENS, system: system(), messages: msgs, tools: tools(), tool_choice: { type: 'auto' } }, meta());
       usage.model_calls++;
       usage.input_tokens += data.usage?.input_tokens || 0; usage.output_tokens += data.usage?.output_tokens || 0;
@@ -530,6 +621,7 @@ function createBookseller(deps) {
         role = 'long'; model = c.longModel; task = 'long_answer'; escalated = 1; toolLog.push('hand_off');
         logger?.info?.('books-assistant', 'Handed off to Long Answers', { reason: clean(hand.input?.reason, 160) });
         convo = history.slice();   // Long Answers starts clean (another provider cannot read the first stop's tool calls)
+        prevEnd = -1;
         continue;
       }
       if (!uses.length) {
@@ -549,7 +641,8 @@ function createBookseller(deps) {
             for (const s of (r.sources || []).slice(0, 6)) if (s?.url && !sources.has(s.url)) sources.set(s.url, s.title || s.url);
             out = { notes: r.notes || '(The lookup found nothing.)' };
           } else if (u.name === 'find_book') out = await findBook(u.input || {}, st);
-          else if (u.name === 'story_so_far' || u.name === 'passages') out = await storyTool(u.name, u.input || {}, st);
+          else if (['story_so_far', 'passages', 'story_detail'].includes(u.name)) out = await storyTool(u.name, u.input || {}, st);
+          else if (u.name === 'my_notes') out = myNotes(u.input || {}, st);
           else out = runTool(u.name, u.input || {}, st);
         } catch (e) { out = { error: e.message }; }
         results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, u.name === 'story_so_far' ? 60000 : 30000) });
@@ -600,6 +693,24 @@ function createBookseller(deps) {
       const hit = db.prepare(`SELECT reply FROM ai_answer_cache WHERE key = ? AND created_at >= datetime('now', ?)`).get(tourKey(context, isAdminUser), `-${TOUR_TTL_DAYS} days`);
       if (hit) { const r = db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-help',1)`).run(userId, today()); return { status: 200, body: { ...JSON.parse(hit.reply), cached: true, usage_id: Number(r.lastInsertRowid), ...counts() } }; }
     }
+    // A full recap at the same place in the same book is the same for every reader: kept 30 days (2026-12-06, cost; as
+    // Comic Book Guy's recaps). Keyed by the part of the text the reader is in.
+    let recapKey = null;
+    const lastQ = messages[messages.length - 1]?.content || '';
+    const open = openBook(context || {});
+    if (!isTour && story && open && FULL_RECAP.test(lastQ)) {
+      try {
+        const place = placeFor(open, {}, { context, userId });
+        const at = place && !place.whole ? await story.placeOf(open, place) : null;
+        if (at) recapKey = `books-recap|${open}|${at.key}|${at.part}|${c.name}`;
+      } catch { /* no cache */ }
+      const hit = recapKey && db.prepare(`SELECT reply FROM ai_answer_cache WHERE key = ? AND created_at >= datetime('now', '-30 days')`).get(recapKey);
+      if (hit) {
+        const r = db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-long',1)`).run(userId, today());
+        logger?.info?.('books-assistant', 'Full recap from the cache', { book: open });
+        return { status: 200, body: { ...JSON.parse(hit.reply), name: c.name, cached: true, usage_id: Number(r.lastInsertRowid), ...counts() } };
+      }
+    }
     if (!isAdminUser && c.dailyLimit && usedToday(userId) >= c.dailyLimit) return { status: 429, body: { error: `That is ${c.dailyLimit} questions today. The back room is closed until tomorrow.`, ...counts() } };
     if (!isAdminUser && c.monthlyCap && monthCost() >= c.monthlyCap) return { status: 429, body: { error: `The month's budget is spent. ${c.name} has locked the back room until the 1st.`, ...counts() } };
     try {
@@ -609,6 +720,8 @@ function createBookseller(deps) {
         out.usage.model_calls, out.usage.tool_calls, out.escalated, out.usage.web_searches, out.kind);
       if (isTour && out.reply.answer) db.prepare(`INSERT INTO ai_answer_cache (key, reply, created_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET reply = excluded.reply, created_at = excluded.created_at`)
         .run(tourKey(context, isAdminUser), JSON.stringify({ answer: out.reply.answer, refs: [], picks: [], sources: [] }));
+      if (recapKey && out.reply.answer) db.prepare(`INSERT INTO ai_answer_cache (key, reply, created_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET reply = excluded.reply, created_at = excluded.created_at`)
+        .run(recapKey, JSON.stringify({ answer: out.reply.answer, refs: out.reply.refs || [], picks: [], sources: [] }));
       return { status: 200, body: { ...out.reply, name: c.name, usage_id: Number(ins.lastInsertRowid), model: out.model, ...counts() } };
     } catch (e) {
       const msg = e.response?.data?.error?.message || e.message;
@@ -618,7 +731,7 @@ function createBookseller(deps) {
     }
   }
   const hasAvatar = () => fs.existsSync(AVATAR_FILE);
-  return { cfg, callModel, converse, chat, pageLine, runTool, findBook, storyTool, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting, story, progressOf: userId => story?.progressOf(userId) || null };
+  return { cfg, callModel, converse, chat, pageLine, runTool, findBook, storyTool, myNotes, placeFor, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting, story, progressOf: userId => story?.progressOf(userId) || null };
 }
 
 // His picture as a 256 px square for the round face (2026-12-05): transparent edges trimmed, and a standing figure
@@ -650,8 +763,8 @@ function registerBookseller({ app, express = require('express'), requireAuth, re
         // A shelf he proposed: its books as lines ("I, Claudius [book_id x]" or "Imperium (not in the library) [key k]"), so "add two more" works.
         shelf: m.role === 'assistant' && Array.isArray(m.shelf) ? m.shelf.slice(0, 40).map(x => clean(x, 260)) : undefined }));
     if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Ask a question.' });
-    const LONG = { pageText: 600, quote: 1500 };
-    const ctx = req.body?.context && typeof req.body.context === 'object' ? Object.fromEntries(Object.entries(req.body.context).slice(0, 14).map(([k, v]) => [clean(k, 30), clean(v, LONG[k] || 200)])) : {};
+    const LONG = { pageText: 4000, quote: 1500 };
+    const ctx = req.body?.context && typeof req.body.context === 'object' ? Object.fromEntries(Object.entries(req.body.context).slice(0, 24).map(([k, v]) => [clean(k, 30), clean(v, LONG[k] || 200)])) : {};
     const out = await B.chat({ messages, context: ctx, userId: userOf(req), isAdminUser: admin(req), canDownload: canDownload(req) });
     res.status(out.status).json(out.body);
   });

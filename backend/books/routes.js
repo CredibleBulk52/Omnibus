@@ -42,6 +42,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const readAudio = audioScanner.scan;
   audioScanner.scan = () => readAudio().then(r => { if (r && !r.skipped && !r.error) setSetting('audiobooks_scanned_at', r.at || new Date().toISOString()); return r; });
   let version = ''; try { version = require('../package.json').version; } catch {}
+  // Junk subtitles already in the library, removed once (subtitleSweep.js, 2026-12-06).
+  try { require('./subtitleSweep').sweepSubtitles(db, { getSetting, setSetting, logger }); } catch (e) { logger?.warn?.('books-metadata', 'Subtitle sweep failed', { error: e.message }); }
   // The AI (optional deps, 2026-11-26): the shared AI client and helpers from server.js, for the book enricher.
   const { ai = null, aiReady = () => false, callCost, estimateCost, modelFor, modelName, webLookup = null } = deps;
   // Files Omnibus takes out of the books folder (removed duplicates, what is left after renaming) wait here, like the

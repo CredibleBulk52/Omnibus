@@ -437,8 +437,17 @@ function Reader({ id }) {
   // What is on screen when a question is sent: the place, and the page's first words (the server cuts the text there).
   const placeNow = () => {
     let pageText = '';
-    try { pageText = String(viewRef.current?.lastLocation?.range?.toString() || '').replace(/\s+/g, ' ').trim().slice(0, 600); } catch { /* no page yet */ }
-    return { fraction: locRef.current?.fraction || 0, chapter: locRef.current?.chapter || '', pageText, format: dataRef.current?.copy.format };
+    // The whole page on screen (2026-12-06: he reads it, as Comic Book Guy sees the comic's page), and the chapter as N of M.
+    try { pageText = String(viewRef.current?.lastLocation?.range?.toString() || '').replace(/\s+/g, ' ').trim().slice(0, 4000); } catch { /* no page yet */ }
+    // Which entry of the contents: the last one with this name that starts at or before the section on screen (books that
+    // number their chapters again in each part have several "3"s).
+    const chapter = locRef.current?.chapter || '', list = chapters.current.map(c => c.label);
+    const section = viewRef.current?.lastLocation?.index;
+    let at = -1;
+    chapters.current.forEach((c, i) => { if (c.label === chapter && (section == null || c.index == null || c.index <= section)) at = i; });
+    if (at < 0 && chapter) at = list.indexOf(chapter);
+    return { fraction: locRef.current?.fraction || 0, chapter, pageText, format: dataRef.current?.copy.format,
+      ...(at >= 0 ? { chapterIndex: String(at), chapterCount: String(list.length) } : {}) };
   };
   const askName = asst?.name || 'the bookseller';
 

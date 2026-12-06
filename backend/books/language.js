@@ -26,7 +26,8 @@ const NEVER_ENGLISH_LETTERS = /[čďěňřšťůžąćęłńśźżőűşğıđ]/
 const words = text => String(text || '').normalize('NFC').toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
 // → true when the text reads as another language than English.
 function looksForeign(text) {
-  const w = words(text);
+  // A volume numeral at the end is no English word ("Señores De Roma I", 2026-12-06).
+  const w = words(text).filter((x, i, all) => !(i === all.length - 1 && all.length > 1 && /^[ivxlc]+$/.test(x)));
   if (!w.length) return false;
   if (!/^[\p{Script=Latin}\p{N}\p{P}\p{S}\p{Zs}]+$/u.test(String(text))) return true;
   const english = w.filter(x => ENGLISH.has(x)).length, foreign = w.filter(x => FOREIGN.has(x)).length;

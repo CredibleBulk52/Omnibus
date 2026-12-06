@@ -4,6 +4,7 @@ import { coverUrl, getJson } from '../booksApi';
 import { SHELVES_CHANGED } from '../shelf/AddToShelf';
 import { AiInfo } from '../../../components/AiInfo';
 import { Jacket, BookCard, useRequested } from '../discover/discoverParts';
+import { useAudioPlayer } from '../../../audio/AudioPlayer';
 import '../discover/discover.css';
 import './booksAssistant.css';
 
@@ -45,6 +46,7 @@ export function booksPageContext(pathname, search = '') {
   let m;
   if (p === '/books') return { page: 'home' };
   if ((m = p.match(/^\/books\/book\/([^/]+)/))) return { page: 'book', bookId: decodeURIComponent(m[1]) };
+  if ((m = p.match(/^\/books\/listen\/([^/]+)/))) return { page: 'listen', bookId: decodeURIComponent(m[1]) };
   if ((m = p.match(/^\/books\/series\/([^/]+)/))) return { page: 'series', seriesId: decodeURIComponent(m[1]) };
   if ((m = p.match(/^\/books\/author\/([^/]+)/))) return { page: 'author', authorId: decodeURIComponent(m[1]) };
   if ((m = p.match(/^\/books\/genre\/([^/]+)/))) return { page: 'genre', genreId: decodeURIComponent(m[1]) };
@@ -62,7 +64,17 @@ export function booksPageContext(pathname, search = '') {
 }
 const WHERE = { home: 'the Books home', book: 'this book', series: 'this series', author: 'this author', genre: 'this genre', tag: 'this tag', discover_shelf: 'this Discover shelf',
   shelf: 'this shelf', fiction: 'the Fiction Library', nonfiction: 'the Non-fiction Library', library: 'the library', admin: 'Manage library', top_shelf: 'the Top Shelf',
-  discover: 'Discover', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', settings: 'Settings', club: 'the Book Club' };
+  discover: 'Discover', shelves: 'My Shelves', offline: 'On this device', downloads: 'Downloads', settings: 'Settings', club: 'the Book Club', listen: 'this audiobook' };
+// The audiobook in the player (2026-12-06): the book, its chapter (N of M, how far into it) and the time, sent with
+// each question; the server's PAGE line on the player page, a NOW PLAYING line elsewhere.
+export function listeningContext(p) {
+  const s = p?.session;
+  if (!s || !p.duration) return {};
+  const chs = s.copy.chapters || [], c = p.chapter, i = p.chapterIndex;
+  const end = c ? (c.end ?? chs[i + 1]?.start ?? p.duration) : p.duration, start = c ? c.start : 0;
+  return { listenBookId: s.book.id, listenPosition: String(Math.round(p.position)), listenDuration: String(Math.round(p.duration)),
+    ...(c ? { listenChapter: c.title || '', listenChapterIndex: String(i), listenChapterCount: String(chs.length), listenWithin: String(Math.round(((p.position - start) / Math.max(1, end - start)) * 1000) / 1000) } : {}) };
+}
 
 // Two or three questions that fit the page, then the page tour (cached on the server for everyone). In the reader,
 // as on comics: the two recaps first; at the end of the book, what he thought and what next; for a selected passage,
@@ -89,6 +101,7 @@ const STARTERS = {
   downloads: ['What does each status mean?'],
   downloads_follow: ['Is this all the books I should read?', 'Which of these are extras I can skip?', 'What is still missing?'],
   reader: [QUICK_RECAP, FULL_RECAP, "Who's who so far?"],
+  listen: [QUICK_RECAP, FULL_RECAP, "Who's who so far?"],
   reader_quote: ['Who is this?', 'What does this mean?', 'Explain this reference.'],
   reader_end: ['What did you think of this book?', 'What should I read next?', FULL_RECAP],
   reader_later: ['Recap the earlier books in this series.', 'What should I remember before I start?', QUICK_RECAP],
@@ -129,6 +142,7 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
   const [card, setCard] = useState(null);
   const [requested, addRequested] = useRequested(null);
   const bodyRef = useRef(null), inputRef = useRef(null);
+  const player = useAudioPlayer();
   const ctx = reader ? { page: 'reader', bookId: reader.bookId } : booksPageContext(location.pathname, location.search);
   const where = reader ? `${reader.title || 'this book'}${reader.chapter ? ` · ${reader.chapter}` : ''}${reader.fraction ? ` · ${Math.round(reader.fraction * 100)}%` : ''}` : WHERE[ctx.page];
 
@@ -183,7 +197,7 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
     const next = [...msgs, { role: 'user', content: q, quote: reader?.quote || undefined }];
     setMsgs(next); setInput(''); setBusy(true); setError('');
     // The reader's place when the question is sent, and the passage it is about.
-    const context = reader ? { ...ctx, ...(reader.place?.() || {}), ...(reader.quote ? { quote: reader.quote } : {}) } : ctx;
+    const context = { ...(reader ? { ...ctx, ...(reader.place?.() || {}), ...(reader.quote ? { quote: reader.quote } : {}) } : ctx), ...listeningContext(player) };
     if (reader?.quote) reader.onClearQuote?.();
     try {
       const d = await api('POST', '/api/books-assistant/chat', {

@@ -275,4 +275,90 @@ async function epubSections(file) {
   } finally { zip.close(); }
 }
 
-module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText, epubText, epubSections, epubWordCount, countWords };
+// An EPUB's text cut by its table of contents (2026-12-06, user: "can he read the chapter data in ebook … files?"; The
+// First Man in Rome's files all open with the book's title as their heading, so headings named nothing). The TOC is
+// the EPUB 3 nav document or the NCX, flattened in order; an entry that points into the middle of a file (#anchor)
+// starts its chapter there. → [{ label, chapter, text }] in reading order: chapter is the TOC entry's number (0-based),
+// null before the first; a file the TOC does not name continues the chapter before it. No usable TOC (fewer than
+// three entries): epubSections with chapter null.
+const htmlBodyText = html => {
+  const body = (/<body[^>]*>([\s\S]*)<\/body>/i.exec(html) || [null, html])[1];
+  return htmlToText(body.replace(/<\/(h\d|p|div|li|tr|blockquote)>|<br\s*\/?>/gi, '\n')).replace(/&#?\w+;/g, ' ')
+    .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim();
+};
+const xmlText = s => htmlToText(String(s || '')).replace(/\s+/g, ' ').trim();
+function tocEntries(xml, isNcx) {
+  const out = [];
+  if (isNcx) {
+    // navPoints in document order (nested ones follow their parent): each label, then its content src.
+    const re = /<(?:\w+:)?navPoint\b[\s\S]*?<(?:\w+:)?text>([\s\S]*?)<\/(?:\w+:)?text>[\s\S]*?<(?:\w+:)?content\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
+    for (const m of xml.matchAll(re)) out.push({ label: xmlText(m[1]), href: m[2] });
+  } else {
+    const nav = (/<nav\b[^>]*epub:type\s*=\s*["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>/i.exec(xml) || /<nav\b[^>]*>([\s\S]*?)<\/nav>/i.exec(xml) || [])[1] || '';
+    for (const m of nav.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) out.push({ label: xmlText(m[2]), href: m[1] });
+  }
+  return out.filter(e => e.label && e.href);
+}
+async function epubChapters(file) {
+  const zip = await openZip(file);
+  try {
+    const entries = await listEntries(zip);
+    const container = entries.get('META-INF/container.xml');
+    if (!container) return [];
+    const c = await xml2js.parseStringPromise((await readEntry(zip, container, MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] });
+    const opfPath = c?.container?.rootfiles?.[0]?.rootfile?.[0]?.$?.['full-path'];
+    if (!opfPath || !entries.get(opfPath)) return [];
+    const pkg = (await xml2js.parseStringPromise((await readEntry(zip, entries.get(opfPath), MAX_XML)).toString('utf8'), { tagNameProcessors: [strip], attrNameProcessors: [strip] })).package || {};
+    const manifest = ((pkg.manifest || [])[0]?.item || []).map(i => i.$ || {});
+    const items = new Map(manifest.map(i => [i.id, i]));
+    const spine = (pkg.spine || [])[0] || {};
+    const order = [...new Set((spine.itemref || []).map(r => r.$?.idref).filter(Boolean))];
+    // The TOC: the nav document (EPUB 3), else the NCX.
+    const navItem = manifest.find(i => /\bnav\b/.test(i.properties || '')), ncxItem = items.get(spine.$?.toc) || manifest.find(i => /dtbncx/.test(i['media-type'] || ''));
+    let toc = [];
+    for (const [it, isNcx] of [[navItem, false], [ncxItem, true]]) {
+      if (toc.length >= 3 || !it?.href) continue;
+      const name = resolveIn(opfPath, decodeURIComponent(it.href)), e = entries.get(name);
+      if (!e || e.uncompressedSize > MAX_XML) continue;
+      const xml = (await readEntry(zip, e, MAX_XML)).toString('utf8');
+      toc = tocEntries(xml, isNcx).map(t => { const [f, frag] = t.href.split('#'); return { label: t.label.slice(0, 80), file: resolveIn(name, decodeURIComponent(f)), frag: frag ? decodeURIComponent(frag) : null }; });
+    }
+    if (toc.length < 3) return (await epubSections(file)).map(x => ({ ...x, chapter: null }));
+    const out = [];
+    let chapter = null;
+    const spineFiles = order.map(id => items.get(id)?.href && resolveIn(opfPath, decodeURIComponent(items.get(id).href))).filter(Boolean);
+    const known = new Set(spineFiles);
+    for (const name of spineFiles) {
+      const e = entries.get(name);
+      if (!e || e.uncompressedSize > MAX_XML) continue;
+      const html = (await readEntry(zip, e, MAX_XML)).toString('utf8').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
+      // Where each TOC entry for this file starts in it (its anchor's tag), in order.
+      const cuts = [];
+      toc.forEach((t, i) => {
+        if (t.file !== name || !known.has(t.file)) return;
+        let at = 0;
+        if (t.frag) {
+          const m = new RegExp(`<[^>]*\\b(?:id|name)\\s*=\\s*["']${t.frag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`, 'i').exec(html);
+          if (!m) return;
+          at = m.index;
+        }
+        cuts.push({ at, i });
+      });
+      cuts.sort((a, b) => a.at - b.at || a.i - b.i);
+      // The body only (the head's <title> is no text of the book).
+      const open = /<body\b[^>]*>/i.exec(html), close = html.search(/<\/body>/i);
+      const start = open ? open.index + open[0].length : 0, end = close > start ? close : html.length;
+      let from = start;
+      const piece = (a, b, ch) => { const t = htmlBodyText(`<body>${html.slice(a, b)}</body>`); if (t) out.push({ label: ch == null ? null : toc[ch].label, chapter: ch, text: t }); };
+      for (const k of cuts) {
+        const at = Math.min(end, Math.max(start, k.at));
+        if (at > from) { piece(from, at, chapter); from = at; }
+        chapter = k.i;
+      }
+      piece(from, end, chapter);
+    }
+    return out;
+  } finally { zip.close(); }
+}
+
+module.exports = { parseOpf, fromMetadataJson, readEpub, readZipEntry, readSidecarOpf, readSidecarJson, isbnOf, htmlToText, epubText, epubSections, epubChapters, epubWordCount, countWords };

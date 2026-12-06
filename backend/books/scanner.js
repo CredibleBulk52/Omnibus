@@ -176,6 +176,8 @@ async function readLibrary(root, { logger = null, only = null, libraryDirs = [] 
         // Written by Omnibus into metadata.opf (writer.js): kept when the catalogue is rebuilt from the files.
         line: pick('line'), lineIndex: pick('lineIndex'), firstPublished: pick('firstPublished'), kind: pick('kind'), audience: pick('audience'), tags: pick('tags') || [],
         identifiers: pick('identifiers') || {},
+        // A subtitle Omnibus wrote (its metadata.opf) was judged already (standard.js junkSubtitle, 2026-12-06).
+        omnibus: !!sources.find(([, x]) => x.subtitle)?.[1].omnibus,
       };
       const fields = STD.standardize(raw);
       // The files' subjects (or the genres and tags Omnibus wrote) onto the two lists.

@@ -86,7 +86,8 @@ function rank(book, candidates) {
     const out = { ...c, match: scoreCandidate(book, c) };
     const other = otherLanguage(book, out);
     if (other) out.match = { ...out.match, score: Math.min(out.match.score, 0.45), byIsbn: false, wrongLanguage: other };
-    if (STD.language(book.textLanguage) === 'en' && out.subtitle && looksForeign(out.subtitle)) out.subtitle = null;
+    // Junk subtitles (another language, the series again, a number, a review: STD.junkSubtitle, 2026-12-06) are dropped.
+    if (out.subtitle && STD.junkSubtitle(out.subtitle, { title: out.title || book.title, series: out.series?.name || out.series || null, language: book.textLanguage || 'en' })) out.subtitle = null;
     return out;
   })
     .sort((a, b) => (b.match.score - a.match.score) || (fullness(b) - fullness(a)) || ((b.popularity || 0) - (a.popularity || 0)));
@@ -165,7 +166,9 @@ function merge(file, sure) {
   if (t) {
     const n = STD.normalizeTitle(t.title, { subtitle: t.subtitle, series: seriesName, line: lineName });
     set('title', n.title, t.source); set('subtitle', n.subtitle, t.source);
-    const foreignSub = textLang === 'en' && file.subtitle && looksForeign(file.subtitle);
+    // The file's own subtitle when it is junk (another language, the series, a number, a review; 2026-12-06) goes too.
+    const foreignSub = !!file.subtitle && (!!(textLang === 'en' && looksForeign(file.subtitle))
+      || (!file.omnibus && !!STD.junkSubtitle(file.subtitle, { title: n.title, series: seriesName, line: lineName, language: textLang || null })));
     if (!n.subtitle && !n.line && file.subtitle && !foreignSub && !STD.lineFromSubtitle(file.subtitle) && N.titleKey(file.title) === N.titleKey(n.title)) set('subtitle', file.subtitle, 'file');
     if (!n.subtitle && foreignSub && rec.subtitle === undefined) { rec.subtitle = null; from.subtitle = 'text'; }
     if (!n.subtitle && t.subtitle && rec.subtitle === undefined) { rec.subtitle = null; from.subtitle = t.source; }   // a line or a series tail, not a subtitle
