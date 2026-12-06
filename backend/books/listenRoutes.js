@@ -6,6 +6,9 @@
 //   GET /api/bookshelf/books/:id/listening   what the player opens with: the book, its audio copy (length, chapters,
 //                                            the parts' lengths), the place, the reader's place, the listener's speed
 //   PUT /api/bookshelf/books/:id/listening   the place: { copyId, position, duration, chapter, finished }
+//   DELETE /api/bookshelf/books/:id/listening   start again: the listener's place forgotten (2026-12-06)
+//   PUT /api/bookshelf/books/:id/notes       the listener's notepad for the book: { text } (2026-12-06, user: "notes
+//                                            field for audiobook player", one notepad per book)
 //   GET /api/bookshelf/audio/:copyId/:part   one part of an audiobook, inside the audiobooks folder only. Range requests
 //                                            work (sendFile), so the player seeks without downloading the file. The
 //                                            <audio> element cannot send a header: the reader cookie signs it in
@@ -35,7 +38,11 @@ function registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger = nul
     const r = db.prepare('SELECT copy_id AS copyId, position, duration, fraction, chapter, finished, updated_at AS updatedAt FROM book_listening WHERE user_id = ? AND book_id = ?').get(user, book);
     return r ? { ...r, finished: !!r.finished } : null;
   };
-  const speedOf = user => { try { const n = Number(JSON.parse(db.prepare('SELECT prefs FROM book_reader_prefs WHERE user_id = ?').get(user)?.prefs || '{}').listenSpeed); return n >= 0.5 && n <= 3 ? n : 1; } catch { return 1; } };
+  const prefsOf = user => { try { return JSON.parse(db.prepare('SELECT prefs FROM book_reader_prefs WHERE user_id = ?').get(user)?.prefs || '{}'); } catch { return {}; } };
+  const speedOf = user => { const n = Number(prefsOf(user).listenSpeed); return n >= 0.5 && n <= 3 ? n : 1; };
+  db.exec(`CREATE TABLE IF NOT EXISTS book_listen_notes (user_id TEXT NOT NULL, book_id TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (user_id, book_id))`);
+  const notesOf = (user, book) => db.prepare('SELECT text, updated_at AS updatedAt FROM book_listen_notes WHERE user_id = ? AND book_id = ?').get(user, book) || { text: '', updatedAt: null };
   const seriesOf = id => { const e = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC LIMIT 1').get(id); return e ? { name: e.name, position: e.position } : null; };
   // An audio copy for the player: its parts' lengths and starts (never their paths), its chapters and length.
   const copyView = c => {
@@ -57,6 +64,7 @@ function registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger = nul
       book: { id: b.id, title: b.title, subtitle: b.subtitle, authors: authorsOf.all(b.id).map(a => a.name), hasCover: !!(b.cover_copy_id || b.cover_file), series: seriesOf(b.id) },
       copy: copyView(copy), copies: copies.map(c => ({ id: c.id, format: String(c.format || '').toLowerCase() })),
       place, reading: r ? { fraction: r.fraction, finished: !!r.finished } : null, readable, speed: speedOf(user),
+      sleep: typeof prefsOf(user).listenSleep === 'string' ? prefsOf(user).listenSleep : '', notes: notesOf(user, b.id),
     };
   }));
 
@@ -81,6 +89,22 @@ function registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger = nul
         finished_at = CASE WHEN @finished = 1 THEN COALESCE(finished_at, datetime('now')) WHEN @finished = 0 THEN NULL ELSE finished_at END`)
       .run({ user, book: b.id, copy: copy.id, position, length: length || null, fraction, chapter: text(body.chapter, 300), finished: restart });
     return { ok: true, place: placeOf(user, b.id) };
+  }));
+
+  // Start again: the place goes (notes stay). The book page's and the player's "Start over" (2026-12-06).
+  app.delete('/api/bookshelf/books/:id/listening', requireAuth, send(req => {
+    const user = mine(req);
+    if (!bookRow(req.params.id)) throw fail('Book not found', 404);
+    db.prepare('DELETE FROM book_listening WHERE user_id = ? AND book_id = ?').run(user, String(req.params.id));
+    return { ok: true, place: null };
+  }));
+  app.put('/api/bookshelf/books/:id/notes', requireAuth, send(req => {
+    const user = mine(req), b = bookRow(req.params.id);
+    if (!b) throw fail('Book not found', 404);
+    const t = String(req.body?.text ?? '').slice(0, 20000);
+    db.prepare(`INSERT INTO book_listen_notes (user_id, book_id, text) VALUES (?, ?, ?)
+      ON CONFLICT(user_id, book_id) DO UPDATE SET text = excluded.text, updated_at = datetime('now')`).run(user, b.id, t);
+    return { ok: true, notes: notesOf(user, b.id) };
   }));
 
   // One part of an audiobook. Only a catalogued part inside the audiobooks folder, its real path checked.

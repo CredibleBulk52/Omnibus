@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getJson } from '../booksApi';
 
-export function useTopShelf() {
+// The Top Shelf address keeps the edition chosen (?edition=) as it moves between shelves.
+export const withEdition = (params, extra) => {
+  const next = new URLSearchParams(extra);
+  if (params.get('edition')) next.set('edition', params.get('edition'));
+  return '?' + next.toString();
+};
+
+// edition: '' (all), 'ebook' or 'audiobook' (2026-12-06, topShelf.js ?edition=).
+export function useTopShelf(edition = '') {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState({ data: null, loading: true, error: null });
   const reload = useCallback(() => setAttempt(value => value + 1), []);
@@ -12,7 +20,7 @@ export function useTopShelf() {
       try {
         let data;
         try {
-          data = await getJson('/api/bookshelf/top-shelf', { signal: controller.signal });
+          data = await getJson('/api/bookshelf/top-shelf' + (edition ? '?edition=' + encodeURIComponent(edition) : ''), { signal: controller.signal });
         } catch (error) {
           const missing = error.status === 404 || error.message === 'Request failed (404)';
           if (!import.meta.env.DEV || !missing) throw error;
@@ -26,6 +34,6 @@ export function useTopShelf() {
     }
     load();
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, edition]);
   return { ...state, reload };
 }

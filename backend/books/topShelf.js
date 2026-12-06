@@ -7,6 +7,8 @@
 // matches a series of the same name with a book by that author.
 //
 // GET /api/bookshelf/top-shelf (?library=): the page's data (contract: claude/BOOKS_TOP_SHELF_UI_PROMPT.md §4).
+//   ?edition=audiobook | ebook (2026-12-06, user: "filter options for audio books … topshelf"): only the books with an
+//   audiobook (or an ebook) in the library; a series counts with two or more of those.
 // Award shelves by group (a series with two or more books in the library is one entry; groups with fewer than three
 // entries are gathered into "More Prize Winners", key 'other'), a featured entry, acclaimed
 // authors, and the Adapted and Acclaimed sections (empty until they are built).
@@ -185,8 +187,15 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
     return value;
   }
 
-  function page(lib, userId) {
-    const M = matched(lib);
+  // Only the books with that edition (the matching itself is shared, so the cache serves both).
+  function onlyEdition(M, edition) {
+    const ids = new Set(db.prepare(`SELECT DISTINCT book_id FROM book_copies WHERE ${edition === 'audiobook' ? "kind = 'audio'" : "kind IS NOT 'audio'"}`).all().map(r => r.book_id));
+    const keep = map => new Map([...map].filter(([id]) => ids.has(id)));
+    return { ...M, books: keep(M.books), awards: keep(M.awards), adapted: keep(M.adapted) };
+  }
+  function page(lib, userId, edition = '') {
+    let M = matched(lib);
+    if (edition === 'audiobook' || edition === 'ebook') M = onlyEdition(M, edition);
     const done = new Set(q.finished.all(String(userId || '')).map(r => r.book_id));
     const names = new Map((display?.all() || []).filter(r => r.display).map(r => [r.id, r.display]));
     const ref = id => { const b = M.books.get(id); return { id, title: b.title, hasCover: !!(b.cover_copy_id || b.cover_file), author: M.authorsBy.get(id)?.[0]?.name || '' }; };
@@ -342,7 +351,7 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
 function registerTopShelf({ app, db, requireAuth, requireAdmin = null, libOf, logger = null, file, now, adaptations = null, awardUpdates = null }) {
   const ts = createTopShelf({ db, logger, adaptations, awardUpdates, ...(file ? { file } : {}), ...(now ? { now } : {}) });
   app.get('/api/bookshelf/top-shelf', requireAuth, (req, res) => {
-    try { res.json(ts.page(libOf(req), req.user?.sub || req.user?.id)); }
+    try { res.json(ts.page(libOf(req), req.user?.sub || req.user?.id, String(req.query.edition || ''))); }
     catch (e) { logger?.error?.('books-topshelf', 'Top Shelf failed', { error: e.message }); res.status(500).json({ error: 'Top Shelf could not be built' }); }
   });
   app.get('/api/bookshelf/books/:id/awards', requireAuth, (req, res) => {

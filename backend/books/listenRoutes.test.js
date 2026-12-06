@@ -82,3 +82,27 @@ test('the player: the book and its parts, each listener\'s place, streaming, and
   await call('ann', '/reader/prefs', 'PUT', { listenSpeed: 9 });
   assert.equal((await call('ann', '/books/b1/listening')).body.speed, 3, 'kept within 0.5–3');
 });
+
+test('start over, the notepad, and the sleep timer kept for every book', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec("INSERT INTO books (id, title, sort_title) VALUES ('b1', 'Dune', 'dune')");
+  db.prepare("INSERT INTO book_copies (id, book_id, format, path, kind) VALUES ('a1', 'b1', 'mp3', '/x/a.mp3', 'audio')").run();
+  db.prepare("INSERT INTO book_audio (copy_id, parts, duration) VALUES ('a1', ?, 100)").run(JSON.stringify([{ path: '/x/a.mp3', duration: 100, start: 0 }]));
+  const app = express(); app.use(express.json());
+  const requireAuth = (req, res, next) => { req.user = { sub: req.headers['x-user'] }; next(); };
+  registerReaderRoutes({ app, db, getRoot: () => '/books', requireAuth });
+  registerListenRoutes({ app, db, getAudioRoot: () => '/x', requireAuth });
+  const server = app.listen(0); t.after(() => server.close());
+  const call = async (url, method = 'GET', body) => (await fetch(`http://127.0.0.1:${server.address().port}/api/bookshelf${url}`, { method, headers: { 'x-user': 'ann', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+  await call('/books/b1/listening', 'PUT', { position: 40 });
+  await call('/books/b1/notes', 'PUT', { text: 'Paul and the box: chapter 1' });
+  let r = await call('/books/b1/listening');
+  assert.deepEqual([r.place.position, r.notes.text, r.sleep], [40, 'Paul and the box: chapter 1', '']);
+  await call('/books/b1/listening', 'DELETE');
+  r = await call('/books/b1/listening');
+  assert.deepEqual([r.place, r.notes.text], [null, 'Paul and the box: chapter 1'], 'start over keeps the notes');
+  await call('/reader/prefs', 'PUT', { listenSleep: '20' });
+  assert.equal((await call('/books/b1/listening')).sleep, '20');
+  await call('/reader/prefs', 'PUT', { listenSleep: '7' });
+  assert.equal((await call('/books/b1/listening')).sleep, '20', 'only the offered choices');
+});

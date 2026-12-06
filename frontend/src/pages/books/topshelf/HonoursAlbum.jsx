@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import ReadButton, { canReadBook } from '../reader/ReadButton';
 import NightstandButton from '../shelf/NightstandButton';
 import NominateButton from '../club/NominateButton';
@@ -10,6 +10,7 @@ import { Bookcase } from '../shelves';
 import { getJson } from '../booksApi';
 import { BkEmpty, BkError, BkLoading } from '../ui';
 import { awardText } from './EntryCard';
+import { withEdition } from './useTopShelf';
 import './honoursAlbum.css';
 
 const fabrics = {
@@ -111,6 +112,7 @@ function Lectern({ entry, selected, choose }) {
 }
 
 export function LecternShelf({ group, index, choose }) {
+  const [params] = useSearchParams();
   const entry = group.entries[index];
   const strip = useRef(null), touch = useRef(null), lastWheel = useRef(-Infinity);
   const [slots, setSlots] = useState(6);
@@ -158,7 +160,7 @@ export function LecternShelf({ group, index, choose }) {
       </div>
       <button className="hr-step" aria-label="Next books" disabled={start+slots >= group.entries.length} onClick={() => turn(1)}>›</button>
       <Link className="bks-banner-plaque lectern-category" aria-label={'Open the full ' + group.label + ' bookcase'}
-        to={'?case=' + encodeURIComponent(group.key)}>{group.label} ›</Link>
+        to={withEdition(params, {case: group.key})}>{group.label} ›</Link>
     </nav>;
 }
 
@@ -202,6 +204,7 @@ export function HonoursAlbum({ groups, featured, group, selectGroup }) {
 }
 
 export function CategoryBookcase({ group }) {
+  const [params] = useSearchParams();
   const [books,setBooks] = useState(null), [error,setError] = useState(''), [attempt,retry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -211,11 +214,13 @@ export function CategoryBookcase({ group }) {
       const data = await getJson('/api/bookshelf/series/' + entry.series.id, {signal:controller.signal});
       return data.books;
     })).then(lists => {
-      if (!controller.signal.aborted) setBooks([...new Map(lists.flat().map(b => [b.id,b])).values()]);
+      // Audiobooks only: a series' other books leave too.
+      const all = [...new Map(lists.flat().map(b => [b.id,b])).values()];
+      if (!controller.signal.aborted) setBooks(params.get('edition') === 'audiobook' ? all.filter(canListenBook) : all);
     }, err => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
   }, [group,attempt]);
-  return <section><Link className="case-back" to={'?chapter='+encodeURIComponent(group.key)}>‹ Top Shelf</Link>
+  return <section><Link className="case-back" to={withEdition(params, {chapter: group.key})}>‹ Top Shelf</Link>
     <h2 className="case-heading">{group.label}</h2>
     {error ? <BkError onRetry={() => retry(n => n+1)}>{error}</BkError> : !books ? <BkLoading /> :
       books.length ? <Bookcase books={books} label={group.label} showTitles /> : <BkEmpty title="No books on this shelf" />}

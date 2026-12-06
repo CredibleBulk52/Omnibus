@@ -32,3 +32,16 @@ describe('book library filters', () => {
     expect(browse('').rows).toEqual(books);
   });
 });
+
+describe('Ebook or audiobook (2026-12-06)', () => {
+  it('reads the editions from the formats and filters by them', async () => {
+    const { editionsOf } = await import('./bookFilters');
+    expect(editionsOf({ formats: ['epub'] })).toEqual(['Ebook']);
+    expect(editionsOf({ formats: ['M4B'] })).toEqual(['Audiobook']);
+    expect(editionsOf({ formats: ['epub', 'mp3'] })).toEqual(['Ebook', 'Audiobook']);
+    const list = [{ title: 'Heard', formats: ['m4b'] }, { title: 'Both', formats: ['epub', 'mp3'] }, { title: 'Read', formats: ['epub'] }];
+    const r = browseBooks(list, new URLSearchParams('edition=audiobook'), 'all');
+    expect(r.rows.map(b => b.title)).toEqual(['Heard', 'Both']);
+    expect(r.filters.find(f => f.key === 'edition').options.map(([v]) => v).sort()).toEqual(['audiobook', 'ebook']);
+  });
+});

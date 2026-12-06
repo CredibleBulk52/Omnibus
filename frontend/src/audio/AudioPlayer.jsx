@@ -8,11 +8,14 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 // book, and each part starts where the one before ends (copy.parts[i].start).
 // The place is saved every 15 s while playing, on pause, on a seek and when the page is hidden.
 export const SPEEDS = [0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-export const SLEEP_MINUTES = [15, 30, 45, 60];
+export const SLEEP_MINUTES = [15, 20, 30, 45, 60];
+const FADE_MS = 60000;   // the sleep timer's fade: the volume falls to nothing over a minute, then playback stops
+const VOLUME = 'omnibus.listen.volume';   // this device's volume
 const BACK = 15, FORWARD = 30, SAVE_EVERY = 15000;
 const CURRENT = 'omnibus.listen.current';   // the book in the player, so a reload brings the mini player back (paused)
 const Ctx = createContext(null);
 export const useAudioPlayer = () => useContext(Ctx);
+export const SLEEP_CHOICES = ['', '15', '20', '30', '45', '60', 'chapter'];
 
 const partUrl = (copyId, i) => `/api/bookshelf/audio/${encodeURIComponent(copyId)}/${i}`;
 const coverUrl = id => `/api/bookshelf/covers/${encodeURIComponent(id)}`;
@@ -51,8 +54,15 @@ export function AudioPlayerProvider({ children }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [speed, setSpeedState] = useState(1);
-  const [sleep, setSleepState] = useState(null);       // { minutes, endsAt } | { chapter: index } | null
-  const live = useRef({ session: null, part: 0, position: 0, saved: 0, sleep: null, speed: 1, wantPlay: false, opening: null });
+  // The sleep timer (2026-12-06, user: 20 minutes too; kept for every book, none by default; it only runs while the book
+  // plays; when it runs out the volume fades over 60 s, then playback stops; anything done during the fade starts it again).
+  // choice: '' | '15' | '20' | '30' | '45' | '60' | 'chapter' (the listener's setting). The running timer:
+  // { choice, leftMs } or { choice, chapterEnd } (seconds), and fadeStart while fading. UI: { choice, leftMs, fading }.
+  const [sleep, setSleepState] = useState(null);
+  const [sleepChoice, setSleepChoice] = useState('');
+  const savedVolume = (() => { try { const v = Number(localStorage.getItem(VOLUME)); return v >= 0 && v <= 1 && localStorage.getItem(VOLUME) !== null ? v : 1; } catch { return 1; } })();
+  const [volume, setVolumeState] = useState(savedVolume);
+  const live = useRef({ session: null, part: 0, position: 0, saved: 0, sleep: null, choice: '', volume: savedVolume, speed: 1, wantPlay: false, opening: null, tickAt: 0 });
 
   const audio = () => {
     if (!audioRef.current && typeof Audio !== 'undefined') {
@@ -69,6 +79,8 @@ export function AudioPlayerProvider({ children }) {
     const s = live.current.session;
     if (!s) return Promise.resolve();
     const pos = live.current.position;
+    // Nothing to keep at the very start of a book with no place yet (a new book, or just after Start over).
+    if (!s.place && pos < 1 && !extra.finished) return Promise.resolve();
     live.current.saved = Date.now();
     const { chapter } = chapterAt(s.copy.chapters, pos);
     return fetch(`/api/bookshelf/books/${encodeURIComponent(s.book.id)}/listening`, {
@@ -123,9 +135,12 @@ export function AudioPlayerProvider({ children }) {
       const r = await fetch(`/api/bookshelf/books/${encodeURIComponent(bookId)}/listening`);
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'The audiobook could not be opened.');
-      const s = { book: d.book, copy: d.copy, readable: d.readable, reading: d.reading, place: d.place };
+      const s = { book: d.book, copy: d.copy, readable: d.readable, reading: d.reading, place: d.place, notes: d.notes || { text: '' } };
       live.current.session = s; setSession(s);
       live.current.speed = d.speed || 1; setSpeedState(live.current.speed);
+      live.current.choice = SLEEP_CHOICES.includes(d.sleep) ? d.sleep : ''; setSleepChoice(live.current.choice);
+      live.current.sleep = null; showSleep();
+      const el = audio(); if (el) el.volume = live.current.volume;
       const start = d.place && !d.place.finished ? Number(d.place.position) || 0 : 0;
       live.current.position = start; setPosition(start);
       const { index, offset } = partAt(d.copy.parts, start);
@@ -158,11 +173,68 @@ export function AudioPlayerProvider({ children }) {
     const a = audio(); if (a) a.playbackRate = n;
     fetch('/api/bookshelf/reader/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listenSpeed: n }) }).catch(() => {});
   }, []);
-  // Sleep: minutes from now, or the end of the chapter playing now; null turns it off.
-  const setSleep = useCallback(v => {
+  // The sleep timer. arm: start it from the listener's choice (minutes of playing, or the end of the chapter playing now).
+  const showSleep = () => { const t = live.current.sleep; setSleepState(t ? { choice: t.choice, leftMs: t.leftMs ?? null, chapterEnd: t.chapterEnd ?? null, fading: !!t.fadeStart } : null); };
+  const arm = useCallback(choice => {
+    const a = audio(); if (a) a.volume = live.current.volume;
+    if (!choice) { live.current.sleep = null; showSleep(); return; }
     const s = live.current.session;
-    const next = v === 'chapter' ? { chapter: chapterAt(s?.copy.chapters, live.current.position).index } : Number(v) > 0 ? { minutes: Number(v), endsAt: Date.now() + Number(v) * 60000 } : null;
-    live.current.sleep = next; setSleepState(next);
+    const at = chapterAt(s?.copy.chapters, live.current.position), c = at.chapter, next = s?.copy.chapters?.[at.index + 1];
+    live.current.sleep = choice === 'chapter' ? { choice, index: at.index, chapterEnd: c ? (c.end ?? next?.start ?? s?.copy.duration) : s?.copy.duration } : { choice, leftMs: Number(choice) * 60000 };
+    live.current.tickAt = Date.now();
+    showSleep();
+  }, []);
+  // Anything the listener does while it fades starts it again (and puts the volume back).
+  const touch = useCallback(() => { if (live.current.sleep?.fadeStart) arm(live.current.sleep.choice); }, [arm]);
+  // Called while playing (timeupdate, and once a second): only playing time counts.
+  const tickSleep = useCallback(() => {
+    const t = live.current.sleep, a = audio(); if (!t || !a) return;
+    const nowMs = Date.now(), dt = a.paused ? 0 : Math.min(5000, nowMs - (live.current.tickAt || nowMs));
+    live.current.tickAt = nowMs;
+    if (t.fadeStart) {
+      if (a.paused) return;
+      const f = Math.min(1, (nowMs - t.fadeStart) / FADE_MS);
+      a.volume = Math.max(0, live.current.volume * (1 - f));
+      if (f >= 1) { a.pause(); a.volume = live.current.volume; live.current.sleep = null; showSleep(); }
+      return;
+    }
+    if (t.leftMs != null) t.leftMs = Math.max(0, t.leftMs - dt);
+    // End of chapter: due as the chapter ends (or just after); a jump to another chapter moves the timer to that one.
+    const pos = live.current.position, end = t.chapterEnd ?? Infinity;
+    if (t.leftMs == null && t.index >= 0) {
+      const i = chapterAt(live.current.session?.copy.chapters, pos).index;
+      if (i !== t.index && !(i === t.index + 1 && pos - end < 3)) { arm(t.choice); return; }
+    }
+    const due = t.leftMs != null ? t.leftMs <= 0 : pos >= end - 0.3;
+    if (due) { t.fadeStart = nowMs; showSleep(); }
+    else if (t.leftMs != null && Math.floor(t.leftMs / 1000) % 5 === 0) showSleep();
+  }, [arm]);
+  // The listener's choice, kept for every book; '' is no timer.
+  const setSleep = useCallback(v => {
+    const choice = SLEEP_CHOICES.includes(String(v ?? '')) ? String(v ?? '') : '';
+    live.current.choice = choice; setSleepChoice(choice);
+    arm(choice);
+    fetch('/api/bookshelf/reader/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listenSleep: choice }) }).catch(() => {});
+  }, [arm]);
+  const setVolume = useCallback(v => {
+    const n = Math.min(1, Math.max(0, Number(v)));
+    live.current.volume = n; setVolumeState(n);
+    const a = audio(); if (a && !live.current.sleep?.fadeStart) a.volume = n;
+    touch();
+    try { localStorage.setItem(VOLUME, String(n)); } catch { /* private window */ }
+  }, [touch]);
+  // Start again from the beginning: the place is forgotten (the notes stay).
+  const startOver = useCallback(async () => {
+    const s = live.current.session; if (!s) return;
+    await fetch(`/api/bookshelf/books/${encodeURIComponent(s.book.id)}/listening`, { method: 'DELETE' }).catch(() => {});
+    live.current.session = { ...s, place: null }; setSession(live.current.session);
+    seek(0, false); audio()?.pause();
+  }, [seek]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveNotes = useCallback(async text => {
+    const s = live.current.session; if (!s) return;
+    const r = await fetch(`/api/bookshelf/books/${encodeURIComponent(s.book.id)}/notes`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error('The notes could not be saved.');
+    if (live.current.session?.book.id === s.book.id) { live.current.session = { ...live.current.session, notes: { text } }; setSession(live.current.session); }
   }, []);
   const finish = useCallback(async () => {
     audio()?.pause();
@@ -173,7 +245,7 @@ export function AudioPlayerProvider({ children }) {
   }, [save]);
   const close = useCallback(() => {
     const a = audio();
-    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+    if (a) { a.pause(); a.removeAttribute('src'); a.load(); a.volume = live.current.volume; }
     save();
     live.current.session = null; live.current.sleep = null;
     try { localStorage.removeItem(CURRENT); } catch { /* private window */ }
@@ -188,13 +260,11 @@ export function AudioPlayerProvider({ children }) {
       const part = s.copy.parts[live.current.part];
       const pos = (part?.start || 0) + a.currentTime;
       live.current.position = pos; setPosition(pos);
-      const sl = live.current.sleep;
-      if (sl && ((sl.endsAt && Date.now() >= sl.endsAt) || (sl.chapter != null && sl.chapter >= 0 && chapterAt(s.copy.chapters, pos).index > sl.chapter))) {
-        a.pause(); live.current.sleep = null; setSleepState(null);
-      }
+      tickSleep();
       if (!a.paused && Date.now() - live.current.saved > SAVE_EVERY) save();
     };
-    const onPlay = () => { setPlaying(true); setError(''); };
+    // Playing again: the timer the listener keeps starts (when none is running); it counts only while playing.
+    const onPlay = () => { setPlaying(true); setError(''); live.current.tickAt = Date.now(); if (live.current.choice && !live.current.sleep) arm(live.current.choice); };
     const onPause = () => { setPlaying(false); save(); };
     const onEnded = () => {
       const s = live.current.session; if (!s) return;
@@ -226,7 +296,21 @@ export function AudioPlayerProvider({ children }) {
       a.removeEventListener('waiting', onWaiting); a.removeEventListener('canplay', onCanPlay);
       document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onLeave);
     };
-  }, [save, loadPart, finish]);
+  }, [save, loadPart, finish, tickSleep, arm]);
+
+  // Once a second while playing, so the timer and its fade move even between the element's time updates.
+  useEffect(() => {
+    if (!playing) return undefined;
+    const t = setInterval(tickSleep, 1000);
+    return () => clearInterval(t);
+  }, [playing, tickSleep]);
+  // While it fades, anything the listener does on the page starts the timer again.
+  useEffect(() => {
+    if (!sleep?.fading) return undefined;
+    const on = () => touch();
+    document.addEventListener('pointerdown', on, true); document.addEventListener('keydown', on, true);
+    return () => { document.removeEventListener('pointerdown', on, true); document.removeEventListener('keydown', on, true); };
+  }, [sleep?.fading, touch]);
 
   // After a reload: the book that was in the player comes back, paused, in the mini player.
   useEffect(() => {
@@ -243,12 +327,13 @@ export function AudioPlayerProvider({ children }) {
       const art = session.book.hasCover ? [{ src: coverUrl(session.book.id), sizes: '512x512' }] : [];
       ms.metadata = new window.MediaMetadata({ title: session.book.title, artist: (session.book.authors || []).join(', '), album: 'Omnibus Books', artwork: art });
     } catch { /* no MediaMetadata */ }
-    const set = (k, fn) => { try { ms.setActionHandler(k, fn); } catch { /* not supported */ } };
+    // Lock-screen controls count as the listener doing something too (the sleep timer's fade starts again).
+    const set = (k, fn) => { try { ms.setActionHandler(k, (...a) => { touch(); fn(...a); }); } catch { /* not supported */ } };
     set('play', play); set('pause', pause);
     set('seekbackward', d => skip(-(d?.seekOffset || BACK))); set('seekforward', d => skip(d?.seekOffset || FORWARD));
     set('previoustrack', () => chapter(-1)); set('nexttrack', () => chapter(1));
     set('seekto', d => { if (Number.isFinite(d?.seekTime)) seek(d.seekTime); });
-  }, [session, play, pause, skip, chapter, seek]);
+  }, [session, play, pause, skip, chapter, seek, touch]);
   useEffect(() => {
     const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : null;
     if (!ms || !session || !duration) return;
@@ -257,10 +342,14 @@ export function AudioPlayerProvider({ children }) {
   }, [session, duration, speed, playing, Math.floor(position / 5)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const now = session ? chapterAt(session.copy.chapters, position) : { index: -1, chapter: null };
-  const value = useMemo(() => ({
-    session, position, duration, playing, loading, error, speed, sleep, chapterIndex: now.index, chapter: now.chapter,
-    open, play, pause, toggle, seek, skip, prevChapter: () => chapter(-1), nextChapter: () => chapter(1),
-    setSpeed, setSleep, finish, close, back: () => skip(-BACK), forward: () => skip(FORWARD),
-  }), [session, position, duration, playing, loading, error, speed, sleep, now.index, now.chapter, open, play, pause, toggle, seek, skip, chapter, setSpeed, setSleep, finish, close]);
+  // Every control counts as the listener doing something (the sleep timer's fade starts again).
+  const value = useMemo(() => {
+    const t = fn => (...args) => { touch(); return fn(...args); };
+    return {
+      session, position, duration, playing, loading, error, speed, sleep, sleepChoice, volume, chapterIndex: now.index, chapter: now.chapter,
+      open, play: t(play), pause: t(pause), toggle: t(toggle), seek: t(seek), skip: t(skip), prevChapter: t(() => chapter(-1)), nextChapter: t(() => chapter(1)),
+      setSpeed: t(setSpeed), setSleep, setVolume, startOver: t(startOver), saveNotes, finish, close, back: t(() => skip(-BACK)), forward: t(() => skip(FORWARD)),
+    };
+  }, [session, position, duration, playing, loading, error, speed, sleep, sleepChoice, volume, now.index, now.chapter, open, play, pause, toggle, seek, skip, chapter, setSpeed, setSleep, setVolume, startOver, saveNotes, finish, close, touch]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

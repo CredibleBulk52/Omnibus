@@ -21,6 +21,7 @@ import WantNext from './shelf/WantNext';
 import { setFinished } from './shelf/readState';
 
 import ReadButton, { canReadBook } from './reader/ReadButton';
+import { useAudioPlayer } from '../../audio/AudioPlayer';
 
 // Listen, or Continue listening with how far (the listener's place, readerRoutes.js /mine, 2026-12-06).
 const listenLabel = mine => (mine?.listening && !mine.listening.finished && mine.listening.fraction > 0 ? `Continue listening · ${Math.round(mine.listening.fraction * 100)}%` : 'Listen');
@@ -46,6 +47,7 @@ function BookPage({ id, toolsOpen }) {
   // This reader and the book (readerRoutes.js /mine): finished or not, for Mark as read / unread and the Metadata tab.
   const [mine, setMine] = useState(null);
   const [marking, setMarking] = useState(false);
+  const player = useAudioPlayer();
   // Saved on this device for offline reading (2026-12-01: from the Manage menu too, not only the reader's ⤓).
   const [onDevice, setOnDevice] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -138,6 +140,18 @@ function BookPage({ id, toolsOpen }) {
     } catch (err) { setError(err.message); }
     setMarking(false);
   }
+  // Reset listening progress (2026-12-06, user: "reset progress for audio books"): the listening place goes; the notes and
+  // the reading place stay. When the book is in the player, the player starts over.
+  async function resetListening() {
+    setManageOpen(false); setMarking(true);
+    try {
+      if (player?.session?.book?.id === id) await player.startOver();
+      else await getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/listening`, { method: 'DELETE' });
+      setNotice('Listening progress reset: the audiobook starts from the beginning.');
+      refresh();
+    } catch (err) { setError(err.message); }
+    setMarking(false);
+  }
   // Delete the ebook or the audiobook, files and all (2026-12-06, user: permanently; one button for each; the book
   // leaves the library with the last of them).
   async function remove(kind) {
@@ -220,6 +234,8 @@ function BookPage({ id, toolsOpen }) {
                 : <button type="button" disabled={marking} onClick={() => markRead(true)}>✓ Mark as read</button>}
               {mine?.place && !mine.place.finished && <button type="button" disabled={marking} onClick={() => markRead(false)}
                 title="Forgets where you are; your bookmarks and highlights stay">↺ Clear my place</button>}
+              {mine?.listening && <button type="button" disabled={marking} onClick={resetListening}
+                title="Starts the audiobook from the beginning; your notes and your reading place stay">↺ Reset listening progress</button>}
               <button type="button" onClick={() => { setManageOpen(false); setShelving(true); }}>＋ Add to a shelf…</button>
               {readable && (offlineSupported()
                 ? <button type="button" disabled={saving} onClick={toggleDevice}>{saving ? 'Saving…' : onDevice ? '✕ Remove from this device' : '⤓ Save for offline reading'}</button>

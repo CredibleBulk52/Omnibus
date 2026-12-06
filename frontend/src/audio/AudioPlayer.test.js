@@ -21,3 +21,13 @@ test('times as the player shows them', () => {
   expect(span(1080)).toBe('18 min');
   expect(span(34080)).toBe('9 h 28 m');
 });
+
+test('the sleep timer in a few words (2026-12-06)', async () => {
+  const { sleepNote } = await import('./MiniPlayer');
+  expect(sleepNote(null, '', true)).toBe('');
+  expect(sleepNote(null, '20', false)).toBe('20 min');
+  expect(sleepNote({ choice: '20', leftMs: 18.2 * 60000 }, '20', true)).toBe('19 min left');
+  expect(sleepNote({ choice: '20', leftMs: 5000 }, '20', true)).toBe('1 min left');
+  expect(sleepNote({ choice: 'chapter', leftMs: null }, 'chapter', true)).toBe('at chapter end');
+  expect(sleepNote({ choice: '15', leftMs: 0, fading: true }, '15', true)).toBe('Sleeping…');
+});

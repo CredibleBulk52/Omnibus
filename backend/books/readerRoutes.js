@@ -22,6 +22,7 @@ const PREFS = {   // what a reader may save, and its allowed values
   theme: ['light', 'sepia', 'dark'], font: ['book', 'serif', 'sans'], size: [70, 200], spacing: [1, 2.4], margin: [0, 120],
   flow: ['paginated', 'scrolled'], columns: ['auto', '1', '2'], justify: [true, false],
   listenSpeed: [0.5, 3],   // the audiobook player's speed (listenRoutes.js, 2026-12-06)
+  listenSleep: ['', '15', '20', '30', '45', '60', 'chapter'],   // its sleep timer, kept for every book ('' = none)
 };
 const COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'underline']);
 const WORD = /^[\p{L}][\p{L}'’-]{0,39}$/u;

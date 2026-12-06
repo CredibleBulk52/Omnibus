@@ -152,3 +152,17 @@ test('the bundled table loads and every row names a known award', () => {
   assert.ok(T.byTitle.get('dune').some(r => r.award === 'hugo_novel' && r.year === 1966 && r.result === 'won'));
   assert.ok(T.bySeries.get('expanse').some(r => r.year === 2020 && r.result === 'won'));
 });
+
+test('Audiobooks only: the books with an audiobook (2026-12-06, ?edition=audiobook)', async t => {
+  const { get, db } = setup(t);
+  db.exec(`INSERT INTO book_copies (id, book_id, format, path, kind) VALUES ('a-sp', 'sp', 'm4b', '/a/sp.m4b', 'audio'), ('a-sl', 'sl', 'mp3', '/a/sl.mp3', 'audio'),
+    ('e-d1', 'd1', 'epub', '/b/d1.epub', 'ebook'), ('e-sp', 'sp', 'epub', '/b/sp.epub', 'ebook')`);
+  const keys = body => body.groups.flatMap(g => g.entries.map(e => e.key));
+  let r = await get('/api/bookshelf/top-shelf?edition=audiobook');
+  assert.ok(keys(r.body).includes('book:sp') && keys(r.body).includes('book:sl'));
+  assert.ok(!keys(r.body).some(k => k.includes('dune')), 'no Dune: no audiobook');
+  r = await get('/api/bookshelf/top-shelf?edition=ebook');
+  assert.ok(!keys(r.body).includes('book:sl'), 'The Silence of the Lambs is only an audiobook');
+  r = await get('/api/bookshelf/top-shelf');
+  assert.ok(keys(r.body).includes('series:s-dune'), 'all books: as before');
+});

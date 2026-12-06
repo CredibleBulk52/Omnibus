@@ -64,3 +64,11 @@
 .bks-ts-sources {padding:.5rem .8rem; font-size:.8rem; color:var(--bk-soft)}
 .bks-ts-sources summary {cursor:pointer}
 .bks-ts-sources a {display:block; padding:.35rem 0; overflow-wrap:anywhere}
+
+/* All books, Ebooks or Audiobooks (2026-12-06). */
+.bks-ts-edition { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: -4px 0 18px; }
+.bks-ts-edition button { min-height: 40px; padding: 8px 0 6px; border: 0; border-bottom: 2px solid transparent; background: none;
+  color: var(--bk-soft, #d2dccc); font: 550 .94rem var(--bk-sans); cursor: pointer; }
+.bks-ts-edition button:hover { color: var(--bk-head, #fff); }
+.bks-ts-edition button[aria-pressed="true"] { color: var(--bk-paper, #fff); border-bottom-color: var(--bk-accent); }
+.bks-ts-edition button:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }

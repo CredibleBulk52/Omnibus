@@ -16,7 +16,9 @@
 .bkl-title { margin: 0; font: 600 clamp(34px, 3.4vw, 50px)/1.05 var(--bk-serif); color: var(--bk-head); letter-spacing: -.01em; }
 .bkl-by { margin: 10px 0 0; font-size: 17px; color: var(--bk-soft); }
 .bkl-by span { color: var(--bk-accent); }
-.bkl-chapter-kicker { margin: 40px 0 0; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--bk-muted); }
+/* "Chapter 6 of 21": easy to see (2026-12-06, user: "hard to see in player"). */
+.bkl-chapter-kicker { margin: 36px 0 0; font: 600 14px var(--bk-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--bk-soft); }
+.bkl-chapter-kicker span { color: var(--bk-accent-hi); }
 .bkl-chapter { margin: 6px 0 0; font: 400 26px var(--bk-serif); color: var(--bk-head); }
 .bkl-timeline { margin-top: 26px; max-width: 760px; }
 .bkl-track { position: relative; height: 6px; border-radius: 3px; background: var(--bk-line); }
@@ -30,6 +32,12 @@
 .bkl-track input[type=range]:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 4px; }
 .bkl-times { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--bk-soft); font-variant-numeric: tabular-nums; }
 .bkl-left { color: var(--bk-accent); }
+/* The whole book, small, under the chapter's bar. */
+.bkl-book { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 12px; color: var(--bk-muted); font-variant-numeric: tabular-nums; }
+.bkl-book-line { position: relative; flex: 1; height: 3px; border-radius: 2px; background: var(--bk-line); overflow: hidden; }
+.bkl-book-line i { position: absolute; left: 0; top: 0; bottom: 0; background: #8a6d3e; }
+.bkl-book-line b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bk-bg); opacity: .8; }
+.bkl-book span { flex: none; }
 .bkl-transport { margin-top: 28px; display: flex; align-items: center; gap: 22px; }
 .bkl-round { width: 50px; height: 50px; border-radius: 50%; border: 1px solid var(--bk-line-strong); background: transparent; color: var(--bk-text); display: grid; place-items: center; cursor: pointer; }
 .bkl-skip { width: 60px; height: 60px; display: flex; flex-direction: column; justify-content: center; gap: 1px; font: 600 12px var(--bk-sans); line-height: 1; }
@@ -47,6 +55,20 @@
 .bkl-pill.is-on { border-color: #6b5630; background: rgba(224,180,106,.12); color: var(--bk-accent-hi); }
 .bkl-pill-note { font-size: 12px; color: var(--bk-soft); }
 .bkl-pill:disabled { opacity: .6; cursor: default; }
+.bkl-pill.is-fading { border-color: var(--bk-accent); }
+.bkl-volume input[type=range] { width: 110px; accent-color: var(--bk-accent); cursor: pointer; }
+.bkl-volume > span { display: grid; color: var(--bk-soft); }
+.bkl-ask { cursor: default; }
+.bkl-ask button { border: 0; background: none; color: var(--bk-accent-hi); font: 600 14px var(--bk-sans); cursor: pointer; padding: 0 4px; }
+.bkl-ask button:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+/* The notepad, one per book. */
+.bkl-notes { margin-top: 28px; max-width: 760px; }
+.bkl-notes-head { display: flex; justify-content: space-between; align-items: baseline; }
+.bkl-notes h2 { margin: 0 0 8px; font: 600 18px var(--bk-serif); color: var(--bk-head); }
+.bkl-notes-head span { font-size: 12px; color: var(--bk-muted); }
+.bkl-notes textarea { width: 100%; box-sizing: border-box; min-height: 110px; resize: vertical; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--bk-line-strong);
+  background: rgba(22,25,29,.7); color: var(--bk-text); font: 400 14px/1.5 var(--bk-sans); }
+.bkl-notes textarea:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
 .bkl-hint { margin: 14px 0 0; max-width: 560px; font-size: 13px; color: var(--bk-muted); }
 .bkl-chapters { width: 300px; flex: none; align-self: flex-start; max-height: calc(100vh - 200px); display: flex; flex-direction: column;
   background: rgba(22,25,29,.85); border: 1px solid var(--bk-line); border-radius: 10px; }
@@ -79,4 +101,5 @@
   .bkl-play { width: 76px; height: 76px; }
   .bkl-options { justify-content: center; }
   .bkl-hint { margin-inline: auto; }
+  .bkl-notes { text-align: left; }
 }

@@ -5,15 +5,19 @@ import { Bookcase, SignShelf, DisplayShelf, BOOKENDS_FROM } from './shelves';
 import { displayMix } from './shelfDisplay';
 import { BkTitle, BkLoading, BkEmpty, BkError } from './ui';
 import { authorLine, getJson, seriesJacket, shelfLabels, shelfOf } from './booksApi';
-import { bookFilters, browseBooks } from './bookFilters';
+import { bookFilters, browseBooks, editionsOf } from './bookFilters';
 import { textMatches } from './searchMatch';
 import BkIcon from './icons';
 import { SelectContext } from './shelf/selectContext';
 import { AddManyToShelf } from './shelf/AddToShelf';
 import { markRead } from './shelf/readState';
 
+// Audiobooks (2026-12-06, user: "their own shelf for audio books in libraries browser", a tab in each library): the
+// Books view with Ebook or audiobook set to Audiobook (bookFilters.js), shown as a tab rather than a filter.
+const AUDIOBOOKS = { key: 'audiobooks', label: 'Audiobooks' };
 const views = [
   { key: 'books', path: '/books/library', label: 'Books' },
+  { ...AUDIOBOOKS, path: '/books/library' },
   { key: 'series', path: '/books/series', label: 'Series' },
   { key: 'authors', path: '/books/authors', label: 'Authors' },
   // Shelves by genre (2026-12-01; user: moved from My Shelves, a view beside the Genre filter).
@@ -35,7 +39,7 @@ function matches(row, tab, needle) {
 
 // A department's own views (2026-12-01): the Fiction Library is Books, Series and Authors of fiction only.
 const DEPTS = { fiction: { title: 'Fiction Library', all: 'All fiction', noun: 'fiction' }, nonfiction: { title: 'Non-fiction Library', all: 'All non-fiction', noun: 'non-fiction' } };
-const deptViews = dept => [{ key: 'books', path: `/books/${dept}`, label: 'Books' }, { key: 'series', path: `/books/${dept}/series`, label: 'Series' },
+const deptViews = dept => [{ key: 'books', path: `/books/${dept}`, label: 'Books' }, { ...AUDIOBOOKS, path: `/books/${dept}` }, { key: 'series', path: `/books/${dept}/series`, label: 'Series' },
   { key: 'authors', path: `/books/${dept}/authors`, label: 'Authors' }];
 
 export default function BooksLibrary({ tab = 'books', dept = null }) {
@@ -76,7 +80,9 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
     });
     return () => { active = false; };
   }, [endpoint, retry]);
-  const view = viewList.find(v => v.key === tab);
+  const audioTab = tab === 'books' && (params.get('edition') || '').toLowerCase() === 'audiobook';
+  const current = audioTab ? 'audiobooks' : tab;
+  const view = viewList.find(v => v.key === current);
   useEffect(() => { document.title = `${view.label} · ${D ? D.title : 'Library'} · Omnibus`; }, [view, D]);
 
   const result = response?.endpoint === endpoint ? response : null;
@@ -121,9 +127,9 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
   // In a Library the toolbar stays one line (user, 2026-12-02: the header got busy): the Fiction Library's genre is its
   // chosen tab, not a filter; Clear filters and the A–Z jump sit in the toolbar instead of on lines of their own.
   const deptBooks = Boolean(dept) && tab === 'books';
-  const tabNotFilter = key => dept === 'fiction' && key === 'genre';
+  const tabNotFilter = key => (dept === 'fiction' && key === 'genre') || (audioTab && key === 'edition');
   const activeFilters = bookBrowse?.filters.filter(filter => filter.value && !tabNotFilter(filter.key)) || [];
-  const filtered = deptBooks ? Boolean(q.trim()) || activeFilters.length > 0 : bookBrowse?.filtered ?? Boolean(q.trim());
+  const filtered = deptBooks || audioTab ? Boolean(q.trim()) || activeFilters.length > 0 : bookBrowse?.filtered ?? Boolean(q.trim());
   const total = tab === 'genres' ? new Set((data?.books || []).flatMap(b => b.genres || [])).size : dept && tab === 'books' ? counts[dept] : data?.[tab]?.length || 0;
   const shelfTotal = tab === 'books' ? counts[shelf] : total;
   const label = tab === 'series' || shelfTotal !== 1 ? tab : tab.slice(0, -1);
@@ -148,8 +154,10 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
       <BkTitle title={D ? D.title : 'Library'} icon={dept === 'fiction' ? 'fiction' : 'library'}>
         <nav aria-label="Library views" className="bks-view-switch">
           {viewList.map(v => {
-            const count = v.key === tab && data ? total : dept ? null : totals?.[v.key];
-            return <Link key={v.key} to={{ pathname: v.path, search: v.key === tab ? params.toString() : viewSearch }} aria-current={v.key === tab ? 'page' : undefined}>
+            const here = v.key === current;
+            const count = here && data ? (audioTab ? (data.books || []).filter(b => (shelf === 'all' || shelfOf(b) === shelf) && editionsOf(b).includes('Audiobook')).length : total) : dept ? null : totals?.[v.key];
+            const search = here ? params.toString() : v.key === 'audiobooks' ? new URLSearchParams({ ...(q ? { q } : {}), edition: 'audiobook' }).toString() : viewSearch;
+            return <Link key={v.key} to={{ pathname: v.path, search }} aria-current={here ? 'page' : undefined}>
               {v.label}{count != null && <span className="bks-tab-count">{count}</span>}
             </Link>;
           })}

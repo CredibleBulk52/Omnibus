@@ -1,7 +1,18 @@
 import { shelfOf } from './booksApi';
 import { textMatches } from './searchMatch';
+import { AUDIO } from './reader/ListenButton';
+
+// Ebook, Audiobook or both (2026-12-06, user: "filter options for audio books in libraries"): from the book's formats.
+export function editionsOf(book) {
+  const f = (book.formats || []).map(x => String(x).toLowerCase());
+  const out = [];
+  if (f.some(x => !AUDIO.includes(x))) out.push('Ebook');
+  if (f.some(x => AUDIO.includes(x)) || book.listenable === true) out.push('Audiobook');
+  return out;
+}
 
 export const bookFilters = [
+  { key: 'edition', label: 'Ebook or audiobook', values: editionsOf },
   { key: 'genre', label: 'Genre', values: book => book.genres || [] },
   { key: 'tag', label: 'Tag', values: book => book.tags || [] },
   { key: 'format', label: 'Format', values: book => book.formats || [] },
