@@ -6,6 +6,8 @@ import { clothFor } from './BookCard';
 import { fileSize } from './booksApi';
 import * as store from './reader/offlineBooks';
 import * as api from './reader/readerApi';
+import { OfflineQueueList } from '../../components/OfflineSaveChip';
+import { useOfflineJobs } from '../../offlineQueue';
 import { listAudio, removeAudio, savedCover, pendingPlaces, flushPlaces } from '../../audio/offlineAudio';
 
 // ─── On this device (2026-12-01; user: "build the saved for offline reading page"; like the comics' Offline page) ───
@@ -47,7 +49,9 @@ export default function OfflineBooks() {
     setPending(await store.pendingCount() + Object.keys(pendingPlaces()).length);
     try { const e = await navigator.storage.estimate?.(); if (e) setUsage(e); } catch { /* not offered */ }
   }, [supported]);
-  useEffect(() => { document.title = 'On this device · Books · Omnibus'; load(); }, [load]);
+  // A background save that ends shows here at once (2026-12-06).
+  const ended = useOfflineJobs().filter(j => j.status !== 'queued' && j.status !== 'running').length;
+  useEffect(() => { document.title = 'On this device · Books · Omnibus'; load(); }, [load, ended]);
   useEffect(() => {
     const on = () => setOnline(true), off = () => setOnline(false);
     window.addEventListener('online', on); window.addEventListener('offline', off);
@@ -86,6 +90,7 @@ export default function OfflineBooks() {
       {pending > 0 && <div className="bks-dev-note" role="status">{pending} change{pending === 1 ? '' : 's'} made offline waiting to be sent.
         {online && <button type="button" className="bks-btn" onClick={sendNow}>Send now</button>}</div>}
       {note && <p className="bks-muted" role="status">{note}</p>}
+      <OfflineQueueList />
 
       {supported && books && books.length === 0 && audios.length === 0 && <div className="bks-dev-empty">
         <p>No books or audiobooks are saved on this device yet.</p>

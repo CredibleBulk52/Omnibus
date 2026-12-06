@@ -41,6 +41,7 @@ import InstallBanner from './components/InstallBanner';
 import AssistantBubble from './components/AssistantBubble';
 import { AudioPlayerProvider } from './audio/AudioPlayer';
 import MiniPlayer from './audio/MiniPlayer';
+import OfflineSaveChip from './components/OfflineSaveChip';
 import TopbarSearch from './components/TopbarSearch';
 import { ReportProblemHost, reportProblem } from './components/ReportProblem';
 import MyRequestsPage from './pages/MyRequestsPage';
@@ -456,6 +457,7 @@ function Shell() {
       {getToken() && <AssistantBubble />}
       {/* An audiobook playing from the Books side keeps playing here (2026-12-06; user: "keep playing everywhere"). */}
       <MiniPlayer side="comics" />
+      <OfflineSaveChip side="comics" />
     </div>
   );
 }

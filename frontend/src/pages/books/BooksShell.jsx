@@ -18,6 +18,7 @@ import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/B
 import BooksSearch from './BooksSearch';
 import BookListen from './BookListen';
 import MiniPlayer from '../../audio/MiniPlayer';
+import OfflineSaveChip from '../../components/OfflineSaveChip';
 import OfflineBooks from './OfflineBooks';
 import BooksAssistant from './assistant/BooksAssistant';
 import ClubPage from './club/ClubPage';
@@ -128,6 +129,7 @@ export default function BooksShell() {
       <BooksAssistant canDownload={canDownload} />
       {/* The audiobook playing, on every Books page but the player (2026-12-06; audio/MiniPlayer.jsx). */}
       <MiniPlayer side="books" />
+      <OfflineSaveChip side="books" />
     </div>
   );
 }

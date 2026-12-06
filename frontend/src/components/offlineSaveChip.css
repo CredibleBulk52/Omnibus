@@ -1,0 +1,25 @@
+/* The background save's chip (2026-12-06): bottom centre, above the mini player and the comics bottom bar. */
+.offline-chip { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 950; display: flex; align-items: center; gap: 12px;
+  max-width: min(560px, calc(100vw - 24px)); padding: 10px 12px 10px 14px; border-radius: 12px; border: 1px solid #ffffff2b;
+  background: #16181cf2; color: #EDE8DD; box-shadow: 0 10px 30px #0000008c; font: 14px/1.35 Inter, 'DM Sans', system-ui, sans-serif; }
+.offline-chip-icon { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #E0B46A; color: #121417; font-weight: 700; }
+.offline-chip.is-failed .offline-chip-icon { background: #E58C80; }
+.offline-chip-text { min-width: 0; display: grid; }
+.offline-chip-text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offline-chip-text small { color: #B3AC9F; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offline-chip-btn { flex: none; padding: 6px 12px; border-radius: 8px; border: 1px solid #ffffff3d; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.offline-chip-btn:hover { border-color: #E0B46A; color: #F2CD8E; }
+.offline-chip-x { flex: none; border: 0; background: none; color: #B3AC9F; font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+.offline-chip-btn:focus-visible, .offline-chip-x:focus-visible { outline: 2px solid #E0B46A; outline-offset: 2px; }
+body.has-mini-player .offline-chip { bottom: 92px; }
+@media (max-width: 767px) {
+  .offline-chip--comics { bottom: 76px; }
+  body.has-mini-player .offline-chip--comics { bottom: 152px; }
+}
+@media (max-width: 640px) { body.has-mini-player .offline-chip--books { bottom: 84px; } }
+@media print { .offline-chip { display: none; } }
+.offline-queue { margin: 0 0 18px; padding: 12px 14px; border: 1px solid #ffffff26; border-radius: 10px; background: #ffffff08; }
+.offline-queue h2 { margin: 0 0 8px; font-size: 15px; }
+.offline-queue ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.offline-queue li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.offline-queue small { opacity: .75; }

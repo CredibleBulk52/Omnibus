@@ -11,6 +11,8 @@ import PageHeader from '../components/PageHeader';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { offlineShelves } from './offlineShelves';
+import { OfflineQueueList } from '../components/OfflineSaveChip';
+import { useOfflineJobs } from '../offlineQueue';
 import {
   listOfflineComics,
   removeOfflineComic,
@@ -53,7 +55,9 @@ export default function OfflineLibraryPage() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // A background save that ends shows here at once (2026-12-06).
+  const ended = useOfflineJobs().filter(j => j.status !== 'queued' && j.status !== 'running').length;
+  useEffect(() => { load(); }, [load, ended]);
 
   // Load cover images from OPFS (first page of each comic)
   useEffect(() => {
@@ -144,6 +148,9 @@ export default function OfflineLibraryPage() {
             )}
           </div>
         )}
+
+        {/* Saves running in the background (2026-12-06). */}
+        <OfflineQueueList />
 
         {loading && (
           <Loading label="Loading offline comics…" />
