@@ -91,7 +91,11 @@ function rankReleases(book, results, { loose = false } = {}) {
     else if (size > MAX_SIZE) doubts.push('too large for one ebook');
     const confident = !doubts.length;
     const english = /\b(english|eng)\b/.test(words), retail = phrase(words, 'retail');
-    const why = [isbn ? 'ISBN matches' : author ? 'title and author match' : 'title matches', format ? LABEL[format] : null, english ? 'English' : null, retail ? 'retail' : null].filter(Boolean);
+    const identity = !titled ? (author ? 'author matches' : null) : isbn ? 'ISBN matches'
+      : doubts.length && (unknown.length || doubts.includes('possible multi-book release') || doubts.includes('title only as a series label'))
+        ? (author ? 'mentions the requested title and author' : 'mentions the requested title')
+        : author ? 'title and author match' : 'title matches';
+    const why = [identity, format ? LABEL[format] : null, english ? 'English' : null, retail ? 'retail' : null].filter(Boolean);
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100
       + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(english) * 6 + Number(retail) * 2;

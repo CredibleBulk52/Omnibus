@@ -164,3 +164,18 @@ test('a library book\'s missing format: Download (Wanted at once) or Request; th
   await call(`/api/admin/bookshelf/requests/${req.id}/get`, 'POST', {});
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_download_wanted WHERE id LIKE '%~audio'").get().n, 1);
 });
+
+test('Eragon picker explains ambiguous identity, missing format and scene language', () => {
+  const { judgeLanguage } = require('./releaseLanguage');
+  const wanted = { title: 'Eragon', authors: ['Christopher Paolini'], isbns: [] };
+  const ranked = title => rankAudioReleases(wanted, [hit(title, 300 * MB, 'torrent', { seeders: 12 })])[0];
+  const other = ranked('Murtagh: The World of Eragon - Christopher Paolini [M4B]');
+  assert.ok(other.why.includes('mentions the requested title and author'));
+  assert.equal(other.confident, false);
+  assert.ok(ranked('Christopher Paolini - Eragon').doubts.includes('audio format not reported'));
+  assert.ok(ranked('Eragon - Chrstipher Paolini [MP3]').doubts.some(d => d.includes('surname matches')));
+  const swedish = ranked('Christopher Paolini - Eragon-AUDIOBOOK-WEB-SE-2020-GROUP');
+  assert.equal(judgeLanguage(swedish, wanted, 'en').otherLanguage, true);
+  assert.equal(judgeLanguage(swedish, wanted, 'any').languageName, 'Swedish');
+  assert.equal(judgeLanguage({title:'SE'}, {}, 'any').language, null);
+});

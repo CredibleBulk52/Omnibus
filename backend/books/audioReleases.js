@@ -54,7 +54,11 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     const size = Number(hit.size) || 0;
     const doubts = [];
     if (packLabel(title, book)) doubts.push('possible multi-book release');
-    if (!isbn && !author) doubts.push('author not named');
+    if (!format) doubts.push('audio format not reported');
+    if (!isbn && !author) {
+      const surname = (book.authors || []).map(tokens).some(parts => parts.length > 1 && have.has(parts.at(-1)));
+      doubts.push(surname ? 'author surname matches; full credit unconfirmed' : 'author not named');
+    }
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
     if (!titled) doubts.push('title differs');
     else if (!isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g)) doubts.push('title only as a series label');
@@ -71,7 +75,11 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     else if (size > MAX_SIZE) doubts.push('too large for one audiobook');
     const confident = !doubts.length;
     const english = /\b(english|eng)\b/.test(words), unabridged = phrase(words, 'unabridged');
-    const why = [isbn ? 'ISBN matches' : author ? 'title and author match' : 'title matches', format ? LABEL[format] : null, narrator ? 'narrator matches' : null,
+    const identity = !titled ? (author ? 'author matches' : null) : isbn ? 'ISBN matches'
+      : doubts.length && (unknown.length || doubts.includes('possible multi-book release') || doubts.includes('title only as a series label'))
+        ? (author ? 'mentions the requested title and author' : 'mentions the requested title')
+        : author ? 'title and author match' : 'title matches';
+    const why = [identity, format ? LABEL[format] : null, narrator ? 'narrator matches' : null,
       unabridged ? 'unabridged' : null, english ? 'English' : null].filter(Boolean);
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol, 'audio'])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100 + (FORMAT_SCORE[format] || 0)

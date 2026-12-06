@@ -107,6 +107,7 @@ function languagesNamed(title, book = {}, reported = null) {
     if (BY_WORD.has(w)) codes.add(BY_WORD.get(w));
     if (MANY.has(w)) many = true;
   }
+  if (/\bAUDIOBOOK[-_. ]WEB[-_. ]SE[-_. ](?:19|20)\d{2}\b/i.test(raw)) codes.add('sv');
   for (const seg of raw.matchAll(/[[({]([^\])}]*)[\])}]/g)) {
     for (const token of seg[1].split(/[^\p{L}]+/u).filter(Boolean)) {
       const t = flat(token);

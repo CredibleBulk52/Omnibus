@@ -39,7 +39,7 @@ const SORTS = { best: 'Best match', size: 'Size', seeders: 'Seeders', newest: 'N
 export function sortReleases(rows, by) {
   const list = [...rows];
   if (by === 'size') return list.sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0));
-  if (by === 'seeders') return list.sort((a, b) => (b.availability || 0) - (a.availability || 0));
+  if (by === 'seeders') return list.sort((a, b) => (b.seeders ?? -1) - (a.seeders ?? -1));
   if (by === 'newest') return list.sort((a, b) => (a.ageDays ?? 1e9) - (b.ageDays ?? 1e9));
   return list;
 }
@@ -49,15 +49,16 @@ function ReleaseChoices({ rows, grab, aside, bestId, disabled }) {
   const [format, setFormat] = useState('');
   const [sort, setSort] = useState('best');
   const methods = [...new Set(rows.map(row => methodName[row.protocol]))].filter(Boolean);
-  const formats = [...new Set(rows.map(row => row.format || ''))].filter(Boolean);
-  const byFormat = format ? rows.filter(row => row.format === format) : rows;
+  const formatOf = row => row.format || 'unknown';
+  const formats = [...new Set(rows.map(formatOf))];
+  const byFormat = format ? rows.filter(row => formatOf(row) === format) : rows;
   const matchingMethod = method ? byFormat.filter(row => methodName[row.protocol] === method) : byFormat;
   const sources = [...new Set(matchingMethod.map(row => row.indexer || directName[row.protocol]).filter(Boolean))].sort();
   const visible = sortReleases(source ? matchingMethod.filter(row => (row.indexer || directName[row.protocol]) === source) : matchingMethod, sort);
   return <>
     <div className="bks-dl-methods" role="group" aria-label="Filter releases">
       {formats.length > 1 && <span className="bks-chips" role="group" aria-label="Format">{['', ...formats].map(f => <button key={f || 'all'} type="button" className="bks-chip" aria-pressed={format === f}
-        onClick={() => { setFormat(f); setSource(''); }}>{f ? f.toUpperCase() : 'All'} <small>{f ? rows.filter(row => row.format === f).length : rows.length}</small></button>)}</span>}
+        onClick={() => { setFormat(f); setMethod(''); setSource(''); }}>{f === 'unknown' ? 'Unknown format' : f ? f.toUpperCase() : 'All'} <small>{f ? rows.filter(row => formatOf(row) === f).length : rows.length}</small></button>)}</span>}
       {methods.length > 1 && <span className="bks-chips" role="group" aria-label="Method">{['', ...methods].map(name => <button key={name || 'all'} type="button" className="bks-chip" aria-pressed={method === name}
         onClick={() => { setMethod(name); setSource(''); }}>{name || 'Every method'} <small>{name ? byFormat.filter(row => methodName[row.protocol] === name).length : byFormat.length}</small></button>)}</span>}
       <span className="bks-dl-methods-end">
