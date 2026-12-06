@@ -4,7 +4,6 @@ import { useAudioPlayer, SPEEDS, SLEEP_MINUTES, clock, span } from '../../audio/
 import { icons, speedLabel, sleepNote } from '../../audio/MiniPlayer';
 import { coverUrl } from './booksApi';
 import './listen.css';
-import { SaveAudioButton } from './reader/saveOffline';
 
 // ─── The full player, /books/listen/:id (2026-12-06; mockup "A · Listening room", chosen by the user) ───
 // The cover, the book and the chapter, a whole-book line with the chapters marked, back 15 / forward 30 and the
@@ -121,8 +120,7 @@ export default function BookListen() {
                     <button type="button" onClick={() => { setAsking(false); p.startOver(); }}>Yes</button>
                     <button type="button" onClick={() => setAsking(false)}>No</button></span>
                 : <button type="button" className="bkl-pill" onClick={() => setAsking(true)} disabled={position < 1 && !session.place}>Start over</button>}
-              {/* On this device (2026-12-06): it then plays here with no connection. */}
-              {!session.offline && <SaveAudioButton bookId={book.id} title={book.title} className="bkl-pill" />}
+              {/* On this device (2026-12-06; saved from Manage book on the book's page). */}
               {session.offline && <span className="bkl-pill" role="status">Playing from this device</span>}
             </div>
             <p className="bkl-hint">Your place is saved as you listen. Continue, the Nightstand and the club show whichever is further:

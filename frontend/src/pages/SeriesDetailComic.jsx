@@ -940,7 +940,7 @@ export default function SeriesDetailComic() {
                     title="Clears your reading progress for every issue in this series folder">↺ Mark all as unread</button>
                   <button className="btn btn-ghost" onClick={() => { setSelectMode(true); setTab('issues'); setManageOpen(false); }}>☐ Select issues</button>
                   {/* Every issue of the series on this device (2026-12-06; one time, SaveGroupOffline.jsx). */}
-                  <SaveGroupOffline className="btn btn-ghost" what="this series" issues={books.map(b => ({ id: b.id, title: b.metadata?.title || `#${b.issue_number ?? b.number ?? ''}`, seriesTitle: series?.name || '', issueNumber: b.issue_number ?? b.number ?? null, pageCount: b.media?.pagesCount || null }))} />
+                  <SaveGroupOffline className="btn btn-ghost" what="this series" group={{ key: `series:${id}`, title: series?.name || title, kind: 'Series', link: `/series/${id}` }} issues={books.map(b => ({ id: b.id, title: b.metadata?.title || `#${b.issue_number ?? b.number ?? ''}`, seriesTitle: series?.name || '', issueNumber: b.issue_number ?? b.number ?? null, pageCount: b.media?.pagesCount || null }))} />
                   <div className="manage-menu-label">Help</div>
                   <button className="btn btn-ghost" onClick={() => { setManageOpen(false); reportProblem({ type: 'series', id, label: title, kinds: ['metadata', 'file', 'other'] }); }}>⚑ Report a problem</button>
                   {isAdmin() && <div className="manage-menu-label">Admin · Maintenance</div>}

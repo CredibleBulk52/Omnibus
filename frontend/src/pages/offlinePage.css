@@ -45,3 +45,11 @@
 }
 .offline-remove:hover:not(:disabled) { background: var(--td-red); color: var(--om-text); }
 .offline-remove:disabled { opacity: .5; cursor: default; }
+
+/* Shelves in reading order (2026-12-06). */
+.offline-shelf { margin-top: 26px; }
+.offline-shelf-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 12px; font-size: 20px; }
+.offline-shelf-head a { color: inherit; text-decoration: none; }
+.offline-shelf-head a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.offline-shelf-kind { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--om-text) 30%, transparent); border-radius: 999px; opacity: .85; }
+.offline-shelf-count { font-size: 13px; opacity: .7; font-weight: 400; }

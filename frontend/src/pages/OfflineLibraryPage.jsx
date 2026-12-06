@@ -9,7 +9,8 @@ import '../curatedPage.css';
 import './offlinePage.css';
 import PageHeader from '../components/PageHeader';
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { offlineShelves } from './offlineShelves';
 import {
   listOfflineComics,
   removeOfflineComic,
@@ -154,10 +155,17 @@ export default function OfflineLibraryPage() {
           </Empty>
         )}
 
-        {!loading && comics.length > 0 && (
+        {/* Shelves in reading order (2026-12-06): each group saved as a whole, then single issues by series. */}
+        {!loading && comics.length > 0 && offlineShelves(comics).map(shelf => (
+          <section key={shelf.key} className="offline-shelf" aria-label={shelf.title}>
+            <h2 className="offline-shelf-head">
+              {shelf.link && navigator.onLine ? <Link to={shelf.link}>{shelf.title}</Link> : <span>{shelf.title}</span>}
+              {shelf.kind && <small className="offline-shelf-kind">{shelf.kind}</small>}
+              <small className="offline-shelf-count">{shelf.items.length} issue{shelf.items.length === 1 ? '' : 's'}</small>
+            </h2>
           <div className="offline-grid">
-            {comics.map(comic => (
-              <div key={comic.bookId} className="offline-card">
+            {shelf.items.map(comic => (
+              <div key={shelf.key + ':' + comic.bookId} className="offline-card">
                 <button type="button" className="offline-cover" onClick={() => navigate(`/read/${comic.bookId}`)} aria-label={`Read ${comic.title}`}>
                   {covers[comic.bookId]
                     ? <img src={covers[comic.bookId]} alt="" />
@@ -192,7 +200,8 @@ export default function OfflineLibraryPage() {
               </div>
             ))}
           </div>
-        )}
+          </section>
+        ))}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useConfirm } from './Confirm';
-import { isOfflineSupported, listOfflineComics, saveComicOffline, removeOfflineComic } from '../offlineStorage';
+import { isOfflineSupported, listOfflineComics, saveComicOffline, removeOfflineComic, tagOfflineGroup } from '../offlineStorage';
 
 // ─── Save a whole group on this device (2026-12-06; user: "for comics, can we set up a function to save series, reading
 // lists, essential events, and runs"; "Everything, one time") ───
@@ -41,8 +41,9 @@ export function offlineIssues(items) {
   return out;
 }
 
-// what: "this series", "this list", "this event", "this run".
-export default function SaveGroupOffline({ issues, what = 'this list', className = 'order-editor-button' }) {
+// what: "this series", "this list", "this event", "this run". group: { key, title, kind, link }, kept with each saved
+// issue so the Offline page shows the group in its reading order.
+export default function SaveGroupOffline({ issues, what = 'this list', className = 'order-editor-button', group = null }) {
   const confirm = useConfirm();
   const [saved, setSaved] = useState(null);        // ids saved on this device, of these issues
   const [progress, setProgress] = useState(null);  // { done, total }
@@ -69,6 +70,7 @@ export default function SaveGroupOffline({ issues, what = 'this list', className
     stop.current = false; setNote('');
     setProgress({ done: 0, total: left });
     const r = await saveIssues(issues, { onProgress: p => setProgress(p), stopped: () => stop.current });
+    if (group) await tagOfflineGroup(group, ids).catch(() => {});
     setProgress(null);
     const list = await listOfflineComics(); const have = new Set(list.map(c => String(c.bookId)));
     setSaved(ids.filter(id => have.has(id)));

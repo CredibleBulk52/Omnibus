@@ -11,6 +11,7 @@ import { getJson } from './books/booksApi';
 import Choose from './books/club/Choose';
 import ClubSettings, { AddMember } from './books/club/ClubSettings';
 import { Stars, RateRead } from './books/club/Rating';
+import ClubOffline from './books/club/ClubOffline';
 import '../clubComic.css';
 
 // ─── The book club, Comics side (2026-12-05; claude/CLUB_ACROSS_SIDES.md; the canvas "Book Club redesign", Comics page) ───
@@ -177,7 +178,8 @@ function Splash({ read, next, progress, me, host, onAct }) {
       <div className="ccl-splash-art">{link ? <Link to={link} aria-label={`Open ${e.title}`}><Art entry={e} className="is-big" /></Link> : <Art entry={e} className="is-big" />}</div>
       <div className="ccl-splash-copy">
         <span className="ccl-tag">This issue’s read · chosen by {METHOD[read.chosenBy] || read.chosenBy}</span>
-        <ComicInkTitle title={e.title} as="h2" />
+        {/* The title opens the entry too (2026-12-06, user). */}
+        {link ? <Link className="ccl-title-link" to={link}><ComicInkTitle title={e.title} as="h2" /></Link> : <ComicInkTitle title={e.title} as="h2" />}
         <p className="ccl-by">{byOf(e)} · {kindOf(e)}</p>
         {e.pitch && <Bubble name={e.nominatedBy.name} who={e.mine ? 'You' : e.nominatedBy.name} text={e.pitch} after={e.seconds?.count ? `seconded by ${e.seconds.names.join(' and ')}` : ''} />}
         {!e.pitch && <p className="ccl-small">Nominated by {e.mine ? 'you' : e.nominatedBy.name}</p>}
@@ -185,6 +187,8 @@ function Splash({ read, next, progress, me, host, onAct }) {
         <div className="ccl-row">
           {e.type === 'comic' && !e.unavailable && <Link className="ccl-btn is-hot is-big" to={e.comic.link}>{pct && pct < 100 ? `Continue · ${mine.issues}` : 'Read it'}</Link>}
           {e.type === 'book' && !e.unavailable && accountSide() !== 'comics' && <Link className="ccl-btn is-hot is-big" to={`/books/read/${encodeURIComponent(e.book.id)}`}>{pct && pct < 100 ? `Continue · ${pct}%` : 'Read it'}</Link>}
+          {/* The club's read on this device (2026-12-06). */}
+          <ClubOffline entry={e} className="ccl-btn" />
           {host && read.status === 'current' && <button type="button" className="ccl-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
           {host && <PutBack read={read} onAct={onAct} />}
         </div>

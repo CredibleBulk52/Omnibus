@@ -268,8 +268,10 @@ export default function ReadingListDetail() {
         actions={<>
           <RunReadingPanel kind="list" state={reading} onRead={(issue, restart) => navigate(readUrl(issue.book_id) + (restart ? '&restart=1' : ''))} />
           <div className="order-secondary-actions">
-            {(canEdit || canShare) && (
+            {(
               <ManageMenu id="reading-order-manage-menu" open={manageOpen} setOpen={setManageOpen}>
+                {/* Save the whole list on this device (2026-12-06; essentials too). */}
+                <SaveGroupOffline className="btn btn-ghost" what="this list" group={{ key: `list:${list.id}`, title: list.name, kind: list.visibility === 'essential' ? 'Essential' : 'Reading list', link: `${list.visibility === 'essential' ? '/essentials' : '/reading-lists'}/${list.id}` }} issues={offlineIssues((data?.entries || []).flatMap(e => (e.issues || []).map(i => ({ ...i, scanned_book_id: i.owned ? i.book_id : null }))))} />
                 {canEdit && <button onClick={() => { setManageOpen(false); openEditor(); }} title="Name, description, order, sections and notes; save once">✎ Open Editor</button>}
                 {isAdmin() && (list.visibility !== 'private' || list.is_owner) && <ExportMenuItem kind="list" id={id} onDone={() => setManageOpen(false)} />}
                 {canShare && <button disabled={busy} onClick={() => { setManageOpen(false); toggleShare(); }}>{list.visibility === 'public' ? 'Stop sharing' : 'Share with other readers'}</button>}
@@ -284,8 +286,6 @@ export default function ReadingListDetail() {
             )}
             <button className="btn btn-ghost" onClick={copy} disabled={busy} title="Make your own private copy you can change">⧉ Copy</button>
             {list.visibility !== 'private' && <ClubNominateComic kind="list" id={list.id} title={list.name} className="btn btn-secondary" />}
-            {/* Save the whole list on this device (2026-12-06; essentials too). */}
-            <SaveGroupOffline className="btn btn-secondary" what="this list" issues={offlineIssues((data?.entries || []).flatMap(e => (e.issues || []).map(i => ({ ...i, scanned_book_id: i.owned ? i.book_id : null }))))} />
           </div>
         </>}>
         {list.description

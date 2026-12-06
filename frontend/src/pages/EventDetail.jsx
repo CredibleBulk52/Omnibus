@@ -151,7 +151,7 @@ export default function EventDetail() {
         actions={<>
           <RunReadingPanel kind="event" pathLabel={PATH_LABELS[effective]} state={reading} onRead={(issue, restart) => navigate(readUrl(issue.scanned_book_id) + (restart ? '&restart=1' : ''))} />
           <div className="order-secondary-actions">
-            <ReadingOrderActions exportItem={isAdmin() ? { kind: 'event', id } : null} deletion={isAdmin() ? {endpoint:`/api/events/${id}`,label:"event",name:event.name,onDeleted:()=>navigate("/events")} : null} name={event.name} club={{ kind: 'event', id: event.id, title: event.name }} offline={{ what: 'this event', issues: offlineIssues(issues) }} bookId={issues.find(i => i.scanned_book_id)?.scanned_book_id} onAdd={() => setAddOpen(true)} onEdit={isAdmin() ? () => navigate(`/events/${id}/edit`) : null} onReport={isAdmin() ? null : () => reportProblem({ type: 'event', id: event.id, label: event.name, kinds: ['order', 'metadata', 'other'] })} />
+            <ReadingOrderActions exportItem={isAdmin() ? { kind: 'event', id } : null} deletion={isAdmin() ? {endpoint:`/api/events/${id}`,label:"event",name:event.name,onDeleted:()=>navigate("/events")} : null} name={event.name} club={{ kind: 'event', id: event.id, title: event.name }} offline={{ what: 'this event', issues: offlineIssues(issues), group: { key: `event:${id}`, title: event.name, kind: 'Event', link: `/events/${id}` } }} bookId={issues.find(i => i.scanned_book_id)?.scanned_book_id} onAdd={() => setAddOpen(true)} onEdit={isAdmin() ? () => navigate(`/events/${id}/edit`) : null} onReport={isAdmin() ? null : () => reportProblem({ type: 'event', id: event.id, label: event.name, kinds: ['order', 'metadata', 'other'] })} />
           </div>
         </>}>
         {event.description && (

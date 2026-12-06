@@ -17,13 +17,14 @@ export default function ReadingOrderActions({ name, bookId, onAdd, onEdit, onRep
     <div className="order-utility-actions" style={theme.style}>
       <button className="order-list-button" onClick={onAdd}>+ Add to a box</button>
       {club && <ClubNominateComic kind={club.kind} id={club.id} title={club.title} />}
-      {offline && <SaveGroupOffline issues={offline.issues} what={offline.what} />}
       {onReport && <button className="order-editor-button order-report-button" onClick={onReport} title="Tell the admin about a wrong order or a wrong or missing issue"><span aria-hidden="true">⚑ </span>Report</button>}
     </div>
-    {onEdit && <ManageMenu id="order-manage-menu" open={open} setOpen={setOpen}>
-      <button onClick={() => { setOpen(false); onEdit(); }}>✎ Open Editor</button>
-      {exportItem && <ExportMenuItem {...exportItem} onDone={() => setOpen(false)} />}
-    {deletion && <DeleteCatalogAction {...deletion} />}
+    {/* Manage ⌄ for everyone (2026-12-06): Save offline; the editor and the rest for admins. */}
+    {(onEdit || offline) && <ManageMenu id="order-manage-menu" open={open} setOpen={setOpen}>
+      {offline && <SaveGroupOffline className="btn btn-ghost" issues={offline.issues} what={offline.what} group={offline.group} />}
+      {onEdit && <button onClick={() => { setOpen(false); onEdit(); }}>✎ Open Editor</button>}
+      {onEdit && exportItem && <ExportMenuItem {...exportItem} onDone={() => setOpen(false)} />}
+      {onEdit && deletion && <DeleteCatalogAction {...deletion} />}
     </ManageMenu>}
   </>;
 }

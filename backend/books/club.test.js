@@ -315,6 +315,10 @@ test('comics in the pool (2026-12-05): a series, an event, a run and a public li
   const ann = r.body.progress.people.find(p => p.name === 'ann'), me = r.body.progress.people.find(p => p.mine);
   assert.deepEqual([ann.fraction, ann.issues, me.issues], [0.67, '2 of 3', '1 of 3']);
   assert.deepEqual([r.body.progress.plan.issuesPerDay, r.body.progress.plan.issuesLeft], [1, 2]);
+  // Save offline (2026-12-06): the issues the library has, in order.
+  r = await call('bob', `/pool/${saga}/issues`);
+  assert.deepEqual(r.body.map(i => [i.id, i.title, i.issueNumber]), [['s1', 'Saga #1', '1'], ['s2', 'Saga #2', '2'], ['s3', 'Saga #3', '3']]);
+  assert.equal((await call('bob', '/pool/nope/issues')).status, 404);
   void tick;
 });
 

@@ -780,6 +780,20 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     return { entry: entryOf(poolRow(r.id), user, isHost(req)) };
   }));
 
+  // A comic entry's issues the library has, in reading order (2026-12-06, Save offline on the club page): for any reader
+  // who can open it. → [{ id, title, seriesTitle, issueNumber }]
+  app.get('/api/bookshelf/club/pool/:id/issues', requireAuth, send(req => {
+    const user = userOf(req), r = poolRow(req.params.id);
+    if (!r?.kind) throw fail('Not a comic in the club', 404);
+    if (entryOf(r, user, false).unavailable) throw fail('Not in your libraries', 403);
+    let one = null;
+    try { one = db.prepare('SELECT b.*, s.name AS series FROM scanned_books b LEFT JOIN scanned_series s ON s.id = b.series_id WHERE b.id = ?'); } catch { /* no comics tables */ }
+    return C.issues(r.kind, r.ref_id).map(id => {
+      const b = one?.get(id) || {};
+      return { id, title: b.title || (b.series ? `${b.series} #${b.issue_number ?? ''}`.trim() : `#${b.issue_number ?? ''}`), seriesTitle: b.series || '', issueNumber: b.issue_number ?? null };
+    });
+  }));
+
   // Start a round (host): { method: wheel | vote | host, exclude: [pool id], closesAt (vote), poolId (host's pick) }.
   // The wheel is drawn at once. → the round (with the draw)
   app.post('/api/bookshelf/club/rounds', requireAuth, send(req => {

@@ -155,6 +155,7 @@ export async function saveComicOffline(bookId, bookMeta, onProgress) {
   // Update manifest
   const manifest = await readManifest(root);
   manifest[bookId] = {
+    ...(manifest[bookId]?.groups ? { groups: manifest[bookId].groups } : {}),
     title:       title || bookId,
     pageCount,
     savedAt:     new Date().toISOString(),
@@ -164,6 +165,23 @@ export async function saveComicOffline(bookId, bookMeta, onProgress) {
   };
   await writeManifest(root, manifest);
   console.log('[opfs] saved comic', bookId, 'pages:', pageCount);
+}
+
+// ─── The groups an issue was saved with (2026-12-06) ───────────────
+// A series, reading list, event or run saved as a whole: each of its saved issues keeps { key, title, kind, link,
+// index } so the Offline page can show the group in its reading order. An issue may be in several groups.
+export async function tagOfflineGroup(group, ids) {
+  if (!isOfflineSupported() || !group?.key) return;
+  const root = await getRoot();
+  const manifest = await readManifest(root);
+  let changed = false;
+  ids.forEach((id, index) => {
+    const entry = manifest[id];
+    if (!entry) return;
+    entry.groups = [...(entry.groups || []).filter(g => g.key !== group.key), { key: group.key, title: group.title || '', kind: group.kind || '', link: group.link || null, index }];
+    changed = true;
+  });
+  if (changed) await writeManifest(root, manifest);
 }
 
 // ─── Repair manifest from OPFS directory contents ─────────────────

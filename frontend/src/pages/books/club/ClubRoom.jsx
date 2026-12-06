@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import GetFormat from '../reader/GetFormat';
 import ListenButton, { AUDIO } from '../reader/ListenButton';
-import { SaveBooksButton } from '../reader/saveOffline';
+import ClubOffline from './ClubOffline';
 import { Link } from 'react-router-dom';
 import { getJson, authorLine } from '../booksApi';
 import { BookCover } from '../BookCard';
@@ -173,10 +173,10 @@ export function Lectern({ read, next, progress, me, host, room, onOpen, onAct })
             {fm.some(f => AUDIO.includes(f)) && <ListenButton book={{ id: e.book.id, listenable: true }} className="bkr-read-btn" />}
             {!fm.some(f => READABLE.includes(f)) && <GetFormat book={e.book} format="ebook" className="bkr-ink-btn" />}
             {!fm.some(f => AUDIO.includes(f)) && <GetFormat book={e.book} format="audio" className="bkr-ink-btn" />}
-            {/* The club's book on this device, ebook and audiobook (2026-12-06). */}
-            <SaveBooksButton books={[{ ...e.book, formats: fm }]} what="the club's book" audiobooks className="bkr-ink-btn" label="⤓ Save offline" />
           </>)((e.book.formats || []).map(f => String(f).toLowerCase()))}
           {e.type === 'comic' && !e.unavailable && <Link className="bkr-read-btn" to={e.comic.link}>{pct && pct < 100 ? `Continue · ${mine.issues}` : 'Open in Comics'}</Link>}
+          {/* The club's read on this device: a book's ebook and audiobook, a comic's issues (2026-12-06). */}
+          <ClubOffline entry={e} className="bkr-ink-btn" />
           {host && <>
             {read.status === 'current' && <button type="button" className="bkr-ink-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
             {!read.meetings ? <button type="button" className="bkr-link" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/undo`), 'Put back on the shelf.')}>Put back on the shelf</button>

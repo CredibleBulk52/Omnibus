@@ -4,6 +4,7 @@ import { BkTitle, BkBack, BkLoading, BkError } from './ui';
 import { Bookcase, SignShelf } from './shelves';
 import { getJson } from './booksApi';
 import { SaveBooksButton } from './reader/saveOffline';
+import ManageMenu from '../../components/ManageMenu';
 import { isAdmin, useAppSettings } from '../../App';
 import SeriesSettings from './admin/SeriesSettings';
 import AddToShelf from './shelf/AddToShelf';
@@ -17,7 +18,7 @@ export default function BookGroupPage({ kind }) {
   const settings = useAppSettings();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [rev, setRev] = useState(0);
+  const [rev, setRev] = useState(0), [manageOpen, setManageOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   useEffect(() => { setError(null); getJson(`/api/bookshelf/${API[kind]}/${encodeURIComponent(id)}`).then(setData, e => setError(e.message)); }, [kind, id, rev]);
   useEffect(() => { setData(null); }, [kind, id]);
@@ -72,8 +73,11 @@ export default function BookGroupPage({ kind }) {
         {['series','author'].includes(kind) && (isAdmin() || settings.download_manager_admin_only !== 'true') &&
           <Link className="bks-btn" to={'/books/downloads?tab='+(kind==='author' ? 'authors' : 'series')+'&follow='+encodeURIComponent(data.name)}>Follow {kind}</Link>}
         {kind === 'series' && data.books.length > 0 && <button type="button" className="bks-btn" onClick={() => setAdding(true)}>＋ Add series to a shelf</button>}
-        {/* The series' ebooks on this device (2026-12-06; one time). */}
-        {kind === 'series' && <SaveBooksButton books={data.books} what="this series" />}
+        {/* Manage series (2026-12-06): the series' ebooks on this device, one time. */}
+        {kind === 'series' && data.books.length > 0 && <ManageMenu id="series-manage-panel" className="bks-manage" open={manageOpen} setOpen={setManageOpen} label="Manage series">
+          <div className="manage-menu-label">On this device</div>
+          <SaveBooksButton books={data.books} what="this series" className="" />
+        </ManageMenu>}
       </BkTitle>
       {adding && <AddToShelf seriesId={id} title={data.name} onClose={() => setAdding(false)} />}
       {kind === 'series' && isAdmin() && <SeriesSettings series={data} onChanged={() => setRev(r => r + 1)} />}
