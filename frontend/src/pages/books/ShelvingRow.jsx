@@ -20,14 +20,15 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
   const [error, setError] = useState('');
   const [again, setAgain] = useState(null);   // null | 'asking' | a message after classifying again
   if (!home && !admin) return null;
-  const fiction = (home?.kind || kind) === 'fiction';
+  // The form may move the book between fiction and non-fiction (2026-12-05; Three Utopias to Philosophy).
+  const fiction = (draft?.kind || home?.kind || kind) === 'fiction';
   const shelvesOf = name => scheme?.subjects.find(s => s.name === name)?.shelves || [];
   async function edit() {
     setError('');
     try {
       const s = scheme || await getJson('/api/admin/bookshelf/classify/scheme'); setScheme(s);
-      const first = fiction ? s.fiction[0] : s.subjects[0].name;
-      setDraft({ home: home?.home || first, shelf: home?.shelf || '', second: home?.second || '', secondShelf: home?.secondShelf || '' });
+      const k = home?.kind || kind || 'nonfiction', first = k === 'fiction' ? s.fiction[0] : s.subjects[0].name;
+      setDraft({ kind: k, home: home?.home || first, shelf: home?.shelf || '', second: home?.second || '', secondShelf: home?.secondShelf || '' });
     } catch (e) { setError(e.message); }
   }
   async function save(e) {
@@ -56,6 +57,7 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
   const seconds = homes.filter(n => n !== draft?.home || (!fiction && shelvesOf(n).length > 1));
   const secondShelves = draft ? shelvesOf(draft.second).filter(n => draft.second !== draft.home || n !== draft.shelf) : [];
   const pick = (k, v) => setDraft(d => {
+    if (k === 'kind') { const h = v === 'fiction' ? scheme.fiction[0] : scheme.subjects[0].name; return { kind: v, home: h, shelf: v === 'fiction' ? '' : shelvesOf(h)[0] || '', second: '', secondShelf: '' }; }
     const next = { ...d, [k]: v };
     if (k === 'home') next.shelf = shelvesOf(v)[0] || '';
     if (k === 'second') next.secondShelf = shelvesOf(v).find(n => v !== next.home || n !== next.shelf) || '';
@@ -77,6 +79,8 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
       {home?.source === 'admin' && <button type="button" className="bks-linkbtn" onClick={reset}>Back to the classifier</button>}
     </span>}
     {draft && <form className="bks-shelving-form" onSubmit={save}>
+      <label><span>Fiction or non-fiction</span><select value={draft.kind} onChange={e => pick('kind', e.target.value)}>
+        <option value="fiction">Fiction</option><option value="nonfiction">Non-fiction</option></select></label>
       <label><span>{fiction ? 'Genre' : 'Subject'}</span><select value={draft.home} onChange={e => pick('home', e.target.value)}>
         {homes.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
       {!fiction && shelvesOf(draft.home).length > 0 && <label><span>Shelf</span><select value={draft.shelf} onChange={e => pick('shelf', e.target.value)}>

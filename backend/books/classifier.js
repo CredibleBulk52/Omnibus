@@ -230,7 +230,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   }
   const hashOf = it => crypto.createHash('sha1').update(`${VERSION}|${G.genreVersion()}|${promptOf(it)}`).digest('hex').slice(0, 16);
 
-  async function classify(it, { runId, again = false }) {
+  async function classify(it, { runId, again = false, hint = null }) {
     const hash = hashOf(it);
     const kept = !again && db.prepare("SELECT * FROM book_classify_answers WHERE item = ? AND input_hash = ? AND error IS NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT 1").get(it.item, hash);
     const first = book(it.bookIds[0]), cn = PL.callNumbersOf(first);
@@ -241,7 +241,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       try {
         // An unreadable reply is asked once more, within the same run the admin started.
         for (let attempt = 1; attempt <= 2 && !answer; attempt++) {
-          const r = await ai.complete({ task: TASK, system: 'You are a careful librarian classifying books with a fixed vocabulary.', prompt: [promptOf(it), `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].join('\n\n'),
+          const r = await ai.complete({ task: TASK, system: 'You are a careful librarian classifying books with a fixed vocabulary.', prompt: [promptOf(it), hint, `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].filter(Boolean).join('\n\n'),
             maxTokens: 1200, thinking: 'off', source: 'books', jobId, timeout: 90000 });
           model = r.model; cost += callCost(r) || 0;
           answer = cleanAnswer(firstJson(r.text));
@@ -369,10 +369,12 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   function schemeFor() {
     return { fiction: S.FICTION.map(g => g[0]), subjects: S.SUBJECTS.map(([name, , shelves]) => ({ name, shelves })), regions: S.places().regions };
   }
-  function setByAdmin(id, { home, shelf = null, second = null, secondShelf = null } = {}) {
+  // kind (2026-12-05; user: Three Utopias belongs in Philosophy, the classifier keeps making it Literary Fiction): an
+  // admin may move a book between fiction and non-fiction here; the book's kind follows and is kept as an edit.
+  function setByAdmin(id, { home, shelf = null, second = null, secondShelf = null, kind: asked = null } = {}) {
     const b = book(id);
     if (!b) throw Object.assign(new Error('Book not found'), { status: 404 });
-    const kind = b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : null;
+    const kind = asked === 'fiction' || asked === 'nonfiction' ? asked : b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : null;
     if (!kind) throw Object.assign(new Error('Say first whether the book is fiction or non-fiction'), { status: 400 });
     const fail = m => Object.assign(new Error(m), { status: 400 });
     let row = classOf(id);
@@ -397,6 +399,11 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: sb[0], shelf: sh, second: other ? sb2[0] : null, second_shelf: other ? sh2 : null };
     }
     putClass.run(...COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'admin' : row[c] ?? null)));
+    if (kind !== b.kind) {
+      const src = parse(db.prepare('SELECT field_sources FROM books WHERE id = ?').get(id)?.field_sources, {});
+      src.kind = 'edit';
+      db.prepare("UPDATE books SET kind = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?").run(kind, JSON.stringify(src), id);
+    }
     projectBook(id);
     return viewOf(id);
   }
@@ -443,7 +450,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
 
   // ── Jobs: runs that apply (the backlog on a click, new imports) ──
   let job = null, running = null;   // running: the job's promise (the post-processor waits for it)
-  function startJob(items, { kind, again = false, userId = null, label, runId: given = null, override = null }) {
+  function startJob(items, { kind, again = false, userId = null, label, runId: given = null, override = null, hint = null }) {
     if (job?.running) throw Object.assign(new Error('The classifier is already running'), { status: 409 });
     if (!aiReady(TASK)) throw Object.assign(new Error('No AI key for the Book Classifier\'s model (Settings › AI)'), { status: 400 });
     if (!items.length) throw Object.assign(new Error('Every book is classified already'), { status: 409 });
@@ -456,7 +463,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       for (const it of items) {
         if (j.stop) break;
         j.current = it.name;
-        const r = await classify(it, { runId, again });
+        const r = await classify(it, { runId, again, hint });
         j.cost += r.cost || 0; if (r.reused) j.reused++;
         if (r.error) { j.failed++; if (j.errors.length < 30) j.errors.push(`${it.name}: ${r.error}`); if (j.failed >= 3 && j.done < 3) { j.errors.push('Stopped after 3 failures in a row.'); break; } }
         else {
@@ -498,15 +505,28 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const it = itemOf(bookId);
     if (!it) throw Object.assign(new Error('Book not found'), { status: 404 });
     if (job?.running) await running;
-    startJob([it], { kind: 'again', again: true, override: new Set([String(bookId)]), userId, label: `Book classifier: ${it.name} again` });
+    startJob([it], { kind: 'again', again: true, override: new Set([String(bookId)]), userId, hint: hintFor(proposedBy(it.item)), label: `Book classifier: ${it.name} again` });
     await running;
     const out = { applied: job.applied, review: job.review, failed: job.failed, error: job.errors[0] || null, cost: job.cost, books: it.bookIds.length };
     return { ...out, shelving: viewOf(bookId) };
   }
-  function classifyItemsAgain(keys, { userId = null, label = null } = {}) {
+  // The terms an item's latest answer suggested.
+  const proposedBy = item => (parse(db.prepare('SELECT answer FROM book_classify_answers WHERE item = ? AND answer IS NOT NULL ORDER BY id DESC LIMIT 1').get(item)?.answer, {}).propose || []).map(p => String(p.term || ''));
+  // A note for the prompt when terms a book suggested have since been added to the scheme.
+  function hintFor(terms) {
+    const want = new Set(terms.map(t => String(t).toLowerCase()));
+    const added = addedList().filter(a => want.has(a.term.toLowerCase()));
+    if (!added.length) return null;
+    const what = a => (a.as === 'subject' ? 'a non-fiction subject' : a.as === 'shelf' ? `a shelf in ${a.parent}` : a.as === 'topic' ? `a topic in ${a.parent}` : a.as === 'tag' ? `a tag in ${a.parent}` : 'a tag for any fiction genre');
+    return `NOTE FROM THE LIBRARIAN: ${added.map(a => `"${a.term}" (${what(a)}${a.note ? `: ${a.note}` : ''})`).join('; ')} ${added.length > 1 ? 'were' : 'was'} added to the vocabulary because this book asked for ${added.length > 1 ? 'them' : 'it'}. Use ${added.length > 1 ? 'them' : 'it'} when the book belongs there: a term that describes the book closely is a better home than a general subject such as Reference.`;
+  }
+  // term: the books that suggested a term an admin has since added (2026-12-05; user: the classifier kept its own
+  // answers, Reference for The New Complete Dog Book after Pets & Animals was added): the prompt says so.
+  function classifyItemsAgain(keys, { userId = null, label = null, term = null } = {}) {
     const items = [...new Set((Array.isArray(keys) ? keys : []).map(String))].slice(0, 50).map(itemOf).filter(Boolean);
     if (!items.length) throw Object.assign(new Error('No books to classify again'), { status: 400 });
-    return startJob(items, { kind: 'again', again: true, userId, label: label || `Book classifier: ${items.length} again` });
+    const hint = hintFor(term ? [term] : items.flatMap(it => proposedBy(it.item)));
+    return startJob(items, { kind: 'again', again: true, userId, hint, label: label || `Book classifier: ${items.length} again` });
   }
   const stop = () => { if (job) job.stop = true; return job; };
 
@@ -702,7 +722,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
   // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
   app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
-  app.post('/api/admin/bookshelf/classify/again', requireAdmin, send(req => ({ job: C.classifyItemsAgain(req.body?.items, { userId: user(req), label: req.body?.term ? `Book classifier: the books that suggested "${String(req.body.term).slice(0, 40)}"` : null }) })));
+  app.post('/api/admin/bookshelf/classify/again', requireAdmin, send(req => ({ job: C.classifyItemsAgain(req.body?.items, { userId: user(req), term: req.body?.term || null, label: req.body?.term ? `Book classifier: the books that suggested "${String(req.body.term).slice(0, 40)}"` : null }) })));
   // Suggested terms (2026-12-05): add one to the scheme, or dismiss it.
   app.post('/api/admin/bookshelf/classify/terms', requireAdmin, send(req => C.addTerm(req.body || {})));
   app.post('/api/admin/bookshelf/classify/terms/dismiss', requireAdmin, send(req => C.dismissTerm(req.body?.term)));

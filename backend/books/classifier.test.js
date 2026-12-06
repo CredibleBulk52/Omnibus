@@ -382,3 +382,28 @@ test('suggested terms (2026-12-05): an admin adds one to the scheme (a subject, 
     assert.deepEqual(K.suggestedTerms(), [], 'the dismissed term stays dismissed');
   } finally { S.setAdded([]); }
 });
+
+test('an admin moves a book between fiction and non-fiction (Three Utopias to Philosophy); classifying again names the terms added for it', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, field_sources) VALUES ('tu', 'Three Utopias', 'three utopias', 'fiction', '["Literary Fiction"]', '[]', '{"kind":"file"}'),
+      ('dog', 'The New Complete Dog Book', 'new complete dog book', 'nonfiction', '["Reference"]', '[]', '{}');`);
+  const prompts = [];
+  const ai = { complete: async ({ prompt }) => { prompts.push(prompt); return { model: 'stub', text: '{"kind":"nonfiction","subject":"Pets & Animals","confidence":"sure","reason":"Dogs."}' }; } };
+  const K = C.createClassifier({ db, ai, aiReady: () => true, callCost: () => 0 });
+  try {
+    const v = K.setByAdmin('tu', { kind: 'nonfiction', home: 'Philosophy and Religion', shelf: 'Movements & Ideas' });
+    assert.deepEqual([v.kind, v.home, v.shelf, v.source], ['nonfiction', 'Philosophy and Religion', 'Movements & Ideas', 'admin']);
+    const b = db.prepare("SELECT kind, field_sources, genres FROM books WHERE id = 'tu'").get();
+    assert.equal(b.kind, 'nonfiction');
+    assert.equal(JSON.parse(b.field_sources).kind, 'edit', 'kept as an edit');
+    assert.deepEqual(JSON.parse(b.genres), ['Philosophy and Religion']);
+    // The dog book suggested Pets & Animals; the admin added it; classifying again tells the AI.
+    db.prepare("INSERT INTO book_classify_answers (item, book_ids, answer) VALUES ('dog', '[\"dog\"]', ?)").run(JSON.stringify({ propose: [{ term: 'Pets & Animals', why: 'a dog encyclopedia' }] }));
+    K.addTerm({ term: 'Pets & Animals', as: 'subject', note: 'Living with, caring for and training pets' });
+    const out = await K.classifyBookAgain('dog');
+    assert.match(prompts.at(-1), /NOTE FROM THE LIBRARIAN: "Pets & Animals" \(a non-fiction subject: Living with, caring for and training pets\) was added/);
+    assert.equal(out.applied + out.review, 1, 'answered (applied, or waiting for review)');
+  } finally { S.setAdded([]); }
+});
