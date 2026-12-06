@@ -531,3 +531,11 @@ test('the Book Club page: he knows the club\'s read, meeting, who\'s where and t
   assert.match(sent, /In the long box[^.]*Dune/);
   assert.ok(a._internal.PAGE_GUIDES.club.length > 80);
 });
+
+test('follow-up questions: offered as buttons, never in the answer (2026-12-06)', async () => {
+  const { a, calls } = setup(() => reply(use('respond', { answer: 'That is the Signal, Duke Thomas.', follow_ups: ['His key storylines', 'How does he compare to the Robins?', 'His key storylines', 'x', 'Where did he first appear?', 'One too many'] })));
+  const out = await ask(a, 'Who is the guy in the yellow suit?');
+  assert.deepEqual(out.reply.follow_ups, ['His key storylines', 'How does he compare to the Robins?', 'Where did he first appear?']);
+  assert.ok(calls[0].tools.find(t => t.name === 'respond').input_schema.properties.follow_ups);
+  assert.match(JSON.stringify(calls[0].system), /goes in follow_ups instead/);
+});

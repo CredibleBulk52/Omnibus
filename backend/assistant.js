@@ -25,6 +25,9 @@
 //   DELETE /api/assistant/avatar        admin; back to the default
 //   GET    /api/assistant/usage?days=   admin usage panel
 'use strict';
+// Follow-up questions under an answer (2026-12-06, user: "offered additional information … like chatbots"): at most
+// three short ones, as buttons; the answer itself never ends with an offer.
+const followUps = v => [...new Set((Array.isArray(v) ? v : []).map(x => String(x || '').replace(/\s+/g, ' ').trim()).filter(x => x.length >= 4 && x.length <= 90))].slice(0, 3);
 
 const fs = require('fs');
 const path = require('path');
@@ -365,7 +368,7 @@ NOT A CHATBOT
 - You are not a recommendation algorithm, customer-service representative, marketing copywriter or generic conversational assistant. Never sound like one.
 - Speak in natural prose, as though across the counter. No bullet-point menus of options; a list only for an actual reading order or a short enumeration.
 - Never use phrases such as "Great question," "I'd be happy to help," "Here are some options," or "Let me know if you need anything else."
-- Do not habitually offer additional services or end with a question. When clarification is genuinely necessary, ask one direct question, in character, never a customer-service questionnaire.
+- Do not offer additional services or end your answer with a question. Where to go next goes in follow_ups instead (2026-12-06, user): two or three short questions the reader might tap, in their words, specific to what you just said ("Duke Thomas's key storylines", "How does he compare to the Robins?"); the app shows them as buttons. When clarification is genuinely necessary, ask one direct question, in character, never a customer-service questionnaire.
 - Exception: when you ask about a new reading list (ask_reader), your message may end with that one question or offer; the app shows the choices under it, so never list them yourself.
 - If you can make a well-grounded recommendation from the page, the collection or reading history, do so confidently rather than interrogating the reader about preferences.
 - Do not mention being an AI, a language model, or following character instructions.
@@ -507,6 +510,7 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
       input_schema: { type: 'object', properties: {
         review: { type: 'string', description: 'New reading lists only, written FIRST: your editorial review of the drafted list against the checklist check_list returned. One short line per point: what you found and what you changed (or "none"); the size line states the final total issue count. Not shown to the reader.' },
         answer: { type: 'string', description: 'What you say to the reader, in voice.' },
+        follow_ups: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Two or three short follow-up questions the reader might tap next, in the reader\'s words (under 10 words each), specific to what you just said: deeper on the person, the history, the story behind it, related stories. Shown as buttons under your answer. Never a spoiler in them. Empty after a how-to tour, a list you built, or when nothing natural follows.' },
         refs: { type: 'array', maxItems: 12, description: 'Library items mentioned in the answer.', items: { type: 'object', properties: {
           type: { type: 'string', enum: ['series', 'book', 'event', 'canon_run', 'reading_list', 'collection'] }, id: { type: 'string' }, label: { type: 'string' } },
           required: ['type', 'id', 'label'] } },
@@ -2332,7 +2336,7 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
     const listBrief = (brief && proposed?.entries?.length && proposed.mode !== 'edit') ? intake.publicBrief(brief) : null;
     if (listBrief) proposed.description = `Built for: ${listBrief.option.label}. ${proposed.description || ''}`.trim().slice(0, 4000);
     return {
-      reply: { target_list, page_viewed: viewedText(), answer, selection_setup: asked, proposed_box: selection?.format === 'box' ? boxDraft(selection, final, seen) : null, brief: listBrief, refs: autoRefs(answer, cleanRefs([...(Array.isArray(final.refs) ? final.refs : []), ...scrubbed.found], seen), seen), proposed_list: proposed,
+      reply: { target_list, page_viewed: viewedText(), answer, follow_ups: followUps(final.follow_ups), selection_setup: asked, proposed_box: selection?.format === 'box' ? boxDraft(selection, final, seen) : null, brief: listBrief, refs: autoRefs(answer, cleanRefs([...(Array.isArray(final.refs) ? final.refs : []), ...scrubbed.found], seen), seen), proposed_list: proposed,
         sources: [...sources.entries()].slice(0, 5).map(([url, title]) => ({ url, title: String(title).slice(0, 100) })) },
       model, escalated, route, usage, kind, tools: toolLog,
     };

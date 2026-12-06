@@ -153,3 +153,5 @@
 .bks-so-chip { padding: 2px 8px; border-radius: 10px; background: var(--bk-panel); border: 1px solid var(--bk-line-strong); color: var(--bk-accent); font: 600 11px/1.5 var(--bk-sans); letter-spacing: .04em; white-space: nowrap; }
 .bks-so-suggest { color: var(--bk-accent-hi); }
 .bks-so-done { color: #8fc79b; font-size: 13px; }
+/* Follow-up questions under his latest answer (2026-12-06). */
+.bks-as-follow { margin: 2px 0 6px 2px; }

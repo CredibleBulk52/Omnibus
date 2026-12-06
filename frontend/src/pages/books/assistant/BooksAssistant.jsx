@@ -210,7 +210,7 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
           : { role: 'user', content: m.quote ? `${m.content}\n[About the passage: "${m.quote.slice(0, 400)}"]` : m.content })),
         context,
       });
-      setMsgs(m => [...m, { role: 'assistant', content: d.answer, refs: d.refs || [], picks: d.picks || [], proposed_shelf: d.proposed_shelf || null, sources: d.sources || [], route: d.route || '',
+      setMsgs(m => [...m, { role: 'assistant', content: d.answer, follow_ups: d.follow_ups || [], refs: d.refs || [], picks: d.picks || [], proposed_shelf: d.proposed_shelf || null, sources: d.sources || [], route: d.route || '',
         usage_id: d.usage_id || null, ai_request: d.ai_request || null, question: q, page: context.page || '' }]);
       setStatus(s => ({ ...s, used_today: d.used_today, daily_limit: d.daily_limit, unlimited: d.unlimited }));
     } catch (e) {
@@ -266,6 +266,10 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
                   onShelfSaved={id => setMsgs(ms => ms.map((x, k) => (k === i ? { ...x, proposed_shelf: { ...x.proposed_shelf, saved_id: id } } : x)))} />))}
             {msgs.length > 0 && msgs.at(-1).role === 'assistant' && reader?.quote && !busy && (
               <div className="bks-as-starters">{STARTERS.reader_quote.map(s => <button key={s} type="button" onClick={() => ask(s)} disabled={closed}>{s}</button>)}</div>
+            )}
+            {/* Where to go next (2026-12-06): his follow-up questions under the latest answer, as buttons. */}
+            {msgs.length > 0 && msgs.at(-1).role === 'assistant' && !reader?.quote && !busy && msgs.at(-1).follow_ups?.length > 0 && (
+              <div className="bks-as-starters bks-as-follow" role="group" aria-label="Ask next">{msgs.at(-1).follow_ups.map(s => <button key={s} type="button" onClick={() => ask(s)} disabled={closed}>{s}</button>)}</div>
             )}
             {busy && <div className="bks-as-say bks-as-thinking" aria-label="Thinking"><span /><span /><span />
               {progress && <em className="bks-as-progress">Reading back through the book… {Math.min(progress.done, progress.total)} of {progress.total}</em>}</div>}

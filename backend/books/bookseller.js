@@ -230,6 +230,7 @@ function createBookseller(deps) {
   const RESPOND = { name: 'respond', description: 'Your final answer to the reader. Always end with this.',
     input_schema: { type: 'object', additionalProperties: false, required: ['answer'], properties: {
       answer: { type: 'string', description: 'The answer, in character, as plain prose (no ids, keys, links or headings).' },
+      follow_ups: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Two or three short follow-up questions the reader might tap next, in the reader\'s words (under 10 words each), specific to what you just said: deeper on the person, the history, the story behind it, related stories. Shown as buttons under your answer. Never a spoiler in them. Empty after a how-to tour, a list you built, or when nothing natural follows.' },
       refs: { type: 'array', maxItems: 12, description: 'Library items named in the answer, from the tools or the PAGE line.', items: { type: 'object', additionalProperties: false, required: ['type', 'id'],
         properties: { type: { type: 'string', enum: ['book', 'series', 'author'] }, id: { type: 'string' } } } },
       picks: { type: 'array', maxItems: 6, description: 'Keys of books the library does not have that you recommend (from discover_search or find_book), in the order you mention them.', items: { type: 'string' } },
@@ -678,7 +679,8 @@ function createBookseller(deps) {
     const kind = tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick';
     logger?.info?.('books-assistant', 'Answered', { route: role, model, kind: tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick', shelf: final.shelf ? 1 : 0, tools: toolLog.join(',') || 'none', refs: refs.length, picks: picks.length, calls: usage.model_calls, web: usage.web_searches + st.lookups });
     if (!tour && source === 'live') rememberPhrases(userId, answer);
-    return { reply: { answer, refs, picks, proposed_shelf: shelf, sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
+    const follow_ups = [...new Set((Array.isArray(final.follow_ups) ? final.follow_ups : []).map(x => clean(x, 90)).filter(x => x.length >= 4))].slice(0, tour ? 0 : 3);
+    return { reply: { answer, follow_ups, refs, picks, proposed_shelf: shelf, sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
   }
 
   const tourKey = (context, admin) => `books-tour|${String(context?.page || '')}|${admin ? 'admin' : 'user'}|${cfg().name}|${crypto.createHash('md5').update(systemPrompt({ name: cfg().name }) + JSON.stringify(PAGE_GUIDES) + APP_GUIDE).digest('hex').slice(0, 10)}`;

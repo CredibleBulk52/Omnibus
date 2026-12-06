@@ -308,3 +308,14 @@ test('listening, the page, notes, fewer tools in a book, the conversation cached
   const again = await B.chat({ messages: [{ role: 'user', content: 'Full recap' }], context: listen, userId: 'bo' });
   assert.equal(again.body.cached, true); assert.equal(again.body.answer, 'Sigh… very well. Everything so far.'); assert.equal(calls.length, 1, 'no model call');
 });
+
+test('follow-up questions, and the real world behind a book, spoiler light (2026-12-06)', async () => {
+  const { B } = setup();
+  calls = []; script = [toolUse('respond', { answer: 'Jugurtha, King of Numidia. Hm.', follow_ups: ['The Jugurthine War and Marius', 'Numidia in North Africa', ''] })];
+  const out = await B.converse({ messages: [{ role: 'user', content: 'Who is this?' }], context: { page: 'reader', bookId: 'd1', pageText: 'So Jugurtha, King of Numidia' }, userId: 'ann' });
+  assert.deepEqual(out.reply.follow_ups, ['The Jugurthine War and Marius', 'Numidia in North Africa']);
+  const sys = calls[0].body.system[0].text;
+  assert.match(sys, /The real world behind the book is yours to explain/);
+  assert.match(sys, /real history the novel has not reached yet is a spoiler too/);
+  assert.match(sys, /goes in follow_ups/);
+});

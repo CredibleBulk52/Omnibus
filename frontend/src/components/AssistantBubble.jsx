@@ -224,7 +224,7 @@ export default function AssistantBubble({ reader = null }) {
         context: { ...(attach ? { ...ctx, attachPage: true } : ctx), ...(extra || {}) },
       });
       setAttach(false);
-      setMsgs(m => [...m, { role: 'assistant', content: d.answer, refs: d.refs || [], proposed_list: d.proposed_list || null, target_list: d.target_list || null, sources: d.sources || [],
+      setMsgs(m => [...m, { role: 'assistant', content: d.answer, follow_ups: d.follow_ups || [], refs: d.refs || [], proposed_list: d.proposed_list || null, target_list: d.target_list || null, sources: d.sources || [],
         selection_setup: d.selection_setup || null, proposed_box: d.proposed_box || null,
         intake: d.intake || null, brief: d.brief || null,
         page_viewed: d.page_viewed || null,
@@ -286,7 +286,7 @@ export default function AssistantBubble({ reader = null }) {
 
             {msgs.map((m, i) => m.role === 'user'
               ? <div key={i} className="cbg-you"><div className="cbg-caption">{m.content}</div></div>
-              : <HisReply key={i} msg={m} onGo={go} onRate={r => rate(i, r)} last={i === msgs.length - 1} locked={busy || outOfQuestions}
+              : <HisReply key={i} msg={m} onGo={go} onRate={r => rate(i, r)} onAsk={q => ask(q)} last={i === msgs.length - 1} locked={busy || outOfQuestions}
                   onSetup={values => ask(values.format === 'box' ? `A box of series: ${values.subject}.` : `A reading order: ${values.subject}.`, { selection_setup: values })}
                   onCancelSetup={() => setMsgs(ms => ms.map((x, k) => k === i ? { ...x, selection_setup: null } : x))}
                   onBoxSaved={id => setMsgs(ms => ms.map((x, k) => k === i ? { ...x, proposed_box: { ...x.proposed_box, saved_id: id } } : x))}
@@ -329,7 +329,7 @@ function Rich({ text }) {
   });
 }
 
-function HisReply({ msg, onGo, onRate, onPick, onSetup, onCancelSetup, onBoxSaved, last, locked }) {
+function HisReply({ msg, onGo, onRate, onPick, onSetup, onCancelSetup, onBoxSaved, onAsk, last, locked }) {
   const intake = msg.intake;
   const rec = id => intake && intake.kind !== 'custom' && id === intake.default;   // a custom question has no recommended choice
   return (
@@ -348,6 +348,12 @@ function HisReply({ msg, onGo, onRate, onPick, onSetup, onCancelSetup, onBoxSave
             </button>
           ))}
           {intake.kind !== 'custom' && <div className="cbg-choices-hint">Or just say “go”.</div>}
+        </div>
+      )}
+      {/* Where to go next (2026-12-06): his follow-up questions under the latest answer, as buttons. */}
+      {last && !intake && msg.follow_ups?.length > 0 && onAsk && (
+        <div className="cbg-starters cbg-follow" role="group" aria-label="Ask next">
+          {msg.follow_ups.map(s => <button key={s} className="cbg-starter" onClick={() => onAsk(s)} disabled={locked}>{s}</button>)}
         </div>
       )}
       {msg.page_viewed && <div className="cbg-viewed">👁 Looked at page{String(msg.page_viewed).includes(',') ? 's' : ''} {msg.page_viewed}</div>}
