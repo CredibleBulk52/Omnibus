@@ -39,7 +39,7 @@ test('compact connections preserves fields, every service test, and excludes AI 
 // the ebook route), the client's Test checks Books too, and the audiobook categories are there (2026-12-06).
 test('client cards hold every kind\'s category, save Books through the ebook route and test Books', async () => {
  const api='/api/settings/ebook-downloads';
- const fields=Object.fromEntries(['sab_category','qbt_category','sab_client_dir','qbt_client_dir','libgen_url','aa_url','client_cleanup'].map(key => ['books_'+key,{value:'',source:'Default'}]));
+ const fields=Object.fromEntries(['sab_category','qbt_category','sab_client_dir','qbt_client_dir','libgen_url','abb_url','aa_url','client_cleanup'].map(key => ['books_'+key,{value:'',source:'Default'}]));
  fields.books_qbt_category={value:'books',source:'From environment'};
  fields.books_aa_key={configured:true,source:'Saved in app'};
  const config={fields,sab:{mount:'/book-downloads/sab'},qbt:{mount:'/book-downloads/qbt'}};
@@ -61,6 +61,7 @@ test('client cards hold every kind\'s category, save Books through the ebook rou
  expect(host.querySelector('#cat-books_sab_audio_category')).not.toBeNull();
  expect(host.querySelector('#cat-books_qbt_audio_category').placeholder).toBe('audiobooks');
  expect(host.querySelector('#connection-books_qbt_client_dir')).toBeNull();
+ expect(host.querySelector('#connection-books_abb_url')).not.toBeNull();
  expect(host.querySelector('#connection-books_aa_url')).not.toBeNull();
  expect(host.textContent).toContain('Settings › Folders');
  await act(async()=>{

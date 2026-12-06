@@ -94,7 +94,7 @@ export default function DownloadFolders({ roles }) {
               : <small>{r.clientNote}</small>}</td>
           </tr>);
       })}</tbody></table>
-      <p className="form-hint">Ebook direct downloads keep their own settings in Connections › Ebook downloads.</p>
+      <p className="form-hint">Book release sources are configured in Connections › Book downloads.</p>
       <div className="a-flex a-gap-8 a-ai-c a-mt-12">
         <button type="button" className="adm-btn adm-btn-primary" disabled={!changed || busy} onClick={save}>{busy ? 'Saving…' : 'Save download folders'}</button>
         {changed && <button type="button" className="adm-btn" disabled={busy} onClick={() => setDraft({})}>Cancel</button>}

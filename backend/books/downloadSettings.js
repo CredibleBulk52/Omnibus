@@ -7,6 +7,7 @@ const definitions = {
   books_sab_client_dir: ['/downloads/books', 'path'],
   books_qbt_category: ['books', 'category'],
   books_qbt_client_dir: ['/downloads/books', 'path'],
+  books_abb_url: ['', 'origin'],
   books_libgen_url: ['', 'origin'],
   books_aa_url: ['', 'origin'],
   books_aa_key: ['', 'secret'],

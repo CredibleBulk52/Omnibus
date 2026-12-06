@@ -56,11 +56,11 @@ export default function EbookDownloadConnections() {
     const updated = await request(endpoint, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(draft)});
     setConfig(updated);
     setDraft({});
-    setMessage('Ebook settings saved.');
+    setMessage('Book settings saved.');
   }
   return <div className="settings-card">
-    <h3 className="settings-card-title">Ebook downloads</h3>
-    {!config?.fields ? <p className="form-hint" role="status">{message || 'Loading ebook settings…'}</p> : <>
+    <h3 className="settings-card-title">Book downloads</h3>
+    {!config?.fields ? <p className="form-hint" role="status">{message || 'Loading book settings…'}</p> : <>
       {/* The categories and the client tests moved to the SABnzbd and qBittorrent cards, the folders to Settings › Folders (2026-12-05). */}
       <p className="form-hint">What happens to a book after it downloads. The Books categories are on the SABnzbd and qBittorrent cards; the folders in <a href="/settings?group=folders">Settings › Folders</a>.</p>
       {config.fields.books_client_cleanup && <div className="form-group">
@@ -81,8 +81,9 @@ export default function EbookDownloadConnections() {
         </select>
         <small className="form-hint">A release that names another language is not downloaded on its own; it waits in Releases for your pick. A followed series or author, or one wanted book, can have its own language (Books › Downloads).</small>
       </div>}
-      <details><summary>Ebook direct downloads</summary>
+      <details><summary>Book release sources</summary>
         <div className="settings-two-col">
+          {config.fields.books_abb_url && field('books_abb_url', 'AudioBookBay HTTPS origin', 'Use https://audiobookbay.lu to search audiobook torrents and send them to your qBittorrent audiobook category.')}
           {field('books_libgen_url', 'LibGen HTTPS origin')}
           {field('books_aa_url', 'Anna’s Archive HTTPS origin')}
           <div className="form-group">
@@ -96,7 +97,7 @@ export default function EbookDownloadConnections() {
         </div>
       </details>
       <div className="a-flex a-ai-c a-gap-10 a-mt-8">
-        <button className="adm-btn adm-btn-primary" type="button" disabled={busy || !dirty} onClick={() => run(save)}>Save ebook settings</button>
+        <button className="adm-btn adm-btn-primary" type="button" disabled={busy || !dirty} onClick={() => run(save)}>Save book settings</button>
         {dirty && <button className="adm-btn" type="button" disabled={busy} onClick={() => {setDraft({});setMessage('');}}>Discard edits</button>}
         <span role="status">{busy ? 'Working…' : message}</span>
       </div>

@@ -32,7 +32,7 @@ const EMPTY = ['books', 'book_copies', 'book_people', 'book_series'];
 // Settings that stay behind: what is set on live (switches, folders, clients, keys) and run markers.
 const SWITCHES = ['books_auto_lookup', 'books_auto_enrich', 'books_auto_classify', 'books_lookup_nightly', 'books_auto_write'];
 const STAY = new Set([...SWITCHES, 'books_path', 'books_lookup_last', 'books_lookup_night', 'books_enricher_since', 'books_classify_since', 'books_sab_client_dir', 'books_qbt_client_dir', 'books_sab_local_dir', 'books_qbt_local_dir',
-  'books_sab_category', 'books_qbt_category', 'books_aa_url', 'books_libgen_url', 'books_ddl_file_hosts', 'books_api_key']);
+  'books_sab_category', 'books_qbt_category', 'books_aa_url', 'books_libgen_url', 'books_abb_url', 'books_ddl_file_hosts', 'books_api_key']);
 const SECRET = /key|token|secret|password/i;
 // Downloads that are somewhere between the client and the library cannot move; finish or remove them first.
 const SETTLED = new Set(['wanted', 'review', 'imported', 'failed', 'rejected']);

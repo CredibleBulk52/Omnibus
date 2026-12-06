@@ -24,7 +24,7 @@ const tokens = text => norm(text).split(' ').filter(Boolean);
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
 
 // → releases, best first, each with why and doubts (as rankReleases), and kind 'audio'.
-function rankAudioReleases(book, results) {
+function rankAudioReleases(book, results, { fromAudioBookBay = false } = {}) {
   const found = new Map();
   const wanted = norm(book.title);
   const allowed = new Set([...tokens(book.subtitle), ...(book.series || []).flatMap(tokens), ...(book.narrators || []).flatMap(tokens)]);
@@ -55,7 +55,10 @@ function rankAudioReleases(book, results) {
     if (!isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g)) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = count(hit.seeders);
-      if (seeders == null) doubts.push('seeders not reported');
+      if (seeders == null) {
+        if (!fromAudioBookBay || !author || !format || !hit.language) doubts.push('seeders not reported');
+        if (fromAudioBookBay && /\b(collection|bundle|omnibus|books?\s+\d+\s*[-–]\s*\d+)\b/i.test(title)) doubts.push('possible multi-book release');
+      }
       else if (seeders === 0) doubts.push('no seeders');
       else if (seeders < MIN_SEEDERS) doubts.push('only ' + seeders + (seeders === 1 ? ' seeder' : ' seeders'));
     }

@@ -12,6 +12,7 @@ const { judgeLanguage, wantedLanguage, languageName, OPTIONS: LANGUAGE_OPTIONS }
 
 const { createDownloadCatalog } = require('./downloadCatalog');
 const { registerMonitoring } = require('./downloadMonitoring');
+const { createAudioBookBay } = require('./audiobookBay');
 const { createDirect } = require('./downloadDirect');
 const { importAudiobook } = require('./audioImport');
 
@@ -42,7 +43,7 @@ function cache() {
 function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot, logger = null,
   clients = createClients(getSetting, qbtLogin), resolvePath = (protocol, file, kind) => completedPath(protocol, file, process.env, getSetting, kind),
   getAudioRoot = () => null, audioScanner = null, requireAuth = null, mayDownload = () => false,
-  direct = createDirect({ db, getSetting }), startWorker = true,
+  abb = createAudioBookBay(getSetting), direct = createDirect({ db, getSetting }), startWorker = true,
   reviewRoot = path.join(path.dirname(process.env.DB_PATH || '/appdata/omnibus.db'),'ebook-import-review') }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS book_download_wanted (
@@ -180,8 +181,9 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id)) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
     const sources = kindOf(book) === 'audio' ? [] : [...direct.enabled];   // the direct sources have ebooks only
+    if (kindOf(book) === 'audio' && abb.enabled) sources.push('AudioBookBay');
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
-    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : direct.search(s,book)));
+    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : s === 'AudioBookBay' ? abb.search(book) : direct.search(s,book)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
     const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
@@ -228,6 +230,13 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   async function grab(book, release, ready = false) {
     try { if (!ready) await prepare(release.protocol, kindOf(book)); }
     catch (e) { return update(book.id, 'setup', note(e, 'Check the download client connection and books category.'), 15 * minute); }
+    if (release.provider === 'audiobookbay') {
+      try { release = { ...release, url: await abb.resolve(release) }; }
+      catch (e) {
+        return update(book.id, ready ? 'wanted' : 'pick-release',
+          'AudioBookBay: ' + note(e, 'Could not resolve this torrent.') + (ready ? ' Will retry in 15 minutes.' : ' Choose another release.'), ready ? 15 * minute : 0);
+      }
+    }
     const token = 'omnibus-book-' + randomUUID();
     const inLibrary = owned(book);
     if (inLibrary) return update(book.id, 'imported', 'Already in your library.', 0, { book_id: inLibrary, cleaned:1 });
