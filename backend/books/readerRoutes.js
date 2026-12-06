@@ -21,6 +21,7 @@ const TYPES = { epub: 'application/epub+zip', azw3: 'application/vnd.amazon.eboo
 const PREFS = {   // what a reader may save, and its allowed values
   theme: ['light', 'sepia', 'dark'], font: ['book', 'serif', 'sans'], size: [70, 200], spacing: [1, 2.4], margin: [0, 120],
   flow: ['paginated', 'scrolled'], columns: ['auto', '1', '2'], justify: [true, false],
+  listenSpeed: [0.5, 3],   // the audiobook player's speed (listenRoutes.js, 2026-12-06)
 };
 const COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'underline']);
 const WORD = /^[\p{L}][\p{L}'’-]{0,39}$/u;
@@ -189,7 +190,10 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     const read = db.prepare(`INSERT INTO book_reading (user_id, book_id, fraction, finished, finished_at) VALUES (?, ?, 1, 1, datetime('now'))
       ON CONFLICT(user_id, book_id) DO UPDATE SET finished = 1, finished_at = COALESCE(finished_at, datetime('now')), fraction = 1, updated_at = datetime('now')`);
     const unread = db.prepare('DELETE FROM book_reading WHERE user_id = ? AND book_id = ?');
-    db.transaction(() => { for (const b of known) (body.read ? read : unread).run(user, b); })();
+    // Unread starts the audiobook again too (listening, 2026-12-06); read needs only the reader's row (book_progress
+    // takes the further of the two).
+    const unheard = db.prepare('DELETE FROM book_listening WHERE user_id = ? AND book_id = ?');
+    db.transaction(() => { for (const b of known) { (body.read ? read : unread).run(user, b); if (!body.read) unheard.run(user, b); } })();
     return { ok: true, updated: known.length };
   }));
   // This reader and one book, for the book page: place, dates, and how many bookmarks, highlights and notes.
@@ -200,16 +204,29 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
       FROM book_reading WHERE user_id = ? AND book_id = ?`).get(user, req.params.id);
     const n = db.prepare(`SELECT SUM(kind = 'bookmark') AS bookmarks, SUM(kind = 'highlight') AS highlights, SUM(note IS NOT NULL AND note != '') AS notes
       FROM book_annotations WHERE user_id = ? AND book_id = ?`).get(user, req.params.id);
-    return { place: r ? { ...r, finished: !!r.finished } : null, bookmarks: n.bookmarks || 0, highlights: n.highlights || 0, notes: n.notes || 0 };
+    // The listener's place too (2026-12-06), for Listen on the book page.
+    const l = db.prepare(`SELECT position, duration, fraction, chapter, finished, updated_at AS updatedAt FROM book_listening WHERE user_id = ? AND book_id = ?`).get(user, req.params.id);
+    return { place: r ? { ...r, finished: !!r.finished } : null, listening: l ? { ...l, finished: !!l.finished } : null,
+      bookmarks: n.bookmarks || 0, highlights: n.highlights || 0, notes: n.notes || 0 };
   }));
 
-  // Continue Reading: books started and not finished, most recent first.
+  // Continue Reading: books started and not finished, most recent first. Listening counts (2026-12-06, user: separate,
+  // the further counts): a book in both shows the further of the two; listening: true when that is the audiobook, with
+  // the time left in it (at normal speed).
   app.get('/api/bookshelf/reading', requireAuth, send(req => {
     const user = mine(req);
-    const rows = db.prepare(`SELECT r.book_id AS id, r.fraction, r.chapter, r.updated_at AS updatedAt, b.title, b.cover_copy_id, b.cover_file
-      FROM book_reading r JOIN books b ON b.id = r.book_id WHERE r.user_id = ? AND r.finished = 0 AND r.fraction > 0 ORDER BY r.updated_at DESC LIMIT 24`).all(user);
-    return { books: rows.map(r => ({ id: r.id, title: r.title, authors: authorsOf.all(r.id).map(a => a.name), fraction: r.fraction, chapter: r.chapter,
-      updatedAt: r.updatedAt, hasCover: !!(r.cover_copy_id || r.cover_file) })) };
+    const rows = db.prepare(`SELECT p.book_id AS id, p.updated_at AS updatedAt, b.title, b.cover_copy_id, b.cover_file,
+        r.fraction AS rf, r.chapter AS rc, l.fraction AS lf, l.chapter AS lc, l.position AS lp, l.duration AS ld
+      FROM book_progress p JOIN books b ON b.id = p.book_id
+      LEFT JOIN book_reading r ON r.user_id = p.user_id AND r.book_id = p.book_id
+      LEFT JOIN book_listening l ON l.user_id = p.user_id AND l.book_id = p.book_id
+      WHERE p.user_id = ? AND p.finished = 0 AND p.fraction > 0 ORDER BY p.updated_at DESC LIMIT 24`).all(user);
+    return { books: rows.map(r => {
+      const listening = r.lf != null && r.lf >= (r.rf ?? 0);
+      return { id: r.id, title: r.title, authors: authorsOf.all(r.id).map(a => a.name), fraction: listening ? r.lf : r.rf, chapter: listening ? r.lc : r.rc,
+        listening, minutesLeft: listening && r.ld ? Math.max(1, Math.round((r.ld - (r.lp || 0)) / 60)) : null,
+        updatedAt: r.updatedAt, hasCover: !!(r.cover_copy_id || r.cover_file) };
+    }) };
   }));
 
   // A word's meanings, from English Wiktionary (cached 30 days). Only the word is sent, never the book or the reader.

@@ -205,6 +205,37 @@ function initBooksSchema(db) {
       at         TEXT DEFAULT (datetime('now'))
     );
   `);
+  // Listening (2026-12-06; claude/BOOKS_AUDIOBOOKS_PLAN.md stage 2, listenRoutes.js): each listener's place in an
+  // audiobook, kept apart from the reader's place (book_reading, readerRoutes.js, made here too so the view below can
+  // name it). User: "separate, furthest counts": book_progress is one row per reader and book with the further of the
+  // two, and the places that show progress (Continue, the Nightstand, the club, hover cards, Top Shelf, the bookseller)
+  // read it.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS book_reading (
+      user_id TEXT NOT NULL, book_id TEXT NOT NULL, format TEXT, cfi TEXT, fraction REAL NOT NULL DEFAULT 0, chapter TEXT,
+      finished INTEGER NOT NULL DEFAULT 0, started_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')), finished_at TEXT,
+      PRIMARY KEY (user_id, book_id)
+    );
+    CREATE TABLE IF NOT EXISTS book_listening (
+      user_id    TEXT NOT NULL,
+      book_id    TEXT NOT NULL,
+      copy_id    TEXT,                          -- the audio copy listened to
+      position   REAL NOT NULL DEFAULT 0,       -- seconds into the whole book (all parts)
+      duration   REAL,                          -- the book's length when last saved
+      fraction   REAL NOT NULL DEFAULT 0,
+      chapter    TEXT,
+      finished   INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')), finished_at TEXT,
+      PRIMARY KEY (user_id, book_id)
+    );
+    CREATE INDEX IF NOT EXISTS book_listening_recent ON book_listening(user_id, finished, updated_at);
+    CREATE VIEW IF NOT EXISTS book_progress AS
+      SELECT user_id, book_id, MAX(fraction) AS fraction, MAX(finished) AS finished, MIN(started_at) AS started_at,
+             MAX(updated_at) AS updated_at, MAX(finished_at) AS finished_at
+      FROM (SELECT user_id, book_id, fraction, finished, started_at, updated_at, finished_at FROM book_reading
+            UNION ALL SELECT user_id, book_id, fraction, finished, started_at, updated_at, finished_at FROM book_listening)
+      GROUP BY user_id, book_id;
+  `);
   // Columns added after the first tables (2026-11-26). ADD COLUMN fails when it exists; that is fine.
   const cols = new Set(db.prepare('PRAGMA table_info(books)').all().map(c => c.name));
   for (const [name, type] of [

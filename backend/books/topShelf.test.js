@@ -54,7 +54,7 @@ function setup(t, rows = ROWS) {
     INSERT INTO book_series (id, name) VALUES ('s-dune', 'Dune'), ('s-exp', 'The Expanse');
     INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('d1', 's-dune', '1', 1, 1), ('d2', 's-dune', '2', 2, 1), ('d3', 's-dune', '3', 3, 1),
       ('e1', 's-exp', '1', 1, 1), ('e3', 's-exp', '3', 3, 1);
-    INSERT INTO book_reading VALUES ('ann', 'd1', 1), ('ann', 'd2', 1), ('bob', 'e1', 1);`);
+    INSERT INTO book_reading (user_id, book_id, finished) VALUES ('ann', 'd1', 1), ('ann', 'd2', 1), ('bob', 'e1', 1);`);
   const app = express();
   const libOf = req => (['fic', 'non'].includes(req.query.library) ? req.query.library : null);
   registerTopShelf({ app, db, libOf, file, now: () => new Date('2026-12-03T12:00:00Z'),

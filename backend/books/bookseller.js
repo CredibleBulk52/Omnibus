@@ -94,7 +94,7 @@ function createBookseller(deps) {
       ORDER BY COALESCE(b.first_published, b.year), b.sort_title`),
     shelf: db.prepare('SELECT id, name, kind, owner_id, visibility FROM book_shelves WHERE id = ?'),
   };
-  const reading = (() => { try { return db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_reading WHERE user_id = ? AND book_id = ?'); } catch { return null; } })();
+  const reading = (() => { try { return db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_progress WHERE user_id = ? AND book_id = ?'); } catch { return null; } })();
   const byLine = id => q.authors.all(id).map(a => a.name).join(', ');
   const year = b => Number(b.first_published || b.year) || null;
   const bookLine = b => `"${b.title}"${byLine(b.id) ? ` by ${byLine(b.id)}` : ''}${year(b) ? ` (${year(b)})` : ''} [book_id ${b.id}]`;
@@ -285,7 +285,7 @@ function createBookseller(deps) {
     }
     if (name === 'reading_history') {
       if (!reading) return { note: 'No reading recorded.' };
-      const rows = db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_reading WHERE user_id = ? ORDER BY COALESCE(finished_at, updated_at) DESC LIMIT 60').all(String(userId || ''));
+      const rows = db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_progress WHERE user_id = ? ORDER BY COALESCE(finished_at, updated_at) DESC LIMIT 60').all(String(userId || ''));
       const view = r => { const b = q.book.get(r.book_id); if (!b) return null; let genres = []; try { genres = JSON.parse(db.prepare('SELECT genres FROM books WHERE id = ?').get(b.id)?.genres || '[]').slice(0, 4); } catch { /* none */ }
         return { book_id: b.id, title: b.title, authors: byLine(b.id) || undefined, genres: genres.length ? genres : undefined }; };
       const nightstand = (() => { try {

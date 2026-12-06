@@ -34,7 +34,7 @@ function createBookCards({ db, topShelf = null }) {
     series: db.prepare('SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? ORDER BY e.main DESC, s.name LIMIT 1'),
     formats: db.prepare('SELECT DISTINCT lower(format) AS f FROM book_copies WHERE book_id = ?'),
   };
-  const reading = (() => { try { return db.prepare('SELECT fraction, finished FROM book_reading WHERE user_id = ? AND book_id = ?'); } catch { return null; } })();
+  const reading = (() => { try { return db.prepare('SELECT fraction, finished FROM book_progress WHERE user_id = ? AND book_id = ?'); } catch { return null; } })();
 
   function card(id, userId) {
     const b = q.book.get(id);

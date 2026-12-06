@@ -116,6 +116,9 @@ module.exports.createAuth = function createAuth(deps) {
   const ADMIN_API_PREFIXES = ['/debug/', '/admin/', '/import/'];
   app.use('/api', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && readerSecurity.READER_IMAGE.test(req.path)) return readerSecurity.protectReader(req, res, next, authTokens);
+    // An audiobook's parts (2026-12-06): the listen cookie signs the <audio> element in; the user's side still applies.
+    if ((req.method === 'GET' || req.method === 'HEAD') && readerSecurity.READER_AUDIO.test(req.path))
+      return readerSecurity.protectReader(req, res, () => userAccess.scope(req, res, next), authTokens, readerSecurity.LISTEN_COOKIE);
     if (PUBLIC_API_PREFIXES.some(p => req.path.startsWith(p))) return next();
     if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_MEDIA_GETS.some(r => r.test(req.path))) return next();
     // Match Express's default case-insensitive routing so mixed-case URLs cannot bypass the admin gate.

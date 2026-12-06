@@ -291,7 +291,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
 
   // ── Progress on the club's book (stage 2): each member's own choice; off by default ──
   const sharingOf = uid => db.prepare('SELECT mode FROM book_club_sharing WHERE user_id = ?').get(uid)?.mode || 'off';
-  const readingOf = (uid, bookId) => { try { return db.prepare('SELECT fraction, finished FROM book_reading WHERE user_id = ? AND book_id = ?').get(uid, bookId) || null; } catch { return null; } };
+  const readingOf = (uid, bookId) => { try { return db.prepare('SELECT fraction, finished FROM book_progress WHERE user_id = ? AND book_id = ?').get(uid, bookId) || null; } catch { return null; } };
   // Where a member "should" be by now: from the day the book was chosen to its meeting.
   function expected(read, meeting) {
     if (!read?.started_at || !meeting) return null;

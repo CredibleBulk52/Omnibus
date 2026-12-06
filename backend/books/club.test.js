@@ -19,7 +19,7 @@ function setup(t, opts = {}) {
     INSERT INTO book_people (id, name) VALUES ('fh', 'Frank Herbert'), ('rg', 'Robert Graves');
     INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('d', 'fh', 'author', 0);
     INSERT INTO users (id, username, role) VALUES ('dee', 'dee', 'user');
-    CREATE TABLE book_reading (user_id TEXT, book_id TEXT, fraction REAL, finished INTEGER, PRIMARY KEY (user_id, book_id));`);
+    CREATE TABLE IF NOT EXISTS book_reading (user_id TEXT, book_id TEXT, fraction REAL, finished INTEGER, PRIMARY KEY (user_id, book_id));`);
   db.exec(`CREATE TABLE IF NOT EXISTS book_club_members (user_id TEXT PRIMARY KEY, added_by TEXT, added_at TEXT DEFAULT (datetime('now')))`);
   for (const m of members) db.prepare('INSERT INTO book_club_members (user_id) VALUES (?)').run(m);
   const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
@@ -194,7 +194,7 @@ test('progress (stage 2): shared by choice; on track or behind against the meeti
   await call('root', '/rounds', 'POST', { method: 'host', poolId: (await call('root', '')).body.pool[0].id });
   await call('root', '/meetings', 'POST', { startsAt: '2026-12-15T12:00:00Z' });   // ten days after the pick
   await call('root', '/settings', 'PUT', { plan: true });
-  db.exec("INSERT INTO book_reading VALUES ('ann', 'd', 0.6, 0), ('bob', 'd', 0.1, 0), ('root', 'd', 1, 1)");
+  db.exec("INSERT INTO book_reading (user_id, book_id, fraction, finished) VALUES ('ann', 'd', 0.6, 0), ('bob', 'd', 0.1, 0), ('root', 'd', 1, 1)");
   tick(5 * 86400000);   // halfway to the meeting
   let r = await call('ann', '');
   assert.deepEqual(r.body.progress.people.map(p => [p.name, p.state, p.fraction]), [['You', 'on track', 0.6]], 'nobody else shares yet');

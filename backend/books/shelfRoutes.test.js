@@ -11,7 +11,7 @@ function setup(t, { monitor = null, canDownload = () => false } = {}) {
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT);
     INSERT INTO users VALUES ('ann', 'ann', 'user'), ('bob', 'bob', 'user'), ('root', 'root', 'admin');
-    CREATE TABLE book_reading (user_id TEXT, book_id TEXT, finished INTEGER, PRIMARY KEY (user_id, book_id));
+    CREATE TABLE IF NOT EXISTS book_reading (user_id TEXT, book_id TEXT, finished INTEGER, PRIMARY KEY (user_id, book_id));
     INSERT INTO books (id, title, sort_title, line, line_index) VALUES ('p1', 'Dragonflight', 'dragonflight', NULL, NULL), ('p2', 'Dragonquest', 'dragonquest', NULL, NULL),
       ('p3', 'The White Dragon', 'white dragon', NULL, NULL), ('k', 'Kant', 'kant', 'Very Short Introductions', '50'), ('h', 'Hume', 'hume', 'Very Short Introductions', '33'),
       ('solo', 'Dune', 'dune', NULL, NULL);
@@ -19,7 +19,7 @@ function setup(t, { monitor = null, canDownload = () => false } = {}) {
     INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('p1', 'am', 'author', 0), ('p2', 'am', 'author', 0), ('p3', 'am', 'author', 0), ('solo', 'fh', 'author', 0);
     INSERT INTO book_series (id, name) VALUES ('s-pern', 'Pern');
     INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('p1', 's-pern', '1', 1), ('p2', 's-pern', '2', 2), ('p3', 's-pern', '3', 3);
-    INSERT INTO book_reading VALUES ('ann', 'p1', 1), ('bob', 'p2', 1);`);
+    INSERT INTO book_reading (user_id, book_id, finished) VALUES ('ann', 'p1', 1), ('bob', 'p2', 1);`);
   const app = express(); app.use(express.json());
   const roles = { ann: 'user', bob: 'user', root: 'admin' };
   const requests = require('./bookRequests').registerBookRequests({ app, db, monitor, requireAuth: (req, res, next) => { req.user = { sub: req.headers['x-user'], role: roles[req.headers['x-user']] }; next(); },
@@ -165,7 +165,7 @@ test('New in your series: a book that joined a Nightstand series after it was ad
   db.exec(`UPDATE book_shelf_items SET added_at = '2026-01-01 00:00:00';
     INSERT INTO books (id, title, sort_title, created_at) VALUES ('p4', 'Moreta', 'moreta', '2026-06-01 00:00:00'), ('p1b', 'Dragonflight', 'dragonflight', '2026-06-02 00:00:00'), ('p5', 'Nerilka', 'nerilka', '2026-06-03 00:00:00');
     INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('p4', 's-pern', '4', 4), ('p1b', 's-pern', '1', 1), ('p5', 's-pern', '5', 5);
-    INSERT INTO book_reading VALUES ('ann', 'p5', 0);`);
+    INSERT INTO book_reading (user_id, book_id, finished) VALUES ('ann', 'p5', 0);`);
   assert.deepEqual((await call('ann', '/shelves/nightstand/new')).body.books.map(b => [b.id, b.newIn]), [['p4', 'Pern']]);
   assert.deepEqual((await call('bob', '/shelves/nightstand/new')).body.books, []);
 });

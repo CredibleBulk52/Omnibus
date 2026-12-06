@@ -66,7 +66,7 @@ test('a card: synopsis, series, reading time from words else pages, the reader\'
     INSERT INTO book_series (id, name) VALUES ('s', 'Dune');
     INSERT INTO book_series_entries (book_id, series_id, position, sort, main) VALUES ('d', 's', '1', 1, 1);
     INSERT INTO book_copies (id, book_id, format, path) VALUES ('d1', 'd', 'epub', '/books/d.epub');
-    INSERT INTO book_reading VALUES ('ann', 'd', 0.25, 0);`);
+    INSERT INTO book_reading (user_id, book_id, fraction, finished) VALUES ('ann', 'd', 0.25, 0);`);
   createWordCounter({ db });
   db.prepare("UPDATE books SET word_count = 188000 WHERE id = 'd'").run();
   const topShelf = { bookAwards: id => (id === 'd' ? [{ short: 'Hugo', name: 'Hugo Award for Best Novel', year: 1966, result: 'won' }, { short: 'Nebula', name: 'Nebula Award for Best Novel', year: 1965, result: 'won' }] : []),

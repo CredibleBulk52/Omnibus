@@ -17,7 +17,7 @@ function setup({ settings = {}, story = undefined } = {}) {
     INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('d1', 'fh', 'author', 0), ('d2', 'fh', 'author', 0);
     INSERT INTO book_series (id, name) VALUES ('sd', 'Dune');
     INSERT INTO book_series_entries (book_id, series_id, position, sort) VALUES ('d1', 'sd', '1', 1), ('d2', 'sd', '2', 2);
-    INSERT INTO book_reading VALUES ('ann', 'd1', 1, 1, '2026-12-01', '2026-12-01');`);
+    INSERT INTO book_reading (user_id, book_id, fraction, finished, updated_at, finished_at) VALUES ('ann', 'd1', 1, 1, '2026-12-01', '2026-12-01');`);
   const logs = [];
   const B = createBookseller({ db, getSetting: k => settings[k] ?? null, logger: { info: (...a) => logs.push(a), warn: () => {}, error: () => {} }, ai: {},
     modelFor: t => (t === 'quick_answer' ? 'quick-model' : 'long-model'), dataDir: os.tmpdir(),

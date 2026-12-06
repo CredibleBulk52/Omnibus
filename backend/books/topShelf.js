@@ -128,7 +128,7 @@ function createTopShelf({ db, file = path.join(__dirname, '..', 'data', 'book_aw
     mains: db.prepare(`SELECT e.book_id, e.series_id, e.position, e.sort, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.main = 1`),
     entries: db.prepare('SELECT e.book_id, e.series_id, e.position, e.sort FROM book_series_entries e'),
     series: db.prepare('SELECT id, name FROM book_series'),
-    finished: db.prepare('SELECT book_id FROM book_reading WHERE user_id = ? AND finished = 1'),
+    finished: db.prepare('SELECT book_id FROM book_progress WHERE user_id = ? AND finished = 1'),
   };
   const display = (() => { try { return db.prepare('SELECT id, display, kind FROM book_series_rules'); } catch { return null; } })();
 

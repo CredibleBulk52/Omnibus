@@ -836,6 +836,7 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-continue-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .bks-continue-copy strong { color: var(--bk-head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bks-continue-copy > span { font-size: 13px; color: var(--bk-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-continue-listening { font-style: normal; color: var(--bk-accent); }   /* an audiobook (2026-12-06) */
 .bks-continue-bar { display: block; height: 4px; border-radius: 2px; background: var(--bk-line); margin-top: 4px; overflow: hidden; }
 .bks-continue-bar i { display: block; height: 100%; background: var(--bk-accent); }
 

@@ -107,7 +107,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   const userExists = id => { try { return !!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id); } catch { return true; } };
   const finishedOf = (user, ids) => {
     if (!ids.length) return new Set();
-    try { return new Set(db.prepare(`SELECT book_id FROM book_reading WHERE user_id = ? AND finished = 1 AND book_id IN (SELECT value FROM json_each(?))`).all(user, JSON.stringify(ids)).map(r => r.book_id)); }
+    try { return new Set(db.prepare(`SELECT book_id FROM book_progress WHERE user_id = ? AND finished = 1 AND book_id IN (SELECT value FROM json_each(?))`).all(user, JSON.stringify(ids)).map(r => r.book_id)); }
     catch { return new Set(); }
   };
 
@@ -122,7 +122,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
     for (const r of db.prepare('SELECT e.book_id, s.name FROM book_series_entries e JOIN book_series s ON s.id = e.series_id').iterate()) {
       if (!series.has(r.book_id)) series.set(r.book_id, []); series.get(r.book_id).push(r.name);
     }
-    try { for (const r of db.prepare('SELECT book_id, finished FROM book_reading WHERE user_id = ?').iterate(user)) state.set(r.book_id, r.finished ? 'finished' : 'reading'); } catch { /* no reader yet */ }
+    try { for (const r of db.prepare('SELECT book_id, finished FROM book_progress WHERE user_id = ?').iterate(user)) state.set(r.book_id, r.finished ? 'finished' : 'reading'); } catch { /* no reader yet */ }
     memo.facts = db.prepare('SELECT id, title, kind, genres, tags, publisher, line, first_published, year, library_id, created_at FROM books').all().map(b => ({
       id: b.id, title: b.title, kind: b.kind, genres: json(b.genres), tags: json(b.tags), publisher: b.publisher, line: b.line,
       year: parseInt(String(b.first_published || b.year || '').slice(0, 4), 10) || null, library: b.library_id, added: b.created_at,
@@ -620,7 +620,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
       for (const b of r.books) {
         const row = db.prepare('SELECT title, created_at FROM books WHERE id = ?').get(b.id);
         if (!row || known.has(N.titleKey(row.title)) || !(row.created_at > r.item.added_at)) continue;
-        let opened = null; try { opened = db.prepare('SELECT 1 FROM book_reading WHERE user_id = ? AND book_id = ?').get(user, b.id); } catch { /* no reader yet */ }
+        let opened = null; try { opened = db.prepare('SELECT 1 FROM book_progress WHERE user_id = ? AND book_id = ?').get(user, b.id); } catch { /* no reader yet */ }
         if (!opened) out.push({ id: b.id, position: b.position, series: r.name, at: row.created_at });
       }
     }
@@ -679,7 +679,7 @@ function registerShelfRoutes({ app, db, requireAuth, cardsFor, logger = null, mo
   // The books this reader has finished (the ✓ on covers everywhere).
   app.get('/api/bookshelf/me/finished', requireAuth, send(req => {
     let ids = [];
-    try { ids = db.prepare('SELECT book_id FROM book_reading WHERE user_id = ? AND finished = 1').all(userOf(req)).map(r => r.book_id); } catch { /* no reader yet */ }
+    try { ids = db.prepare('SELECT book_id FROM book_progress WHERE user_id = ? AND finished = 1').all(userOf(req)).map(r => r.book_id); } catch { /* no reader yet */ }
     return { ids };
   }));
 

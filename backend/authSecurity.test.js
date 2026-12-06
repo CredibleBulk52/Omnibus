@@ -148,7 +148,7 @@ test('central API guard blocks non-admins on mixed-case admin, debug and import 
   const authenticate = (req, res, next) => req.user ? next() : res.status(401).json({error:'Unauthorised'});
   vm.runInNewContext(source.slice(start, end + 4), {
     app: {use: (prefix, middleware) => { assert.equal(prefix, '/api'); guard = middleware; }},
-    readerSecurity: {READER_IMAGE: /never-match/},
+    readerSecurity: {READER_IMAGE: /never-match/, READER_AUDIO: /never-match/},
     userAccess: {scope: (req, res, next) => next()},   // the side and libraries step (userAccess.js, tested there)
     requireAuth: authenticate,
     requireAdmin: (req, res, next) => authenticate(req, res, () => req.user.role === 'admin' ? next() : res.status(403).json({error:'Forbidden'}))

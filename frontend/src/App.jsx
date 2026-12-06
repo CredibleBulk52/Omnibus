@@ -39,6 +39,8 @@ import { ScrollMemory } from './hooks/scrollMemory';
 import ReadingListEditor from './pages/ReadingListEditor';
 import InstallBanner from './components/InstallBanner';
 import AssistantBubble from './components/AssistantBubble';
+import { AudioPlayerProvider } from './audio/AudioPlayer';
+import MiniPlayer from './audio/MiniPlayer';
 import TopbarSearch from './components/TopbarSearch';
 import { ReportProblemHost, reportProblem } from './components/ReportProblem';
 import MyRequestsPage from './pages/MyRequestsPage';
@@ -337,7 +339,9 @@ export default function App() {
       <AppSettingsContext.Provider value={appSettings}>
         <ConfirmProvider>
         <SeriesCacheProvider>
-          {/* React Router 7 (2026-11-04; its behaviour was switched on in v6 on 2026-11-03). */}
+          {/* React Router 7 (2026-11-04; its behaviour was switched on in v6 on 2026-11-03). The audiobook player sits above
+              it (2026-12-06; audio/AudioPlayer.jsx), so a book keeps playing across pages and both sides. */}
+          <AudioPlayerProvider>
           <BrowserRouter>
             <NavTrail />
             <AchievementToasts />
@@ -353,6 +357,7 @@ export default function App() {
               <Route path="/*"             element={<RequireAuth><SideOnly side="comics"><Shell /></SideOnly></RequireAuth>} />
             </Routes>
           </BrowserRouter>
+          </AudioPlayerProvider>
         </SeriesCacheProvider>
         </ConfirmProvider>
       </AppSettingsContext.Provider>
@@ -449,6 +454,8 @@ function Shell() {
       <InstallBanner />
       {/* Comic Book Guy: floating chat on every Shell page (the reader is outside Shell) */}
       {getToken() && <AssistantBubble />}
+      {/* An audiobook playing from the Books side keeps playing here (2026-12-06; user: "keep playing everywhere"). */}
+      <MiniPlayer side="comics" />
     </div>
   );
 }

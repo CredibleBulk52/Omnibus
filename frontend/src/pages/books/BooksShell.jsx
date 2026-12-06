@@ -16,6 +16,8 @@ import ShelfPage from './shelf/ShelfPage';
 import { loadFinished } from './shelf/readState';
 import { BooksLibraryAdmin, BooksReviewPage, BooksSettingsPage } from './admin/BooksAdmin';
 import BooksSearch from './BooksSearch';
+import BookListen from './BookListen';
+import MiniPlayer from '../../audio/MiniPlayer';
 import OfflineBooks from './OfflineBooks';
 import BooksAssistant from './assistant/BooksAssistant';
 import ClubPage from './club/ClubPage';
@@ -96,6 +98,8 @@ export default function BooksShell() {
             <Route path="nonfiction/series" element={<BooksLibrary key="nonfiction-series" tab="series" dept="nonfiction" />} />
             <Route path="nonfiction/authors" element={<BooksLibrary key="nonfiction-authors" tab="authors" dept="nonfiction" />} />
             <Route path="book/:id" element={<BookDetail />} />
+            {/* The audiobook player (2026-12-06; BookListen.jsx). */}
+            <Route path="listen/:id" element={<BookListen />} />
             <Route path="author/:id" element={<BookGroupPage key="author" kind="author" />} />
             <Route path="series/:id" element={<BookGroupPage key="series" kind="series" />} />
             <Route path="genre/:id" element={<BookGroupPage key="genre" kind="genre" />} />
@@ -122,6 +126,8 @@ export default function BooksShell() {
       </div>
       {/* The bookseller (2026-12-05; claude/BOOKS_ASSISTANT_DESIGN.md): on every Books page, once a library is open. */}
       <BooksAssistant canDownload={canDownload} />
+      {/* The audiobook playing, on every Books page but the player (2026-12-06; audio/MiniPlayer.jsx). */}
+      <MiniPlayer side="books" />
     </div>
   );
 }

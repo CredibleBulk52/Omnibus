@@ -173,16 +173,17 @@ export default function BooksHomePage() {
         {/* The book club (2026-12-05): its book and next meeting, when there is one. */}
         <ClubCard />
         {reading.length > 0 && (
-          <SignShelf name="Continue reading" as="h2" id="bks-continue">
+          <SignShelf name={reading.some(b => b.listening) ? 'Continue' : 'Continue reading'} as="h2" id="bks-continue">
+            {/* Listening counts (2026-12-06): a book listened to further than read opens in the player. */}
             <div className="bks-shelf-frame bks-continue">{reading.map(b => {
               const percent = Math.round(b.fraction * 100);
-              return <Link key={b.id} to={`/books/read/${encodeURIComponent(b.id)}`} className="bks-continue-card">
+              return <Link key={b.id} to={`/books/${b.listening ? 'listen' : 'read'}/${encodeURIComponent(b.id)}`} className="bks-continue-card">
                 <div className="bks-continue-jacket"><BookCover book={b} />
-                  <span className="bks-continue-ribbon">{percent}%<span className="bks-sr-only"> read</span></span>
+                  <span className="bks-continue-ribbon">{percent}%<span className="bks-sr-only">{b.listening ? ' listened' : ' read'}</span></span>
                 </div>
                 <span className="bks-continue-copy"><strong>{b.title}</strong>
-                  <span>{b.authors?.join(', ')}</span>
-                  {b.chapter && <span className="bks-continue-where">{b.chapter}</span>}
+                  <span>{b.authors?.join(', ')}{b.listening && <> · <em className="bks-continue-listening">listening</em></>}</span>
+                  {(b.chapter || b.minutesLeft) && <span className="bks-continue-where">{[b.chapter, b.minutesLeft ? `${b.minutesLeft >= 60 ? `${Math.floor(b.minutesLeft / 60)} h ${b.minutesLeft % 60} m` : `${b.minutesLeft} min`} left` : null].filter(Boolean).join(' · ')}</span>}
                   <span className="bks-continue-bar" aria-hidden="true"><i style={{ width: `${percent}%` }} /></span>
                 </span>
               </Link>;

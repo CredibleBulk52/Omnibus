@@ -1,0 +1,266 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+
+// ─── The audiobook player (2026-12-06; claude/BOOKS_AUDIOBOOKS_PLAN.md stage 2, backend books/listenRoutes.js) ───
+// User: chapters, speed 0.5×–3×, back 15 / forward 30, a sleep timer (also end of chapter), lock-screen and headphone
+// controls, and a mini player that keeps playing on both sides ("keep playing everywhere"). One <audio> element for the
+// whole app, kept here above the router, so a page change or a switch of side never stops the book.
+// An audiobook can be several files (parts); the player plays them as one timeline: `position` is seconds into the whole
+// book, and each part starts where the one before ends (copy.parts[i].start).
+// The place is saved every 15 s while playing, on pause, on a seek and when the page is hidden.
+export const SPEEDS = [0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+export const SLEEP_MINUTES = [15, 30, 45, 60];
+const BACK = 15, FORWARD = 30, SAVE_EVERY = 15000;
+const CURRENT = 'omnibus.listen.current';   // the book in the player, so a reload brings the mini player back (paused)
+const Ctx = createContext(null);
+export const useAudioPlayer = () => useContext(Ctx);
+
+const partUrl = (copyId, i) => `/api/bookshelf/audio/${encodeURIComponent(copyId)}/${i}`;
+const coverUrl = id => `/api/bookshelf/covers/${encodeURIComponent(id)}`;
+// "1:02:03" / "4:05"
+export function clock(s) {
+  s = Math.max(0, Math.floor(Number(s) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+}
+// "9 h 28 m" / "18 min" (time left: a part of a minute counts as a minute)
+export function span(s) {
+  const m = Math.max(0, Math.ceil((Number(s) || 0) / 60 - 0.01));
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} m` : `${m} min`;
+}
+// The chapter at a place: { index, chapter } (chapters: [{ title, start, end }] on the whole timeline).
+export function chapterAt(chapters, pos) {
+  if (!chapters?.length) return { index: -1, chapter: null };
+  let i = chapters.findIndex((c, k) => pos >= c.start && pos < (c.end ?? chapters[k + 1]?.start ?? Infinity));
+  if (i < 0) i = pos < chapters[0].start ? 0 : chapters.length - 1;
+  return { index: i, chapter: chapters[i] };
+}
+// The part holding a place, and the offset into it.
+export function partAt(parts, pos) {
+  if (!parts?.length) return { index: 0, offset: pos };
+  let i = parts.length - 1;
+  // A place within a tenth of a second of a part's end is the next part's start (lengths are rounded).
+  for (let k = 0; k < parts.length; k++) { const p = parts[k]; if (pos < p.start + (p.duration || Infinity) - 0.1) { i = k; break; } }
+  return { index: i, offset: Math.max(0, pos - parts[i].start) };
+}
+
+export function AudioPlayerProvider({ children }) {
+  const audioRef = useRef(null);
+  const [session, setSession] = useState(null);        // { book, copy, readable, reading, place }
+  const [position, setPosition] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [speed, setSpeedState] = useState(1);
+  const [sleep, setSleepState] = useState(null);       // { minutes, endsAt } | { chapter: index } | null
+  const live = useRef({ session: null, part: 0, position: 0, saved: 0, sleep: null, speed: 1, wantPlay: false, opening: null });
+
+  const audio = () => {
+    if (!audioRef.current && typeof Audio !== 'undefined') {
+      const a = new Audio();
+      a.preload = 'auto';
+      audioRef.current = a;
+    }
+    return audioRef.current;
+  };
+  const duration = session?.copy?.duration || 0;
+
+  // Save the place. keepalive: also while the page is closing.
+  const save = useCallback((extra = {}, keepalive = false) => {
+    const s = live.current.session;
+    if (!s) return Promise.resolve();
+    const pos = live.current.position;
+    live.current.saved = Date.now();
+    const { chapter } = chapterAt(s.copy.chapters, pos);
+    return fetch(`/api/bookshelf/books/${encodeURIComponent(s.book.id)}/listening`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, keepalive,
+      body: JSON.stringify({ copyId: s.copy.id, position: Math.round(pos * 10) / 10, duration: s.copy.duration || null, chapter: chapter?.title || null, ...extra }),
+    }).catch(() => {});
+  }, []);
+
+  // Load a part and go to an offset in it; play when asked.
+  const loadPart = useCallback((index, offset, play) => {
+    const s = live.current.session, a = audio();
+    if (!s || !a) return;
+    live.current.part = index;
+    live.current.wantPlay = play;
+    setLoading(true); setError('');
+    const go = () => {
+      a.removeEventListener('loadedmetadata', go);
+      try { a.currentTime = offset; } catch { /* not seekable yet */ }
+      a.playbackRate = live.current.speed;
+      if (live.current.wantPlay) a.play().catch(e => { setPlaying(false); if (e?.name !== 'AbortError') setError('Press play to start.'); });
+      setLoading(false);
+    };
+    a.addEventListener('loadedmetadata', go);
+    a.src = partUrl(s.copy.id, index);
+    a.load();
+  }, []);
+
+  const seek = useCallback((pos, play) => {
+    const s = live.current.session, a = audio();
+    if (!s || !a) return;
+    const total = s.copy.duration || Infinity;
+    pos = Math.max(0, Math.min(total - 0.5, pos));
+    const want = play ?? !a.paused;
+    const { index, offset } = partAt(s.copy.parts, pos);
+    live.current.position = pos; setPosition(pos);
+    if (index !== live.current.part || !a.src) loadPart(index, offset, want);
+    else { try { a.currentTime = offset; } catch { /* ignore */ } if (want && a.paused) a.play().catch(() => {}); }
+    save();
+  }, [loadPart, save]);
+
+  // Open a book: its parts, chapters and the listener's place. autoplay: start playing at once.
+  const open = useCallback(async (bookId, { autoplay = false } = {}) => {
+    if (live.current.session?.book.id === bookId) { if (autoplay) play(); return live.current.session; }
+    // Opened twice at once (Listen, then the player page): one load, playing if either asked.
+    if (live.current.opening?.id === bookId) { live.current.opening.autoplay ||= autoplay; return live.current.opening.promise; }
+    if (live.current.session) { audio()?.pause(); save(); }
+    setLoading(true); setError('');
+    const opening = { id: bookId, autoplay };
+    live.current.opening = opening;
+    opening.promise = (async () => {
+    try {
+      const r = await fetch(`/api/bookshelf/books/${encodeURIComponent(bookId)}/listening`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'The audiobook could not be opened.');
+      const s = { book: d.book, copy: d.copy, readable: d.readable, reading: d.reading, place: d.place };
+      live.current.session = s; setSession(s);
+      live.current.speed = d.speed || 1; setSpeedState(live.current.speed);
+      const start = d.place && !d.place.finished ? Number(d.place.position) || 0 : 0;
+      live.current.position = start; setPosition(start);
+      const { index, offset } = partAt(d.copy.parts, start);
+      loadPart(index, offset, opening.autoplay);
+      try { localStorage.setItem(CURRENT, bookId); } catch { /* private window */ }
+      return s;
+    } catch (e) { setError(e.message); setLoading(false); return null; }
+    finally { if (live.current.opening === opening) live.current.opening = null; }
+    })();
+    return opening.promise;
+  }, [loadPart, save]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const play = useCallback(() => { const a = audio(); if (!a || !live.current.session) return; if (!a.src) { seek(live.current.position, true); return; } a.play().catch(() => {}); }, [seek]);
+  const pause = useCallback(() => { audio()?.pause(); }, []);
+  const toggle = useCallback(() => { const a = audio(); if (a && !a.paused) pause(); else play(); }, [play, pause]);
+  const skip = useCallback(delta => seek(live.current.position + delta), [seek]);
+  // Previous chapter: the start of this one when more than 3 s in, else the one before.
+  const chapter = useCallback(step => {
+    const s = live.current.session; if (!s) return;
+    const list = s.copy.chapters || [], pos = live.current.position;
+    const { index, chapter: c } = chapterAt(list, pos);
+    if (index < 0) return skip(step * 300);
+    if (step < 0 && c && pos - c.start > 3) return seek(c.start + 0.05);
+    const next = list[Math.max(0, Math.min(list.length - 1, index + step))];
+    if (next) seek(next.start + 0.05);
+  }, [seek, skip]);
+  const setSpeed = useCallback(v => {
+    const n = Math.min(3, Math.max(0.5, Number(v) || 1));
+    live.current.speed = n; setSpeedState(n);
+    const a = audio(); if (a) a.playbackRate = n;
+    fetch('/api/bookshelf/reader/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listenSpeed: n }) }).catch(() => {});
+  }, []);
+  // Sleep: minutes from now, or the end of the chapter playing now; null turns it off.
+  const setSleep = useCallback(v => {
+    const s = live.current.session;
+    const next = v === 'chapter' ? { chapter: chapterAt(s?.copy.chapters, live.current.position).index } : Number(v) > 0 ? { minutes: Number(v), endsAt: Date.now() + Number(v) * 60000 } : null;
+    live.current.sleep = next; setSleepState(next);
+  }, []);
+  const finish = useCallback(async () => {
+    audio()?.pause();
+    const s = live.current.session; if (!s) return;
+    live.current.position = s.copy.duration || live.current.position; setPosition(live.current.position);
+    await save({ finished: true });
+    const place = { ...(s.place || {}), finished: true }; live.current.session = { ...s, place }; setSession(live.current.session);
+  }, [save]);
+  const close = useCallback(() => {
+    const a = audio();
+    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+    save();
+    live.current.session = null; live.current.sleep = null;
+    try { localStorage.removeItem(CURRENT); } catch { /* private window */ }
+    setSession(null); setPlaying(false); setSleepState(null); setError('');
+  }, [save]);
+
+  // The element's events.
+  useEffect(() => {
+    const a = audio(); if (!a) return undefined;
+    const onTime = () => {
+      const s = live.current.session; if (!s) return;
+      const part = s.copy.parts[live.current.part];
+      const pos = (part?.start || 0) + a.currentTime;
+      live.current.position = pos; setPosition(pos);
+      const sl = live.current.sleep;
+      if (sl && ((sl.endsAt && Date.now() >= sl.endsAt) || (sl.chapter != null && sl.chapter >= 0 && chapterAt(s.copy.chapters, pos).index > sl.chapter))) {
+        a.pause(); live.current.sleep = null; setSleepState(null);
+      }
+      if (!a.paused && Date.now() - live.current.saved > SAVE_EVERY) save();
+    };
+    const onPlay = () => { setPlaying(true); setError(''); };
+    const onPause = () => { setPlaying(false); save(); };
+    const onEnded = () => {
+      const s = live.current.session; if (!s) return;
+      const next = live.current.part + 1;
+      if (next < s.copy.parts.length) loadPart(next, 0, true);
+      else finish();
+    };
+    const onMeta = () => {
+      // A part whose length the scan could not read: the browser knows it now.
+      const s = live.current.session, i = live.current.part;
+      if (s && Number.isFinite(a.duration) && !(s.copy.parts[i]?.duration > 0)) {
+        const parts = s.copy.parts.map((p, k) => (k === i ? { ...p, duration: a.duration } : p));
+        for (let k = 1; k < parts.length; k++) parts[k] = { ...parts[k], start: parts[k - 1].start + (parts[k - 1].duration || 0) };
+        const total = parts.reduce((n, p) => n + (p.duration || 0), 0);
+        live.current.session = { ...s, copy: { ...s.copy, parts, duration: Math.max(s.copy.duration || 0, total) } }; setSession(live.current.session);
+      }
+    };
+    const onError = () => { setLoading(false); setPlaying(false); if (live.current.session) setError('This part could not be played. The file may be missing or in a format this browser cannot play.'); };
+    const onWaiting = () => setLoading(true), onCanPlay = () => setLoading(false);
+    a.addEventListener('timeupdate', onTime); a.addEventListener('play', onPlay); a.addEventListener('pause', onPause);
+    a.addEventListener('ended', onEnded); a.addEventListener('loadedmetadata', onMeta); a.addEventListener('error', onError);
+    a.addEventListener('waiting', onWaiting); a.addEventListener('canplay', onCanPlay);
+    const onHide = () => { if (document.visibilityState === 'hidden') save({}, true); };
+    const onLeave = () => save({}, true);
+    document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', onLeave);
+    return () => {
+      a.removeEventListener('timeupdate', onTime); a.removeEventListener('play', onPlay); a.removeEventListener('pause', onPause);
+      a.removeEventListener('ended', onEnded); a.removeEventListener('loadedmetadata', onMeta); a.removeEventListener('error', onError);
+      a.removeEventListener('waiting', onWaiting); a.removeEventListener('canplay', onCanPlay);
+      document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onLeave);
+    };
+  }, [save, loadPart, finish]);
+
+  // After a reload: the book that was in the player comes back, paused, in the mini player.
+  useEffect(() => {
+    let id = null; try { id = localStorage.getItem('omnibus_token') ? localStorage.getItem(CURRENT) : null; } catch { /* private window */ }
+    if (id) open(id).then(s => { if (!s) try { localStorage.removeItem(CURRENT); } catch { /* ignore */ } });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lock screen, headphones and car controls (Media Session).
+  useEffect(() => {
+    const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : null;
+    if (!ms) return;
+    if (!session) { ms.metadata = null; return; }
+    try {
+      const art = session.book.hasCover ? [{ src: coverUrl(session.book.id), sizes: '512x512' }] : [];
+      ms.metadata = new window.MediaMetadata({ title: session.book.title, artist: (session.book.authors || []).join(', '), album: 'Omnibus Books', artwork: art });
+    } catch { /* no MediaMetadata */ }
+    const set = (k, fn) => { try { ms.setActionHandler(k, fn); } catch { /* not supported */ } };
+    set('play', play); set('pause', pause);
+    set('seekbackward', d => skip(-(d?.seekOffset || BACK))); set('seekforward', d => skip(d?.seekOffset || FORWARD));
+    set('previoustrack', () => chapter(-1)); set('nexttrack', () => chapter(1));
+    set('seekto', d => { if (Number.isFinite(d?.seekTime)) seek(d.seekTime); });
+  }, [session, play, pause, skip, chapter, seek]);
+  useEffect(() => {
+    const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : null;
+    if (!ms || !session || !duration) return;
+    try { ms.setPositionState({ duration, playbackRate: speed, position: Math.min(duration, position) }); } catch { /* ignore */ }
+    try { ms.playbackState = playing ? 'playing' : 'paused'; } catch { /* ignore */ }
+  }, [session, duration, speed, playing, Math.floor(position / 5)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const now = session ? chapterAt(session.copy.chapters, position) : { index: -1, chapter: null };
+  const value = useMemo(() => ({
+    session, position, duration, playing, loading, error, speed, sleep, chapterIndex: now.index, chapter: now.chapter,
+    open, play, pause, toggle, seek, skip, prevChapter: () => chapter(-1), nextChapter: () => chapter(1),
+    setSpeed, setSleep, finish, close, back: () => skip(-BACK), forward: () => skip(FORWARD),
+  }), [session, position, duration, playing, loading, error, speed, sleep, now.index, now.chapter, open, play, pause, toggle, seek, skip, chapter, setSpeed, setSleep, finish, close]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
