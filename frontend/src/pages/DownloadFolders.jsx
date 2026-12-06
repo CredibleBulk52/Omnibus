@@ -73,11 +73,12 @@ export default function DownloadFolders({ roles }) {
           <tr key={r.id}>
             <th scope="row">{r.label}</th>
             <td>
-              <code>{here}</code>{r.book && !value(r.read) ? <small className="a-block">Not chosen: the separate ebook folder from .env. Choose one inside Downloads.</small> : null}
+              <code>{here}</code>{r.book && !value(r.read) ? <small className="a-block">{book?.[r.book]?.auto && !(r.client in draft)
+                ? 'Worked out from where the client saves.' : 'Not chosen, and not found from where the client saves: choose it with Browse.'}</small> : null}
               {drive && <small className="a-block">On the drive: <code>{drive}</code></small>}
               <span className="a-flex a-gap-6 a-mt-4">
                 <button type="button" className="adm-btn" disabled={busy} onClick={() => setPicking(r)}>Browse…</button>
-                {r.book && value(r.read) && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => set(r.read, '')} title="The separate ebook folder shared with Docker from .env">Use the .env ebook folder</button>}
+                {r.book && value(r.read) && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => set(r.read, '')} title="Omnibus finds the folder from where the client saves">Work it out</button>}
               </span>
             </td>
             <td>{r.client

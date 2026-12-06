@@ -26,3 +26,19 @@ test('a download folder chosen in the app: inside /downloads or /book-downloads 
   assert.equal(file, await fs.realpath(path.join(root, 'Thomas Harris - Red Dragon', 'Red Dragon.epub')));
   await assert.rejects(completedPath('torrent', 'D:\\Downloads\\Complete\\other\\x.epub', {}, get), /outside its configured/);
 });
+
+// No folder chosen (2026-12-06): worked out from where the client saves, when Omnibus can see it there.
+test('with no folder chosen, the client\'s own folder is found under /downloads', () => {
+  const { autoLocal } = require('./downloadSettings');
+  assert.equal(autoLocal('/downloads/shelfmark-book', {}), '/downloads/shelfmark-book', 'a client in Docker with the same /downloads');
+  assert.equal(autoLocal('D:\\Downloads\\Complete\\shelfmark', { DOWNLOADS_HOST_PATH: 'D:/Downloads' }), '/downloads/Complete/shelfmark', 'qBittorrent on Windows');
+  assert.equal(autoLocal('d:/downloads/x', { DOWNLOADS_HOST_PATH: 'D:\\Downloads\\' }), '/downloads/x');
+  assert.equal(autoLocal('E:\\Torrents\\books', { DOWNLOADS_HOST_PATH: 'D:/Downloads' }), null, 'outside Downloads: not guessed');
+  assert.equal(autoLocal('/data/books', {}), null);
+  assert.equal(autoLocal('/downloads/../etc', {}), null);
+  // A guess Omnibus cannot see is not used; a separate .env mount comes first.
+  const none = bookMapping('torrent', () => null, { DOWNLOADS_HOST_PATH: 'D:/Downloads', BOOKS_QBT_CLIENT_DIR: 'D:\\Downloads\\nowhere-' + process.pid });
+  assert.deepEqual([none.mount, none.auto], ['/book-downloads/qbt', false]);
+  const sep = bookMapping('usenet', () => null, { BOOKS_SAB_HOST_DIR: 'D:/sab' });
+  assert.deepEqual([sep.mount, sep.host, sep.auto], ['/book-downloads/sab', 'D:/sab', false]);
+});

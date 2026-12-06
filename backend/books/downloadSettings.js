@@ -33,16 +33,38 @@ function resolveSetting(key, getSetting, env = process.env) {
   return { value: definitions[key][0], source: 'Default' };
 }
 
+// No folder chosen (2026-12-06, user's imports stopped at "Check the completed books mount": the chosen folders had
+// been cleared and the separate ebook mounts were empty): Omnibus works it out from where the client saves.
+//   • the client's folder is already a folder Omnibus sees (SABnzbd in Docker with the same /downloads): that folder;
+//   • it is inside the Downloads folder on the drive (Settings › Folders, or DOWNLOADS_HOST_PATH): the same place
+//     under /downloads (qBittorrent on Windows: D:\Downloads\Complete\shelfmark → /downloads/Complete/shelfmark).
+// → a folder inside /downloads or /book-downloads, or null.
+function autoLocal(client, env = process.env) {
+  const c = String(client || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!c || c.split('/').includes('..')) return null;
+  if (c.startsWith('/') && LOCAL_ROOTS.some(r => c === r || c.startsWith(r + '/'))) return path.posix.normalize(c);
+  const host = String(env.DOWNLOADS_HOST_PATH || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (host && (c.toLowerCase() === host.toLowerCase() || c.toLowerCase().startsWith(host.toLowerCase() + '/'))) return path.posix.normalize('/downloads' + c.slice(host.length));
+  return null;
+}
+
+const exists = p => { try { return require('node:fs').statSync(p).isDirectory(); } catch { return false; } };
 function bookMapping(protocol, getSetting, env = process.env) {
   const type = protocol === 'usenet' ? 'sab' : 'qbt';
   const prefix = 'books_' + type;
   const local = resolveSetting(prefix + '_local_dir', getSetting, env).value;
+  const client = resolveSetting(prefix + '_client_dir', getSetting, env).value;
+  // A separate ebook mount set up in .env (BOOKS_SAB_HOST_DIR …) still comes first; the worked-out folder only when it is there.
+  const explicitMount = env[prefix.toUpperCase() + '_MOUNT'] || (env[prefix.toUpperCase() + '_HOST_DIR'] ? '/book-downloads/' + type : '');
+  const guess = !local && !explicitMount ? autoLocal(client, env) : null;
+  const auto = guess && exists(guess) ? guess : null;
   return {
     category: resolveSetting(prefix + '_category', getSetting, env).value,
-    client: resolveSetting(prefix + '_client_dir', getSetting, env).value,
-    mount: local || env[prefix.toUpperCase() + '_MOUNT'] || '/book-downloads/' + type,
-    host: local ? '' : env[prefix.toUpperCase() + '_HOST_DIR'] || '',
+    client,
+    mount: local || explicitMount || auto || '/book-downloads/' + type,
+    host: local || auto ? '' : env[prefix.toUpperCase() + '_HOST_DIR'] || '',
     chosen: !!local,
+    auto: !!auto,
   };
 }
 
@@ -69,4 +91,4 @@ function validateSetting(key, raw) {
   return value;
 }
 
-module.exports = { definitions, resolveSetting, bookMapping, validateSetting };
+module.exports = { definitions, resolveSetting, bookMapping, validateSetting, autoLocal };

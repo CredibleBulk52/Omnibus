@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import AdminGroup, { useOpenGroups } from '../../../components/AdminGroup';
 import { ConnectionsSection, UsersSection, AccessControlSection, OIDCSection, RestartSection, LogsSection, SettingsStyles } from '../../SettingsPage';
 import BackupsSection from '../../BackupsSection';
+import StorageSection from '../../StorageSection';
 import { UsageTable, RecentQuestions, FeedbackCard } from '../../AssistantSettings';
 import AiModelsSettings from '../../AiModelsSettings';
 import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
@@ -464,6 +465,8 @@ export function BooksSettingsPage() {
       <BkTitle eyebrow="Shared with Comics" title="Settings" icon="settings" note="One set of settings for the whole app: changes here are the same changes as in the Comics settings." />
       <p className="bka-hint">Books folder, scanning and metadata are on the <Link to="/books/admin">Library</Link> page.</p>
       <div className="admin-groups">
+        {/* The folders on the drive and the download folders (2026-12-06, user: missing from the Books side). */}
+        {group('folders', 'Folders', 'The folders on your drive for comics, downloads, books and audiobooks, and where each download client leaves its downloads', <StorageSection />)}
         {group('connections', 'Connections', 'Book sources (Hardcover, Google Books, Open Library) and their usage, comic sources and download services', <><ConnectionsSection compact /><BookSourcesUsage /></>)}
         {group('ai', 'AI', 'Provider keys, model choices and usage', <AiModelsSettings compact />)}
         {group('bookseller', 'The bookseller', 'The Books assistant: his name, his picture, on or off', <BooksAssistantSettings />)}
