@@ -70,6 +70,10 @@ test('a downloaded audiobook is filed tidily, in order, with its cover and metad
   assert.equal(fs.readFileSync(path.join(r.folder, '01 - Project Hail Mary.mp3'))[0], 2, 'track 1 is the file named _1 … by its tag, not its name');
   const meta = JSON.parse(fs.readFileSync(path.join(r.folder, 'metadata.json'), 'utf8'));
   assert.deepEqual([meta.title, meta.authors, meta.narrators, meta.abridged, meta.omnibus.wanted], ['Project Hail Mary', ['Andy Weir'], ['Ray Porter'], false, 'w1']);
+  await assert.rejects(importAudiobook({book:want,completed:download(root),getAudioRoot:()=>audioRoot,
+    probeFile:async p=>({...await probeFile(p), album:p.endsWith('_2.mp3')?'Another Book':'Project Hail Mary'})}),e=>e.review && /Another Book/.test(e.message));
+  await assert.rejects(importAudiobook({book:want,completed:download(root),getAudioRoot:()=>audioRoot, language:'en',
+    probeFile:async p=>({...await probeFile(p), language:'spa'})}),e=>e.review && /Spanish/.test(e.message));
   // The same book again: a folder of its own; the wrong book or an abridged edition: refused.
   const again = await importAudiobook({ book: want, completed: download(root), getAudioRoot: () => audioRoot, probeFile });
   assert.match(again.folder, /\(2021\) \(2\)$/);

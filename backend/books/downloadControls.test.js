@@ -55,6 +55,20 @@ test('Not this one: set aside, hidden from the list and the automatic pick, show
   assert.equal((await s.call('/b2/releases')).some(r => r.id === first.id), true);
 });
 
+test('Wanted submits the recommended numbered audiobook and leaves the pack out of automatic selection', async t => {
+  const { rankAudioReleases } = require('./audioReleases');
+  const s = await setup(t, async book => rankAudioReleases(book, [
+    'Full Eragon Series - Christopher Paolini [MP3]', 'Eragon Inheritance Cycle Book 1 (M4B)'
+  ].map(title => ({...hit(title),protocol:'torrent',seeders:27,size:448*1024*1024}))));
+  const book = {id:'b~audio',work:'b',format:'audio',title:'Eragon',authors:['Christopher Paolini'],isbns:[],
+    series:['The Inheritance Cycle'],seriesPositions:{'The Inheritance Cycle':1}};
+  s.db.prepare("INSERT INTO book_download_wanted(id,book,status,due,updated) VALUES (?,?,'wanted',0,0)").run(book.id,JSON.stringify(book));
+  const {rows}=await s.call('/b~audio/releases?details=1');
+  assert.equal(rows.find(r=>r.recommended).title,'Eragon Inheritance Cycle Book 1 (M4B)');
+  assert.equal(rows.find(r=>r.title.startsWith('Full')).decision,'other');
+  await s.worker.tick();
+  assert.deepEqual(s.submitted,[rows.find(r=>r.recommended).title]);
+});
 test('Search all now: every book waiting for a release is due at once', async t => {
   const s = await setup(t, async () => []);
   s.put('b3'); s.put('b4');

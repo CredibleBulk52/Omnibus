@@ -81,7 +81,7 @@ async function probe(file) {
     return { title: String(ch.title || '').trim(), start };
   }).filter(ch => Number.isFinite(ch.start));
   if (mp4 && !chapters.length) chapters.push(...mp4Chapters(file));
-  return { duration: Number(f.duration) || 0, title: c.title || null, album: c.album || null, artist: c.albumartist || c.artist || null,
+  return { duration: Number(f.duration) || 0, title: c.title || null, language: c.language || null, album: c.album || null, artist: c.albumartist || c.artist || null,
     narrator: nativeNarrator(m.native) || (Array.isArray(c.composer) ? c.composer[0] : c.composer) || null, track: c.track?.no ?? null, disc: c.disk?.no ?? null, chapters, year: c.year || null };
 }
 // The cover inside the first part (for a book with no cover.jpg). → Buffer or null

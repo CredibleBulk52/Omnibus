@@ -8,8 +8,8 @@ const { bookIdFor, personIdFor } = require('./scanner');
 const { isbn13, normalizePerson } = require('./standard');
 const { norm } = require('./downloadClients');
 const { resolveSetting } = require('./downloadSettings');
-const { catalogEvidence } = require('./releaseCatalogEvidence');
-const { judgeLanguage, wantedLanguage, languageName, OPTIONS: LANGUAGE_OPTIONS } = require('./releaseLanguage');
+const { interpret, evaluateRelease, recommend, compareReleases } = require('./releaseMatcher');
+const { wantedLanguage, languageName, OPTIONS: LANGUAGE_OPTIONS } = require('./releaseLanguage');
 
 const { createDownloadCatalog } = require('./downloadCatalog');
 const { registerMonitoring } = require('./downloadMonitoring');
@@ -200,10 +200,17 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     }
     book.seriesPositions = positions;
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
+    const peers = db.prepare(`SELECT DISTINCT json_extract(w.book,'$.title') AS title FROM book_download_members m
+      JOIN book_download_members sibling ON sibling.follow=m.follow AND sibling.work<>m.work
+      JOIN book_download_works w ON w.id=sibling.work WHERE m.work=?
+      UNION SELECT b.title FROM books b JOIN book_credits c ON c.book_id=b.id
+        WHERE c.role='author' AND c.person_id IN (SELECT value FROM json_each(?))`).all(work,JSON.stringify((book.authors || []).map(personIdFor))).map(r => r.title);
+    const context = interpret(book, peers);
+    const evaluate = row => evaluateRelease(row,context,language);
     const sources = kindOf(book) === 'audio' ? [] : [...direct.enabled];   // the direct sources have ebooks only
     if (kindOf(book) === 'audio' && abb.enabled) sources.push('AudioBookBay');
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
-    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? (query ? clients.search(book, { query }) : clients.search(book)) : s === 'AudioBookBay' ? abb.search(book) : direct.search(s,book)));
+    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book, {query, eligible:r => !bad.has(r.id) && evaluate(r).confident}) : s === 'AudioBookBay' ? abb.search(book,query) : direct.search(s,book,query)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
     const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
@@ -215,16 +222,30 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         found.push({...release, id:'anna-'+release.hash, protocol:'anna', indexer:'Anna’s Archive (LibGen record)'});
       }
     }
-    const rows = found.map(r => judgeLanguage(catalogEvidence(r, book), book, language))
-      .sort((a,b) => Number(!!b.confident) - Number(!!a.confident)
-        || Number(a.format === 'pdf') - Number(b.format === 'pdf')
-        || (direct.memberDownloads && (Number(b.protocol === 'anna') - Number(a.protocol === 'anna')
-          || Number(b.format === 'epub') - Number(a.format === 'epub')))
-        || b.score-a.score || b.availability-a.availability);
+    const initial = found.map(evaluate);
+    if (abb.inspect && !initial.some(r => r.confident && !bad.has(r.id))) {
+      const inspectable = initial.filter(r => r.provider === 'audiobookbay' && !r.format && !r.otherLanguage && !bad.has(r.id)
+        && ['title','corroborated'].includes(r.titleEvidence) && r.decision === 'review')
+        .sort((a,b) => compareReleases(a,b,false)).slice(0,2);
+      await Promise.all(inspectable.map(async candidate => {
+        const original = found.find(r => r.id === candidate.id);
+        try {
+          const format = await abb.inspect(original);
+          if (!format) return;
+          const doubts = original.doubts.filter(d => d !== 'audio format not reported'
+            && !(d === 'seeders not reported' && original.reportedLanguages && original.titleEvidence === 'corroborated'));
+          Object.assign(original,{format,doubts,confident:!doubts.length,why:[...original.why,format.toUpperCase()+' on source detail page']});
+        } catch { /* Keep the original result available for review. */ }
+      }));
+    }
+    const rows = found.map(evaluate)
+      .sort((a,b) => compareReleases(a,b,direct.memberDownloads));
     if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
     const choices = rows.filter(r => !bad.has(r.id));
     if (includeTried) choices.push(...rows.filter(r => bad.has(r.id)).map(r => ({...r,previouslyTried:true})));
+    const best = recommend(choices);
+    if (best) best.recommended = true;
     choices.warnings = errors; choices.language = language;
     return choices;
   }
@@ -279,7 +300,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         && sameBook(book,activeBook)) return update(book.id,'wanted','Another request is already acquiring this book.',15*minute);
     }
     const evidence = JSON.stringify({selection:ready ? 'automatic' : 'manual', source:release.indexer || release.protocol,
-      format:release.format || null, confident:!!release.confident, checksum:release.hash || null});
+      decision:release.decision, why:release.why, doubts:release.doubts, format:release.format || null, confident:!!release.confident, checksum:release.hash || null});
     // Save the unique client marker before the external request. A timeout or restart reconciles this attempt.
     update(book.id, 'tracking', 'Waiting for the download client.', 15000, { token, submitted: Date.now(), release_id: release.id,
       release_title: release.title, protocol: release.protocol, client_id: null, completed: null, progress: 0,
@@ -412,7 +433,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       const present = owned(book);
       if (present) return update(row.id,'imported','Already in your library. Skipped a second import.',0,{ book_id:present, cleaned:null });
       const file = await resolvePath(row.protocol, row.completed, 'audio');
-      filed = await importAudiobook({ book, completed: file, getAudioRoot, db, libraryBookId: owned({ ...book, id: book.work, format: undefined }), logger });
+      const automatic = JSON.parse(row.evidence)?.selection === 'automatic';
+      filed = await importAudiobook({ book, language: automatic ? languageFor(row.id) : null, completed: file, getAudioRoot, db, libraryBookId: owned({ ...book, id: book.work, format: undefined }), logger });
       await audioScanner?.scan();
       id = db.prepare('SELECT book_id FROM book_copies WHERE id=?').get(filed.copyId)?.book_id;
       if (!id) throw Object.assign(Error('Filed in the audiobook folder, but reading the folder did not find it. Read the audiobook folder from Manage library.'), { review: true });

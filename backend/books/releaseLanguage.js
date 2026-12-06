@@ -134,7 +134,7 @@ function judgeLanguage(release, book, want) {
   out.languageName = out.language === 'several' ? (codes.length ? codes.map(languageName).join(', ') : 'Several languages') : out.language ? languageName(out.language) : null;
   if (!want || want === 'any') return out;
   let doubt = null;
-  const byIsbn = isbnLanguage(release, book, want);
+  const byIsbn = release.kind === 'audio' ? null : isbnLanguage(release, book, want);
   if (byIsbn?.isbn) {
     // Its ISBN is another language area's: said before anything its name says (a listing may say "English" of a
     // German edition).

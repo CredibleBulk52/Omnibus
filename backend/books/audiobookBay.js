@@ -46,11 +46,22 @@ async function fetchPage(url) {
 
 function createAudioBookBay(getSetting, read = fetchPage) {
   const origin = () => resolveSetting('books_abb_url', getSetting).value;
+  const details = new Map();
   return {
+    async inspect(release) {
+      const url = detailUrl(release.url, origin());
+      const saved = details.get(url.href);
+      if (saved && saved.until > Date.now()) return saved.format;
+      const html = await read(url);
+      const format = plain(html).match(/\b(?:audio |file )?format:\s*(m4b|m4a|aac|mp3|opus|ogg|flac)\b/i)?.[1]?.toLowerCase() || null;
+      if (details.size >= 128) details.delete(details.keys().next().value);
+      details.set(url.href,{format,until:Date.now()+15*60*1000});
+      return format;
+    },
     get enabled() { return Boolean(origin()); },
-    async search(book) {
+    async search(book,query = null) {
       const url = new URL('/', origin());
-      url.searchParams.set('s', book.title.trim().toLowerCase());
+      url.searchParams.set('s', (query || book.title).trim().toLowerCase());
       const html = await read(url);
       if (!/class=["']post["']|no (?:posts|results)|nothing found|not found|sorry,? but/i.test(html))
         throw Error('AudioBookBay returned an unrecognized search page.');

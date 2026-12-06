@@ -40,7 +40,10 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     // loose (2026-12-06): the person's own search words; a release whose title differs is kept, doubted.
     const titled = isbn || phrase(words, wanted);
     if (!titled && !loose) continue;
-    const format = AUDIO_FORMATS.find(f => phrase(words, f) || new RegExp(`\\b\\d{2,3}\\s?k(bps)?\\s?${f}\\b`).test(words)) || null;
+    // Some indexers supply a file list even when the release title omits the codec.
+    const filenames = (Array.isArray(hit.files) ? hit.files : []).map(f => typeof f === 'string' ? f : f?.name).filter(Boolean);
+    const fileFormat = AUDIO_FORMATS.find(f => filenames.some(name => name.toLowerCase().endsWith('.' + f)));
+    const format = fileFormat || AUDIO_FORMATS.find(f => phrase(words, f) || new RegExp(`\\b\\d{2,3}\\s?k(bps)?\\s?${f}\\b`).test(words)) || null;
     const credit = (' ' + words + ' ').replace(' ' + wanted + ' ', ' ').trim(), have = new Set(credit.split(' '));
     const author = (book.authors || []).map(tokens).find(parts => {
       const names = parts.filter(w => w.length > 1);
@@ -53,7 +56,9 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     const unknown = rest.filter(w => !EXTRA.has(w) && !allowed.has(w) && !/^\d{1,4}$/.test(w) && !/^\d{2,3}k(bps)?$/.test(w));
     const size = Number(hit.size) || 0;
     const doubts = [];
-    if (packLabel(title, book)) doubts.push('possible multi-book release');
+    const multiBook = packLabel(title, book);
+    const seriesOnly = titled && !isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g);
+    if (multiBook) doubts.push('possible multi-book release');
     if (!format) doubts.push('audio format not reported');
     if (!isbn && !author) {
       const surname = (book.authors || []).map(tokens).some(parts => parts.length > 1 && have.has(parts.at(-1)));
@@ -61,7 +66,7 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     }
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
     if (!titled) doubts.push('title differs');
-    else if (!isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g)) doubts.push('title only as a series label');
+    else if (seriesOnly) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = count(hit.seeders);
       if (seeders == null) {
@@ -73,6 +78,12 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     if (!size) doubts.push('size unknown');
     else if (size < MIN_SIZE) doubts.push('too small for an audiobook');
     else if (size > MAX_SIZE) doubts.push('too large for one audiobook');
+    // Only use a similar byline to order releases that still need review.
+    const possibleByline = (book.authors || []).map(tokens).some(parts => parts.length >= 2 && unknown.length === parts.length
+      && unknown.at(-1) === parts.at(-1) && unknown.slice(0,-1).every((w,i) => w.length >= 3 && w[0] === parts[i][0] && Math.abs(w.length-parts[i].length) <= 2));
+    const titleEvidence = multiBook || !titled || seriesOnly ? 'conflict'
+      : !isbn && unknown.length ? (possibleByline ? 'possible' : 'ambiguous')
+      : isbn || author ? 'corroborated' : 'title';
     const confident = !doubts.length;
     const english = /\b(english|eng)\b/.test(words), unabridged = phrase(words, 'unabridged');
     const identity = !titled ? (author ? 'author matches' : null) : isbn ? 'ISBN matches'
@@ -84,7 +95,7 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol, 'audio'])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100 + (FORMAT_SCORE[format] || 0)
       + Number(!!narrator) * 4 + Number(unabridged) * 5 + Number(english) * 6;
-    found.set(id, { id, title, indexer: hit.indexer, size: hit.size, protocol, url, format, kind: 'audio', confident, score, why, doubts,
+    found.set(id, { id, title, titleEvidence, indexer: hit.indexer, size: hit.size, protocol, url, format, kind: 'audio', confident, score, why, doubts,
       ...(protocol === 'torrent'
         ? { seeders: count(hit.seeders), leechers: count(hit.leechers), ...(count(hit.seeders) != null && count(hit.seeders) < MIN_SEEDERS ? { fewSeeders: true } : {}) }
         : { ageDays: count(hit.age) }),

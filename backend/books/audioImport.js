@@ -15,6 +15,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const N = require('./names');
 const { probe, ordered, partBase, cleanName, copyIdFor } = require('./audio');
+const { reportedCode, languageName } = require('./releaseLanguage');
 const { norm } = require('./downloadClients');
 
 const ORDER = ['m4b', 'm4a', 'aac', 'mp3', 'opus', 'ogg', 'flac'];
@@ -61,8 +62,17 @@ async function partsOf(files) {
 // Does this name the wanted book? The album tag, the first part's title, the download's folder, the parts' names.
 function namesBook(book, names) {
   const want = norm(book.title);
-  if (!want) return true;
-  return names.filter(Boolean).some(n => { const x = norm(n); return x === want || (' ' + x + ' ').includes(' ' + want + ' ') || N.sameTitle(n, book.title); });
+  if (!want) return false;
+  const valid = new Set([want, norm([book.title, book.subtitle].filter(Boolean).join(' '))]);
+  return names.filter(Boolean).some(name => {
+    let value = ' ' + norm(name) + ' ';
+    for (const credit of [...(book.authors || []), ...(book.narrators || [])]) {
+      if (norm(credit) !== want) value = value.replace(' ' + norm(credit) + ' ', ' ');
+    }
+    value = value.replace(/\b(?:disc|disk|cd|chapter|part|track)\s*\d+\b/g,' ')
+      .replace(/\b(?:audiobook|unabridged|m4b|mp3|flac|ogg|opus|m4a|aac)\b/g,' ').replace(/\s+/g,' ').trim();
+    return valid.has(value) || valid.has(value.replace(/^\d+\s+|\s+\d+$/g,''));
+  });
 }
 
 function folderFor(root, book) {
@@ -100,7 +110,7 @@ function sidecar(book, own, narrators) {
 }
 
 // → { folder, first, copyId, parts }
-async function importAudiobook({ book, completed, getAudioRoot, db = null, libraryBookId = null, probeFile = probe, logger = null }) {
+async function importAudiobook({ book, completed, getAudioRoot, language = null, db = null, libraryBookId = null, probeFile = probe, logger = null }) {
   const root = getAudioRoot();
   if (!root) throw fail('Set the audiobook folder first (Settings › Folders).', { review: true });
   try { await fs.access(root, require('node:fs').constants.W_OK); } catch { throw fail(`Omnibus cannot write to the audiobook folder (${root}). Check that it is not mounted read-only.`, { review: true }); }
@@ -116,6 +126,20 @@ async function importAudiobook({ book, completed, getAudioRoot, db = null, libra
   for (const p of parts) { let tags = {}; try { tags = await probeFile(p.path); } catch { /* no tags */ } tagged.push({ ...p, tags }); }
   const list = ordered(tagged);
   const t = list[0].tags || {};
+  const albums = [...new Set(list.map(p => p.tags.album).filter(Boolean))];
+  const wrongAlbum = albums.find(album => !namesBook(book,[album]));
+  if (wrongAlbum) throw fail('The files are “' + wrongAlbum + '”, not “' + book.title + '”. Check the download.', { review: true });
+  for (const part of list) {
+    // With no album tags, a folder name alone cannot identify multiple standalone books.
+    if (!part.tags.album && list.length > 1 && !part.tags.track && !part.tags.disc &&
+        !/\b(?:chapter|part|track|disc|cd)\s*[-_. ]*\d+|^\d+\b/i.test(part.name) &&
+        !namesBook(book,[cleanName(partBase(part.name))]))
+      throw fail('Cannot verify that “'+part.name+'” belongs to “'+book.title+'”. Check the download.', {review:true});
+    const tagLanguage = reportedCode(part.tags.language);
+    if (language && language !== 'any' && tagLanguage && tagLanguage !== language)
+      throw fail('Audio track reports ' + languageName(tagLanguage) + '; ' + languageName(language) + ' was requested.', {review:true});
+    if (/\babridged\b/i.test([part.tags.album,part.tags.title].join(' '))) throw fail('This is an abridged edition.', {reject:true});
+  }
   if (!namesBook(book, [t.album, t.title, path.basename(found.root), cleanName(partBase(list[0].name)), ...(found.root === completed ? [path.basename(completed)] : [])]))
     throw fail(`The files are “${t.album || cleanName(partBase(list[0].name)) || path.basename(found.root)}”, not “${book.title}”. Check the download.`, { review: true });
   // Where it goes, and the parts' new names.

@@ -53,7 +53,8 @@ function createDownloadCatalog(db) {
     // A short description, shown under a followed book on the Downloads page (2026-12-02); kept when a later record has none.
     const about = hit.description && !isPlaceholderDescription(hit.description) ? cleanDescription(hit.description, 1200) : null;
     return save({ title: hit.title, subtitle: hit.subtitle, ids: { [source]: String(hit.sourceId) }, ...(about ? { description: about } : {}),
-      authors: (hit.authors || []).filter(a => !a.role || ['author','editor'].includes(a.role)).map(a => a.name).filter(Boolean),
+      authors: (hit.authors || []).filter(a => !a.role || a.role === 'author').map(a => a.name).filter(Boolean),
+      ...((hit.authors || []).some(a => a.role === 'editor') ? {editors:hit.authors.filter(a => a.role === 'editor').map(a => a.name).filter(Boolean)} : {}),
       // Its narrators, where the catalog names any: they help pick an audiobook release (audioReleases.js, 2026-12-06).
       ...((hit.authors || []).some(a => a.role === 'narrator') ? { narrators: [...new Set((hit.authors || []).filter(a => a.role === 'narrator').map(a => a.name).filter(Boolean))].slice(0, 6) } : {}),
       isbns: [...new Set([hit.isbn13, hit.isbn10, ...(hit.isbns || [])].map(isbn13).filter(Boolean))],

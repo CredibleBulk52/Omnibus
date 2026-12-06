@@ -74,12 +74,14 @@ function rankReleases(book, results, { loose = false } = {}) {
     const unknown = rest.filter(w => !EXTRA.has(w) && !allowed.has(w) && !/^\d{1,4}$/.test(w));
     const size = Number(hit.size) || 0;
     const doubts = [];
-    if (packLabel(title, book)) doubts.push('possible multi-book release');
+    const multiBook = packLabel(title, book);
+    const seriesOnly = titled && !isbn && onlySeriesLabel(title, wanted);
+    if (multiBook) doubts.push('possible multi-book release');
     if (!format) doubts.push('format not named');
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
     if (!titled) doubts.push('title differs');
-    else if (!isbn && onlySeriesLabel(title, wanted)) doubts.push('title only as a series label');
+    else if (seriesOnly) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = reportedCount(hit.seeders);
       if (seeders == null) doubts.push('seeders not reported');
@@ -89,6 +91,9 @@ function rankReleases(book, results, { loose = false } = {}) {
     if (!size) doubts.push('size unknown');
     else if (size < MIN_SIZE) doubts.push('too small for a book');
     else if (size > MAX_SIZE) doubts.push('too large for one ebook');
+    const titleEvidence = multiBook || !titled || seriesOnly ? 'conflict'
+      : !isbn && unknown.length ? 'ambiguous'
+      : isbn || author ? 'corroborated' : 'title';
     const confident = !doubts.length;
     const english = /\b(english|eng)\b/.test(words), retail = phrase(words, 'retail');
     const identity = !titled ? (author ? 'author matches' : null) : isbn ? 'ISBN matches'
@@ -99,7 +104,7 @@ function rankReleases(book, results, { loose = false } = {}) {
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100
       + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(english) * 6 + Number(retail) * 2;
-    found.set(id, { id, title, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
+    found.set(id, { id, title, titleEvidence, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
       ...(protocol === 'torrent'
         // fewSeeders: a count was reported and it is under the least for an automatic pick; Releases hides these
         // unless asked (2026-12-02). A torrent with no count reported stays in view.
@@ -128,7 +133,7 @@ function createClients(getSetting, qbtLogin, http = axios) {
   const category = (protocol, kind = 'ebook') => bookMapping(protocol, getSetting, process.env, kind).category;
   const what = kind => (kind === 'audio' ? 'audiobook' : 'ebook');
   // query (2026-12-06): the person's own words, searched once; releases whose title differs are kept, doubted (loose).
-  async function search(book, { query = null } = {}) {
+  async function search(book, { query = null, eligible = row => row.confident } = {}) {
     const base = setting('prowlarr_url', 'PROWLARR_URL'), key = setting('prowlarr_api_key', 'PROWLARR_API_KEY');
     if (!base || !key) throw Error('Connect Prowlarr in Settings.');
     // An audiobook (book.format 'audio'): Prowlarr's audiobook category, ranked for audio (audioReleases.js).
@@ -138,11 +143,11 @@ function createClients(getSetting, qbtLogin, http = axios) {
     })).data;
     if (query) return rank(book, await find(query), { loose: true });
     const results = await find([book.title, book.authors[0]].filter(Boolean).join(' '));
-    if (!rank(book,results).some(r => r.confident)) {
+    if (!rank(book,results).some(eligible)) {
       const alternatives = [...new Set([...(audio ? [] : (book.isbns || []).slice(0,2)), book.authors.length && book.title])].filter(Boolean);
       for (const query of alternatives) {
         results.push(...await find(query));
-        if (rank(book,results).some(r => r.confident)) break;
+        if (rank(book,results).some(eligible)) break;
       }
     }
     return rank(book, results);

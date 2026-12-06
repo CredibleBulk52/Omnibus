@@ -59,6 +59,7 @@ function parseResults(provider, html, book) {
         return credit?.role === 'author' && authors.has(norm(credit.name));
       }));
     items.push({ id:provider+'-'+hash, hash, protocol:provider, format, title:label.slice(0,400), indexer:names[provider],
+      listingTitle:titles.find(matchesTitle) || editionTitles[0] || null, titleEvidence:confident ? 'corroborated' : 'ambiguous',
       confident, score:(confident ? 1100 : 90) + (4-formats.indexOf(format))*12, availability:0 });
   }
   return [...new Map(items.map(r => [r.id,r])).values()];
@@ -146,10 +147,10 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       throw error;
     }
   }
-  async function search(provider, book) {
+  async function search(provider, book, query = null) {
     if (!enabled().includes(provider)) throw Error('Unknown ebook download source.');
     const anna = provider === 'anna';
-    const q = [book.title,book.authors[0]].filter(Boolean).join(' ');
+    const q = query || [book.title,book.authors[0]].filter(Boolean).join(' ');
     const base = origin(provider);
     const { data, status = 200 } = anna ? await archivePage(base+'/search',{ q })
       : await libgenGet(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' }, 'search');

@@ -70,7 +70,7 @@ function ReleaseChoices({ rows, grab, aside, bestId, disabled }) {
     </div>
     <ul className="bks-dl-choices">{visible.map(r => { const best = r.id === bestId;
       return <li key={r.id} className={best ? 'is-best' : r.previouslyTried ? 'is-aside' : undefined}>
-      <span className="bks-dl-match">{best ? <Pill tone="need">★ Best match</Pill> : r.previouslyTried ? <Pill tone="skip">Set aside</Pill> : r.confident ? <Pill tone="ok">Good</Pill> : <Pill tone="miss">Check</Pill>}</span>
+      <span className="bks-dl-match">{best ? <Pill tone="need">{r.confident ? '★ Best match' : '★ Best candidate'}</Pill> : r.decision === 'other' ? <Pill tone="skip">Other result</Pill> : r.previouslyTried ? <Pill tone="skip">Set aside</Pill> : r.confident ? <Pill tone="ok">Good</Pill> : <Pill tone="miss">Check</Pill>}</span>
       <div className="bks-dl-release-main">
         <strong>{r.title}</strong>
         <small className="bks-dl-source">{[r.indexer || directName[r.protocol], methodName[r.protocol] && (methodName[r.protocol] + (['torrent','usenet'].includes(r.protocol) ? ' to ' + clientName(r.protocol) : '')), r.languageName].filter(Boolean).join(' · ')}</small>
@@ -236,10 +236,11 @@ export default function BookDownloads() {
   }
   // Not this one / Put back (2026-12-06): the release is set aside for this book, or put back; the list is read again.
   async function aside(book, release, on) {
+    const current = sequence.current;
     setError('');
     try {
       await getJson(api + '/' + book.id + '/releases/' + encodeURIComponent(release) + '/aside', { method: on ? 'POST' : 'DELETE' });
-      setPicker(p => (p?.book.id === book.id && p.rows ? { ...p, rows: p.rows.map(r => (r.id === release ? { ...r, previouslyTried: on } : r)) } : p));
+      if (sequence.current === current) await openPicker(book,picker?.language,picker?.q);
     } catch (err) { setError(err.message); }
   }
   async function act(book, action, release, browserChoice) {
@@ -331,14 +332,16 @@ export default function BookDownloads() {
         // torrents with too few seeders; and releases set aside or tried before (2026-12-06). PDFs stand after the other formats.
         const other = picker.rows.filter(r => r.otherLanguage), thin = picker.rows.filter(r => r.fewSeeders && !r.otherLanguage);
         const tried = picker.rows.filter(r => r.previouslyTried && !r.otherLanguage && !r.fewSeeders);
-        const hidden = other.length + thin.length + tried.length, count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-        const inView = picker.showOther ? picker.rows : picker.rows.filter(r => !r.otherLanguage && !r.fewSeeders && !r.previouslyTried);
+        const unrelated = picker.rows.filter(r => r.decision === 'other' && !r.otherLanguage && !r.fewSeeders && !r.previouslyTried);
+        const hidden = other.length + thin.length + tried.length + unrelated.length, count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+        const inView = picker.showOther ? picker.rows : picker.rows.filter(r => r.decision !== 'other' && !r.otherLanguage && !r.fewSeeders && !r.previouslyTried);
         const shown = inView;
         // Best match: the release Omnibus would grab on its own (the server's order; confident, in the language, not set aside).
-        const bestId = picker.rows.find(r => r.confident && !r.otherLanguage && !r.fewSeeders && !r.previouslyTried)?.id || null;
-        const what = [other.length && count(other.length, 'release', 'releases') + ' not in ' + languageLabel(picker.language, picker.info),
+        const bestId = picker.rows.find(r => r.recommended)?.id || null;
+        const what = [unrelated.length && count(unrelated.length, 'other result', 'other results') + ' (different title, volume or set)', other.length && count(other.length, 'release', 'releases') + ' not in ' + languageLabel(picker.language, picker.info),
           thin.length && count(thin.length, 'torrent', 'torrents') + ' with few seeders', tried.length && count(tried.length, 'release', 'releases') + ' set aside or tried before'].filter(Boolean).join(', ');
         return <>
+          {shown.length > 0 && !bestId && <p className="bks-muted">No reliable match. Review the available releases.</p>}
           {!shown.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : other.length && !thin.length && !tried.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : hidden ? 'No releases in view' : "No matching releases"} /> :
             <ReleaseChoices key={book.id + '|' + (picker.q || '')} rows={shown} bestId={bestId} grab={id => act(book, 'grab', id)} aside={(id, on) => aside(book, id, on)} disabled={working} />}
           {/* The bookseller's second opinion on the releases (2026-12-05, round 3; admins; advice only): torrent and Usenet releases. */}
