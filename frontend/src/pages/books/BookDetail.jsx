@@ -147,7 +147,6 @@ function BookPage({ id, toolsOpen }) {
     try {
       if (player?.session?.book?.id === id) await player.startOver();
       else await getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/listening`, { method: 'DELETE' });
-      setNotice('Listening progress reset: the audiobook starts from the beginning.');
       refresh();
     } catch (err) { setError(err.message); }
     setMarking(false);
