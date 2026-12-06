@@ -319,3 +319,12 @@ test('follow-up questions, and the real world behind a book, spoiler light (2026
   assert.match(sys, /real history the novel has not reached yet is a spoiler too/);
   assert.match(sys, /goes in follow_ups/);
 });
+
+test('who is this: no link to the book being read; follow-ups are always asked for (2026-12-06)', async () => {
+  const { B } = setup();
+  calls = []; script = [toolUse('respond', { answer: 'Hm.', follow_ups: ['More'], refs: [{ type: 'book', id: 'd1' }, { type: 'book', id: 'd2' }] })];
+  const out = await B.converse({ messages: [{ role: 'user', content: 'Who is this?' }], context: { page: 'reader', bookId: 'd1' }, userId: 'ann' });
+  assert.deepEqual(out.reply.refs.map(r => r.id), ['d2']);
+  assert.deepEqual(calls[0].body.tools.find(t => t.name === 'respond').input_schema.required, ['answer', 'follow_ups']);
+  assert.match(calls[0].body.system[0].text, /never retell the page the reader has just read/);
+});

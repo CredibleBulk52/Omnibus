@@ -228,7 +228,7 @@ function createBookseller(deps) {
   const HAND_OFF = { name: 'hand_off', description: 'Pass the question to Long Answers: a whole author or series explained, a detailed comparison, a reading path across many books.',
     input_schema: { type: 'object', additionalProperties: false, required: ['reason'], properties: { reason: { type: 'string' } } } };
   const RESPOND = { name: 'respond', description: 'Your final answer to the reader. Always end with this.',
-    input_schema: { type: 'object', additionalProperties: false, required: ['answer'], properties: {
+    input_schema: { type: 'object', additionalProperties: false, required: ['answer', 'follow_ups'], properties: {
       answer: { type: 'string', description: 'The answer, in character, as plain prose (no ids, keys, links or headings).' },
       follow_ups: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Two or three short follow-up questions the reader might tap next, in the reader\'s words (under 10 words each), specific to what you just said: deeper on the person, the history, the story behind it, related stories. Shown as buttons under your answer. Never a spoiler in them. Empty after a how-to tour, a list you built, or when nothing natural follows.' },
       refs: { type: 'array', maxItems: 12, description: 'Library items named in the answer, from the tools or the PAGE line.', items: { type: 'object', additionalProperties: false, required: ['type', 'id'],
@@ -660,6 +660,8 @@ function createBookseller(deps) {
       const row = type === 'book' ? q.book.get(id) : type === 'series' ? q.series.get(id) : type === 'author' ? q.person.get(id) : null;
       if (!row) continue;
       seenRef.add(`${type}:${id}`);
+      // The book open in the reader or the player is no link worth showing (2026-12-06).
+      if (type === 'book' && ['reader', 'listen'].includes(String(context?.page || '')) && id === String(context?.bookId || '')) continue;
       refs.push({ type, id, label: type === 'book' ? row.title : row.name, url: type === 'book' ? `/books/book/${encodeURIComponent(id)}` : type === 'series' ? `/books/series/${encodeURIComponent(id)}` : `/books/author/${encodeURIComponent(id)}` });
     }
     const picks = [...new Set((Array.isArray(final.picks) ? final.picks : []).map(String))].map(k => st.picks.get(k)).filter(Boolean).slice(0, 6);

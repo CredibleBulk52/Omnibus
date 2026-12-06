@@ -537,7 +537,7 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
             chapters: { type: 'array', maxItems: 30, description: 'story: the crossover\'s issues in reading order', items: { type: 'object', properties: {
               series_name: { type: 'string' }, volume_year: { type: 'integer' }, issue: { type: 'string' }, book_id: { type: 'string' } } } } }, required: ['type'] } } },
           required: ['name'] } },
-      required: ['answer'] } },
+      required: ['answer', 'follow_ups'] } },
   ];
 
   // ── Lookup helpers ──────────────────────────────────────────────
