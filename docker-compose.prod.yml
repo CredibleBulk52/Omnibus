@@ -10,8 +10,9 @@ services:
       - path: .env
         required: false
     environment:
-      # The drive Settings > Folders browses (mounted read-only at /host below).
-      HOST_ROOT: "${HOST_ROOT:-D:/}"
+      # The folder Settings > Folders browses (mounted read-only at /host below). Unset, an empty ./host folder beside
+      # this file is used, so a new install starts on any system; on Windows set HOST_ROOT=D:/ (in .env) to browse drive D:.
+      HOST_ROOT: "${HOST_ROOT:-./host}"
     volumes:
       - omnibus-data:/appdata
       # Nightly database backups land here on the host (see BACKUP.md)
@@ -32,11 +33,9 @@ services:
       # Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md): set AUDIOBOOKS_HOST_PATH in .env (D:\AudioBooks). Read-only until
       # the audiobook organiser (a later stage, off by default) is turned on.
       - "${AUDIOBOOKS_HOST_PATH:-./audiobooks}:/audiobooks:ro"
-      # The whole drive, read-only, so Settings > Folders can browse it and choose each folder.
-      - type: bind
-        source: "${HOST_ROOT:-D:/}"
-        target: /host
-        read_only: true
+      # The drive (HOST_ROOT), read-only, so Settings > Folders can browse it and choose each folder. Short syntax, so
+      # Docker makes ./host when it is missing.
+      - "${HOST_ROOT:-./host}:/host:ro"
     networks:
       - omnibus-net
     restart: unless-stopped
