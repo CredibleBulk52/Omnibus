@@ -18,7 +18,7 @@ export default function BookRequests() {
   return <>
     {error && <BkError>{error}</BkError>}
     <ul className="bks-dl-list">{list.map(r => <li key={r.id}><div className="bks-dl-row">
-      <div className="bks-dl-copy"><strong>{r.title}</strong>
+      <div className="bks-dl-copy"><strong>{r.title}{r.format && <span className="bks-dl-format bks-dl-format-audio">{r.format === 'audio' ? 'Audiobook' : 'Ebook'}</span>}</strong>
         <small>{[r.author, r.series && `${r.series}${r.position ? ` #${r.position}` : ''}`, r.user && `asked by ${r.user}`, when(r.created_at)].filter(Boolean).join(' · ')}</small>
         <p>{r.status === 'open' ? 'Open' : r.status === 'done' ? `Done ${when(r.handled_at)}` : `Dismissed ${when(r.handled_at)}`}{r.admin_note ? ` · ${r.admin_note}` : ''}</p>
         {r.status === 'open' && <input className="bks-dl-log-search" placeholder="Note for the reader (optional)" aria-label={`Note for the reader about ${r.title}`} value={notes[r.id] || ''}

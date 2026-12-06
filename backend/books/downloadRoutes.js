@@ -41,7 +41,7 @@ function cache() {
 
 function registerBookDownloads({ app, db, access, logAccess = access, metadata, getSetting, qbtLogin, scanner, getRoot, logger = null,
   clients = createClients(getSetting, qbtLogin), resolvePath = (protocol, file, kind) => completedPath(protocol, file, process.env, getSetting, kind),
-  getAudioRoot = () => null, audioScanner = null,
+  getAudioRoot = () => null, audioScanner = null, requireAuth = null, mayDownload = () => false,
   direct = createDirect({ db, getSetting }), startWorker = true,
   reviewRoot = path.join(path.dirname(process.env.DB_PATH || '/appdata/omnibus.db'),'ebook-import-review') }) {
   db.exec(`
@@ -697,7 +697,53 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     if (row) await clearReview(row.id);
     return { ok: true };
   }));
-  return { tick, monitor };
+  // ── A book the library has, wanted in the format it lacks (2026-12-06, user: on a book page "replace the read or
+  // listen button with download or request"; also the hover cards, Top Shelf and the book club). The library book
+  // becomes a work (its ids, ISBNs, series), wanted as the ebook or the audiobook, with the book page as its reason.
+  const libraryBook = id => {
+    const b = db.prepare('SELECT id, title, subtitle, isbn, first_published, year, language FROM books WHERE id=?').get(String(id));
+    if (!b) throw fault('Book not found.', 404);
+    const authors = db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id=c.person_id WHERE c.book_id=? AND c.role IN ('author','editor') ORDER BY c.role='editor', c.position`).all(b.id).map(r => r.name);
+    const ids = {}, isbns = new Set([b.isbn].map(isbn13).filter(Boolean));
+    for (const r of db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id=?').all(b.id)) {
+      if (['hardcover', 'google'].includes(r.scheme)) ids[r.scheme] = String(r.value);
+      else if (r.scheme === 'isbn' && isbn13(r.value)) isbns.add(isbn13(r.value));
+    }
+    const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id=e.series_id WHERE e.book_id=? ORDER BY e.main DESC LIMIT 1').get(b.id);
+    const work = catalog.put({ title: b.title, subtitle: b.subtitle || null, authors, ids: { ...ids, library: b.id }, isbns: [...isbns], year: b.first_published || b.year || null,
+      ...(b.language ? { language: b.language } : {}), ...(series ? { series: [series.name], ...(series.position != null && Number.isFinite(Number(series.position)) ? { seriesPositions: { [series.name]: Number(series.position) } } : {}) } : {}) });
+    return { book: b, work };
+  };
+  function wantLibrary(bookId, format) {
+    if (!['ebook', 'audio'].includes(format)) throw fault('Choose ebook or audiobook.', 400);
+    const { book, work } = libraryBook(bookId);
+    const wanted = format === 'audio' ? asAudio(work) : work;
+    if (db.prepare(`SELECT 1 FROM book_copies WHERE book_id=? AND kind=?`).get(book.id, format === 'audio' ? 'audio' : 'ebook')) throw fault(format === 'audio' ? 'This audiobook is already in your library.' : 'This ebook is already in your library.');
+    add(wanted, 'library:' + book.id, 'From the book page');
+    // Searched at once.
+    db.prepare("UPDATE book_download_wanted SET due=0 WHERE id=? AND status IN ('wanted','review')").run(wanted.id);
+    return { ok: true, id: wanted.id };
+  }
+  app.post(api + '/library/:bookId/want', access, handle(req => wantLibrary(req.params.bookId, String(req.body?.format || ''))));
+  // Where a book's missing formats stand, for its page: the request on Wanted (status, progress), or this reader's own
+  // request to an admin. → { ebook: { status, message, progress } | { requested: true } | null, audio: … }
+  if (requireAuth) app.get('/api/bookshelf/books/:id/getting', requireAuth, handle(req => {
+    const id = String(req.params.id), out = { ebook: null, audio: null, canDownload: !!mayDownload(req) };
+    for (const w of db.prepare(`SELECT w.id, w.status, w.message, w.progress, w.book FROM book_download_reasons r JOIN book_download_wanted w ON w.id=r.work
+        WHERE r.origin=? AND w.status <> 'imported'`).all('library:' + id)) {
+      const f = isAudioId(w.id) ? 'audio' : 'ebook';
+      out[f] = { status: w.status, message: w.message, progress: w.progress || 0 };
+    }
+    try {
+      const user = String(req.user?.sub || req.user?.id || '');
+      for (const r of db.prepare("SELECT format FROM book_requests WHERE user_id=? AND book_id=? AND status='open'").all(user, id)) {
+        const f = r.format === 'audio' ? 'audio' : 'ebook';
+        out[f] ||= { requested: true };
+      }
+    } catch { /* no requests table yet */ }
+    return out;
+  }));
+  return { tick, monitor, wantLibrary };
 }
 module.exports = { registerBookDownloads };
 

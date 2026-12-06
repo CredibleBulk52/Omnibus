@@ -4,6 +4,7 @@ import ReadButton, { canReadBook } from '../reader/ReadButton';
 import NightstandButton from '../shelf/NightstandButton';
 import NominateButton from '../club/NominateButton';
 import ListenButton, { canListenBook } from '../reader/ListenButton';
+import GetFormat from '../reader/GetFormat';
 import { SHELVES_CHANGED } from '../shelf/AddToShelf';
 import { BookCover } from '../BookCard';
 import { Bookcase } from '../shelves';
@@ -63,7 +64,8 @@ export function SpotlightReading({ entry, awards = [] }) {
   return <>
     {(canReadBook(metadata) || canListenBook(metadata) || shelves?.shelves?.some(s => s.kind === 'nightstand')) && <div className="hr-book-actions">
       <div className="bks-read-row">
-        {canReadBook(metadata) ? <ReadButton book={volume}><ListenButton book={{ ...metadata, id: volume.id }} /></ReadButton> : <ListenButton book={{ ...metadata, id: volume.id }} />}
+        {canReadBook(metadata) ? <ReadButton book={volume}>{canListenBook(metadata) ? <ListenButton book={{ ...metadata, id: volume.id }} /> : <GetFormat book={volume} format="audio" />}</ReadButton>
+          : <><ListenButton book={{ ...metadata, id: volume.id }} /><GetFormat book={volume} format="ebook" /></>}
         {secondary}</div>
     </div>}
     <p className="hr-synopsis">{text || (summary === null ? 'Loading synopsis…' : 'No synopsis in your library yet.')}</p>

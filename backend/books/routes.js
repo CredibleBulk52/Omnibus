@@ -58,7 +58,8 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   require('./readerRoutes').registerReaderRoutes({ app, db, requireAuth, getRoot, logger });
   // The audiobook player (listenRoutes.js, 2026-12-06): the listener's place and the parts, streamed.
   require('./listenRoutes').registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger });
-  const downloads = require('./downloadRoutes').registerBookDownloads({ app, db, metadata, scanner, getRoot, getSetting, logger, getAudioRoot, audioScanner,
+  const downloads = require('./downloadRoutes').registerBookDownloads({ app, db, metadata, scanner, getRoot, getSetting, logger, getAudioRoot, audioScanner, requireAuth,
+    mayDownload: req => (deps.mayDownload ? deps.mayDownload(req.user) : req.user?.role === 'admin' || getSetting('download_manager_admin_only') !== 'true'),
     access: deps.requireDownloadAccess || requireAdmin, logAccess: requireAdmin, qbtLogin: deps.qbtLogin });
   const coverDir = path.join(dbDir, 'book-covers');
   const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
@@ -118,7 +119,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const classifier = require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName });
   // The post-processor classifies each new import once, after the enricher (cutover step 3, 2026-12-02).
   metadata.useClassifier(classifier);
-  const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, logger });
+  const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, wantLibrary: downloads?.wantLibrary || null, logger });
   require('./shelfRoutes').registerShelfRoutes({ app, db, requireAuth, cardsFor, logger, monitor: downloads?.monitor || null, canDownload, requests });
   // The book club (club.js, 2026-12-05; claude/BOOKS_CLUB_PLAN.md): the pool, the wheel or a vote, meetings.
   const club = require('./club').registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, canDownload, logger });

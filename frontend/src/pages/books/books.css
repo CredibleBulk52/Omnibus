@@ -1358,3 +1358,7 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 .bks-audio-find input { min-height: 36px; }
 .bks-audio-find ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .bks-audio-err { color: var(--bk-danger); }
+
+/* Download or Request in place of Read or Listen (2026-12-06; reader/GetFormat.jsx). */
+.bks-get-state { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px dashed var(--bk-line-strong); border-radius: 6px; color: var(--bk-soft); font-size: .92rem; }
+.bks-get-error { color: var(--bk-danger, #e07a6a); font-size: .85rem; }

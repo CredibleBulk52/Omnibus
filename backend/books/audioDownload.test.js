@@ -128,3 +128,39 @@ test('wanted as an audiobook: searched, sent, filed, read and attached to the eb
   const [again] = await call('/find?q=Project');
   assert.equal(again.ownedAudio, 'bk_phm');
 });
+
+test('a library book\'s missing format: Download (Wanted at once) or Request; the book page sees where it stands', async t => {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`INSERT INTO books (id, title, sort_title, isbn) VALUES ('bk_m', 'The Martian', 'martian', '9780553418026');
+    INSERT INTO book_people (id, name) VALUES ('p_aw', 'Andy Weir'); INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('bk_m', 'p_aw', 'author', 0);
+    INSERT INTO book_copies (id, book_id, kind, format, path) VALUES ('c_e', 'bk_m', 'ebook', 'epub', '/books/m.epub');`);
+  const app = express(); app.use(express.json());
+  app.use((req, res, next) => { req.user = { sub: req.headers['x-user'] || 'ann', role: req.headers['x-user'] === 'bob' ? 'user' : 'admin' }; next(); });
+  const pass = (q, s, n) => n();
+  const dl = registerBookDownloads({ app, db, startWorker: false, access: pass, requireAuth: pass, mayDownload: req => req.user.role === 'admin', reviewRoot: os.tmpdir(),
+    metadata: { lookup: { sources: { hardcover: {} } }, afterScan: () => {} }, scanner: { scan: async () => {} }, getRoot: () => '/books',
+    clients: { search: async () => [], prepare: async () => {} } });
+  require('./bookRequests').registerBookRequests({ app, db, requireAuth: pass, requireAdmin: pass, wantLibrary: dl.wantLibrary });
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
+  const call = async (url, method = 'GET', data, user = 'ann', status = 200) => {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + url, { method, headers: { 'x-user': user, ...(data ? { 'Content-Type': 'application/json' } : {}) }, body: data && JSON.stringify(data) });
+    assert.equal(res.status, status); return res.json();
+  };
+  assert.deepEqual(await call('/api/bookshelf/books/bk_m/getting'), { ebook: null, audio: null, canDownload: true });
+  await call('/api/book-downloads/library/bk_m/want', 'POST', { format: 'ebook' }, 'ann', 409);   // the ebook is there
+  const { id } = await call('/api/book-downloads/library/bk_m/want', 'POST', { format: 'audio' });
+  assert.match(id, /~audio$/);
+  const row = db.prepare('SELECT * FROM book_download_wanted WHERE id = ?').get(id);
+  assert.deepEqual([row.status, row.due, JSON.parse(row.book).isbns, JSON.parse(row.book).format], ['wanted', 0, ['9780553418026'], 'audio']);
+  assert.equal((await call('/api/bookshelf/books/bk_m/getting')).audio.status, 'wanted');
+  // A reader who may not download: Request; the admin's Get wants it from the book.
+  assert.equal((await call('/api/bookshelf/books/bk_m/getting', 'GET', null, 'bob')).canDownload, false);
+  db.exec('DELETE FROM book_download_wanted; DELETE FROM book_download_reasons');
+  await call('/api/bookshelf/requests', 'POST', { bookId: 'bk_m', format: 'audio' }, 'bob');
+  assert.equal((await call('/api/bookshelf/requests', 'POST', { bookId: 'bk_m', format: 'audio' }, 'bob')).already, true);
+  assert.deepEqual((await call('/api/bookshelf/books/bk_m/getting', 'GET', null, 'bob')).audio, { requested: true });
+  const [req] = (await call('/api/admin/bookshelf/requests')).requests;
+  assert.deepEqual([req.title, req.author, req.format, req.canGet], ['The Martian', 'Andy Weir', 'audio', true]);
+  await call(`/api/admin/bookshelf/requests/${req.id}/get`, 'POST', {});
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_download_wanted WHERE id LIKE '%~audio'").get().n, 1);
+});

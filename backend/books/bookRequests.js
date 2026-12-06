@@ -6,11 +6,15 @@
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const clip = (v, n) => (v == null ? null : String(v).trim().slice(0, n) || null);
 
-function registerBookRequests({ app, db, requireAuth, requireAdmin, monitor = null, logger = null }) {
+function registerBookRequests({ app, db, requireAuth, requireAdmin, monitor = null, wantLibrary = null, logger = null }) {
   db.exec(`CREATE TABLE IF NOT EXISTS book_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, title TEXT NOT NULL, author TEXT, series TEXT, position TEXT,
     follow_id TEXT, work TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'open', admin_note TEXT,
     created_at TEXT DEFAULT (datetime('now')), handled_at TEXT)`);
+  // A library book's missing format (2026-12-06): the book and 'ebook' or 'audio'. Get wants it from the book itself.
+  const rcols = new Set(db.prepare('PRAGMA table_info(book_requests)').all().map(c => c.name));
+  if (!rcols.has('book_id')) db.exec('ALTER TABLE book_requests ADD COLUMN book_id TEXT');
+  if (!rcols.has('format')) db.exec('ALTER TABLE book_requests ADD COLUMN format TEXT');
   const userOf = req => { const u = String(req.user?.sub || req.user?.id || ''); if (!u) throw fail('Sign in again.', 401); return u; };
   const send = fn => async (req, res) => {
     try { res.set('Cache-Control', 'no-store').json(await fn(req)); }
@@ -21,12 +25,19 @@ function registerBookRequests({ app, db, requireAuth, requireAdmin, monitor = nu
   // Ask for a book. body: { title, author, series, position, followId, work, note }
   app.post('/api/bookshelf/requests', requireAuth, send(req => {
     const user = userOf(req), b = req.body || {};
-    const title = clip(b.title, 300);
+    // A library book's missing format: its title and author from the book itself.
+    const bookId = clip(b.bookId, 80), format = ['ebook', 'audio'].includes(b.format) ? b.format : null;
+    const lib = bookId ? db.prepare('SELECT id, title FROM books WHERE id = ?').get(bookId) : null;
+    if (bookId && !lib) throw fail('Book not found', 404);
+    const title = lib ? lib.title : clip(b.title, 300);
     if (!title) throw fail('Which book? A title is needed.');
-    const open = db.prepare("SELECT id FROM book_requests WHERE user_id = ? AND status = 'open' AND lower(title) = lower(?) AND COALESCE(series, '') = COALESCE(?, '')").get(user, title, clip(b.series, 200));
+    const open = lib ? db.prepare("SELECT id FROM book_requests WHERE user_id = ? AND status = 'open' AND book_id = ? AND COALESCE(format, '') = COALESCE(?, '')").get(user, lib.id, format)
+      : db.prepare("SELECT id FROM book_requests WHERE user_id = ? AND status = 'open' AND lower(title) = lower(?) AND COALESCE(series, '') = COALESCE(?, '')").get(user, title, clip(b.series, 200));
     if (open) return { ok: true, id: open.id, already: true };
-    const id = db.prepare('INSERT INTO book_requests (user_id, title, author, series, position, follow_id, work, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(user, title, clip(b.author, 200), clip(b.series, 200), clip(b.position, 20), clip(b.followId, 80), clip(b.work, 200), clip(b.note, 1000)).lastInsertRowid;
+    const author = lib ? db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role = 'author' ORDER BY c.position LIMIT 1`).get(lib.id)?.name || null : clip(b.author, 200);
+    const id = db.prepare('INSERT INTO book_requests (user_id, title, author, series, position, follow_id, work, note, book_id, format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(user, title, author, clip(b.series, 200), clip(b.position, 20), clip(b.followId, 80), clip(b.work, 200),
+        clip(b.note, 1000) || (lib && format ? (format === 'audio' ? 'The audiobook (the library has the ebook)' : 'The ebook (the library has the audiobook)') : null), lib?.id || null, format).lastInsertRowid;
     logger?.info?.('books-requests', `Book requested: ${title}`, { user: nameOf(user) });
     return { ok: true, id: Number(id) };
   }));
@@ -35,7 +46,7 @@ function registerBookRequests({ app, db, requireAuth, requireAdmin, monitor = nu
   })));
   // The admin's list: open ones first.
   app.get('/api/admin/bookshelf/requests', requireAdmin, send(() => ({
-    requests: db.prepare("SELECT * FROM book_requests ORDER BY status = 'open' DESC, id DESC LIMIT 500").all().map(r => ({ ...r, user: nameOf(r.user_id), canGet: !!(monitor && r.follow_id && r.work) })),
+    requests: db.prepare("SELECT * FROM book_requests ORDER BY status = 'open' DESC, id DESC LIMIT 500").all().map(r => ({ ...r, user: nameOf(r.user_id), canGet: !!((monitor && r.follow_id && r.work) || (wantLibrary && r.book_id && r.format)) })),
   })));
   app.put('/api/admin/bookshelf/requests/:id', requireAdmin, send(req => {
     const status = String(req.body?.status || '');
@@ -49,8 +60,9 @@ function registerBookRequests({ app, db, requireAuth, requireAdmin, monitor = nu
   app.post('/api/admin/bookshelf/requests/:id/get', requireAdmin, send(req => {
     const r = db.prepare('SELECT * FROM book_requests WHERE id = ?').get(Number(req.params.id));
     if (!r) throw fail('Request not found', 404);
-    if (!monitor || !r.follow_id || !r.work) throw fail('This book is not in a followed series: find it under Downloads › Find a book.');
-    monitor.fillOne(r.follow_id, r.work);
+    if (wantLibrary && r.book_id && r.format) wantLibrary(r.book_id, r.format);
+    else if (!monitor || !r.follow_id || !r.work) throw fail('This book is not in a followed series: find it under Downloads › Find a book.');
+    else monitor.fillOne(r.follow_id, r.work);
     db.prepare("UPDATE book_requests SET status = 'done', admin_note = COALESCE(admin_note, 'Added to Wanted.'), handled_at = datetime('now') WHERE id = ?").run(r.id);
     return { ok: true };
   }));

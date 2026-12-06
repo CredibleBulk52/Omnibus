@@ -21,6 +21,7 @@ import WantNext from './shelf/WantNext';
 import { setFinished } from './shelf/readState';
 
 import ReadButton, { canReadBook } from './reader/ReadButton';
+import GetFormat from './reader/GetFormat';
 import { useAudioPlayer } from '../../audio/AudioPlayer';
 
 // Listen, or Continue listening with how far (the listener's place, readerRoutes.js /mine, 2026-12-06).
@@ -209,9 +210,10 @@ function BookPage({ id, toolsOpen }) {
               )}
               {/* Read and Listen first; the Nightstand and the book club second (user, 2026-12-05). */}
               <div className="bks-read-row">
-                {readable && <ReadButton book={book} revision={revision}><ListenButton book={book} label={listenLabel(mine)} /></ReadButton>}
-                {!readable && <ListenButton book={book} label={listenLabel(mine)} />}
-                <div className={`bks-read-secondary${readable || canListenBook(book) ? '' : ' is-alone'}`}>
+                {/* A missing format: Download or Request where Read or Listen would be (2026-12-06). */}
+                {readable ? <ReadButton book={book} revision={revision}>{canListenBook(book) ? <ListenButton book={book} label={listenLabel(mine)} /> : <GetFormat book={book} format="audio" />}</ReadButton>
+                  : <>{canListenBook(book) && <ListenButton book={book} label={listenLabel(mine)} />}<GetFormat book={book} format="ebook" /></>}
+                <div className="bks-read-secondary">
                   <NightstandButton bookId={book.id} info={onShelves} onChanged={loadShelves} />
                   <NominateButton bookId={book.id} title={book.title} />
                 </div>

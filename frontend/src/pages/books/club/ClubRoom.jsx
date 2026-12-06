@@ -1,4 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import GetFormat from '../reader/GetFormat';
+import ListenButton, { AUDIO } from '../reader/ListenButton';
 import { Link } from 'react-router-dom';
 import { getJson, authorLine } from '../booksApi';
 import { BookCover } from '../BookCard';
@@ -6,6 +8,7 @@ import { clothFor } from '../cloth';
 import { BookTile } from '../discover/discoverParts';
 import { Stars, RateRead, Questions } from './ClubReading';
 import { clubSend, METHOD, isLink, localInput, when, fromNow, roman, placeOf } from './clubCore';
+const READABLE = ['epub', 'azw3', 'mobi', 'pdf'];   // the formats the reader opens
 
 // ─── The Club Room (2026-12-05; user picked direction A of the redesign canvas, claude/CLUB_ACROSS_SIDES.md) ───
 // The night reading room made literal: a cloth banner with a brass ticket for the next gathering; the club's read open
@@ -163,7 +166,13 @@ export function Lectern({ read, next, progress, me, host, room, onOpen, onAct })
         {e.type === 'wanted' && <p className="bkr-paper-note">Not in the library yet — <button type="button" className="bkr-link" onClick={() => onOpen(e.wanted)}>get or request it</button></p>}
         {e.unavailable && <p className="bkr-paper-note">{e.type === 'comic' ? 'Not in your Comics libraries.' : 'Not in your libraries.'} Ask a host.</p>}
         <div className="bkr-read-actions">
-          {e.type === 'book' && !e.unavailable && e.book.formats?.length > 0 && <Link className="bkr-read-btn" to={`/books/read/${encodeURIComponent(e.book.id)}`}>{pct && pct < 100 ? `Continue · ${pct}%` : 'Read'}</Link>}
+          {/* Read and Listen for the formats the library has; Download or Request for the other (2026-12-06). */}
+          {e.type === 'book' && !e.unavailable && (fm => <>
+            {fm.some(f => READABLE.includes(f)) && <Link className="bkr-read-btn" to={`/books/read/${encodeURIComponent(e.book.id)}`}>{pct && pct < 100 ? `Continue · ${pct}%` : 'Read'}</Link>}
+            {fm.some(f => AUDIO.includes(f)) && <ListenButton book={{ id: e.book.id, listenable: true }} className="bkr-read-btn" />}
+            {!fm.some(f => READABLE.includes(f)) && <GetFormat book={e.book} format="ebook" className="bkr-ink-btn" />}
+            {!fm.some(f => AUDIO.includes(f)) && <GetFormat book={e.book} format="audio" className="bkr-ink-btn" />}
+          </>)((e.book.formats || []).map(f => String(f).toLowerCase()))}
           {e.type === 'comic' && !e.unavailable && <Link className="bkr-read-btn" to={e.comic.link}>{pct && pct < 100 ? `Continue · ${mine.issues}` : 'Open in Comics'}</Link>}
           {host && <>
             {read.status === 'current' && <button type="button" className="bkr-ink-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}

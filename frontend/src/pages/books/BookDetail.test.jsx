@@ -146,7 +146,8 @@ test('the book page has the Nightstand beside Read and names the reader\'s own s
     await act(async () => root.render(<MemoryRouter initialEntries={['/books/book/gate']}><Routes><Route path="/books/book/:id" element={<BookDetail />} /></Routes></MemoryRouter>));
     await act(async () => {});
     const row = host.querySelector('.bks-read-row');
-    expect([...row.querySelectorAll('button, a')].map(e => e.textContent).slice(0, 2)).toEqual(['Read', '✓ On your Nightstand']);
+    // An ebook only: Request audiobook where Listen would be (2026-12-06), then the Nightstand.
+    expect([...row.querySelectorAll('button, a')].map(e => e.textContent).slice(0, 3)).toEqual(['Read', 'Request audiobook', '✓ On your Nightstand']);
     expect([...host.querySelectorAll('.bks-on-shelves a')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([['My Nightstand', '/books/shelves/ns1'], ['Climbing', '/books/shelves/sh2']]);
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

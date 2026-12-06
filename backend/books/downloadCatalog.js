@@ -62,6 +62,8 @@ function createDownloadCatalog(db) {
       ...(series.length ? {series:series.map(x => x.name || x)} : {}),
       ...(numbered.length ? {seriesPositions:Object.fromEntries(numbered.map(x => [x.name,Number(x.position)]))} : {}) });
   }
-  return { get, record };
+  // A book the library has, as a work to download in another format (2026-12-06): its own ids, ISBNs and series.
+  const put = input => save({ ids: {}, isbns: [], authors: [], ...input });
+  return { get, record, put };
 }
 module.exports = { createDownloadCatalog };

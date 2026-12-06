@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { booksLayer } from './BookMenu';
 import BookMenu from './BookMenu';
 import ListenButton from '../reader/ListenButton';
+import GetFormat from '../reader/GetFormat';
 import { peekCard, knownCard, duration } from './peekData';
 import './bookPeek.css';
 
@@ -80,8 +81,11 @@ function Card({ id, title, anchor, onEnter, onLeave, onClose, onHold }) {
         </p>}
         {p && !p.finished && p.fraction > 0 && <div className="bks-peek-bar" aria-hidden="true"><i style={{ width: `${Math.round(p.fraction * 100)}%` }} /></div>}
         <div className="bks-peek-actions">
+          {/* What the library has first (Read, Listen); Download or Request for the other format (2026-12-06). */}
           {c.readable && <button type="button" className="bks-btn bks-btn-primary" onClick={() => { onClose(); navigate(`/books/read/${encodeURIComponent(id)}`); }}>{readLabel}</button>}
-          <ListenButton book={{ id, listenable: !!c.listenable }} className="bks-btn bks-btn-primary" onGo={onClose} />
+          {c.listenable && <ListenButton book={{ id, listenable: true }} className="bks-btn bks-btn-primary" onGo={onClose} />}
+          {!c.readable && <GetFormat book={{ id }} format="ebook" className="bks-btn" />}
+          {!c.listenable && <GetFormat book={{ id }} format="audio" className="bks-btn" />}
           {/* The rest in the ⋮ menu, as on the thumbnail (user, 2026-12-05): Nightstand, shelves, the book club, read marks. */}
           <BookMenu book={{ id, title: c?.title || title }} finished={!!p?.finished} inline onHold={onHold} />
         </div>
