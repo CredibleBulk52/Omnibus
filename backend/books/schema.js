@@ -258,6 +258,17 @@ function initBooksSchema(db) {
     ['ai_version', 'INTEGER'],                         // enricher.js REVIEW_VERSION of its last review (older: backlog again, on a click)
     ['narrators', 'TEXT'],                             // JSON [name]: the catalog's narrators, for an audio copy whose files name none (2026-12-06)
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
+  // A book that is only an audiobook is in the library for its kind (libraries.js assignLibraries). When its kind or its
+  // pinned library changes (a lookup, the classifier, an edit, a pin), it moves at once, not at the next read of the
+  // audiobook folder (2026-12-06, user). The same rule: the pinned library, else the one for its kind, else none.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS books_audio_only_library AFTER UPDATE OF kind, library_pin ON books
+    WHEN (NEW.kind IS NOT OLD.kind OR NEW.library_pin IS NOT OLD.library_pin)
+      AND EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id = NEW.id AND c.kind = 'audio')
+      AND NOT EXISTS (SELECT 1 FROM book_copies c WHERE c.book_id = NEW.id AND c.kind <> 'audio')
+    BEGIN
+      UPDATE books SET library_id = COALESCE((SELECT id FROM book_libraries WHERE id = NEW.library_pin),
+        (SELECT id FROM book_libraries WHERE kind = NEW.kind ORDER BY position, name LIMIT 1)) WHERE id = NEW.id;
+    END`);
   // A book in several series (series.js, 2026-11-27): main = 1 for the one it is filed under, 0 for the others.
   const ecols = new Set(db.prepare('PRAGMA table_info(book_series_entries)').all().map(c => c.name));
   if (!ecols.has('main')) db.exec('ALTER TABLE book_series_entries ADD COLUMN main INTEGER NOT NULL DEFAULT 1');

@@ -142,4 +142,15 @@ test('libraries: an audiobook with no ebook goes in the library for its kind', a
   A.applyAudio(db, await A.readAudioLibrary(audio, { probeFile: tagsBy({}) }), { root: audio });
   require('./libraries').assignLibraries(db, books);
   assert.equal(db.prepare("SELECT library_id FROM books WHERE title = 'Becoming'").get().library_id, 'ln');
+  // Its kind set later (a lookup, the classifier): it moves at once; pinned, it goes where it is pinned; unpinned, back.
+  db.prepare("UPDATE books SET kind = 'fiction' WHERE title = 'Becoming'").run();
+  assert.equal(db.prepare("SELECT library_id FROM books WHERE title = 'Becoming'").get().library_id, 'lf');
+  db.prepare("UPDATE books SET library_pin = 'ln' WHERE title = 'Becoming'").run();
+  assert.equal(db.prepare("SELECT library_id FROM books WHERE title = 'Becoming'").get().library_id, 'ln');
+  db.prepare("UPDATE books SET library_pin = NULL WHERE title = 'Becoming'").run();
+  assert.equal(db.prepare("SELECT library_id FROM books WHERE title = 'Becoming'").get().library_id, 'lf');
+  // A book with an ebook is where its file is: the trigger leaves it alone.
+  const novel = db.prepare("SELECT id, library_id FROM books WHERE title = 'A Novel'").get();
+  db.prepare("UPDATE books SET kind = 'nonfiction' WHERE id = ?").run(novel.id);
+  assert.equal(db.prepare('SELECT library_id FROM books WHERE id = ?').get(novel.id).library_id, novel.library_id);
 });
