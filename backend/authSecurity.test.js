@@ -122,7 +122,7 @@ test('valid browser-bound SSO still signs in an existing linked account',async t
   const state=security.createOidcState(),tokens=security.createTokens({db,secret});let cookie;
   const key=state.begin({secure:true},{cookie:(k,v)=>cookie=k+'='+v});
   const callback=handler("app.get('/api/auth/callback'",{db,oidcState:state,jwtSign:tokens.sign,URLSearchParams,
-    OIDC_BASE_URL:'https://identity.invalid',OIDC_REDIRECT_URI:'https://app.invalid/api/auth/callback',OIDC_CLIENT_ID:'test',OIDC_CLIENT_SECRET:'test',
+    oidc:()=>({OIDC_BASE_URL:'https://identity.invalid',OIDC_REDIRECT_URI:'https://app.invalid/api/auth/callback',OIDC_CLIENT_ID:'test',OIDC_CLIENT_SECRET:'test'}),
     axios:{post:async()=>({data:{access_token:'fixture'}}),get:async()=>({data:{sub:'known-sub',preferred_username:'changed'}})}});
   const res=response();await callback({query:{code:'fixture-code',state:key},headers:{cookie}},res);
   const token=new URL(res.url,'https://app.invalid').searchParams.get('token');assert.equal(tokens.verify(token).sub,'admin-id');

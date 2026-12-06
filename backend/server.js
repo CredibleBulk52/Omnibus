@@ -341,13 +341,20 @@ const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 //   Authentik example:  https://auth.example.com/application/o
 //   Keycloak example:   https://auth.example.com/realms/myrealm/protocol/openid-connect
 //   Google example:     https://accounts.google.com
-const OIDC_CLIENT_ID     = process.env.OIDC_CLIENT_ID     || '';
-const OIDC_CLIENT_SECRET = process.env.OIDC_CLIENT_SECRET || '';
-const OIDC_BASE_URL      = (process.env.OIDC_BASE_URL     || '').replace(/\/$/, '');
+// Set in Settings › Connections › Single sign-on (2026-12-05; claude/NO_ENV_PLAN.md stage 2), read at each sign-in so a
+// change needs no restart. Not saved there: the environment (.env, or secrets.json beside the database, hostSecrets.js).
+function oidc() {
+  const omnibusUrl = String(getSetting('omnibus_url') || process.env.OMNIBUS_URL || 'http://localhost:9810').trim().replace(/\/+$/, '');
+  return {
+    OIDC_BASE_URL: String(getSetting('oidc_base_url') || process.env.OIDC_BASE_URL || '').trim().replace(/\/+$/, ''),
+    OIDC_CLIENT_ID: String(getSetting('oidc_client_id') || process.env.OIDC_CLIENT_ID || '').trim(),
+    OIDC_CLIENT_SECRET: String(getSetting('oidc_client_secret') || process.env.OIDC_CLIENT_SECRET || '').trim(),
+    OMNIBUS_URL: omnibusUrl,
+    OIDC_REDIRECT_URI: `${omnibusUrl}/api/auth/callback`,
+  };
+}
 
 const JWT_EXPIRES_DAYS   = 30;
-const OMNIBUS_URL        = (process.env.OMNIBUS_URL || 'http://localhost:9810').replace(/\/$/, '');
-const OIDC_REDIRECT_URI  = `${OMNIBUS_URL}/api/auth/callback`;
 
 // ─── Database ─────────────────────────────────────────────────────
 const dbDir = path.dirname(DB_PATH);
@@ -840,14 +847,17 @@ try {
   const ENV_SETTINGS = { CV_API_KEY: 'cv_api_key', METRON_API_TOKEN: 'metron_api_token', ANTHROPIC_API_KEY: 'anthropic_api_key',
     OPENAI_API_KEY: 'openai_api_key', GEMINI_API_KEY: 'gemini_api_key', PROWLARR_URL: 'prowlarr_url', PROWLARR_API_KEY: 'prowlarr_api_key',
     SABNZBD_URL: 'sabnzbd_url', SABNZBD_API_KEY: 'sabnzbd_api_key' };
-  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'env_settings_copied'").get()) {
+  // Single sign-on and the Omnibus address (stage 2): their own mark, so an install that already copied the keys still copies these.
+  const ENV_SIGN_ON = { OIDC_BASE_URL: 'oidc_base_url', OIDC_CLIENT_ID: 'oidc_client_id', OIDC_CLIENT_SECRET: 'oidc_client_secret', OMNIBUS_URL: 'omnibus_url' };
+  for (const [mark, map] of [['env_settings_copied', ENV_SETTINGS], ['env_sign_on_copied', ENV_SIGN_ON]]) {
+    if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(mark)) continue;
     const copied = [];
-    for (const [envKey, key] of Object.entries(ENV_SETTINGS)) {
+    for (const [envKey, key] of Object.entries(map)) {
       const v = String(process.env[envKey] || '').trim();
       const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
       if (v && !(row && row.value)) { db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, v); copied.push(envKey); }
     }
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('env_settings_copied', ?)").run(new Date().toISOString());
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(mark, new Date().toISOString());
     if (copied.length) logger.info('settings', `Copied ${copied.join(', ')} from .env into Settings`);
   }
 } catch (e) { logger.error('settings', 'Could not copy the .env keys into Settings', e.message); }
@@ -5160,6 +5170,28 @@ app.get('/api/settings/test/sabnzbd', requireAdmin, async (req, res) => {
   }
 });
 
+// Single sign-on (2026-12-05): ask the provider's token endpoint to trade a made-up code. A provider that knows the
+// client answers that the code is wrong (invalid_grant); a wrong client ID or secret is invalid_client.
+app.get('/api/settings/test/oidc', requireAdmin, async (req, res) => {
+  const o = oidc();
+  if (!o.OIDC_BASE_URL || !o.OIDC_CLIENT_ID || !o.OIDC_CLIENT_SECRET) return res.json({ ok: false, error: 'Fill in the provider address, client ID and client secret, then save' });
+  if (!/^https?:\/\//i.test(o.OIDC_BASE_URL)) return res.json({ ok: false, error: 'The provider address must start with https:// (or http://)' });
+  try {
+    const r = await axios.post(`${o.OIDC_BASE_URL}/token/`, new URLSearchParams({ grant_type: 'authorization_code', code: 'omnibus-connection-test',
+      redirect_uri: o.OIDC_REDIRECT_URI, client_id: o.OIDC_CLIENT_ID, client_secret: o.OIDC_CLIENT_SECRET }),
+    { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 10000, maxRedirects: 0, validateStatus: () => true });
+    const err = String(r.data?.error || '');
+    const local = /\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(o.OMNIBUS_URL);
+    const warning = local ? `People are sent back to ${o.OIDC_REDIRECT_URI}: set the Omnibus address to the one people open, and add that callback to the provider.` : null;
+    if (err === 'invalid_client' || err === 'unauthorized_client') return res.json({ ok: false, error: 'The provider does not accept this client ID and secret' });
+    if (r.status === 404 || (!err && r.status >= 300)) return res.json({ ok: false, error: `No sign-in service at ${o.OIDC_BASE_URL}/token/ (HTTP ${r.status}): check the provider address` });
+    if (err) return res.json({ ok: true, version: 'Provider and client accepted', warning });
+    res.json({ ok: false, error: `Unexpected answer from the provider (HTTP ${r.status})` });
+  } catch (e) {
+    res.json({ ok: false, error: `Could not reach the provider: ${e.message}` });
+  }
+});
+
 app.get('/api/settings/test/metron', requireAdmin, async (req, res) => {
   try {
     if (!(getSetting('metron_api_token') || process.env.METRON_API_TOKEN)) return res.json({ ok: false, error: 'No API token set' });
@@ -6290,7 +6322,7 @@ require('./weeklyReleases').registerWeeklyReleases({ app, cvApiGet, db, DB_BACKU
 
 // ─── Accounts and People routes: userRoutes.js (shared core, step 0a, 2026-11-25); achievements is created further down ───
 require('./userRoutes').registerUserRoutes({ achievements: { bump: (...a) => achievements?.bump(...a) }, app, authSecurity, authTokens: auth.authTokens, userAccess: auth.userAccess, axios, db,
-  getSetting: (...a) => getSetting(...a), hashPassword: auth.hashPassword, jwtSign: auth.jwtSign, logger, OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI,
+  getSetting: (...a) => getSetting(...a), hashPassword: auth.hashPassword, jwtSign: auth.jwtSign, logger, oidc,
   oidcState: auth.oidcState, readerSecurity, requestToken: auth.requestToken, requireAdmin, requireAuth, verifyPassword: auth.verifyPassword });
 
 
@@ -7080,8 +7112,8 @@ const httpServer = app.listen(PORT, () => {
   if (!getAnthropicKey()) {
     logger.warn('startup', '⚠️  No Anthropic API key set — event generation and annual validation will not work. Add anthropic_api_key in Settings → Connections.');
   }
-  if (!OIDC_BASE_URL || !OIDC_CLIENT_ID) {
-    logger.info('startup', 'SSO not configured — local login only. Set OIDC_BASE_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in .env to enable SSO.');
+  if (!oidc().OIDC_BASE_URL || !oidc().OIDC_CLIENT_ID) {
+    logger.info('startup', 'SSO not configured — local login only. Set it up in Settings › Connections › Single sign-on.');
   }
 });
 // Behind the reverse proxy: keep idle connections open longer than the proxy does, so the proxy never

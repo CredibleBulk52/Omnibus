@@ -470,6 +470,12 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
 }
 
 // ─── Connections Section ──────────────────────────────────────────
+// The download folders moved to Settings › Folders (StorageSection.jsx, 2026-12-05: "either use existing ones in folder menu
+// only or make new ones if needed").
+const DOWNLOAD_FOLDER_KEYS = ['sabnzbd_completed_path', 'qbittorrent_savepath', 'torrent_completed_path', 'qbittorrent_comic_savepath',
+  'qbittorrent_comic_completed_path', 'ddl_download_path', 'downloads_path'];
+const FoldersLink = () => <a href="/settings?group=folders">Settings › Folders</a>;
+
 export function ConnectionsSection({ compact = false } = {}) {
   const [settings, setSettings] = useState({});
   const [saving, setSaving]     = useState(false);
@@ -486,8 +492,8 @@ export function ConnectionsSection({ compact = false } = {}) {
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // AI key/models are saved by the AI Models tab; never send stale copies.
-      body: JSON.stringify(Object.fromEntries(Object.entries(settings).filter(([k]) => !/^(ai_|anthropic_|assistant_(list_)?model$)/.test(k)))),
+      // AI key/models are saved by the AI Models tab, and the download folders by Settings › Folders; never send stale copies.
+      body: JSON.stringify(Object.fromEntries(Object.entries(settings).filter(([k]) => !/^(ai_|anthropic_|assistant_(list_)?model$)/.test(k) && !DOWNLOAD_FOLDER_KEYS.includes(k)))),
     });
     setSaving(false);
     setSaved(true);
@@ -662,11 +668,10 @@ export function ConnectionsSection({ compact = false } = {}) {
 
         {/* SABnzbd */}
         <div className="settings-card">
-          <div className="settings-card-title">SABnzbd <InfoTip text="SABnzbd downloads NZB files from Usenet. Completed path is the container path where SABnzbd places finished downloads for Omnibus to process." position="right" /></div>
+          <div className="settings-card-title">SABnzbd <InfoTip text="SABnzbd downloads NZB files from Usenet. Where its finished downloads are is set in Settings › Folders." position="right" /></div>
           {field('sabnzbd_url', 'URL', 'text', 'e.g. http://192.168.1.248:18081')}
           {field('sabnzbd_api_key', 'API Key', 'password')}
           {field('sabnzbd_category', 'Category', 'text', 'e.g. comics')}
-          {field('sabnzbd_completed_path', 'Completed Path', 'folder', 'Container path where SABnzbd drops finished downloads. Default: /downloads')}
           <div className="a-flex a-ai-c a-gap-10 a-mt-4">
             <button className="adm-btn a-fs-13"
               onClick={() => test('sabnzbd')} disabled={testing.sabnzbd}>
@@ -684,8 +689,6 @@ export function ConnectionsSection({ compact = false } = {}) {
           {field('qbittorrent_password', 'Password', 'password')}
           <h4>Manga</h4>
           {field('qbittorrent_category', 'Category', 'text', 'e.g. manga')}
-          {field('qbittorrent_savepath', 'Save Path (host)', 'text', 'Host path sent to qBittorrent when adding a torrent. e.g. D:\\Downloads\\omnibus-manga or /data/torrents')}
-          {field('torrent_completed_path', 'Completed Path (container)', 'folder', 'Container path manga post-processor scans. Default: /downloads/torrents')}
           <div className="a-flex a-ai-c a-gap-10 a-mt-4">
             <button className="adm-btn a-fs-13"
               onClick={() => test('qbittorrent', 'which=manga')} disabled={testing['qbittorrent?which=manga']}>
@@ -697,10 +700,8 @@ export function ConnectionsSection({ compact = false } = {}) {
 
         {/* qBittorrent — Comics */}
         <div className="settings-card">
-          <div className="settings-card-title">qBittorrent (Comics) <InfoTip text="Used for comic torrent downloads from Prowlarr indexers. Connection settings (URL/username/password) come from the shared qBittorrent connection — only the category and paths differ. Use this category in qBittorrent so comic torrents land in their own folder, separate from manga." position="right" /></div>
+          <div className="settings-card-title">qBittorrent (Comics) <InfoTip text="Used for comic torrent downloads from Prowlarr indexers. Connection settings (URL/username/password) come from the shared qBittorrent connection — only the category and paths differ. Use this category in qBittorrent so comic torrents land in their own folder, separate from manga. The folders are set in Settings › Folders." position="right" /></div>
           {field('qbittorrent_comic_category', 'Category', 'text', 'e.g. comics — must exist in qBittorrent (right-click Categories → Add)')}
-          {field('qbittorrent_comic_savepath', 'Save Path (host)', 'text', 'Host path sent to qBittorrent for comic torrents. Often the same path SAB uses, e.g. D:\\Downloads\\omnibus')}
-          {field('qbittorrent_comic_completed_path', 'Completed Path (container)', 'folder', 'Container path Omnibus reads completed comic torrents from. Often the same as SAB completed_path, e.g. /downloads/omnibus')}
           <div className="a-flex a-ai-c a-gap-10 a-mt-4">
             <button className="adm-btn a-fs-13"
               onClick={() => test('qbittorrent', 'which=comic')} disabled={testing['qbittorrent?which=comic']}>
@@ -709,19 +710,24 @@ export function ConnectionsSection({ compact = false } = {}) {
             <TestPill svc="qbittorrent?which=comic" />
           </div>
           <p className="form-hint a-mt-8">
-            The test verifies the connection, that the configured category exists in qBittorrent, and that the completed path is readable from the Omnibus container.
+            The test verifies the connection, that the category exists in qBittorrent, and that Omnibus can read the folder set for it in <FoldersLink />.
           </p>
         </div>
 
         <EbookDownloadConnections />
 
-        {/* GetComics DDL */}
+        {/* Single sign-on (2026-12-05; claude/NO_ENV_PLAN.md stage 2): was .env only. Used from the next sign-in, no restart. */}
         <div className="settings-card">
-          <div className="settings-card-title">GetComics (DDL) <InfoTip text="GetComics.info is a direct download source. Omnibus scrapes download links and saves files to this path inside the container." position="right" /></div>
-          {field('ddl_download_path', 'Download Path', 'folder-write', 'Container path where direct downloads are saved. Default: /downloads/getcomics')}
-          <p className="form-hint a-mt-8">
-            DDL downloads go directly to this folder inside the container. Make sure it is covered by your <code className="a-fs-13">/downloads</code> volume mount.
-          </p>
+          <div className="settings-card-title">Single sign-on (OIDC) <InfoTip text="Sign in with Authentik, Keycloak, Authelia, Google or another OIDC provider. Who may use it, and hiding the password sign-in, are in People." position="right" /></div>
+          {field('oidc_base_url', 'Provider address', 'text', 'The base of the provider\'s sign-in endpoints, e.g. https://auth.example.com/application/o (Authentik)')}
+          {field('oidc_client_id', 'Client ID')}
+          {field('oidc_client_secret', 'Client secret', 'password')}
+          {field('omnibus_url', 'Omnibus address', 'text', 'The address people open Omnibus at, e.g. https://omnibus.example.com')}
+          <p className="form-hint">Give the provider this redirect (callback) address: <code>{(settings.omnibus_url || 'http://localhost:9810').trim().replace(/\/+$/, '')}/api/auth/callback</code></p>
+          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
+            <button className="adm-btn a-fs-13" onClick={() => test('oidc')} disabled={testing.oidc}>{testing.oidc ? 'Testing…' : 'Test'}</button>
+            <TestPill svc="oidc" />
+          </div>
         </div>
       </div>
     </section>
@@ -757,9 +763,8 @@ export function OIDCSection() {
         <div>
           <h2 className="settings-section-title">Single Sign-On (OIDC)</h2>
           <p className="settings-section-sub">
-            SSO is configured via environment variables in your <code className="a-accent a-fs-13">.env</code> file
-            and takes effect after restarting the container. Compatible with any OIDC provider —
-            Authentik, Keycloak, Authelia, Google, and others.
+            The provider, client and Omnibus address are set in <a href="/settings?group=connections">Settings › Connections › Single sign-on</a>
+            and are used from the next sign-in. Compatible with any OIDC provider: Authentik, Keycloak, Authelia, Google and others.
           </p>
         </div>
       </div>
@@ -798,8 +803,8 @@ export function OIDCSection() {
             )}
             <p className="a-fs-12 a-muted a-m0" style={{ lineHeight: 1.5 }}>
               {status.configured
-                ? 'To change providers, update OIDC_BASE_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in your .env file and restart the container.'
-                : 'Set OIDC_BASE_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in your .env file and restart the container to enable SSO.'}
+                ? 'To change the provider, edit Single sign-on in Settings › Connections.'
+                : 'Fill in Single sign-on in Settings › Connections to turn it on.'}
             </p>
           </div>
         </div>
@@ -873,7 +878,6 @@ export function PostProcessingSection({ compact = false } = {}) {
         </div>
         <div className="settings-card">
           <div className="settings-card-title">Automation <InfoTip text="Controls how often Omnibus checks Comic Vine for new issues on monitored series. Lower values mean more frequent checks but more API usage." /></div>
-          {field('downloads_path', 'Downloads Path', 'folder', 'Container path where SABnzbd completes files')}
           {field('cv_poll_interval_days', 'CV Poll Interval', 'number', 'Days between Comic Vine checks for new issues')}
         </div>
 

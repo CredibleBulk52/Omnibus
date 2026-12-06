@@ -4,13 +4,13 @@
 // image session, per-user appearance, and the admin People routes. Moved unchanged.
 const crypto = require('crypto');
 
-const NEEDS = ['achievements', 'app', 'authSecurity', 'authTokens', 'axios', 'db', 'getSetting', 'hashPassword', 'jwtSign', 'logger', 'OIDC_BASE_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_REDIRECT_URI', 'oidcState', 'readerSecurity', 'requestToken', 'requireAdmin', 'requireAuth', 'verifyPassword'];
+const NEEDS = ['achievements', 'app', 'authSecurity', 'authTokens', 'axios', 'db', 'getSetting', 'hashPassword', 'jwtSign', 'logger', 'oidc', 'oidcState', 'readerSecurity', 'requestToken', 'requireAdmin', 'requireAuth', 'verifyPassword'];
 module.exports.NEEDS = NEEDS;
 
 module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   const missing = NEEDS.filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`registerUserRoutes: missing ${missing.join(', ')}`);
-  const { achievements, app, authSecurity, authTokens, axios, db, getSetting, hashPassword, jwtSign, logger, OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI, oidcState, readerSecurity, requestToken, requireAdmin, requireAuth, verifyPassword } = deps;
+  const { achievements, app, authSecurity, authTokens, axios, db, getSetting, hashPassword, jwtSign, logger, oidc, oidcState, readerSecurity, requestToken, requireAdmin, requireAuth, verifyPassword } = deps;
   // Who sees what (userAccess.js, 2026-12-05): a side of the app and libraries, set in Settings › People. Optional.
   const userAccess = deps.userAccess || null;
   // ─── Auth routes ──────────────────────────────────────────────────
@@ -89,7 +89,9 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   });
 
   // GET /api/auth/oidc-status — returns whether SSO is configured (safe to call unauthenticated)
+  // oidc(): the single sign-on settings now (Settings › Connections, 2026-12-05), so a change needs no restart.
   app.get('/api/auth/oidc-status', (req, res) => {
+    const { OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET } = oidc();
     const configured = !!(OIDC_CLIENT_ID && OIDC_CLIENT_SECRET && OIDC_BASE_URL);
     res.json({
       configured,
@@ -121,7 +123,8 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
 
   // GET /api/auth/oidc — redirect browser to OIDC provider authorize endpoint
   app.get('/api/auth/authentik', (req, res) => {  // keep path for backwards compat with frontend
-    if (!OIDC_CLIENT_ID || !OIDC_BASE_URL) return res.status(503).json({ error: 'SSO not configured — set OIDC_BASE_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in your .env' });
+    const { OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_REDIRECT_URI } = oidc();
+    if (!OIDC_CLIENT_ID || !OIDC_BASE_URL) return res.status(503).json({ error: 'SSO not configured — an admin sets it up in Settings › Connections › Single sign-on' });
     let state;
     try { state = oidcState.begin(req, res); }
     catch { return res.status(429).json({ error: 'Too many pending sign-ins; try again shortly' }); }
@@ -138,6 +141,7 @@ module.exports.registerUserRoutes = function registerUserRoutes(deps) {
   // GET /api/auth/callback — OIDC provider posts browser back here after login
   app.get('/api/auth/callback', async (req, res) => {
     if (!oidcState.consume(req, res)) return res.redirect('/login?error=invalid_sso_state');
+    const { OIDC_BASE_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI } = oidc();
     const { code, error } = req.query;
     if (error) return res.redirect(`/login?error=${encodeURIComponent(error)}`);
     if (typeof code !== 'string' || !code || code.length > 4096) return res.redirect('/login?error=no_code');

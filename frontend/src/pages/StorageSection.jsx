@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FolderPicker } from '../components/FolderPicker';
+import DownloadFolders from './DownloadFolders';
 
 // ─── Settings › Folders (2026-12-05; backend/storage.js, claude/NO_ENV_PLAN.md) ───
 // User: "have all relevant mounts, paths … in the settings menu … for me, i would set d:\. then we can ditch the
@@ -48,6 +49,7 @@ export default function StorageSection() {
         {saved && <span className="a-dim a-fs-12" role="status">Saved. Run <code>.\deploy.ps1</code> to use them.</span>}
         {error && <span className="a-err a-fs-12" role="alert">{error}</span>}
       </div>
+      <DownloadFolders roles={d.roles} />
       {picking && <FolderPicker within="/host" start={draft[picking.id] || picking.picked || '/host'} title={`Choose: ${picking.label}`}
         onClose={() => setPicking(null)} onSelect={p => { setDraft(x => ({ ...x, [picking.id]: p })); setPicking(null); }} />}
       <style>{`
@@ -55,6 +57,10 @@ export default function StorageSection() {
         .storage-table { width: 100%; border-collapse: collapse; }
         .storage-table th, .storage-table td { padding: 10px 8px; border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: top; }
         .storage-table th { width: 40%; font-weight: 600; }
+        .storage-table thead th { width: auto; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+        .download-folders .storage-table th[scope=row] { width: 24%; }
+        .download-folders .storage-table td { width: 38%; }
+        .download-folders small { color: var(--text-muted); font-size: 12px; }
         .storage-table th small { display: block; font-weight: 400; color: var(--text-muted); font-size: 12px; margin-top: 3px; }
         .storage-table code { word-break: break-all; }
         .storage-ro { font-weight: 400; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; }

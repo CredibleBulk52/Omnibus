@@ -18,6 +18,7 @@ const SECRET_KEYS = new Set([
   'cv_api_key', 'metron_api_token', 'prowlarr_api_key', 'sabnzbd_api_key', 'books_aa_key',
   'qbittorrent_password', 'anthropic_api_key', 'openai_api_key', 'gemini_api_key',
   'hardcover_api_token', 'google_books_api_key',   // Books metadata sources (2026-11-26)
+  'oidc_client_secret',                            // single sign-on, set in Settings › Connections (2026-12-05)
 ]);
 const PREFIX = 'enc:v1:';
 const MASK = '••••••••';

@@ -27,9 +27,9 @@ test('compact connections preserves fields, every service test, and excludes AI 
  await render(<ConnectionsSection compact />);
  expect([...host.querySelectorAll('.form-label')].map(e=>e.textContent)).toEqual(originalLabels);
  const tests=[...host.querySelectorAll('button')].filter(b=>b.textContent==='Test');
- expect(tests).toHaveLength(9);   // Comic Vine, Metron, Hardcover, Google Books, Open Library (books, 2026-11-26), Prowlarr, SABnzbd, two qBittorrent
+ expect(tests).toHaveLength(10);   // Comic Vine, Metron, Hardcover, Google Books, Open Library (books, 2026-11-26), Prowlarr, SABnzbd, two qBittorrent, single sign-on (2026-12-05)
  for(const b of tests) await act(async()=>b.click());
- for(const service of ['comicvine','metron','hardcover','googlebooks','openlibrary','prowlarr','sabnzbd','qbittorrent?which=manga','qbittorrent?which=comic']) expect(fetch).toHaveBeenCalledWith('/api/settings/test/'+service);
+ for(const service of ['comicvine','metron','hardcover','googlebooks','openlibrary','prowlarr','sabnzbd','qbittorrent?which=manga','qbittorrent?which=comic','oidc']) expect(fetch).toHaveBeenCalledWith('/api/settings/test/'+service);
  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Save Changes').click());
  const save=fetch.mock.calls.find(([,o])=>o?.method==='POST');
  expect(JSON.parse(save[1].body)).toEqual({cv_api_key:'test-cv',prowlarr_url:'http://example.test'});
@@ -55,7 +55,8 @@ test('ebook card shows inherited values, saves just the edit and tests the Books
  const input = host.querySelector('#connection-books_qbt_category');
  expect(input.value).toBe('books');
  expect(host.textContent).toContain('From environment');
- expect(host.textContent).toContain('/book-downloads/qbt');
+ expect(host.textContent).toContain('Settings › Folders');   // the ebook folders moved there (2026-12-05)
+ expect(host.querySelector('#connection-books_qbt_client_dir')).toBeNull();
  expect(host.querySelector('#connection-books_aa_key').type).toBe('password');
  expect(host.querySelector('#connection-books_aa_key').value).toBe('');
  expect(host.querySelector('#connection-books_aa_url')).not.toBeNull();
@@ -99,4 +100,26 @@ test('People names each user Admin, Downloader or Reader and saves the kind as a
  appSettings={};
  await render(<UsersSection />);
  expect(host.textContent).toContain('Every user may download at present');
+});
+
+// Settings › Folders › Download folders (2026-12-05): every download folder in one place; comic keys go to /api/settings,
+// ebook keys to the ebook route, each only when changed.
+test('download folders show each client\'s folders and save each part to its own route', async () => {
+ const { default: DownloadFolders, onDrive } = await import('./DownloadFolders');
+ const roles=[{id:'downloads',target:'/downloads',host:'D:/Downloads'}];
+ expect(onDrive(roles,'/downloads/omnibus')).toBe('D:\\Downloads\\omnibus');
+ expect(onDrive(roles,'/books')).toBeNull();
+ const sent=[];
+ global.fetch=vi.fn(async(url,o)=>{ if(o?.method) sent.push([o.method,url,JSON.parse(o.body)]); return {ok:true,json:async()=>
+   url==='/api/settings'?{sabnzbd_completed_path:'/downloads',qbittorrent_comic_completed_path:'/downloads/omnibus',qbittorrent_comic_savepath:'D:\\Downloads\\omnibus',torrent_completed_path:'/downloads/torrents',ddl_download_path:'/downloads/getcomics'}
+   :{fields:{books_sab_local_dir:{value:''},books_qbt_local_dir:{value:''},books_sab_client_dir:{value:'/downloads/books'},books_qbt_client_dir:{value:'/downloads/books'}},sab:{mount:'/book-downloads/sab'},qbt:{mount:'/book-downloads/qbt'}}}; });
+ await render(<DownloadFolders roles={roles} />);
+ expect(host.textContent).toContain('D:\\Downloads\\getcomics');
+ expect(host.textContent).toContain('/book-downloads/qbt');
+ const box=host.querySelector('[aria-label="Ebooks from qBittorrent: the client saves to"]');
+ await act(async()=>{ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(box,'D:\\Downloads\\books'); box.dispatchEvent(new Event('input',{bubbles:true})); });
+ const manga=host.querySelector('[aria-label="Manga from qBittorrent: the client saves to"]');
+ await act(async()=>{ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(manga,'D:\\Downloads\\manga'); manga.dispatchEvent(new Event('input',{bubbles:true})); });
+ await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Save download folders').click());
+ expect(sent).toEqual([['POST','/api/settings',{qbittorrent_savepath:'D:\\Downloads\\manga'}],['PUT','/api/settings/ebook-downloads',{books_qbt_client_dir:'D:\\Downloads\\books'}]]);
 });
