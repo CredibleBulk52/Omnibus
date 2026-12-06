@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { savedAudio, partURL, keepPlace, queuePlace, flushPlaces } from './offlineAudio';
 
 // ─── The audiobook player (2026-12-06; claude/BOOKS_AUDIOBOOKS_PLAN.md stage 2, backend books/listenRoutes.js) ───
 // User: chapters, speed 0.5×–3×, back 15 / forward 30, a sleep timer (also end of chapter), lock-screen and headphone
@@ -7,6 +8,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 // An audiobook can be several files (parts); the player plays them as one timeline: `position` is seconds into the whole
 // book, and each part starts where the one before ends (copy.parts[i].start).
 // The place is saved every 15 s while playing, on pause, on a seek and when the page is hidden.
+// Saved on this device (offlineAudio.js, 2026-12-06): the parts play from the device, online or not; with no connection
+// the book opens from its saved view, and the place waits on the device until it can be sent.
 export const SPEEDS = [0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 export const SLEEP_MINUTES = [15, 20, 30, 45, 60];
 const FADE_MS = 60000;   // the sleep timer's fade: the volume falls to nothing over a minute, then playback stops
@@ -62,7 +65,7 @@ export function AudioPlayerProvider({ children }) {
   const [sleepChoice, setSleepChoice] = useState('');
   const savedVolume = (() => { try { const v = Number(localStorage.getItem(VOLUME)); return v >= 0 && v <= 1 && localStorage.getItem(VOLUME) !== null ? v : 1; } catch { return 1; } })();
   const [volume, setVolumeState] = useState(savedVolume);
-  const live = useRef({ session: null, part: 0, position: 0, saved: 0, sleep: null, choice: '', volume: savedVolume, speed: 1, wantPlay: false, opening: null, tickAt: 0 });
+  const live = useRef({ session: null, part: 0, position: 0, saved: 0, sleep: null, choice: '', volume: savedVolume, speed: 1, wantPlay: false, opening: null, tickAt: 0, url: null });
 
   const audio = () => {
     if (!audioRef.current && typeof Audio !== 'undefined') {
@@ -83,10 +86,12 @@ export function AudioPlayerProvider({ children }) {
     if (!s.place && pos < 1 && !extra.finished) return Promise.resolve();
     live.current.saved = Date.now();
     const { chapter } = chapterAt(s.copy.chapters, pos);
+    const body = { copyId: s.copy.id, position: Math.round(pos * 10) / 10, duration: s.copy.duration || null, chapter: chapter?.title || null, ...extra };
+    if (s.local) keepPlace(s.book.id, body).catch(() => {});
+    // No connection (or the service worker's offline answer): kept on the device until it can be sent.
     return fetch(`/api/bookshelf/books/${encodeURIComponent(s.book.id)}/listening`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, keepalive,
-      body: JSON.stringify({ copyId: s.copy.id, position: Math.round(pos * 10) / 10, duration: s.copy.duration || null, chapter: chapter?.title || null, ...extra }),
-    }).catch(() => {});
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, keepalive, body: JSON.stringify(body),
+    }).then(r => { if (r.status === 503) queuePlace(s.book.id, body); }, () => queuePlace(s.book.id, body));
   }, []);
 
   // Load a part and go to an offset in it; play when asked.
@@ -104,8 +109,15 @@ export function AudioPlayerProvider({ children }) {
       setLoading(false);
     };
     a.addEventListener('loadedmetadata', go);
-    a.src = partUrl(s.copy.id, index);
-    a.load();
+    const set = url => {
+      if (live.current.session?.book.id !== s.book.id || live.current.part !== index) { if (url?.startsWith('blob:')) URL.revokeObjectURL(url); return; }
+      if (live.current.url) URL.revokeObjectURL(live.current.url);
+      live.current.url = url?.startsWith('blob:') ? url : null;
+      a.src = url; a.load();
+    };
+    // A part saved on this device plays from it.
+    if (s.local) partURL(s.book.id, index).then(url => set(url || partUrl(s.copy.id, index)), () => set(partUrl(s.copy.id, index)));
+    else set(partUrl(s.copy.id, index));
   }, []);
 
   const seek = useCallback((pos, play) => {
@@ -132,10 +144,19 @@ export function AudioPlayerProvider({ children }) {
     live.current.opening = opening;
     opening.promise = (async () => {
     try {
-      const r = await fetch(`/api/bookshelf/books/${encodeURIComponent(bookId)}/listening`);
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || 'The audiobook could not be opened.');
-      const s = { book: d.book, copy: d.copy, readable: d.readable, reading: d.reading, place: d.place, notes: d.notes || { text: '' } };
+      const saved = await savedAudio(bookId).catch(() => null);
+      let d = null;
+      try {
+        const r = await fetch(`/api/bookshelf/books/${encodeURIComponent(bookId)}/listening`);
+        const got = await r.json().catch(() => ({}));
+        if (r.ok && !got.offline) d = got;
+        else if (!saved || (r.status !== 503 && !got.offline)) throw new Error(got.error || 'The audiobook could not be opened.');
+      } catch (e) { if (!saved) throw e.message === 'Failed to fetch' ? new Error('No connection, and this audiobook is not saved on this device.') : e; }
+      // No connection: the view saved with it, at the place it was left on this device.
+      const local = !!saved && (!d || saved.copyId === d.copy?.id);
+      if (!d) d = saved.view;
+      else flushPlaces().catch(() => {});
+      const s = { book: d.book, copy: d.copy, readable: d.readable, reading: d.reading, place: d.place, notes: d.notes || { text: '' }, local, offline: !!saved && d === saved.view };
       live.current.session = s; setSession(s);
       live.current.speed = d.speed || 1; setSpeedState(live.current.speed);
       live.current.choice = SLEEP_CHOICES.includes(d.sleep) ? d.sleep : ''; setSleepChoice(live.current.choice);
@@ -246,6 +267,7 @@ export function AudioPlayerProvider({ children }) {
   const close = useCallback(() => {
     const a = audio();
     if (a) { a.pause(); a.removeAttribute('src'); a.load(); a.volume = live.current.volume; }
+    if (live.current.url) { URL.revokeObjectURL(live.current.url); live.current.url = null; }
     save();
     live.current.session = null; live.current.sleep = null;
     try { localStorage.removeItem(CURRENT); } catch { /* private window */ }
@@ -288,6 +310,8 @@ export function AudioPlayerProvider({ children }) {
     a.addEventListener('ended', onEnded); a.addEventListener('loadedmetadata', onMeta); a.addEventListener('error', onError);
     a.addEventListener('waiting', onWaiting); a.addEventListener('canplay', onCanPlay);
     const onHide = () => { if (document.visibilityState === 'hidden') save({}, true); };
+    const onOnline = () => { flushPlaces().catch(() => {}); };
+    window.addEventListener('online', onOnline);
     const onLeave = () => save({}, true);
     document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', onLeave);
     return () => {
@@ -295,6 +319,7 @@ export function AudioPlayerProvider({ children }) {
       a.removeEventListener('ended', onEnded); a.removeEventListener('loadedmetadata', onMeta); a.removeEventListener('error', onError);
       a.removeEventListener('waiting', onWaiting); a.removeEventListener('canplay', onCanPlay);
       document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('online', onOnline);
     };
   }, [save, loadPart, finish, tickSleep, arm]);
 

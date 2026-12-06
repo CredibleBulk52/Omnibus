@@ -16,6 +16,7 @@ import { saveForOffline } from './reader/offlineSave';
 import AddToShelf, { SHELVES_CHANGED } from './shelf/AddToShelf';
 import NominateButton from './club/NominateButton';
 import ListenButton, { canListenBook } from './reader/ListenButton';
+import { SaveAudioButton } from './reader/saveOffline';
 import NightstandButton from './shelf/NightstandButton';
 import WantNext from './shelf/WantNext';
 import { setFinished } from './shelf/readState';
@@ -241,6 +242,8 @@ function BookPage({ id, toolsOpen }) {
               {readable && (offlineSupported()
                 ? <button type="button" disabled={saving} onClick={toggleDevice}>{saving ? 'Saving…' : onDevice ? '✕ Remove from this device' : '⤓ Save for offline reading'}</button>
                 : <button type="button" onClick={() => { setManageOpen(false); setNotice(whyUnsupported()); }}>⤓ Save for offline reading…</button>)}
+              {/* The audiobook on this device too (2026-12-06). */}
+              {canListenBook(book) && <SaveAudioButton bookId={id} title={book.title} size={book.audio?.[0]?.size || 0} />}
               <div className="manage-menu-label">Help</div>
               <button type="button" onClick={() => { setManageOpen(false); reportProblem({ type: 'page', id: book.id, label: `Book: ${book.title}`, kinds: ['file', 'metadata', 'other'] }); }}>⚑ Report a problem</button>
               {admin && <>

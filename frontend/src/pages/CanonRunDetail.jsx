@@ -20,6 +20,7 @@ import { isAdmin as isAppAdmin, useAppSettings } from '../App';
 import MissingCover, { MissingAction, REQUEST_LABEL, UNAVAILABLE } from '../components/MissingCover';
 import { AcquireDialog } from '../components/AcquireBox';
 import { reportProblem } from '../components/ReportProblem';
+import { offlineIssues } from '../components/SaveGroupOffline';
 const ISSUE_W = 164;
 const ISSUE_H = 246;
 
@@ -138,7 +139,7 @@ export default function CanonRunDetail() {
         actions={<>
           <RunReadingPanel state={reading} onRead={readIssue} />
           <div className="order-secondary-actions">
-            <ReadingOrderActions exportItem={isAppAdmin() ? { kind: 'run', id } : null} deletion={isAppAdmin() ? {endpoint:`/api/canon/runs/${id}`,label:"run",name:run.title,onDeleted:()=>navigate("/canon")} : null} name={run.title} club={{ kind: 'run', id: run.id, title: run.title }} bookId={reading.first?.scanned_book_id} onAdd={() => setListOpen(true)} onEdit={isAppAdmin() ? () => navigate(`/canon/run/${id}/edit`) : null} onReport={isAppAdmin() ? null : () => reportProblem({ type: 'run', id: run.id, label: run.title, kinds: ['order', 'metadata', 'other'] })} />
+            <ReadingOrderActions exportItem={isAppAdmin() ? { kind: 'run', id } : null} deletion={isAppAdmin() ? {endpoint:`/api/canon/runs/${id}`,label:"run",name:run.title,onDeleted:()=>navigate("/canon")} : null} name={run.title} club={{ kind: 'run', id: run.id, title: run.title }} offline={{ what: 'this run', issues: offlineIssues(issues) }} bookId={reading.first?.scanned_book_id} onAdd={() => setListOpen(true)} onEdit={isAppAdmin() ? () => navigate(`/canon/run/${id}/edit`) : null} onReport={isAppAdmin() ? null : () => reportProblem({ type: 'run', id: run.id, label: run.title, kinds: ['order', 'metadata', 'other'] })} />
             {run.event && (
               <button className="btn btn-ghost" onClick={() => navigate(`/events/${run.event.id}`)}
                 title="Top Shelf opens this Timeline event when the run is clicked. Change or unlink it in Edit Run.">

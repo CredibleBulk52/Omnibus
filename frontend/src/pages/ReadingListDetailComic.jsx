@@ -32,6 +32,7 @@ import ManageMenu from '../components/ManageMenu';
 import ClubNominateComic from '../components/ClubNominateComic';
 import { ExportMenuItem } from '../components/CuratedTransfer';
 import { useConfirm } from '../components/Confirm';
+import SaveGroupOffline, { offlineIssues } from '../components/SaveGroupOffline';
 
 const COLLAPSE_AT = 12;
 const TYPE_COLOUR = { issue: '#c8c0a8', range: '#8ab0e8', series: '#6fcf8a', event: '#e8151f', canon_run: '#f5c518', story: '#d79be8' };
@@ -283,6 +284,8 @@ export default function ReadingListDetail() {
             )}
             <button className="btn btn-ghost" onClick={copy} disabled={busy} title="Make your own private copy you can change">⧉ Copy</button>
             {list.visibility !== 'private' && <ClubNominateComic kind="list" id={list.id} title={list.name} className="btn btn-secondary" />}
+            {/* Save the whole list on this device (2026-12-06; essentials too). */}
+            <SaveGroupOffline className="btn btn-secondary" what="this list" issues={offlineIssues((data?.entries || []).flatMap(e => (e.issues || []).map(i => ({ ...i, scanned_book_id: i.owned ? i.book_id : null }))))} />
           </div>
         </>}>
         {list.description
