@@ -156,6 +156,7 @@ export async function saveComicOffline(bookId, bookMeta, onProgress) {
   const manifest = await readManifest(root);
   manifest[bookId] = {
     ...(manifest[bookId]?.groups ? { groups: manifest[bookId].groups } : {}),
+    ...(manifest[bookId]?.progress ? { progress: manifest[bookId].progress } : {}),
     title:       title || bookId,
     pageCount,
     savedAt:     new Date().toISOString(),
@@ -165,6 +166,17 @@ export async function saveComicOffline(bookId, bookMeta, onProgress) {
   };
   await writeManifest(root, manifest);
   console.log('[opfs] saved comic', bookId, 'pages:', pageCount);
+}
+
+// ─── A saved issue's own copy of the reading place (2026-12-06; comicProgressSync.js) ───
+// { page, completed, at (ms) }: the reader opens there with no connection.
+export async function setOfflineProgress(bookId, { page, completed, at = Date.now() }) {
+  if (!isOfflineSupported()) return;
+  const root = await getRoot();
+  const manifest = await readManifest(root);
+  if (!manifest[bookId]) return;
+  manifest[bookId].progress = { page: Math.max(0, Math.floor(Number(page) || 0)), completed: !!completed, at };
+  await writeManifest(root, manifest);
 }
 
 // ─── The groups an issue was saved with (2026-12-06) ───────────────

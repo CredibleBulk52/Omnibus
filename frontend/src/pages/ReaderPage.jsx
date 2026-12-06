@@ -2,7 +2,8 @@ import { Loading } from '../components/StateMessage';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { InfoTip, getToken } from '../App';
-import { isComicOffline, getOfflinePage } from '../offlineStorage';
+import { isComicOffline, getOfflinePage, setOfflineProgress } from '../offlineStorage';
+import { queueProgress, pendingProgress, flushProgress } from '../comicProgressSync';
 import AddToListModal from '../components/AddToListModal';
 import AssistantBubble from '../components/AssistantBubble';
 import { reportProblem } from '../components/ReportProblem';
@@ -172,6 +173,7 @@ export default function ReaderPage() {
   // When this reading started on the first page: the finish then carries the seconds it took (hidden achievement, 2026-11-11).
   const openingRef = useRef({ at: 0, fromStart: false });
   const saveTimer    = useRef(null);
+  const savedOfflineIds = useRef(new Set());   // issues saved on this device (their own copy of the place)
   const chromeTimer  = useRef(null);
   const adjacentRef  = useRef({ prev: null, next: null, nextRecommended: null, nextEssential: null });
 
@@ -232,16 +234,23 @@ export default function ReaderPage() {
 
         // Page count: server response first, OPFS manifest fallback
         let count = pagesRes?.count || 0;
-        if (count === 0 && savedOffline) {
-          // Get count from OPFS manifest
+        let entry = null;
+        if (savedOffline) {
+          savedOfflineIds.current.add(bookId);
           const { listOfflineComics } = await import('../offlineStorage');
-          const comics = await listOfflineComics();
-          const entry = comics.find(c => c.bookId === bookId);
-          if (entry?.pageCount) count = entry.pageCount;
+          entry = (await listOfflineComics()).find(c => c.bookId === bookId) || null;
         }
+        if (count === 0 && entry?.pageCount) count = entry.pageCount;
 
-        const savedPage = restart ? 0 : Math.min(progressRes?.page || 0, Math.max(0, count - 1));
-        const isDone    = !!progressRes?.completed;
+        // The place (2026-12-06, offline and online in step): the newest of the server's, one kept on this device
+        // while offline and not sent yet, and the saved copy's own. Online, what waits is sent now.
+        const waiting = pendingProgress()[bookId];
+        const local = waiting ? { page: waiting.page, completed: !!waiting.completed, at: waiting.offlineAt } : entry?.progress || null;
+        const serverAt = progressRes ? (progressRes.updatedAt || 0) : -1;
+        const place = local && (!progressRes || (local.at || 0) > serverAt) ? local : progressRes;
+        if (progressRes) flushProgress().catch(() => {});
+        const savedPage = restart ? 0 : Math.min(place?.page || 0, Math.max(0, count - 1));
+        const isDone    = !!place?.completed;
         setPageCount(count);
         pageCountRef.current = count;
         setPage(savedPage);
@@ -301,12 +310,19 @@ export default function ReaderPage() {
   // reader (or the issue) sends the waiting save at once: a late save landing
   // after "Clear progress" on the home page put the progress back (2026-10-15).
   const pendingSave = useRef(null);   // { bookId, page, completed }
-  const sendSave = (b, p, isCompleted, keepalive = false, context = ctxSaveRef.current) => fetch(`/api/read-progress/${b}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ page: p, completed: isCompleted, context }),
-    keepalive,
-  }).catch(() => {});
+  // An issue saved on this device keeps its own copy of the place; a place that cannot be sent waits on the device
+  // (comicProgressSync.js) and goes when the connection is back (2026-12-06).
+  const keepLocal = (b, body) => { if (savedOfflineIds.current.has(b)) setOfflineProgress(b, { page: body.page, completed: body.completed }).catch(() => {}); };
+  const sendSave = (b, p, isCompleted, keepalive = false, context = ctxSaveRef.current) => {
+    const body = { page: p, completed: isCompleted, context };
+    keepLocal(b, body);
+    return fetch(`/api/read-progress/${b}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      keepalive,
+    }).then(r => { if (r.status === 503) queueProgress(b, body); }, () => queueProgress(b, body));
+  };
   const flushSave = useCallback(() => {
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     const pending = pendingSave.current; pendingSave.current = null;
@@ -330,13 +346,15 @@ export default function ReaderPage() {
   const saveNow = useCallback((p, isCompleted, finished = false) => {
     pendingSave.current = null;
     if (saveTimer.current) clearTimeout(saveTimer.current);
+    const body = { page: p, completed: isCompleted, context: ctxSaveRef.current,
+      ...(finished ? { finished: true, tz: new Date().getTimezoneOffset(), pages: pageCountRef.current,
+        ...(openingRef.current.fromStart ? { seconds: Math.round((Date.now() - openingRef.current.at) / 1000) } : {}) } : {}) };
+    keepLocal(bookId, body);
     fetch(`/api/read-progress/${bookId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page: p, completed: isCompleted, context: ctxSaveRef.current,
-        ...(finished ? { finished: true, tz: new Date().getTimezoneOffset(), pages: pageCountRef.current,
-          ...(openingRef.current.fromStart ? { seconds: Math.round((Date.now() - openingRef.current.at) / 1000) } : {}) } : {}) }),
-    }).then(r => (r.ok ? r.json() : null)).then(d => {
+      body: JSON.stringify(body),
+    }).then(r => { if (r.status === 503) { queueProgress(bookId, body); return null; } return r.ok ? r.json() : null; }, () => { queueProgress(bookId, body); return null; }).then(d => {
       if (d?.achievements?.length) window.dispatchEvent(new CustomEvent('omnibus:achievements'));   // the toast, at once
     }).catch(() => {});
   }, [bookId]);

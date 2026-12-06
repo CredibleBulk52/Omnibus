@@ -13,6 +13,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { offlineShelves } from './offlineShelves';
 import { OfflineQueueList } from '../components/OfflineSaveChip';
 import { useOfflineJobs } from '../offlineQueue';
+import { flushProgress, refreshOfflineProgress, pendingCount, pendingProgress } from '../comicProgressSync';
 import {
   listOfflineComics,
   removeOfflineComic,
@@ -58,6 +59,25 @@ export default function OfflineLibraryPage() {
   // A background save that ends shows here at once (2026-12-06).
   const ended = useOfflineJobs().filter(j => j.status !== 'queued' && j.status !== 'running').length;
   useEffect(() => { load(); }, [load, ended]);
+  // Reading places (2026-12-06): online, what was read offline is sent and newer places come down; then the list again.
+  const [waiting, setWaiting] = useState(pendingCount());
+  const [online, setOnline] = useState(navigator.onLine !== false);
+  const sync = useCallback(async () => {
+    if (navigator.onLine === false) return;
+    await flushProgress().catch(() => 0);
+    const changed = await refreshOfflineProgress().catch(() => 0);
+    setWaiting(pendingCount());
+    if (changed) load();
+  }, [load]);
+  useEffect(() => { sync(); }, [sync]);
+  useEffect(() => {
+    const on = () => { setOnline(true); sync(); }, off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    window.addEventListener('omnibus:progress-synced', on);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); window.removeEventListener('omnibus:progress-synced', on); };
+  }, [sync]);
+  // An issue's place for its card: one waiting to be sent, else the saved copy's own.
+  const placeOf = comic => { const w = pendingProgress()[comic.bookId]; return w ? { page: w.page, completed: !!w.completed } : comic.progress || null; };
 
   // Load cover images from OPFS (first page of each comic)
   useEffect(() => {
@@ -151,6 +171,10 @@ export default function OfflineLibraryPage() {
 
         {/* Saves running in the background (2026-12-06). */}
         <OfflineQueueList />
+        {waiting > 0 && <div className="offline-sync" role="status">
+          {waiting} issue{waiting === 1 ? '' : 's'} read offline: {waiting === 1 ? 'its place is' : 'their places are'} sent when you are back online.
+          {online && <button type="button" className="offline-read" onClick={sync}>Send now</button>}
+        </div>}
 
         {loading && (
           <Loading label="Loading offline comics…" />
@@ -188,10 +212,12 @@ export default function OfflineLibraryPage() {
                     {comic.pageCount} pages · {fmtBytes(comic.sizeBytes)}
                   </div>
                   <div className="offline-card-meta">Saved {fmtDate(comic.savedAt)}</div>
+                  {(p => p && (p.completed || p.page > 0) && <div className="offline-card-meta offline-card-place">
+                    {p.completed ? '✓ Read' : `Page ${p.page + 1} of ${comic.pageCount}`}</div>)(placeOf(comic))}
                 </div>
                 <div className="offline-card-actions">
                   <button type="button" className="offline-read" onClick={() => navigate(`/read/${comic.bookId}`)}>
-                    Read
+                    {(p => (p?.completed ? 'Read again' : p?.page > 0 ? 'Continue' : 'Read'))(placeOf(comic))}
                   </button>
                   <button
                     type="button"

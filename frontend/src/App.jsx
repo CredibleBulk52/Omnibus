@@ -42,6 +42,7 @@ import AssistantBubble from './components/AssistantBubble';
 import { AudioPlayerProvider } from './audio/AudioPlayer';
 import MiniPlayer from './audio/MiniPlayer';
 import OfflineSaveChip from './components/OfflineSaveChip';
+import { startProgressSync } from './comicProgressSync';
 import TopbarSearch from './components/TopbarSearch';
 import { ReportProblemHost, reportProblem } from './components/ReportProblem';
 import MyRequestsPage from './pages/MyRequestsPage';
@@ -310,6 +311,8 @@ export default function App() {
   const [activeLibrary, setActiveLibrary] = useState(null);
   const [appSettings, setAppSettings] = useState({});
 
+  // Comic reading places kept offline go to the server when the connection is back (2026-12-06, comicProgressSync.js).
+  useEffect(() => { if (getToken()) startProgressSync(); }, []);
   // Settings that change while the app is open (Specials shelves on/off) send 'omnibus:settings'.
   useEffect(() => {
     const reload = () => fetch('/api/settings').then(r => r.json()).then(d => setAppSettings({ ...(d || {}), __loaded: true })).catch(() => {});

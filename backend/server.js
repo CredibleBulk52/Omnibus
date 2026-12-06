@@ -3172,14 +3172,20 @@ app.get('/api/read-progress/:bookId', requireAuth, (req, res) => {
   try {
     const userId = req.user?.sub || null;
     const row = db.prepare(
-      'SELECT page, completed FROM read_progress WHERE book_id = ? AND (user_id = ? OR user_id IS NULL)'
+      'SELECT page, completed, updated_at FROM read_progress WHERE book_id = ? AND (user_id = ? OR user_id IS NULL)'
     ).get(req.params.bookId, userId);
-    res.json(row || { page: 0, completed: 0 });
+    // updatedAt (ms, 2026-12-06): the offline copy on a device keeps whichever place is newer.
+    res.json(row ? { page: row.page, completed: row.completed, updatedAt: sqliteMs(row.updated_at) } : { page: 0, completed: 0, updatedAt: null });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// A SQLite CURRENT_TIMESTAMP (UTC, "YYYY-MM-DD HH:MM:SS") in ms, or null.
+const sqliteMs = v => { const t = v ? Date.parse(String(v).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(v)) ? '' : 'Z')) : NaN; return Number.isFinite(t) ? t : null; };
+
 // PUT /api/read-progress/:bookId — upsert page position and completed flag
 // Body: { page: Number, completed: Boolean }
+// offlineAt (2026-12-06): a place kept on a device while it had no connection, sent later; when the place here is newer
+// (read on in the meantime, on this device or another), it stays and the late one is not written.
 app.put('/api/read-progress/:bookId', requireAuth, (req, res) => {
   try {
     const { bookId } = req.params;
@@ -3190,6 +3196,12 @@ app.put('/api/read-progress/:bookId', requireAuth, (req, res) => {
     const userId = req.user?.sub || null;
 
     let earned = [];
+    const offlineAt = Number(req.body.offlineAt);
+    if (userId && Number.isFinite(offlineAt) && offlineAt > 0) {
+      const now = db.prepare('SELECT page, completed, updated_at FROM read_progress WHERE book_id = ? AND user_id = ?').get(bookId, userId);
+      const at = now ? sqliteMs(now.updated_at) : null;
+      if (at != null && at > offlineAt) return res.json({ ok: true, kept: true, bookId, page: now.page, completed: now.completed });
+    }
     if (userId) {
       // An issue read to its last page goes in the achievements' reading log (the reader sends
       // finished; older readers only the switch to completed). "Mark as read" never counts.
