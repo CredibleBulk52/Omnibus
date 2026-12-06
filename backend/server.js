@@ -1,4 +1,13 @@
 require('dotenv').config();
+// The server secrets (2026-12-05; claude/NO_ENV_PLAN.md): .env when it has them (copied into the data folder), else
+// <data>/secrets.json, else made once for a new install, so .env is no longer needed for them (hostSecrets.js).
+{
+  const hs = require('./hostSecrets').loadHostSecrets({ dataDir: require('path').dirname(process.env.DB_PATH || '/appdata/omnibus.db') });
+  if (hs.made.length) console.log(`[secrets] Made ${hs.made.join(' and ')} for this install and kept ${hs.made.length > 1 ? 'them' : 'it'} in ${hs.file}. Keep a private copy of that file.`);
+  else if (hs.changed) console.log(`[secrets] Kept ${hs.fromEnv.join(' and ')} from .env in ${hs.file}: .env is no longer needed for ${hs.fromEnv.length > 1 ? 'them' : 'it'}.`);
+  // The host folders from Settings › Folders (storage.js), for showing where a file is on the drive.
+  try { require('./storage').hostEnvFromStorage(require('path').dirname(process.env.DB_PATH || '/appdata/omnibus.db')); } catch { /* none set */ }
+}
 const authSecurity = require('./authSecurity');
 // Name and folder helpers (names.js, 2026-11-19): nameKey is the shared name rule.
 const { nameKey, folderTitleYear } = require('./names');   // parseFolderName and nameSimilarity: libraryImport.js (2026-11-23)
@@ -825,12 +834,29 @@ const defaultSettings = {
 const insertSetting = db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)`);
 Object.entries(defaultSettings).forEach(([k, v]) => insertSetting.run(k, v));
 
-// Helper: get a setting value from DB (falls back to default)
+// API keys and addresses set only in .env (2026-12-05; claude/NO_ENV_PLAN.md): copied into Settings once, so Settings
+// shows them and .env can go. A value already in Settings is kept; they are encrypted with the others just below.
+try {
+  const ENV_SETTINGS = { CV_API_KEY: 'cv_api_key', METRON_API_TOKEN: 'metron_api_token', ANTHROPIC_API_KEY: 'anthropic_api_key',
+    OPENAI_API_KEY: 'openai_api_key', GEMINI_API_KEY: 'gemini_api_key', PROWLARR_URL: 'prowlarr_url', PROWLARR_API_KEY: 'prowlarr_api_key',
+    SABNZBD_URL: 'sabnzbd_url', SABNZBD_API_KEY: 'sabnzbd_api_key' };
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'env_settings_copied'").get()) {
+    const copied = [];
+    for (const [envKey, key] of Object.entries(ENV_SETTINGS)) {
+      const v = String(process.env[envKey] || '').trim();
+      const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+      if (v && !(row && row.value)) { db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, v); copied.push(envKey); }
+    }
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('env_settings_copied', ?)").run(new Date().toISOString());
+    if (copied.length) logger.info('settings', `Copied ${copied.join(', ')} from .env into Settings`);
+  }
+} catch (e) { logger.error('settings', 'Could not copy the .env keys into Settings', e.message); }
 // API keys and passwords are stored encrypted when OMNIBUS_SECRET is set (secrets.js, 2026-11-02).
 const secrets = require('./secrets').create({ logger });
 try { const n = secrets.sealStored(db); if (n) logger.info('secrets', `Encrypted ${n} stored API key(s)`); }
 catch (e) { logger.error('secrets', 'Could not encrypt stored keys', e.message); }
-if (!process.env.OMNIBUS_SECRET) logger.warn('secrets', 'OMNIBUS_SECRET is not set: API keys are stored unencrypted. deploy.ps1 adds one to .env.');
+if (!process.env.OMNIBUS_SECRET) logger.warn('secrets', 'OMNIBUS_SECRET is not set: API keys are stored unencrypted.');
+// Helper: get a setting value from DB (falls back to default)
 function getSetting(key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   if (!row) return defaultSettings[key] || null;
@@ -5563,6 +5589,9 @@ app.get('/api/filesystem/browse', requireDownloadAccess, (req, res) => {
 
 // Folder picker for settings (folderBrowser.js, 2026-11-30): admins browse the folders mounted into the container.
 require('./folderBrowser').registerFolderBrowser({ app, requireAdmin, fallback: [COMICS_PATH, '/books', '/downloads', '/backup-copy', '/media', '/data'] });
+// Settings › Folders (storage.js, 2026-12-05; claude/NO_ENV_PLAN.md): the folders on the drive mounted at /host; deploy.ps1
+// mounts each one where Omnibus expects it, so .env no longer names them.
+require('./storage').registerStorage({ app, requireAdmin, dataDir: path.dirname(DB_PATH), logger });
 
 // ─── Monitored series: annuals.js and monitorRoutes.js (server.js split step 7A, 2026-11-19) ───
 // Names declared further down or wrapped at the end of the file are passed as calls.

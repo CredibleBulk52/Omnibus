@@ -12,6 +12,7 @@ import AssistantSettings from './AssistantSettings';
 import AiModelsSettings from './AiModelsSettings';
 import CvUsagePanel from './CvUsagePanel';
 import BackupsSection from './BackupsSection';
+import StorageSection from './StorageSection';
 import AdminGroup, { useOpenGroups, AdminGroupStyles } from '../components/AdminGroup';
 import UserAccessFields, { accessSummary } from '../components/UserAccessFields';
 
@@ -1492,6 +1493,7 @@ export default function SettingsPage() {
         <p className="admin-groups-note">
           Manage folders, scans and metadata in <Link to="/library">Library</Link>.
         </p>
+        {group('folders', 'Folders', 'The folders on your drive for comics, downloads, books and audiobooks (no .env needed)', <StorageSection />)}
         {group('connections', 'Connections', 'Metadata and download services · connection tests · Comic Vine usage', <><ConnectionsSection compact /><CvUsagePanel /></>)}
         {group('ai', 'AI & Comic Book Guy', 'Provider keys, model choices, assistant behaviour and usage', <AiModelsSettings compact><details className="ai-disclosure"><summary><strong>Comic Book Guy</strong><span>Assistant, limits, avatar &amp; usage</span></summary><AssistantSettings compact /></details></AiModelsSettings>)}
         {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}

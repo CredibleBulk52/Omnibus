@@ -50,7 +50,7 @@ function create({ secret = process.env.OMNIBUS_SECRET, logger = null } = {}) {
     }
     if (name && !unreadable.has(name)) {
       unreadable.add(name);
-      logger?.error?.('secrets', `Stored ${name} cannot be read: OMNIBUS_SECRET is ${key ? 'different from the one it was saved with' : 'not set'}. Restore the original OMNIBUS_SECRET in .env, or enter the key again.`);
+      logger?.error?.('secrets', `Stored ${name} cannot be read: OMNIBUS_SECRET is ${key ? 'different from the one it was saved with' : 'not set'}. Restore the original OMNIBUS_SECRET (in secrets.json beside the database, or .env), or enter the key again.`);
     }
     return '';
   }

@@ -115,7 +115,7 @@ function createBackups({ db, Database, dbPath, dir, keep = 14, getSetting, setSe
     const abs = path.resolve(folder);
     if (abs === path.resolve(dir)) return { ok: false, error: 'That is the main backup folder; choose another one' };
     if (abs === path.resolve(appDir) || abs.startsWith(path.resolve(appDir) + path.sep)) return { ok: false, error: 'That folder is inside the data volume; choose a folder on another drive' };
-    if (!exists(path.dirname(abs))) return { ok: false, error: `${path.dirname(abs)} does not exist in the container. Mount the folder in docker-compose first (BACKUP_COPY_HOST_PATH → /backup-copy).` };
+    if (!exists(path.dirname(abs))) return { ok: false, error: `${path.dirname(abs)} does not exist in the container. Choose the Second backup copy folder in Settings › Folders and run .\\deploy.ps1 first (it is mounted at /backup-copy).` };
     try {
       fs.mkdirSync(abs, { recursive: true });
       const probe = path.join(abs, `.omnibus-write-test-${process.pid}`);

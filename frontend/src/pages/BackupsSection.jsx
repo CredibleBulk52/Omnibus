@@ -100,7 +100,7 @@ export default function BackupsSection() {
       {error && <p className="bk-error" role="alert">{error}</p>}
 
       <h3 className="bk-h">Second copy</h3>
-      <p className="bk-help">A copy of every backup in another folder, so one failing drive does not take both. The folder must be mounted into Omnibus: set <code>BACKUP_COPY_HOST_PATH</code> in <code>.env</code> to a folder on another drive or a NAS (for example <code>E:\OmnibusBackups</code>), run <code>.\deploy.ps1</code>, then use <code>/backup-copy</code> here.</p>
+      <p className="bk-help">A copy of every backup in another folder, so one failing drive does not take both. The folder must be mounted into Omnibus: choose it as <b>Second backup copy</b> in Settings › Folders (another drive or a NAS), run <code>.\deploy.ps1</code>, then use <code>/backup-copy</code> here.</p>
       <div className="bk-row">
         <FolderInput value={dirDraft} onChange={setDirDraft} placeholder="/backup-copy" ariaLabel="Second backup folder" title="Choose the second backup folder" needWrite inputClassName="adm-input" />
         <button type="button" className="adm-btn" disabled={busy || !dirDraft.trim()} onClick={saveDir}>Test and save</button>
@@ -111,10 +111,10 @@ export default function BackupsSection() {
       <h3 className="bk-h">API keys</h3>
       <p className={s.unreadable?.length ? 'bk-error' : s.configured ? 'bk-status' : 'bk-warn'}>
         {s.unreadable?.length
-          ? `${s.unreadable.length} stored key(s) cannot be read (${s.unreadable.join(', ')}): OMNIBUS_SECRET in .env is missing or different from the one they were saved with. Put the original back, or enter the keys again.`
+          ? `${s.unreadable.length} stored key(s) cannot be read (${s.unreadable.join(', ')}): OMNIBUS_SECRET (in secrets.json beside the database, or .env) is missing or different from the one they were saved with. Put the original back, or enter the keys again.`
           : s.configured
-            ? `Stored keys and passwords are encrypted (${s.encrypted} of ${s.stored}); backups never hold them readable. Restoring onto another machine needs the same OMNIBUS_SECRET from your .env, so keep a copy of .env somewhere safe.`
-            : 'Stored keys and passwords are not encrypted: OMNIBUS_SECRET is not set in .env. Running .\\deploy.ps1 adds one.'}
+            ? `Stored keys and passwords are encrypted (${s.encrypted} of ${s.stored}); backups never hold them readable. Restoring onto another machine needs the same OMNIBUS_SECRET: keep a private copy of secrets.json (docker cp omnibus:/appdata/secrets.json .).`
+            : 'Stored keys and passwords are not encrypted: OMNIBUS_SECRET is not set. Restart Omnibus and it makes one.'}
       </p>
 
       <h3 className="bk-h">Backups <span className="bk-dir">{data.primary.dir}</span></h3>

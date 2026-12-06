@@ -612,7 +612,7 @@ export function AudiobooksPanel({ onChanged = () => {} }) {
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const last = d.last;
   return <div className="bka-audio">
-    <p className="bka-hint">Audiobooks are read from <code>{d.root}</code>{d.rootFound ? '' : ' (not found: set AUDIOBOOKS_HOST_PATH in .env, or Settings › audiobooks_path)'}. Each joins its book as another copy, so a book has Read and Listen;
+    <p className="bka-hint">Audiobooks are read from <code>{d.root}</code>{d.rootFound ? '' : ' (not found: choose the Audiobooks folder in Settings › Folders, then run .\\deploy.ps1)'}. Each joins its book as another copy, so a book has Read and Listen;
       one with no ebook is a book of its own. Nothing in the folder is changed. The folder is read after each books scan.</p>
     <p>{plural(d.count, 'audiobook')} in the library{last?.at ? ` · last read ${sqlTime(last.at.replace('T', ' ').slice(0, 19))}` : ''}{last && !last.error && !last.skipped ? ` · ${last.attached} with an ebook, ${last.own} on their own` : ''}{last?.error ? ` · failed: ${last.error}` : ''}</p>
     <div className="bka-actions">

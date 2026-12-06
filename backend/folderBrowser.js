@@ -40,9 +40,12 @@ function createFolderBrowser({ fileSystem = fs, mountinfo = () => fs.readFileSyn
     if (!list.length) list = fallback.filter(p => { try { return fileSystem.statSync(p).isDirectory(); } catch { return false; } }).map(p => ({ path: p, writable: writable(p) }));
     return list.filter(r => { try { return fileSystem.statSync(r.path).isDirectory(); } catch { return false; } });
   }
+  // The whole drive (/host, mounted for Settings › Folders; storage.js) is browsed only when asked for: listed among the
+  // roots, a library or download folder could be chosen there, read-only and outside the folders Omnibus mounts.
+  const listed = all => all.filter(r => r.path !== '/host');
   function browse(requested) {
     const all = roots();
-    if (requested == null || requested === '') return { roots: all };
+    if (requested == null || requested === '') return { roots: listed(all) };
     if (typeof requested !== 'string') throw Object.assign(Error('Invalid path'), { status: 400 });
     const wanted = path.posix.resolve(requested);
     // The deepest root holding the folder.
@@ -52,7 +55,7 @@ function createFolderBrowser({ fileSystem = fs, mountinfo = () => fs.readFileSyn
     const entries = fileSystem.readdirSync(real, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.'))
       .map(e => e.name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     return {
-      roots: all, path: wanted, root: root.path, parent: wanted === root.path ? null : path.posix.dirname(wanted),
+      roots: listed(all), path: wanted, root: root.path, parent: wanted === root.path ? null : path.posix.dirname(wanted),
       writable: root.writable && writable(real),
       dirs: entries.slice(0, MAX).map(name => ({ name, path: path.posix.join(wanted, name) })), truncated: entries.length > MAX,
     };

@@ -57,3 +57,7 @@ _work/*
 # Test instance (deploy-test.ps1): its data and its settings with test-only secrets
 _test-data/
 .env.test
+
+# Made by deploy.ps1 from Settings > Folders
+docker-compose.storage.yml
+docker-compose.storage.yml.prev

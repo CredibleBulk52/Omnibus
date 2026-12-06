@@ -15,10 +15,10 @@ beforeEach(() => {
  global.fetch=vi.fn(async()=>({ok:true,json:async()=>({cv_api_key:'test-cv',ai_key:'do-not-save',anthropic_api_key:'do-not-save',prowlarr_url:'http://example.test'})}));
 });
 afterEach(()=>{act(()=>root.unmount());host.remove();});
-test('settings shows all five groups', async()=>{
+test('settings shows all six groups', async()=>{
  await render(<SettingsPage />);
  expect(host.querySelector('.comic-settings')).not.toBeNull();
- expect(host.querySelectorAll('.admin-group')).toHaveLength(5);
+ expect(host.querySelectorAll('.admin-group')).toHaveLength(6);   // Folders added (2026-12-05)
  expect(host.textContent).not.toContain('Old page statistics');
 });
 test('compact connections preserves fields, every service test, and excludes AI keys when saving',async()=>{

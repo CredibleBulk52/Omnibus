@@ -20,9 +20,26 @@ $ErrorActionPreference = 'Continue'
 Set-Location -Path $PSScriptRoot
 
 $Compose   = 'docker-compose.yml'
+# Folders chosen in Settings > Folders (backend/storage.js, 2026-12-05): written before each start from storage.json
+# in the data volume, and used with docker-compose.yml so .env no longer has to name them.
+$StorageFile = Join-Path $PSScriptRoot 'docker-compose.storage.yml'
+$StoragePrev = "$StorageFile.prev"
 $Image     = 'omnibus-omnibus'
 $Container = 'omnibus'
 $Port      = 9810
+
+# docker compose with the folders from Settings when they are set.
+function Compose {
+  $files = @('-f', $Compose)
+  if ((Test-Path $StorageFile) -and (Get-Item $StorageFile).Length -gt 0) { $files += @('-f', $StorageFile) }
+  docker compose @files @args
+}
+
+# The folders the previous version ran with, put back when this deploy is rolled back.
+function Restore-PreviousFolders {
+  if (Test-Path $StoragePrev) { Copy-Item $StoragePrev $StorageFile -Force }
+  elseif (Test-Path $StorageFile) { Remove-Item $StorageFile }
+}
 
 function Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Good($m) { Write-Host "OK  $m" -ForegroundColor Green }
@@ -74,7 +91,7 @@ function Restore-Previous {
   if (-not (Drain-Writes)) { return $false }
   docker tag "${Image}:previous" "${Image}:latest"
   if ($LASTEXITCODE -ne 0) { Resume-Writes; return $false }
-  docker compose -f $Compose up -d --no-build --force-recreate
+  Compose up -d --no-build --force-recreate
   if ($LASTEXITCODE -ne 0) { Resume-Writes; return $false }
   # The previous build may predate /api/health, so accept any reply from the web root.
   if (Wait-Healthy "http://localhost:$Port/" -AnyResponse) { Good "Previous version is running again."; return $true }
@@ -97,16 +114,9 @@ docker run --rm -v "${PSScriptRoot}\backend:/b" node:22-alpine node --check /b/s
 if ($LASTEXITCODE -ne 0) { Bad "server.js has a syntax error - nothing was changed."; exit 1 }
 Good "server.js syntax OK"
 
-# 2b. API keys in the database are encrypted with OMNIBUS_SECRET (backend/secrets.js).
-#     Add one to .env the first time; the same secret is needed to read keys from a restored backup.
-$EnvFile = Join-Path $PSScriptRoot '.env'
-if ((Test-Path $EnvFile) -and -not (Select-String -Path $EnvFile -Pattern '^\s*OMNIBUS_SECRET\s*=\s*\S' -Quiet)) {
-  $bytes = New-Object byte[] 32
-  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  $secret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-  Add-Content -Path $EnvFile -Value "`r`n# Encrypts the API keys stored in the database (added by deploy.ps1).`r`n# Keep a copy of this .env somewhere safe: a restored backup needs the same secret to read its keys.`r`nOMNIBUS_SECRET=$secret"
-  Warn "Added OMNIBUS_SECRET to .env. Save a copy of .env somewhere safe (a password manager)."
-}
+# 2b. (Removed 2026-12-05.) OMNIBUS_SECRET is no longer added to .env: Omnibus keeps its secrets in the data volume
+#     (/appdata/secrets.json, backend/hostSecrets.js) and makes them for a new install. A new one written into .env here
+#     would replace the kept one and lock the stored API keys.
 
 # 3. Save the running image as the rollback point.
 $current = docker inspect -f '{{.Image}}' $Container 2>$null
@@ -119,18 +129,47 @@ if ($LASTEXITCODE -eq 0 -and $current) {
 
 # 4. Build while the current version keeps running.
 Step "Building (the app stays up meanwhile)"
-docker compose -f $Compose build
+Compose build
 if ($LASTEXITCODE -ne 0) { Bad "Build failed - the running version was left untouched."; exit 1 }
+
+# 4b. The folders from Settings > Folders. The first time, they are filled in from the folders mounted now (the .env
+#     values), so nothing changes; after that, a folder changed in Settings is mounted from this deploy on.
+Step "Reading the folders from Settings > Folders"
+$vol = docker inspect -f '{{range .Mounts}}{{if eq .Destination "/appdata"}}{{.Name}}{{end}}{{end}}' $Container 2>$null
+if (-not $vol) { $vol = ((Split-Path -Leaf $PSScriptRoot).ToLower() -replace '[^a-z0-9_-]', '') + '_omnibus-data' }
+$mounts = docker inspect -f '{{json .Mounts}}' $Container 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $mounts) { $mounts = '[]' }
+if (Test-Path $StorageFile) { Copy-Item $StorageFile $StoragePrev -Force } elseif (Test-Path $StoragePrev) { Remove-Item $StoragePrev }
+# UTF-8 both ways, so folder names with accents survive the trip through docker run.
+$encWas = @([Console]::OutputEncoding, $OutputEncoding)
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8
+$yaml = $mounts | docker run --rm -i -v "${vol}:/appdata" "${Image}:latest" node scripts/storage-compose.cjs --seed --repo "$PSScriptRoot"
+$storageExit = $LASTEXITCODE
+[Console]::OutputEncoding = $encWas[0]; $OutputEncoding = $encWas[1]
+if ($storageExit -eq 0) {
+  $text = ($yaml | Out-String).Trim()
+  if ($text) {
+    [System.IO.File]::WriteAllText($StorageFile, $text + "`n", $utf8)
+    Good "Using the folders from Settings > Folders (docker-compose.storage.yml)."
+  } else {
+    if (Test-Path $StorageFile) { Remove-Item $StorageFile }
+    Warn "No folders set in Settings > Folders yet: the folders in .env are used."
+  }
+} else {
+  Warn "Could not read Settings > Folders; the last docker-compose.storage.yml (if any) is used."
+}
 
 # 5. Drain the running version before replacement.
 if (-not (Drain-Writes)) { exit 1 }
 
 # Start the new version.
 Step "Starting the new version"
-docker compose -f $Compose up -d
+Compose up -d
 if ($LASTEXITCODE -ne 0) {
   Resume-Writes
   Bad "Start failed - rolling back."
+  Restore-PreviousFolders
   Restore-Previous | Out-Null
   exit 1
 }
@@ -148,13 +187,30 @@ if (Wait-Healthy "http://localhost:$Port/api/health") {
     $h = Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 10
     if ($h.comics -eq $false) {
       Warn "The comics folder (/comics) is missing or empty inside the container."
-      Warn "Check that the drive is shared with Docker Desktop and COMICS_HOST_PATH in .env is right, then: docker compose up -d --force-recreate"
+      $now  = if (Test-Path $StorageFile) { Get-Content -Raw $StorageFile } else { '' }
+      $prev = if (Test-Path $StoragePrev) { Get-Content -Raw $StoragePrev } else { '' }
+      if ($now -ne $prev) {
+        # The folders changed with this deploy and the comics folder is now missing: put the previous version and its
+        # folders back.
+        Bad "The comics folder chosen in Settings > Folders is not visible. Rolling back; check the folder in Settings."
+        Restore-PreviousFolders
+        if (Restore-Previous) { exit 1 } else { exit 2 }
+      }
+      Warn "Check that the drive is shared with Docker Desktop and the comics folder is set in Settings > Folders (or .env), then deploy again."
     } else { Good "Comics folder is visible." }
   } catch { }
+  # The folders in use now match Settings; with them and the secrets kept in the data volume, .env is not needed.
+  docker exec $Container node scripts/storage-compose.cjs --applied 2>$null | Out-Null
+  docker exec $Container test -f /appdata/secrets.json 2>$null
+  if ($LASTEXITCODE -eq 0 -and (Test-Path $StorageFile)) {
+    Good "Folders and secrets now live in Omnibus (Settings > Folders, and /appdata/secrets.json)."
+    if (Test-Path (Join-Path $PSScriptRoot '.env')) { Warn "You can retire .env: first keep a private copy of the secrets with: docker cp ${Container}:/appdata/secrets.json .\omnibus-secrets.json (then store it somewhere safe and delete it here)." }
+  }
   exit 0
 }
 
 Bad "The new version did not become healthy within $TimeoutSeconds seconds. Last log lines:"
 docker logs $Container --tail 30
 Step "Rolling back"
+Restore-PreviousFolders
 if (Restore-Previous) { exit 1 } else { exit 2 }

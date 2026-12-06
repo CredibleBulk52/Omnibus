@@ -4,8 +4,14 @@ services:
     container_name: omnibus
     ports:
       - "${PORT:-9810}:${PORT:-9810}"
+    # .env is optional (2026-12-05; claude/NO_ENV_PLAN.md): the folders are chosen in Settings > Folders (deploy.ps1 adds
+    # docker-compose.storage.yml) and the secrets are kept in the data volume (/appdata/secrets.json).
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      # The drive Settings > Folders browses (mounted read-only at /host below).
+      HOST_ROOT: "${HOST_ROOT:-D:/}"
     volumes:
       - omnibus-data:/appdata
       # Nightly database backups land here on the host (see BACKUP.md)
@@ -15,8 +21,9 @@ services:
       - "${BACKUP_COPY_HOST_PATH:-./_backups/db-copy}:/backup-copy"
       # Daily log files, kept 14 days
       - "${LOG_HOST_PATH:-./logs}:/logs"
-      - "${COMICS_HOST_PATH}:/comics"
-      - "${DOWNLOADS_HOST_PATH:-/downloads}:/downloads"
+      # The library folders below are the defaults; the ones chosen in Settings > Folders replace them.
+      - "${COMICS_HOST_PATH:-./comics}:/comics"
+      - "${DOWNLOADS_HOST_PATH:-./downloads}:/downloads"
       # Books (optional): the ebook folder, and where SABnzbd and qBittorrent finish ebook downloads (read-only).
       # Unset in .env, empty folders beside this file are used.
       - "${BOOKS_HOST_PATH:-./books}:/books"
@@ -25,6 +32,11 @@ services:
       # Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md): set AUDIOBOOKS_HOST_PATH in .env (D:\AudioBooks). Read-only until
       # the audiobook organiser (a later stage, off by default) is turned on.
       - "${AUDIOBOOKS_HOST_PATH:-./audiobooks}:/audiobooks:ro"
+      # The whole drive, read-only, so Settings > Folders can browse it and choose each folder.
+      - type: bind
+        source: "${HOST_ROOT:-D:/}"
+        target: /host
+        read_only: true
     networks:
       - omnibus-net
     restart: unless-stopped

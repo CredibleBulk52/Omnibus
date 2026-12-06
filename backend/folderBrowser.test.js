@@ -41,3 +41,10 @@ test('browsing stays inside a shared folder: no parents, no other folders, no sy
   assert.throws(() => browser.browse(path.join(media, 'nope')), e => e.status === 404);
   assert.throws(() => browser.browse({ path: media }), e => e.status === 400);
 });
+
+test('the whole drive at /host (Settings › Folders) is not listed among the shared folders', () => {
+  const dirs = { '/host': ['Comics'], '/media': [] };
+  const fileSystem = { ...fs, statSync: p => { if (p in dirs) return { isDirectory: () => true }; throw new Error('missing'); } };
+  const browser = createFolderBrowser({ fileSystem, mountinfo: () => '1 1 0:1 / /host ro,relatime - x x ro\n2 1 0:2 / /media rw,relatime - x x rw\n' });
+  assert.deepEqual(browser.browse('').roots.map(r => r.path), ['/media']);
+});
