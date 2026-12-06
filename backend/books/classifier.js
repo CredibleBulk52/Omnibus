@@ -179,7 +179,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   const addedList = () => G.readAdded(settingOf);
   const dismissedSet = () => { try { return new Set(JSON.parse(settingOf(DISMISSED) || '[]').map(t => String(t).toLowerCase())); } catch { return new Set(); } };
   S.setAdded(addedList());
-  const book = id => db.prepare('SELECT id, title, subtitle, kind, genres, tags, description, first_published, year, publisher, line, isbn, pages FROM books WHERE id = ?').get(id);
+  const book = id => db.prepare('SELECT id, title, subtitle, kind, genres, tags, description, first_published, year, publisher, line, isbn, pages, locked, field_sources FROM books WHERE id = ?').get(id);
+  // Fiction or non-fiction decided by an admin (an edit, a lock, or a placement on the book page): the classifier keeps it
+  // (2026-12-05; user: Three Early Modern Utopias is non-fiction, the AI kept answering Literary Fiction).
+  const kindDecided = b => !!b && (b.kind === 'fiction' || b.kind === 'nonfiction') && (parse(b.locked, []).includes('kind') || parse(b.field_sources, {}).kind === 'edit');
   const authorsOf = id => db.prepare("SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position").all(id).map(r => r.name);
   const subjectsOf = id => {
     const out = [];
@@ -217,6 +220,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   function blockOf(id, { short = false } = {}) {
     const b = book(id), cn = PL.callNumbersOf(b);
     return [`title: ${b.title}${b.subtitle ? `: ${b.subtitle}` : ''}`, `authors: ${authorsOf(id).join('; ') || '—'}`,
+      ...(kindDecided(b) ? [`fiction or non-fiction: ${b.kind === 'fiction' ? 'fiction' : 'non-fiction'} (decided by the librarian: keep it, and classify the book as ${b.kind === 'fiction' ? 'fiction' : 'non-fiction'})`] : []),
       ...(short ? [] : [`first published: ${b.first_published || b.year || '—'}`, `pages: ${b.pages || '—'}`, `publisher${b.line ? ' and line' : ''}: ${[b.publisher, b.line].filter(Boolean).join(' · ') || '—'}`,
         `Library of Congress call number: ${cn[0] || '—'}`, `the book sites' subjects (hints only): ${subjectsOf(id).join('; ') || '—'}`]),
       `description: ${b.description ? `"${clip(b.description, short ? 500 : 1500)}"` : '— (none)'}`].join('\n');
@@ -399,8 +403,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: sb[0], shelf: sh, second: other ? sb2[0] : null, second_shelf: other ? sh2 : null };
     }
     putClass.run(...COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'admin' : row[c] ?? null)));
-    if (kind !== b.kind) {
-      const src = parse(db.prepare('SELECT field_sources FROM books WHERE id = ?').get(id)?.field_sources, {});
+    // The admin's placement settles fiction or non-fiction too, so classifying again keeps it.
+    const src = parse(db.prepare('SELECT field_sources FROM books WHERE id = ?').get(id)?.field_sources, {});
+    if (kind !== b.kind || src.kind !== 'edit') {
       src.kind = 'edit';
       db.prepare("UPDATE books SET kind = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?").run(kind, JSON.stringify(src), id);
     }

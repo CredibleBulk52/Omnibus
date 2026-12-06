@@ -399,6 +399,14 @@ test('an admin moves a book between fiction and non-fiction (Three Utopias to Ph
     assert.equal(b.kind, 'nonfiction');
     assert.equal(JSON.parse(b.field_sources).kind, 'edit', 'kept as an edit');
     assert.deepEqual(JSON.parse(b.genres), ['Philosophy and Religion']);
+    // Its fiction or non-fiction is the librarian's now: classifying again says so.
+    db.prepare("INSERT INTO book_classify_answers (item, book_ids, answer) VALUES ('tu', '[\"tu\"]', '{}')").run();
+    await K.classifyBookAgain('tu');
+    assert.match(prompts.at(-1), /fiction or non-fiction: non-fiction \(decided by the librarian: keep it/);
+    // Placing a book in its own kind settles it too.
+    K.setByAdmin('dog', { home: 'Reference' });
+    assert.equal(JSON.parse(db.prepare("SELECT field_sources FROM books WHERE id = 'dog'").get().field_sources).kind, 'edit');
+    K.clearAdmin('dog');
     // The dog book suggested Pets & Animals; the admin added it; classifying again tells the AI.
     db.prepare("INSERT INTO book_classify_answers (item, book_ids, answer) VALUES ('dog', '[\"dog\"]', ?)").run(JSON.stringify({ propose: [{ term: 'Pets & Animals', why: 'a dog encyclopedia' }] }));
     K.addTerm({ term: 'Pets & Animals', as: 'subject', note: 'Living with, caring for and training pets' });
