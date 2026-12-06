@@ -138,13 +138,19 @@ function BookPage({ id, toolsOpen }) {
     } catch (err) { setError(err.message); }
     setMarking(false);
   }
-  async function remove() {
+  // Delete the ebook or the audiobook, files and all (2026-12-06, user: permanently; one button for each; the book
+  // leaves the library with the last of them).
+  async function remove(kind) {
     setManageOpen(false);
-    if (!await confirm({ title: 'Delete from library?', message: `Remove “${book.title}” and its catalog edits? Its ${book.copies.length === 1 ? 'ebook file stays' : 'ebook files stay'} on disk. Future scans skip the current file paths.`, confirmLabel: 'Delete from library', danger: true })) return;
+    const audio = kind === 'audio', mine = book.copies.filter(c => (c.kind === 'audio') === audio), last = mine.length === book.copies.length;
+    const what = audio ? 'audiobook' : 'ebook', files = audio ? 'its audio files' : mine.length === 1 ? 'its file' : `its ${mine.length} files`;
+    if (!await confirm({ title: `Delete the ${what}?`, danger: true, confirmLabel: `Delete the ${what}`,
+      message: `“${book.title}”: ${files} will be deleted from disk for good. This cannot be undone.${last ? ' It is the book’s last copy, so the book leaves the library too.' : ''}` })) return;
     setDeleting(true);
     try {
-      await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      navigate(library, { replace: true });
+      const r = await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}?kind=${kind}`, { method: 'DELETE' });
+      if (r.removed) { navigate(library, { replace: true }); return; }
+      setNotice(r.note || `The ${what} was deleted.`); setDeleting(false); refresh();
     } catch (err) { setError(err.message); setDeleting(false); }
   }
   if (!book) return <div className="bks-wrap"><BkBack to={library} label={libraryLabel} />{error ? <BkError onRetry={refresh}>{error}</BkError> : <BkLoading />}</div>;
@@ -226,7 +232,8 @@ function BookPage({ id, toolsOpen }) {
                 <button type="button" onClick={() => openTools(false)}>Metadata tools</button>
                 {(book.kind === 'fiction' || book.kind === 'nonfiction') && <button type="button" disabled={classifying} onClick={classifyAgain}
                   title="Ask the classifier again where this book belongs (a few seconds; about 1¢). A book in a series is asked with its series.">{classifying ? 'Classifying…' : 'Classify again'}</button>}
-                <button type="button" className="manage-menu-danger" disabled={deleting} onClick={remove}>Delete from library…</button>
+                {book.copies.some(c => c.kind !== 'audio') && <button type="button" className="manage-menu-danger" disabled={deleting} onClick={() => remove('ebook')}>Delete ebook…</button>}
+                {book.copies.some(c => c.kind === 'audio') && <button type="button" className="manage-menu-danger" disabled={deleting} onClick={() => remove('audio')}>Delete audiobook…</button>}
               </>}
             </ManageMenu>
           </div>

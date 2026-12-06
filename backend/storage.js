@@ -23,7 +23,7 @@ const ROLES = [
   { id: 'comics', env: 'COMICS_HOST_PATH', target: '/comics', label: 'Comics library', write: true, note: 'Your comics. Omnibus renames and files the issues in it.' },
   { id: 'downloads', env: 'DOWNLOADS_HOST_PATH', target: '/downloads', label: 'Downloads', write: true, note: 'Where SABnzbd, qBittorrent and GetComics leave finished comics.' },
   { id: 'books', env: 'BOOKS_HOST_PATH', target: '/books', label: 'Books library', write: true, note: 'Your ebooks. Omnibus renames and files the books in it.' },
-  { id: 'audiobooks', env: 'AUDIOBOOKS_HOST_PATH', target: '/audiobooks', label: 'Audiobooks', write: false, note: 'Your audiobooks. Read only, until the audiobook organiser is turned on.' },
+  { id: 'audiobooks', env: 'AUDIOBOOKS_HOST_PATH', target: '/audiobooks', label: 'Audiobooks', write: true, note: 'Your audiobooks. Omnibus only reads them, except when you delete an audiobook (and later, the organiser if you turn it on).' },
   { id: 'backup_copy', env: 'BACKUP_COPY_HOST_PATH', target: '/backup-copy', label: 'Second backup copy', write: true, note: 'Optional: another drive or a NAS for a copy of the nightly backups.' },
 ];
 const HOST_MOUNT = '/host';

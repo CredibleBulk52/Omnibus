@@ -51,7 +51,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     holdingRoot, scanBusy: () => scanner.isRunning(),
     ai, aiReady, callCost, estimateCost, modelFor, modelName, webLookup });
   // Library care: the enricher's runs, genres, books without details, duplicate copies (careRoutes.js).
-  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata, getRoot, holdingRoot });
+  registerCareRoutes({ app, db, requireAdmin, enricher: metadata.enricher, logger, pipeline: metadata, getRoot, getAudioRoot, holdingRoot });
   // The reader (readerRoutes.js, 2026-12-01): the book file, each reader's place, notes and settings, a dictionary.
   require('./readerRoutes').registerReaderRoutes({ app, db, requireAuth, getRoot, logger });
   // The audiobook player (listenRoutes.js, 2026-12-06): the listener's place and the parts, streamed.

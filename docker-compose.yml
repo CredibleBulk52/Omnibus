@@ -29,9 +29,9 @@ services:
       - "${BOOKS_HOST_PATH:-./books}:/books"
       - "${BOOKS_SAB_HOST_DIR:-./book-downloads/sab}:/book-downloads/sab:ro"
       - "${BOOKS_QBT_HOST_DIR:-./book-downloads/qbt}:/book-downloads/qbt:ro"
-      # Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md): set AUDIOBOOKS_HOST_PATH in .env (D:\AudioBooks). Read-only until
-      # the audiobook organiser (a later stage, off by default) is turned on.
-      - "${AUDIOBOOKS_HOST_PATH:-./audiobooks}:/audiobooks:ro"
+      # Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md): chosen in Settings > Folders. Writable
+      # (2026-12-06) so an audiobook can be deleted from its book page; Omnibus changes nothing else there.
+      - "${AUDIOBOOKS_HOST_PATH:-./audiobooks}:/audiobooks"
       # The whole drive, read-only, so Settings > Folders can browse it and choose each folder.
       - type: bind
         source: "${HOST_ROOT:-D:/}"

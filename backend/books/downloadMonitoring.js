@@ -77,6 +77,9 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   function extraOf(hit, group, context = {}) {
     const title = String(hit.title || '');
     if (hit.duplicateOf) return 'Duplicate record';
+    // No release date and no year at all (2026-12-06, user: "The Winds of Winter" was downloaded, "which shouldn't be
+    // possible"): not out yet, so never wanted by Fill missing or new releases; it joins the list when it has a date.
+    if (!hit.releaseDate && !hit.firstPublished) return 'Not published yet';
     if (hit.compilation || title.includes(' / ') || COLLECTION.test(title)) return 'Box set or collection';
     if (COMPANION.test(title) && !(group.kind === 'series' && hit.position != null && Number.isInteger(Number(hit.position)))) return 'Companion or guide';
     if (!latin(title)) return 'Other-language title';
@@ -290,6 +293,7 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
     const group = requireFollow(id);
     const row = memberList.all(id).find(r => r.work === work);
     if (!row) throw fault('That book is not in the followed series.',404);
+    if (row.extra === 'Not published yet') throw fault('That book is not published yet, so there is nothing real to download.',400);
     enqueue(group, JSON.parse(row.book), row.released);
   };
   app.get(api+'/:id/books', access, handle(req => {

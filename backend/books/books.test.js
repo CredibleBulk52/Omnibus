@@ -248,7 +248,8 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.equal(denied.status, 403);
   assert.equal((await get(deletion, 'DELETE')).status, 200);
   assert.equal((await get(deletion, 'DELETE')).status, 404);
-  for (const copy of copies) assert.ok(fs.existsSync(copy.path));
+  // Delete takes the files with it, for good (2026-12-06); a scan read before the delete brings nothing back.
+  for (const copy of copies) assert.ok(!fs.existsSync(copy.path));
   applyCatalog(db, pendingScan, { root, runId: 4 });
   const only = [...new Set(copies.map(copy => path.dirname(copy.path)))];
   applyCatalog(db, await readLibrary(root, { only }), { root, only });

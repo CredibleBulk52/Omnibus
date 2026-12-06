@@ -132,7 +132,7 @@ test('a followed series: one record a number; translations, other editions and a
     findGroups: async () => [{ id: '4242', name: 'The Hollows', books: 5, titles: [] }],
     groupBooks: async () => [book('Dead Witch Walking', 1, 9000), book('Bruja mala nunca muere', 1, 6), book('Il bacio di mezzanotte', 1, 4),
       book('Bruxa e Detetive', 2, 3), book('The Good, the Bad, and the Undead', 2, 6000), book('Gnade Deiner Seele', 2, 40, { authors: [{ name: 'Lisa Unger', role: 'author' }] }),
-      book('Every Which Way But Dead', 3, 5000), book('Blutmagie', 0.5, 2, { releaseDate: null }),
+      book('Every Which Way But Dead', 3, 5000), book('Blutmagie', 0.5, 2, { releaseDate: null, firstPublished: 2010 }), book('The Winds of Winter', 6, 50000, { releaseDate: null }),
       book('White Witch, Black Curse', 7, 3800), book('White Witch, Black Curse: Library Edition', 7, 5),
       book('The Witch With No Name', 13, 2500), book(long, 13, 30)],
   };
@@ -151,6 +151,7 @@ test('a followed series: one record a number; translations, other editions and a
   assert.equal(extra['Bruxa e Detetive'], 'Other edition or translation');
   assert.equal(extra['Gnade Deiner Seele'], 'Not by the series’ author');
   assert.equal(extra.Blutmagie, 'Little-read record');
+  assert.equal(extra['The Winds of Winter'], 'Not published yet', 'no date and no year: not out, never wanted (2026-12-06)');
   assert.equal(extra['White Witch, Black Curse: Library Edition'], 'Another edition');
   assert.equal(extra[long], 'Another edition');
   await call('/monitor/' + follow.id + '/fill', { ids: 'all' });

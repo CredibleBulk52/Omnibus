@@ -6,6 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { formats, norm } = require('./downloadClients');
 const { isbn13, normalizePerson, language: languageCode } = require('./standard');
 const { languageName } = require('./releaseLanguage');
+const { detectLanguage, sampleText } = require('./textLanguage');
 const { bookMapping } = require('./downloadSettings');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
@@ -314,6 +315,15 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
   }
   if (language && language !== 'any' && stated && stated !== language) {
     throw Object.assign(Error('The file says it is in '+languageName(stated)+'; '+languageName(language)+' was wanted.'), { language: stated });
+  }
+  // The text itself (2026-12-06, user: a "The Winds of Winter" in Portuguese whose file said nothing of its language):
+  // for a release Omnibus picked on its own, a text clearly in another language is refused like a file that says so.
+  if (language && language !== 'any') {
+    let read = null;
+    try { read = detectLanguage(await sampleText({ format: path.extname(source).slice(1), path: source })); } catch { /* no text to read */ }
+    if (read?.language && read.language !== language) {
+      throw Object.assign(Error('The text is in '+languageName(read.language)+'; '+languageName(language)+' was wanted.'), { language: read.language });
+    }
   }
   const root = await fs.realpath(getRoot());
   const folderName = createHash('sha256').update(book.id).digest('hex').slice(0, 24);

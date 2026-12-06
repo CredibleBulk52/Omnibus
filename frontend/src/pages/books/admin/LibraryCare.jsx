@@ -624,7 +624,7 @@ export function AudiobooksPanel({ onChanged = () => {} }) {
   const last = d.last;
   return <div className="bka-audio">
     <p className="bka-hint">Audiobooks are read from <code>{d.root}</code>{d.rootFound ? '' : ' (not found: choose the Audiobooks folder in Settings › Folders, then run .\\deploy.ps1)'}. Each joins its book as another copy, so a book has Read and Listen;
-      one with no ebook is a book of its own. Nothing in the folder is changed. The folder is read after each books scan, and on its own as often as you choose below.</p>
+      one with no ebook is a book of its own. Nothing in the folder is changed, except when you delete an audiobook from its book page. The folder is read after each books scan, and on its own as often as you choose below.</p>
     <p>{plural(d.count, 'audiobook')} in the library{last?.at ? ` · last read ${sqlTime(last.at.replace('T', ' ').slice(0, 19))}` : ''}{last && !last.error && !last.skipped ? ` · ${last.attached} with an ebook, ${last.own} on their own` : ''}{last?.error ? ` · failed: ${last.error}` : ''}</p>
     <div className="bka-actions">
       <button type="button" className="bks-btn bks-btn-primary" disabled={busy || d.scanning || !d.rootFound} onClick={() => act(() => post('/api/admin/bookshelf/audio/scan'))}>{d.scanning ? 'Reading the audiobooks…' : 'Read the audiobook folder'}</button>

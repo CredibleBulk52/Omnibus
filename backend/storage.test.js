@@ -29,7 +29,7 @@ test('the first deploy fills storage.json from the mounts in use (not the empty 
   const y = S.composeOverride({ folders: { ...seeded.folders, audiobooks: { host: 'D:/AudioBooks' } } });
   assert.match(y, /^services:\n  omnibus:\n    volumes:/m);
   assert.match(y, /- "D:\/Comics:\/comics"\n/);
-  assert.match(y, /- "D:\/AudioBooks:\/audiobooks:ro"\n/);
+  assert.match(y, /- "D:\/AudioBooks:\/audiobooks"\n/);   // writable: an audiobook can be deleted (2026-12-06)
   assert.equal(S.composeOverride({ folders: {} }), '');
 });
 
@@ -55,7 +55,7 @@ test('Settings › Folders: a pick under /host is kept with its drive path; othe
   assert.equal(r.code, 400);
   r = await call('GET /api/admin/storage');
   assert.equal(r.body.roles.length, S.ROLES.length);
-  assert.equal(r.body.roles.find(x => x.id === 'audiobooks').write, false);
+  assert.equal(r.body.roles.find(x => x.id === "book_qbt"), undefined);
 });
 
 test('the host folders shown in the app come from Settings when .env is gone', () => {

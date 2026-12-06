@@ -15,7 +15,7 @@ const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d
 // What each genre covers: in genres.js now (the lists can be edited); kept here for older callers.
 const GENRE_NOTES = Object.fromEntries(G.DEFAULT_GENRES.map(g => [g[0], g[3]]));
 
-function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pipeline = null, getRoot = () => '/books', holdingRoot = null }) {
+function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pipeline = null, getRoot = () => '/books', getAudioRoot = () => '/audiobooks', holdingRoot = null }) {
   const fail = (res, e, code = 500) => res.status(/not found/i.test(e.message) ? 404 : /already running|stop it first/i.test(e.message) ? 409 : code).json({ error: e.message });
   const authorsOf = db.prepare('SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? ORDER BY c.position');
   const brief = b => ({ id: b.id, title: b.title, authors: authorsOf.all(b.id).map(a => a.name), status: b.metadata_status || null });
@@ -214,15 +214,64 @@ function registerCareRoutes({ app, db, requireAdmin, enricher, logger = null, pi
         DELETE FROM book_series WHERE id NOT IN (SELECT DISTINCT series_id FROM book_series_entries);`);
     })();
   }
-  app.delete('/api/admin/bookshelf/books/:id', requireAdmin, (req, res) => {
-    const id = req.params.id;
+  // ─── Delete a book's files (2026-12-06; user: "i want 'delete book' to delete the file on disk too. Its purpose is to
+  // clean out files that are wrong and need to be replaced or to just remove unwanted books"; permanently, no undo; one
+  // button for the ebook and one for the audiobook, and the record goes with the last of them) ───
+  // ?kind=ebook: every ebook copy's file (and its own .opf); ?kind=audio: every part of the audiobook. Without kind:
+  // both. A book folder left with only its metadata files and cover goes too. Only files inside the books folder (or
+  // the audiobook folder) are deleted; a copy outside it is left as it is and its record kept.
+  const realIn = (root, file) => {
+    let r = path.resolve(root), f;
+    try { r = fs.realpathSync(r); } catch { /* as is */ }
+    try { f = fs.realpathSync(file); } catch { return { missing: true }; }
+    return f.startsWith(r + path.sep) ? { file: f } : { outside: true };
+  };
+  function tidyFolder(dir, root) {
     try {
-      if (!db.prepare('SELECT 1 FROM books WHERE id = ?').get(id)) return res.status(404).json({ error: 'Book not found' });
+      const real = fs.realpathSync(dir), r = fs.realpathSync(path.resolve(root));
+      if (!real.startsWith(r + path.sep)) return;
+      const left = fs.readdirSync(real);
+      if (left.some(n => !SIDE.test(n) && !/^(Thumbs\.db|\.DS_Store|desktop\.ini)$/i.test(n))) return;
+      for (const n of left) fs.rmSync(path.join(real, n), { force: true });
+      fs.rmdirSync(real);
+    } catch { /* left as it is */ }
+  }
+  function deleteCopies(bookId, kind) {
+    const out = { deleted: [], missing: [], kept: [] };
+    const copies = db.prepare('SELECT id, path, kind FROM book_copies WHERE book_id = ?').all(bookId)
+      .filter(c => !kind || (kind === 'audio' ? c.kind === 'audio' : c.kind !== 'audio'));
+    for (const c of copies) {
+      const audio = c.kind === 'audio', root = audio ? getAudioRoot() : getRoot();
+      const parts = audio ? parse(db.prepare('SELECT parts FROM book_audio WHERE copy_id = ?').get(c.id)?.parts, []).map(p => p.path).filter(Boolean) : [c.path];
+      const own = audio ? [] : [path.join(path.dirname(c.path), `${path.basename(c.path, path.extname(c.path))}.opf`)];
+      const checked = parts.map(p => [p, realIn(root, p)]);
+      if (checked.some(([, x]) => x.outside)) { out.kept.push(c.path); continue; }
+      for (const [p, x] of checked) {
+        if (x.missing) { out.missing.push(p); continue; }
+        fs.rmSync(x.file);          // permanently (the user's choice)
+        out.deleted.push(p);
+      }
+      for (const o of own) { const x = realIn(root, o); if (x.file) { fs.rmSync(x.file, { force: true }); out.deleted.push(o); } }
       db.transaction(() => {
-        db.prepare('INSERT OR IGNORE INTO book_excluded_copies SELECT id FROM book_copies WHERE book_id = ?').run(id);
-        forgetBook(id);
+        db.prepare('DELETE FROM book_copies WHERE id = ?').run(c.id);
+        if (audio) for (const t of ['book_audio', 'book_audio_links']) db.prepare(`DELETE FROM ${t} WHERE copy_id = ?`).run(c.id);
       })();
-      res.json({ removed: true });
+      for (const dir of new Set(parts.map(p => path.dirname(p)))) tidyFolder(dir, root);
+    }
+    return out;
+  }
+  app.delete('/api/admin/bookshelf/books/:id', requireAdmin, (req, res) => {
+    const id = req.params.id, kind = ['ebook', 'audio'].includes(req.query.kind) ? req.query.kind : null;
+    try {
+      const b = db.prepare('SELECT title FROM books WHERE id = ?').get(id);
+      if (!b) return res.status(404).json({ error: 'Book not found' });
+      const out = deleteCopies(id, kind);
+      const left = db.prepare('SELECT COUNT(*) AS n FROM book_copies WHERE book_id = ?').get(id).n;
+      // The last copy gone: the record goes too (the reader's and listener's places stay with no book).
+      if (!left) forgetBook(id);
+      logger?.info?.('books-delete', `Deleted ${kind || 'all'} files of "${b.title}"`, { deleted: out.deleted.length, missing: out.missing.length, kept: out.kept.length, record: left ? 'kept' : 'removed' });
+      res.json({ removed: !left, deleted: out.deleted.length, missing: out.missing.length, kept: out.kept,
+        note: out.kept.length ? `${out.kept.length} file${out.kept.length === 1 ? ' is' : 's are'} outside the folder Omnibus looks after and ${out.kept.length === 1 ? 'was' : 'were'} left as ${out.kept.length === 1 ? 'it is' : 'they are'}.` : null });
     } catch (error) { fail(res, error); }
   });
 
