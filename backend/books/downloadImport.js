@@ -7,7 +7,7 @@ const { formats, norm } = require('./downloadClients');
 const { isbn13, normalizePerson, language: languageCode } = require('./standard');
 const { languageName } = require('./releaseLanguage');
 const { detectLanguage, sampleText } = require('./textLanguage');
-const { bookMapping } = require('./downloadSettings');
+const { bookMapping, autoLocal } = require('./downloadSettings');
 const { readEpub } = require('./sidecars');
 const { readMobi } = require('./mobi');
 const { readPdf, pdfProblem } = require('./pdf');
@@ -18,6 +18,19 @@ function inside(root, file) {
 }
 
 async function completedPath(protocol, reported, env = process.env, getSetting, kind = 'ebook') {
+  // The folder the client reports is one Omnibus sees already (2026-12-06, user: "less things to get wrong"): SABnzbd in
+  // Docker with the same /downloads reports /downloads/…, and a client on the drive reports a folder inside the
+  // Downloads folder (DOWNLOADS_HOST_PATH). Used as it is, as the comics side does; nothing to set for it.
+  const direct = autoLocal(reported, env);
+  if (direct) {
+    try {
+      const file = await fs.realpath(direct);
+      for (const r of ['/downloads', '/book-downloads']) {
+        let root; try { root = await fs.realpath(r); } catch { continue; }
+        if (file !== root && inside(root, file)) return file;
+      }
+    } catch { /* not there: the folders set in Settings › Folders */ }
+  }
   const { client, mount } = bookMapping(protocol, getSetting, env, kind);
   if (!mount) throw Error('Choose where Omnibus reads finished audiobook downloads in Settings › Folders.');
   const prefix = client.replace(/\\/g, '/').replace(/\/+$/, '');

@@ -16,13 +16,17 @@ const ROWS = [
   { id: 'manga', label: 'Manga from qBittorrent', read: 'torrent_completed_path', fallback: '/downloads/torrents', client: 'qbittorrent_savepath' },
   { id: 'getcomics', label: 'Comics from GetComics', read: 'ddl_download_path', fallback: '/downloads/getcomics', client: null, write: true,
     clientNote: 'Omnibus downloads these itself.' },
-  { id: 'book_sab', label: 'Ebooks from SABnzbd', read: 'books_sab_local_dir', client: 'books_sab_client_dir', book: 'sab' },
+  // SABnzbd's ebooks and audiobooks (2026-12-06, user: fewer things to get wrong): the folder SABnzbd reports is used as
+  // it is when Omnibus sees it (downloadImport.js completedPath), as for comics; a folder chosen here is only needed when not.
+  { id: 'book_sab', label: 'Ebooks from SABnzbd', read: 'books_sab_local_dir', client: null, book: 'sab', reported: true,
+    clientNote: 'SABnzbd reports each finished job\'s folder.' },
   { id: 'book_qbt', label: 'Ebooks from qBittorrent', read: 'books_qbt_local_dir', client: 'books_qbt_client_dir', book: 'qbt' },
   // Audiobooks (2026-12-06): their own client categories and folders.
-  { id: 'audio_sab', label: 'Audiobooks from SABnzbd', read: 'books_sab_audio_local_dir', client: 'books_sab_audio_client_dir', book: 'sab_audio', audio: true },
+  { id: 'audio_sab', label: 'Audiobooks from SABnzbd', read: 'books_sab_audio_local_dir', client: null, book: 'sab_audio', audio: true, reported: true,
+    clientNote: 'SABnzbd reports each finished job\'s folder.' },
   { id: 'audio_qbt', label: 'Audiobooks from qBittorrent', read: 'books_qbt_audio_local_dir', client: 'books_qbt_audio_client_dir', book: 'qbt_audio', audio: true },
 ];
-const BOOK_KEYS = new Set(ROWS.filter(r => r.book).flatMap(r => [r.read, r.client]));
+const BOOK_KEYS = new Set(ROWS.filter(r => r.book).flatMap(r => [r.read, r.client]).filter(Boolean));
 
 // "/downloads/omnibus" → "D:\Downloads\omnibus" from the folders above (roles: [{ target, host }]); null when unknown.
 export function onDrive(roles, p) {
@@ -44,7 +48,7 @@ export default function DownloadFolders({ roles }) {
   const changed = Object.keys(draft).length > 0;
   // Where Omnibus reads a row now: its setting, else the default (for ebooks, the separate ebook folder an older setup
   // shared with Docker from .env: /book-downloads/sab or /qbt).
-  const reads = r => value(r.read) || (r.book ? book?.[r.book]?.mount || (r.audio ? '' : `/book-downloads/${r.book}`) : r.fallback);
+  const reads = r => value(r.read) || (r.reported ? '' : r.book ? book?.[r.book]?.mount || (r.audio ? '' : `/book-downloads/${r.book}`) : r.fallback);
   async function save() {
     setBusy(true); setError(''); setMsg('');
     try {
@@ -76,12 +80,12 @@ export default function DownloadFolders({ roles }) {
           <tr key={r.id}>
             <th scope="row">{r.label}</th>
             <td>
-              {here ? <code>{here}</code> : <span className="a-dim">Not chosen</span>}{r.book && !value(r.read) ? <small className="a-block">{book?.[r.book]?.auto && !(r.client in draft)
+              {here ? <code>{here}</code> : <span className="a-dim">{r.reported ? 'The folder SABnzbd reports' : 'Not chosen'}</span>}{r.book && !r.reported && !value(r.read) ? <small className="a-block">{book?.[r.book]?.auto && !(r.client in draft)
                 ? 'Worked out from where the client saves.' : 'Not chosen, and not found from where the client saves: choose it with Browse.'}</small> : null}
               {drive && <small className="a-block">On the drive: <code>{drive}</code></small>}
               <span className="a-flex a-gap-6 a-mt-4">
                 <button type="button" className="adm-btn" disabled={busy} onClick={() => setPicking(r)}>Browse…</button>
-                {r.book && value(r.read) && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => set(r.read, '')} title="Omnibus finds the folder from where the client saves">Work it out</button>}
+                {r.book && value(r.read) && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => set(r.read, '')} title={r.reported ? 'Use the folder SABnzbd reports' : 'Omnibus finds the folder from where the client saves'}>{r.reported ? 'Use what SABnzbd reports' : 'Work it out'}</button>}
               </span>
             </td>
             <td>{r.client
