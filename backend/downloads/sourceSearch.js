@@ -73,11 +73,11 @@ module.exports.createSourceSearch = function createSourceSearch(deps) {
     return null;
   }
 
-  // Send an NZB to SABnzbd: { ok, nzo_id, error }.
-  async function sendToSab(cand) {
+  // Send an NZB to SABnzbd: { ok, nzo_id, error }. seriesType 'manga' uses the manga category (clientCategories.js).
+  async function sendToSab(cand, seriesType = null) {
     const sabUrl = getSetting('sabnzbd_url') || SABNZBD_URL;
     const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
-    const sabCat = getSetting('sabnzbd_category') || 'comics';
+    const sabCat = require('./clientCategories').sabCategory(getSetting, seriesType);
     const r = await axios.get(`${sabUrl}/api`, {
       params: { apikey: sabKey, mode: 'addurl', name: cand.downloadUrl, nzbname: cand.title, cat: sabCat, output: 'json' },
       timeout: 10000,

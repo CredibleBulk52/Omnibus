@@ -27,48 +27,52 @@ test('compact connections preserves fields, every service test, and excludes AI 
  await render(<ConnectionsSection compact />);
  expect([...host.querySelectorAll('.form-label')].map(e=>e.textContent)).toEqual(originalLabels);
  const tests=[...host.querySelectorAll('button')].filter(b=>b.textContent==='Test');
- expect(tests).toHaveLength(10);   // Comic Vine, Metron, Hardcover, Google Books, Open Library (books, 2026-11-26), Prowlarr, SABnzbd, two qBittorrent, single sign-on (2026-12-05)
+ expect(tests).toHaveLength(10);   // Comic Vine, Metron, Hardcover, Google Books, Open Library (books, 2026-11-26), Prowlarr, FlareSolverr, SABnzbd, qBittorrent (one per client, 2026-12-05), single sign-on
  for(const b of tests) await act(async()=>b.click());
- for(const service of ['comicvine','metron','hardcover','googlebooks','openlibrary','prowlarr','sabnzbd','qbittorrent?which=manga','qbittorrent?which=comic','oidc']) expect(fetch).toHaveBeenCalledWith('/api/settings/test/'+service);
+ for(const service of ['comicvine','metron','hardcover','googlebooks','openlibrary','prowlarr','sabnzbd','flaresolverr','qbittorrent?which=manga','qbittorrent?which=comic','oidc']) expect(fetch).toHaveBeenCalledWith('/api/settings/test/'+service);
  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Save Changes').click());
  const save=fetch.mock.calls.find(([,o])=>o?.method==='POST');
  expect(JSON.parse(save[1].body)).toEqual({cv_api_key:'test-cv',prowlarr_url:'http://example.test'});
 });
 
-test('ebook card shows inherited values, saves just the edit and tests the Books route', async () => {
+// One card per download client (2026-12-05): the Books category sits on the SABnzbd and qBittorrent cards (saved through
+// the ebook route), the client's Test checks Books too, and audiobooks show as coming.
+test('client cards hold every kind\'s category, save Books through the ebook route and test Books', async () => {
  const api='/api/settings/ebook-downloads';
  const fields=Object.fromEntries(['sab_category','qbt_category','sab_client_dir','qbt_client_dir','libgen_url','aa_url','client_cleanup'].map(key => ['books_'+key,{value:'',source:'Default'}]));
  fields.books_qbt_category={value:'books',source:'From environment'};
  fields.books_aa_key={configured:true,source:'Saved in app'};
- const config={fields,sab:{mount:'/book-downloads/sab'},qbt:{mount:'/book-downloads/qbt',host:'D:/Downloads/books'}};
+ const config={fields,sab:{mount:'/book-downloads/sab'},qbt:{mount:'/book-downloads/qbt'}};
+ const puts=[];
  fetch.mockImplementation(async (url,opt) => ({ok:true,json:async()=>{
-   if(url === api && opt?.method === 'PUT') {
-     expect(JSON.parse(opt.body)).toEqual({books_qbt_category:'ebooks'});
-     fields.books_qbt_category={value:'ebooks',source:'Saved in app'};
-   }
+   if(url === api && opt?.method === 'PUT') { puts.push(JSON.parse(opt.body)); fields.books_qbt_category={value:'ebooks',source:'Saved in app'}; }
    if(url === api) return config;
-   if(url === api+'/test/torrent') return {ok:true,message:'Sample readable'};
-   return {};
+   if(url === api+'/test/torrent') return {ok:true,message:'Sample readable',reported:'D:/Downloads/books'};
+   if(url === '/api/settings') return {qbittorrent_comic_category:'comics',qbittorrent_category:'manga',sabnzbd_category:'comics'};
+   return {ok:true};
  }}));
  await render(<ConnectionsSection compact />);
- const button = name => [...host.querySelectorAll('button')].find(b=>b.textContent===name);
- const input = host.querySelector('#connection-books_qbt_category');
+ const button = name => [...host.querySelectorAll('button')].filter(b=>b.textContent===name);
+ const input = host.querySelector('#cat-books_qbt_category');
  expect(input.value).toBe('books');
- expect(host.textContent).toContain('From environment');
- expect(host.textContent).toContain('Settings › Folders');   // the ebook folders moved there (2026-12-05)
+ expect(host.querySelector('#cat-qbittorrent_category').value).toBe('manga');
+ expect(host.querySelector('#cat-sabnzbd_manga_category').placeholder).toBe('same as comics');
+ expect([...host.querySelectorAll('[aria-label="Audiobooks category"]')].map(i=>i.disabled)).toEqual([true,true]);
  expect(host.querySelector('#connection-books_qbt_client_dir')).toBeNull();
- expect(host.querySelector('#connection-books_aa_key').type).toBe('password');
- expect(host.querySelector('#connection-books_aa_key').value).toBe('');
  expect(host.querySelector('#connection-books_aa_url')).not.toBeNull();
- expect(host.querySelector('#connection-books_libgen_url')).not.toBeNull();
+ expect(host.textContent).toContain('Settings › Folders');
  await act(async()=>{
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'ebooks');
    input.dispatchEvent(new Event('input',{bubbles:true}));
  });
- expect(button('Test qBittorrent for books').disabled).toBe(true);
- await act(async()=>button('Save ebook settings').click());
- await act(async()=>button('Test qBittorrent for books').click());
+ await act(async()=>button('Save Changes')[0].click());
+ expect(puts).toEqual([{books_qbt_category:'ebooks'}]);
+ const qbtTest=[...host.querySelectorAll('.settings-card')].find(c=>c.querySelector('.settings-card-title')?.textContent.startsWith('qBittorrent')).querySelector('.conn-test button');
+ await act(async()=>qbtTest.click());
+ expect(fetch).toHaveBeenCalledWith(api+'/test/torrent',{method:'POST'});
  expect(host.textContent).toContain('Sample readable');
+ await act(async()=>button('Use this path')[0].click());
+ expect(puts.at(-1)).toEqual({books_qbt_client_dir:'D:/Downloads/books'});
 });
 
 // The kinds of user (2026-12-02): Admin, Downloader (a user who may download while downloads are limited) and Reader,

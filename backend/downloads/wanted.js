@@ -90,7 +90,7 @@ function startAutoGrab(id) {
         // post-processing, no SAB par2 overhead), NZB as fallback.
         const best = ddlCandidates[0] || nzbCandidates[0] || null;
         const sendNzb = async (cand, source) => {
-          const sab = await sourceSearch.sendToSab(cand);
+          const sab = await sourceSearch.sendToSab(cand, series.series_type);
           if (sab.ok) {
             db.prepare(`UPDATE monitored_issues SET status='snatched', download_id=?, download_url=? WHERE id=?`).run(sab.nzo_id, cand.downloadUrl, issue.id);
             detail.push({ issue_number: issue.issue_number, result: 'grabbed', source, title: cand.title, score: cand._score });
@@ -211,7 +211,7 @@ async function runWantedScan() {
 
     // Only grab issues at or past their release date (or with no date recorded)
     const wanted = db.prepare(`
-      SELECT i.*, s.name AS series_name, s.year AS series_year, s.directory, s.publisher
+      SELECT i.*, s.name AS series_name, s.year AS series_year, s.directory, s.publisher, s.series_type AS series_type
       FROM monitored_issues i
       JOIN monitored_series s ON s.id = i.series_id
       WHERE i.status = 'wanted'
@@ -242,7 +242,7 @@ async function runWantedScan() {
         // Pick best: DDL first if available, then best NZB
         const best = ddlCandidates[0] || nzbCandidates[0] || null;
         const sendNzb = async (cand, what) => {
-          const sab = await sourceSearch.sendToSab(cand);
+          const sab = await sourceSearch.sendToSab(cand, issue.series_type);
           if (sab.ok) {
             db.prepare(`UPDATE monitored_issues SET status='snatched', download_id=?, download_url=? WHERE id=?`).run(sab.nzo_id, cand.downloadUrl, issue.id);
             logger.info('wanted-scan', `${what} grabbed ${issue.series_name} #${issue.issue_number}`, { score: cand._score, title: cand.title, q });

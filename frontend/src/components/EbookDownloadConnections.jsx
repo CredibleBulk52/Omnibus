@@ -1,10 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
 const endpoint = '/api/settings/ebook-downloads';
-const clients = [
-  { id: 'sab', name: 'SABnzbd', protocol: 'usenet' },
-  { id: 'qbt', name: 'qBittorrent', protocol: 'torrent' },
-];
 
 async function request(url, options) {
   const response = await fetch(url, options);
@@ -16,7 +12,6 @@ async function request(url, options) {
 export default function EbookDownloadConnections() {
   const [config, setConfig] = useState(null);
   const [draft, setDraft] = useState({});
-  const [results, setResults] = useState({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const dirty = Object.keys(draft).length > 0;
@@ -61,34 +56,13 @@ export default function EbookDownloadConnections() {
     const updated = await request(endpoint, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(draft)});
     setConfig(updated);
     setDraft({});
-    setResults({});
     setMessage('Ebook settings saved.');
   }
-  async function test(client) {
-    setResults(prev => ({ ...prev, [client.id]: null }));
-    const result = await request(endpoint + '/test/' + client.protocol, { method: 'POST' });
-    setResults(prev => ({ ...prev, [client.id]: result }));
-  }
-  return <div className="settings-card" style={{gridColumn:'1 / -1'}}>
+  return <div className="settings-card">
     <h3 className="settings-card-title">Ebook downloads</h3>
     {!config?.fields ? <p className="form-hint" role="status">{message || 'Loading ebook settings…'}</p> : <>
-      <p className="form-hint">Uses the shared Prowlarr, SABnzbd and qBittorrent logins above. Save changed logins with Save Changes before testing.
-        The folders (where each client saves ebooks, and where Omnibus reads them) are set in <a href="/settings?group=folders">Settings › Folders</a>.</p>
-      <div className="settings-two-col">
-        {clients.map(client => <div key={client.id}>
-          <h4>{client.name} · Books</h4>
-          {field('books_' + client.id + '_category', 'Ebook category')}
-          <button type="button" className="adm-btn" disabled={busy || dirty} onClick={() => run(() => test(client))}>Test {client.name} for books</button>
-          {results[client.id] && <p role="status" className="form-hint">{results[client.id].ok ? '' : 'Check failed · '}{results[client.id].message}
-            {results[client.id].reported && <> · Client reported <code>{results[client.id].reported}</code>
-              {results[client.id].reported !== config.fields['books_' + client.id + '_client_dir'].value &&
-                <> <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => run(async () => {
-                  // The client's folder is shown in Settings › Folders (2026-12-05); saved here at once.
-                  setConfig(await request(endpoint, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ['books_' + client.id + '_client_dir']: results[client.id].reported }) }));
-                  setMessage('Saved. It shows in Settings › Folders.');
-                })}>Use this path</button></>}</>}</p>}
-        </div>)}
-      </div>
+      {/* The categories and the client tests moved to the SABnzbd and qBittorrent cards, the folders to Settings › Folders (2026-12-05). */}
+      <p className="form-hint">What happens to a book after it downloads. The Books categories are on the SABnzbd and qBittorrent cards; the folders in <a href="/settings?group=folders">Settings › Folders</a>.</p>
       {config.fields.books_client_cleanup && <div className="form-group">
         <label className="form-label" htmlFor="connection-books_client_cleanup">After a book is imported</label>
         <select id="connection-books_client_cleanup" className="form-input" disabled={busy}

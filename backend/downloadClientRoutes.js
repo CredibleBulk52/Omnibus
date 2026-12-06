@@ -56,7 +56,9 @@ module.exports.registerDownloadClientRoutes = function registerDownloadClientRou
       const { url, name, issueId } = req.body;
       const sabUrl  = getSetting('sabnzbd_url')  || SABNZBD_URL;
       const sabKey  = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
-      const sabCat  = getSetting('sabnzbd_category') || 'comics';
+      let seriesType = null;
+      try { if (issueId != null) seriesType = db.prepare('SELECT s.series_type FROM monitored_issues i JOIN monitored_series s ON s.id = i.series_id WHERE i.id = ?').get(String(issueId))?.series_type || null; } catch { /* the comics category */ }
+      const sabCat  = require('./downloads/clientCategories').sabCategory(getSetting, seriesType);
 
       const r = await axios.get(`${sabUrl}/api`, {
         params: {

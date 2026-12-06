@@ -79,7 +79,7 @@ app.post('/api/monitor/series/:id/grab-pack', requireDownloadAccess, async (req,
   // NZB path — original SAB logic
   const sabUrl = getSetting('sabnzbd_url')     || SABNZBD_URL;
   const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
-  const sabCat = getSetting('sabnzbd_category') || 'comics';
+  const sabCat = require('./clientCategories').sabCategory(getSetting, db.prepare('SELECT series_type FROM monitored_series WHERE id = ?').get(id)?.series_type);
 
   try {
     const r = await axios.get(`${sabUrl}/api`, {

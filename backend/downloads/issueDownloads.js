@@ -50,7 +50,7 @@ async function blacklistAndRetry(issue, series, failedUrl, reason) {
     logger.info('retry', `Issue ${issue.id} — trying next source`, { source: next._source, title: next.title || next.url });
 
     if (next._source === 'nzb') {
-      const sab = await sourceSearch.sendToSab(next);
+      const sab = await sourceSearch.sendToSab(next, series?.series_type);
       if (sab.ok) {
         db.prepare(
           `UPDATE monitored_issues SET status='snatched', download_id=?, download_url=?,

@@ -331,7 +331,11 @@ const PROWLARR_API_KEY = process.env.PROWLARR_API_KEY || '';
 const PROWLARR_TIMEOUT_MS = 45000;
 const SABNZBD_URL = process.env.SABNZBD_URL || '';
 const SABNZBD_API_KEY = process.env.SABNZBD_API_KEY || '';
-const FLARESOLVERR_URL = process.env.FLARESOLVERR_URL || 'http://flaresolverr:8191';
+// FlareSolverr's address (Settings › Connections, 2026-12-05; claude/NO_ENV_PLAN.md): read at each use, so a change needs
+// no restart. The modules take it as a string; this object becomes the current address wherever it is used as one
+// (`${FLARESOLVERR_URL}/v1`, FLARESOLVERR_URL + '/v1').
+const flareSolverrUrl = () => String(getSetting('flaresolverr_url') || process.env.FLARESOLVERR_URL || 'http://flaresolverr:8191').trim().replace(/\/+$/, '');
+const FLARESOLVERR_URL = { toString: flareSolverrUrl, valueOf: flareSolverrUrl, [Symbol.toPrimitive]: flareSolverrUrl };
 const LOCG_BASE = 'https://leagueofcomicgeeks.com';   // League of Comic Geeks (moved up from the weekly release code, 2026-11-19)
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 
@@ -849,7 +853,7 @@ try {
     SABNZBD_URL: 'sabnzbd_url', SABNZBD_API_KEY: 'sabnzbd_api_key' };
   // Single sign-on and the Omnibus address (stage 2): their own mark, so an install that already copied the keys still copies these.
   const ENV_SIGN_ON = { OIDC_BASE_URL: 'oidc_base_url', OIDC_CLIENT_ID: 'oidc_client_id', OIDC_CLIENT_SECRET: 'oidc_client_secret', OMNIBUS_URL: 'omnibus_url' };
-  for (const [mark, map] of [['env_settings_copied', ENV_SETTINGS], ['env_sign_on_copied', ENV_SIGN_ON]]) {
+  for (const [mark, map] of [['env_settings_copied', ENV_SETTINGS], ['env_sign_on_copied', ENV_SIGN_ON], ['env_flaresolverr_copied', { FLARESOLVERR_URL: 'flaresolverr_url' }]]) {
     if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(mark)) continue;
     const copied = [];
     for (const [envKey, key] of Object.entries(map)) {
@@ -5190,6 +5194,16 @@ app.get('/api/settings/test/oidc', requireAdmin, async (req, res) => {
   } catch (e) {
     res.json({ ok: false, error: `Could not reach the provider: ${e.message}` });
   }
+});
+
+// FlareSolverr answers its address with { msg: 'FlareSolverr is ready!', version }.
+app.get('/api/settings/test/flaresolverr', requireAdmin, async (req, res) => {
+  const url = flareSolverrUrl();
+  try {
+    const r = await axios.get(`${url}/`, { timeout: 8000, validateStatus: () => true });
+    if (r.status === 200 && /flaresolverr/i.test(JSON.stringify(r.data || ''))) return res.json({ ok: true, version: r.data?.version ? `FlareSolverr ${r.data.version}` : 'FlareSolverr is ready' });
+    res.json({ ok: false, error: `${url} answered, but not as FlareSolverr (HTTP ${r.status})` });
+  } catch (e) { res.json({ ok: false, error: `Could not reach FlareSolverr at ${url}: ${e.message}` }); }
 });
 
 app.get('/api/settings/test/metron', requireAdmin, async (req, res) => {

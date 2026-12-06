@@ -475,6 +475,7 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
 const DOWNLOAD_FOLDER_KEYS = ['sabnzbd_completed_path', 'qbittorrent_savepath', 'torrent_completed_path', 'qbittorrent_comic_savepath',
   'qbittorrent_comic_completed_path', 'ddl_download_path', 'downloads_path'];
 const FoldersLink = () => <a href="/settings?group=folders">Settings › Folders</a>;
+const EBOOK_API = '/api/settings/ebook-downloads';
 
 export function ConnectionsSection({ compact = false } = {}) {
   const [settings, setSettings] = useState({});
@@ -483,12 +484,19 @@ export function ConnectionsSection({ compact = false } = {}) {
   const [testing, setTesting]   = useState({});
   const [results, setResults]   = useState({});
 
+  // The Books categories (SABnzbd and qBittorrent cards) are kept by the ebook route (books/connectionRoutes.js).
+  const [book, setBook] = useState(null), [bookDraft, setBookDraft] = useState({});
   useEffect(() => {
     fetch('/api/settings').then(r => r.json()).then(setSettings);
+    fetch(EBOOK_API).then(r => r.json()).then(d => { if (d?.fields) setBook(d); }).catch(() => {});
   }, []);
 
   const save = async () => {
     setSaving(true);
+    if (Object.keys(bookDraft).length) {
+      const r = await fetch(EBOOK_API, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bookDraft) });
+      if (r.ok) { setBook(await r.json()); setBookDraft({}); }
+    }
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -568,6 +576,53 @@ export function ConnectionsSection({ compact = false } = {}) {
     );
   };
 
+  const testRow = svc => (
+    <div className="a-flex a-ai-c a-gap-10 a-mt-4">
+      <button className="adm-btn a-fs-13" onClick={() => test(svc)} disabled={testing[svc]}>{testing[svc] ? 'Testing…' : 'Test'}</button>
+      <TestPill svc={svc} />
+    </div>
+  );
+  // One category per kind of download. key null: not built yet (audiobook downloads come after the player).
+  const catRow = (label, key, placeholder = '', isBook = false) => {
+    if (!key) return <div className="conn-cat"><span>{label}</span><input className="form-input" disabled aria-label={`${label} category`} placeholder="coming with audiobook downloads" /></div>;
+    const value = isBook ? (bookDraft[key] ?? book?.fields?.[key]?.value ?? '') : (settings[key] || '');
+    const onChange = e => { const v = e.target.value; if (isBook) setBookDraft(d => ({ ...d, [key]: v })); else setSettings(x => ({ ...x, [key]: v })); };
+    return <div className="conn-cat"><label htmlFor={'cat-' + key}>{label}</label>
+      <input id={'cat-' + key} className="form-input" value={value} placeholder={placeholder} disabled={isBook && !book} onChange={onChange} /></div>;
+  };
+  // Books check of a client: the ebook route's test ({ ok, message, reported }: the folder the client reports).
+  const testBook = async protocol => {
+    const key = 'book-' + protocol;
+    setTesting(t => ({ ...t, [key]: true }));
+    try { const r = await fetch(`${EBOOK_API}/test/${protocol}`, { method: 'POST' }); const d = await r.json(); setResults(t => ({ ...t, [key]: d })); }
+    catch (e) { setResults(t => ({ ...t, [key]: { ok: false, message: e.message } })); }
+    setTesting(t => ({ ...t, [key]: false }));
+  };
+  const keepReported = async (id, folder) => {
+    const r = await fetch(EBOOK_API, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ['books_' + id + '_client_dir']: folder }) });
+    if (r.ok) setBook(await r.json());
+  };
+  // One Test per client card: the connection and each kind's category, then the Books check.
+  const clientTest = id => {
+    const sab = id === 'sab', protocol = sab ? 'usenet' : 'torrent';
+    const lines = sab ? [['Connection', 'sabnzbd']] : [['Comics', 'qbittorrent?which=comic'], ['Manga', 'qbittorrent?which=manga']];
+    const running = lines.some(([, k]) => testing[k]) || testing['book-' + protocol];
+    const run = async () => {
+      if (sab) await test('sabnzbd'); else { await test('qbittorrent', 'which=comic'); await test('qbittorrent', 'which=manga'); }
+      if (book) await testBook(protocol);
+    };
+    const b = results['book-' + protocol], kept = book?.fields?.['books_' + id + '_client_dir']?.value;
+    return (
+      <div className="conn-test">
+        <button className="adm-btn a-fs-13" onClick={run} disabled={running}>{running ? 'Testing…' : 'Test'}</button>
+        {lines.map(([label, k]) => results[k] && <div key={k} className="conn-test-line"><span>{label}</span><TestPill svc={k} /></div>)}
+        {b && <div className="conn-test-line"><span>Books</span><span className="a-fs-12">{b.ok ? '✓ ' : '✗ '}{b.message}
+          {b.reported && <> · the client reported <code>{b.reported}</code>{b.reported !== kept &&
+            <> <button type="button" className="adm-btn adm-btn-ghost" onClick={() => keepReported(id, b.reported)}>Use this path</button></>}</>}</span></div>}
+      </div>
+    );
+  };
+
   return (
     <section className="settings-section">
       <div className="settings-section-header">
@@ -584,7 +639,11 @@ export function ConnectionsSection({ compact = false } = {}) {
         </button>
       </div>
 
-      <div className="settings-two-col">
+      {/* Grouped by kind (2026-12-05, user: "group them by connection type a little and keep the spacing normal"). Cards
+          flow in two columns at their own height, so a short card leaves no gap beside a tall one. */}
+      <h3 className="conn-group-title">Comic and book information</h3>
+      <div className="conn-group">
+        <div className="conn-col">
         {/* ComicVine */}
         <div className="settings-card">
           <div className="settings-card-title">ComicVine <InfoTip text="Comic Vine is the metadata source for series info, issue lists, cover art, and character data. Get a free API key at comicvine.gamespot.com/api." position="right" /></div>
@@ -611,6 +670,8 @@ export function ConnectionsSection({ compact = false } = {}) {
           </div>
         </div>
 
+        </div>
+        <div className="conn-col">
         {/* Books metadata sources (2026-11-26; Books design doc, "Metadata standard"). Shared with the Books side's Settings. */}
         <div className="settings-card">
           <div className="settings-card-title">Hardcover (books) <InfoTip text="Hardcover gives the Books side series and positions, descriptions, genres and covers. Your API token is on hardcover.app under Settings, API access; it expires after a year." position="right" /></div>
@@ -646,88 +707,80 @@ export function ConnectionsSection({ compact = false } = {}) {
           </div>
         </div>
 
-        {/* Anthropic: key and models live on the AI Models tab */}
-        {!compact && <div className="settings-card">
-          <div className="settings-card-title">AI providers</div>
-          <p className="form-hint a-mt-0">Provider keys and AI models are configured in the <a href="/settings?group=ai">AI &amp; Comic Book Guy</a> group.</p>
-        </div>}
+        </div>
+      </div>
+
+      <h3 className="conn-group-title">Searching and downloading</h3>
+      <div className="conn-group">
+        <div className="conn-col">
+        {/* One card per download client (2026-12-05, user: "one sab card for comics, books and audiobooks and a parallel one
+            for qbittorrent"). Books categories are saved through the ebook route; the folders are in Settings › Folders. */}
+        <div className="settings-card">
+          <div className="settings-card-title">SABnzbd <InfoTip text="SABnzbd downloads Usenet releases. Each kind of download goes to its own SABnzbd category; where they finish is set in Settings › Folders." position="right" /></div>
+          {field('sabnzbd_url', 'URL', 'text', 'e.g. http://192.168.1.248:18081')}
+          {field('sabnzbd_api_key', 'API Key', 'password')}
+          <span className="form-label">Categories</span>
+          {catRow('Comics', 'sabnzbd_category', 'comics')}
+          {catRow('Manga', 'sabnzbd_manga_category', 'same as comics')}
+          {catRow('Books', 'books_sab_category', 'books', true)}
+          {catRow('Audiobooks', null)}
+          <p className="form-hint">Each category must exist in SABnzbd (Config › Categories). Folders: <FoldersLink />.</p>
+          {clientTest('sab')}
+        </div>
 
         {/* Prowlarr */}
         <div className="settings-card">
-          <div className="settings-card-title">Prowlarr <InfoTip text="Prowlarr searches your configured indexers for Usenet and comic torrent downloads." position="right" /></div>
+          <div className="settings-card-title">Prowlarr <InfoTip text="Prowlarr searches your indexers for Usenet and torrent releases of comics, manga and books." position="right" /></div>
           {field('prowlarr_url', 'URL', 'text', 'e.g. http://192.168.1.248:9696')}
           {field('prowlarr_api_key', 'API Key', 'password')}
-          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
-            <button className="adm-btn a-fs-13"
-              onClick={() => test('prowlarr')} disabled={testing.prowlarr}>
-              {testing.prowlarr ? 'Testing…' : 'Test'}
-            </button>
-            <TestPill svc="prowlarr" />
-          </div>
+          {testRow('prowlarr')}
         </div>
 
-        {/* SABnzbd */}
+        {/* FlareSolverr (2026-12-05): was .env only (FLARESOLVERR_URL). */}
         <div className="settings-card">
-          <div className="settings-card-title">SABnzbd <InfoTip text="SABnzbd downloads NZB files from Usenet. Where its finished downloads are is set in Settings › Folders." position="right" /></div>
-          {field('sabnzbd_url', 'URL', 'text', 'e.g. http://192.168.1.248:18081')}
-          {field('sabnzbd_api_key', 'API Key', 'password')}
-          {field('sabnzbd_category', 'Category', 'text', 'e.g. comics')}
-          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
-            <button className="adm-btn a-fs-13"
-              onClick={() => test('sabnzbd')} disabled={testing.sabnzbd}>
-              {testing.sabnzbd ? 'Testing…' : 'Test'}
-            </button>
-            <TestPill svc="sabnzbd" />
-          </div>
+          <div className="settings-card-title">FlareSolverr <InfoTip text="FlareSolverr opens pages that sit behind a browser check: GetComics downloads, the weekly release lists and comic reviews." position="right" /></div>
+          {field('flaresolverr_url', 'URL', 'text', 'e.g. http://flaresolverr:8191 (the default)')}
+          {testRow('flaresolverr')}
         </div>
 
-        {/* qBittorrent — Manga */}
+        </div>
+        <div className="conn-col">
         <div className="settings-card">
-          <div className="settings-card-title">qBittorrent <InfoTip text="Comics, Manga and Books share this URL, username and password. Each uses its own category and folders." position="right" /></div>
+          <div className="settings-card-title">qBittorrent <InfoTip text="qBittorrent downloads torrents. Each kind of download goes to its own qBittorrent category; where they finish is set in Settings › Folders." position="right" /></div>
           {field('qbittorrent_url', 'URL', 'text', 'e.g. http://192.168.1.248:8080')}
           {field('qbittorrent_username', 'Username', 'text')}
           {field('qbittorrent_password', 'Password', 'password')}
-          <h4>Manga</h4>
-          {field('qbittorrent_category', 'Category', 'text', 'e.g. manga')}
-          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
-            <button className="adm-btn a-fs-13"
-              onClick={() => test('qbittorrent', 'which=manga')} disabled={testing['qbittorrent?which=manga']}>
-              {testing['qbittorrent?which=manga'] ? 'Testing…' : 'Test'}
-            </button>
-            <TestPill svc="qbittorrent?which=manga" />
-          </div>
+          <span className="form-label">Categories</span>
+          {catRow('Comics', 'qbittorrent_comic_category', 'comics')}
+          {catRow('Manga', 'qbittorrent_category', 'manga')}
+          {catRow('Books', 'books_qbt_category', 'books', true)}
+          {catRow('Audiobooks', null)}
+          <p className="form-hint">Each category must exist in qBittorrent (right-click Categories › Add). Folders: <FoldersLink />.</p>
+          {clientTest('qbt')}
         </div>
-
-        {/* qBittorrent — Comics */}
-        <div className="settings-card">
-          <div className="settings-card-title">qBittorrent (Comics) <InfoTip text="Used for comic torrent downloads from Prowlarr indexers. Connection settings (URL/username/password) come from the shared qBittorrent connection — only the category and paths differ. Use this category in qBittorrent so comic torrents land in their own folder, separate from manga. The folders are set in Settings › Folders." position="right" /></div>
-          {field('qbittorrent_comic_category', 'Category', 'text', 'e.g. comics — must exist in qBittorrent (right-click Categories → Add)')}
-          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
-            <button className="adm-btn a-fs-13"
-              onClick={() => test('qbittorrent', 'which=comic')} disabled={testing['qbittorrent?which=comic']}>
-              {testing['qbittorrent?which=comic'] ? 'Testing…' : 'Test'}
-            </button>
-            <TestPill svc="qbittorrent?which=comic" />
-          </div>
-          <p className="form-hint a-mt-8">
-            The test verifies the connection, that the category exists in qBittorrent, and that Omnibus can read the folder set for it in <FoldersLink />.
-          </p>
+          <EbookDownloadConnections />
         </div>
+      </div>
 
-        <EbookDownloadConnections />
-
+      <h3 className="conn-group-title">Signing in</h3>
+      <div className="conn-group">
+        <div className="conn-col">
         {/* Single sign-on (2026-12-05; claude/NO_ENV_PLAN.md stage 2): was .env only. Used from the next sign-in, no restart. */}
         <div className="settings-card">
-          <div className="settings-card-title">Single sign-on (OIDC) <InfoTip text="Sign in with Authentik, Keycloak, Authelia, Google or another OIDC provider. Who may use it, and hiding the password sign-in, are in People." position="right" /></div>
+          <div className="settings-card-title">Single sign-on (OIDC) <InfoTip text="Sign in with Authentik, Keycloak, Authelia, Google or another OIDC provider. Hiding the password sign-in is in People." position="right" /></div>
           {field('oidc_base_url', 'Provider address', 'text', 'The base of the provider\'s sign-in endpoints, e.g. https://auth.example.com/application/o (Authentik)')}
           {field('oidc_client_id', 'Client ID')}
           {field('oidc_client_secret', 'Client secret', 'password')}
           {field('omnibus_url', 'Omnibus address', 'text', 'The address people open Omnibus at, e.g. https://omnibus.example.com')}
           <p className="form-hint">Give the provider this redirect (callback) address: <code>{(settings.omnibus_url || 'http://localhost:9810').trim().replace(/\/+$/, '')}/api/auth/callback</code></p>
-          <div className="a-flex a-ai-c a-gap-10 a-mt-4">
-            <button className="adm-btn a-fs-13" onClick={() => test('oidc')} disabled={testing.oidc}>{testing.oidc ? 'Testing…' : 'Test'}</button>
-            <TestPill svc="oidc" />
-          </div>
+          {testRow('oidc')}
+        </div>
+        </div>
+        <div className="conn-col">
+        {!compact && <div className="settings-card">
+          <div className="settings-card-title">AI providers</div>
+          <p className="form-hint a-mt-0">Provider keys and AI models are configured in the <a href="/settings?group=ai">AI &amp; Comic Book Guy</a> group.</p>
+        </div>}
         </div>
       </div>
     </section>
@@ -1570,6 +1623,15 @@ export function SettingsStyles() {
           grid-template-columns: 1fr 1fr;
           gap: 16px;
         }
+        /* Connections, grouped by kind (2026-12-05): two columns, each card at its own height (comics left, books right; the two download clients side by side). */
+        .conn-group-title { margin: 22px 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+        .conn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+        .conn-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        @media (max-width: 760px) { .conn-group { grid-template-columns: 1fr; } }
+        .conn-cat { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+        .conn-test { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
+        .conn-test-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .conn-test-line > span:first-child { min-width: 80px; font-size: 12px; color: var(--text-muted); }
         @media (max-width: 680px) {
           .settings-two-col { grid-template-columns: 1fr; }
         }
