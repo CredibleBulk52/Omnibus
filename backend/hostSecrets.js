@@ -17,7 +17,9 @@ const crypto = require('crypto');
 
 const KEYS = ['JWT_SECRET', 'OMNIBUS_SECRET'];
 const KEPT = ['OIDC_BASE_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OMNIBUS_URL'];
-const usable = v => typeof v === 'string' && v.trim().length >= 32 && !/change.me|your[_-]|placeholder/i.test(v);
+// Any real value counts, however short (2026-12-06: a short secret from an older .env must never be replaced, or the keys
+// saved with it can no longer be read); only an example's placeholder is not one.
+const usable = v => typeof v === 'string' && v.trim().length > 0 && !/change.me|your[_-]|placeholder|^x+$/i.test(v.trim());
 
 function loadHostSecrets({ dataDir, env = process.env, logger = null, make = () => crypto.randomBytes(32).toString('hex') } = {}) {
   const file = path.join(dataDir, 'secrets.json');

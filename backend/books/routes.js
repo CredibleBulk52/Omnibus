@@ -38,6 +38,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // settings are plain settings rows; the Hardcover token and Google Books key are saved through the shared
   // Settings › Connections, which encrypts them.
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
+  // When the audiobook folder was last read, for its schedule (scanSchedule.js, 2026-12-06).
+  const readAudio = audioScanner.scan;
+  audioScanner.scan = () => readAudio().then(r => { if (r && !r.skipped && !r.error) setSetting('audiobooks_scanned_at', r.at || new Date().toISOString()); return r; });
   let version = ''; try { version = require('../package.json').version; } catch {}
   // The AI (optional deps, 2026-11-26): the shared AI client and helpers from server.js, for the book enricher.
   const { ai = null, aiReady = () => false, callCost, estimateCost, modelFor, modelName, webLookup = null } = deps;
@@ -352,9 +355,13 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   });
 
   // Audiobooks (2026-12-05): the folder, the last read, the ones to check; read again; attach, detach, dismiss.
+  // Scheduled scans of both folders, like the comics libraries' auto-scan (scanSchedule.js, 2026-12-06).
+  const schedule = require('./scanSchedule').createScanSchedule({ db, getSetting, scanner, audioScanner, afterScan: () => metadata.afterScan(), logger });
+  if (deps.schedule !== false) schedule.start();
   app.get('/api/admin/bookshelf/audio', requireAdmin, (req, res) => {
     const root = getAudioRoot();
     res.json({ root, rootFound: fs.existsSync(root), scanning: audioScanner.isRunning(), last: audioScanner.last(), review: AUD.reviewList(db),
+      every: schedule.hours('audiobooks_scan_interval_hours'), lastAt: getSetting('audiobooks_scanned_at') || null,
       count: db.prepare("SELECT COUNT(*) AS n FROM book_copies WHERE kind = 'audio'").get().n });
   });
   app.post('/api/admin/bookshelf/audio/scan', requireAdmin, (req, res) => {
@@ -377,7 +384,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const run = db.prepare('SELECT * FROM book_scan_runs ORDER BY id DESC LIMIT 1').get();
     const notes = run ? db.prepare('SELECT path, level, message FROM book_scan_notes WHERE run_id = ? ORDER BY level, path').all(run.id) : [];
     const byLevel = {}; for (const n of notes) (byLevel[n.level] ||= []).push(n);
-    res.json({ running: scanner.isRunning(), root: getRoot(), rootFound: fs.existsSync(getRoot()),
+    res.json({ running: scanner.isRunning(), root: getRoot(), rootFound: fs.existsSync(getRoot()), every: schedule.hours('books_scan_interval_hours'),
       run: run ? { id: run.id, startedAt: run.started_at, finishedAt: run.finished_at, error: run.error, stats: run.stats ? JSON.parse(run.stats) : null } : null,
       notes: byLevel });
   });

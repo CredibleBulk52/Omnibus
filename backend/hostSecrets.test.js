@@ -35,3 +35,12 @@ test('the sign-in settings and address are kept from .env, and used when .env is
   const env = {}; loadHostSecrets({ dataDir: dir, env });
   assert.deepEqual([env.OIDC_CLIENT_ID, env.OMNIBUS_URL, env.OIDC_CLIENT_SECRET], ['omnibus', 'https://x.example', undefined]);
 });
+
+test('a short secret from an older .env is kept, never replaced', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-'));
+  const env = { JWT_SECRET: 'shortjwt', OMNIBUS_SECRET: 'short-but-real' };
+  const r = loadHostSecrets({ dataDir: dir, env });
+  assert.deepEqual([env.OMNIBUS_SECRET, r.made], ['short-but-real', []]);
+  const again = {}; loadHostSecrets({ dataDir: dir, env: again });
+  assert.equal(again.OMNIBUS_SECRET, 'short-but-real');
+});

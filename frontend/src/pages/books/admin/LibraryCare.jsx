@@ -605,6 +605,17 @@ function HomeBooks({ home }) {
 // ── Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md stage 1): the audiobook folder, read after each books scan or on a
 // click; how many joined an ebook; the ones the scan could not place for sure, each with the book it may belong to. ──
 const hrs = s => { if (!s) return ''; const m = Math.round(s / 60), h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min` : `${m} min`; };
+// How often a folder is scanned on its own (2026-12-06; backend scanSchedule.js), the choices the comics libraries offer.
+const EVERY = [[0, 'Manual'], [3, 'Every 3 h'], [6, 'Every 6 h'], [12, 'Every 12 h'], [24, 'Every 24 h'], [48, 'Every 2 d'], [168, 'Every week']];
+export function ScanEvery({ setting, value, label = 'Scan', onSaved = () => {} }) {
+  const [v, setV] = useState(Number(value) || 0);
+  useEffect(() => setV(Number(value) || 0), [value]);
+  return <label className="bka-every">{label}
+    <select value={v} title="Auto-scan frequency" onChange={async e => { const n = Number(e.target.value); setV(n);
+      try { await getJson('/api/admin/bookshelf/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [setting]: String(n) }) }); onSaved(n); } catch { setV(Number(value) || 0); } }}>
+      {EVERY.map(([h, t]) => <option key={h} value={h}>{t}</option>)}
+    </select></label>;
+}
 export function AudiobooksPanel({ onChanged = () => {} }) {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/audio', useCallback(x => x?.scanning, []));
   const [busy, setBusy] = useState(false);
@@ -613,10 +624,11 @@ export function AudiobooksPanel({ onChanged = () => {} }) {
   const last = d.last;
   return <div className="bka-audio">
     <p className="bka-hint">Audiobooks are read from <code>{d.root}</code>{d.rootFound ? '' : ' (not found: choose the Audiobooks folder in Settings › Folders, then run .\\deploy.ps1)'}. Each joins its book as another copy, so a book has Read and Listen;
-      one with no ebook is a book of its own. Nothing in the folder is changed. The folder is read after each books scan.</p>
+      one with no ebook is a book of its own. Nothing in the folder is changed. The folder is read after each books scan, and on its own as often as you choose below.</p>
     <p>{plural(d.count, 'audiobook')} in the library{last?.at ? ` · last read ${sqlTime(last.at.replace('T', ' ').slice(0, 19))}` : ''}{last && !last.error && !last.skipped ? ` · ${last.attached} with an ebook, ${last.own} on their own` : ''}{last?.error ? ` · failed: ${last.error}` : ''}</p>
     <div className="bka-actions">
       <button type="button" className="bks-btn bks-btn-primary" disabled={busy || d.scanning || !d.rootFound} onClick={() => act(() => post('/api/admin/bookshelf/audio/scan'))}>{d.scanning ? 'Reading the audiobooks…' : 'Read the audiobook folder'}</button>
+      <ScanEvery setting="audiobooks_scan_interval_hours" value={d.every} label="Read" onSaved={load} />
     </div>
     {d.review.length > 0 && <>
       <h3 className="bka-sub">To check ({d.review.length})</h3>

@@ -10,7 +10,7 @@ import { BkTitle, BkBack, BkLoading, BkError, BkEmpty } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { AiInfo } from '../../../components/AiInfo';
-import { EnricherPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, CatalogPanel, AudiobooksPanel } from './LibraryCare';
+import { EnricherPanel, WithoutDetailsPanel, DuplicatesPanel, FilingPanel, AuthorsPanel, LibrariesPanel, CatalogPanel, AudiobooksPanel, ScanEvery } from './LibraryCare';
 import './booksAdmin.css';
 
 // Books admin pages (2026-11-26; design doc "Metadata standard"):
@@ -217,6 +217,8 @@ export function BooksLibraryAdmin() {
             <div className="bka-actions">
               <button type="button" className="bks-btn" onClick={() => set('books_path', path.trim())} disabled={path.trim() === (s.books_path || '')}>Save folder</button>
               <button type="button" className="bks-btn bks-btn-primary" disabled={scan?.running} onClick={startScan}>{scan?.running ? 'Scanning…' : 'Scan now'}</button>
+              {/* Like the comics libraries' auto-scan (2026-12-06): the books folder, then the audiobook folder. */}
+              <ScanEvery setting="books_scan_interval_hours" value={scan?.every} onSaved={load} />
             </div>
             {scan?.run && <p className="bka-hint">Last scan {sqlTime(scan.run.finishedAt || scan.run.startedAt)}{scan.run.stats ? `: ${scan.run.stats.books} books, ${scan.run.stats.files} files` : ''}{scan.run.error ? ` — failed: ${scan.run.error}` : ''}
               {g?.scan && (g.scan.errors || g.scan.conflicts || g.scan.warnings) ? ` · ${[g.scan.errors && plural(g.scan.errors, 'unreadable file'), g.scan.conflicts && plural(g.scan.conflicts, 'note'), g.scan.warnings && plural(g.scan.warnings, 'warning')].filter(Boolean).join(', ')}` : ''}. <Link to="/books/report">Scan report</Link></p>}

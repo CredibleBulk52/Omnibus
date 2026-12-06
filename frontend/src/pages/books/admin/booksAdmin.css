@@ -442,3 +442,7 @@
 .bka-term-form .bka-actions { grid-column: 1 / -1; }
 .bka-added small { flex-basis: auto; }
 .bka-term-form .bka-term-help { grid-column: 1 / -1; margin: 0; }
+
+/* Auto-scan frequency beside Scan now / Read the audiobook folder (2026-12-06, like the comics libraries). */
+.bka-every { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--bk-soft); }
+.bka-every select { height: 34px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--bk-line-strong); background: var(--bk-panel); color: var(--bk-text); font: inherit; }

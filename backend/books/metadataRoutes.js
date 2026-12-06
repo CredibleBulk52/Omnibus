@@ -37,7 +37,8 @@ const { createLibraries } = require('./libraries');
 
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const SETTINGS = ['books_path', 'openlibrary_contact', 'books_auto_lookup', 'books_auto_write', 'books_delete_old_sidecars', 'books_embed_epub', 'books_embed_pdf', 'books_auto_enrich', 'books_auto_classify', 'books_enricher_web',
-  'books_lookup_nightly', 'books_auto_rename', 'books_auto_merge_people', 'books_folder_series', 'books_file_series', 'books_folder_single', 'books_file_single'];
+  'books_lookup_nightly', 'books_auto_rename', 'books_auto_merge_people', 'books_folder_series', 'books_file_series', 'books_folder_single', 'books_file_single',
+  'books_scan_interval_hours', 'audiobooks_scan_interval_hours'];   // scheduled scans (scanSchedule.js, 2026-12-06)
 const RECHECK_DAYS = 30;                 // an unmatched book is looked up again after this long
 const NIGHT = { from: 1, until: 6 };     // the overnight window, server time (like the comic sweeper)
 const on = v => v === true || v === '1' || v === 'true';
