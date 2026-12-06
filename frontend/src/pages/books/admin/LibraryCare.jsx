@@ -636,7 +636,17 @@ export function AudiobooksPanel({ onChanged = () => {} }) {
 
 // ── A suggested term (2026-12-05; user: "a way to accept and add them to the dictionary"): add it to the scheme where it
 // belongs, then optionally classify its books again; or dismiss it. ──
-const ADD_LABEL = { subject: 'A new subject (non-fiction)', shelf: 'A shelf', topic: 'A topic', tag: 'A tag in a fiction genre', any: 'A tag for any fiction genre' };
+// What each choice means, in the words of the Non-fiction and Fiction pages (user 2026-12-05: "we might need to make
+// these more obvious"; a topic is the non-fiction tag).
+const ADD_LABEL = { subject: 'Subject (non-fiction)', shelf: 'Shelf in a subject (non-fiction)', topic: 'Topic tag in a subject (non-fiction)', tag: 'Tag in one fiction genre', any: 'Tag for any fiction genre' };
+const ADD_GROUPS = [['Non-fiction', ['subject', 'shelf', 'topic']], ['Fiction', ['tag', 'any']]];
+const ADD_HELP = {
+  subject: 'Its own section on the Non-fiction page, like History or Food and Drink. Books live in it. A subject with fewer than 5 books sits on the Other subjects shelf until it grows.',
+  shelf: 'A shelf inside one subject, like Military History in History. Each book sits on one shelf of its subject.',
+  topic: 'The non-fiction version of a tag: a filter chip inside one subject, like Human Rights. A book can have several topics; it does not move the book.',
+  tag: 'A subgenre chip inside one fiction genre, like Space Opera in Science Fiction.',
+  any: 'A chip any fiction genre can use, like Time Travel or Coming of Age.',
+};
 function TermRow({ t, scheme, disabled, ready, act }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ term: t.term, as: 'subject', parent: '', note: '' });
@@ -659,9 +669,10 @@ function TermRow({ t, scheme, disabled, ready, act }) {
     {open && <form className="bka-term-form" onSubmit={e => { e.preventDefault(); if (ok) add(false); }}>
       <label><span>Name</span><input value={f.term} maxLength={40} onChange={e => setF({ ...f, term: e.target.value })} /></label>
       <label><span>Add it as</span><select value={f.as} onChange={e => setF({ ...f, as: e.target.value, parent: '' })}>
-        {Object.entries(ADD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {ADD_GROUPS.map(([g, ks]) => <optgroup key={g} label={g}>{ks.map(k => <option key={k} value={k}>{ADD_LABEL[k]}</option>)}</optgroup>)}</select></label>
       {parents && <label><span>{f.as === 'tag' ? 'In the genre' : 'In the subject'}</span><select value={f.parent} onChange={e => setF({ ...f, parent: e.target.value })}>
         <option value="">Choose…</option>{parents.map(p => <option key={p} value={p}>{p}</option>)}</select></label>}
+      <p className="bka-hint bka-term-help">{ADD_HELP[f.as]}</p>
       <label className="bka-term-note"><span>Note for the classifier <small>(what belongs there; optional)</small></span>
         <input value={f.note} maxLength={160} placeholder="e.g. Living with, caring for and training animals" onChange={e => setF({ ...f, note: e.target.value })} /></label>
       <span className="bka-actions">

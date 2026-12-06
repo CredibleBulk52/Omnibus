@@ -441,3 +441,4 @@
 .bka-term-form .bka-term-note { grid-column: 1 / -1; }
 .bka-term-form .bka-actions { grid-column: 1 / -1; }
 .bka-added small { flex-basis: auto; }
+.bka-term-form .bka-term-help { grid-column: 1 / -1; margin: 0; }
