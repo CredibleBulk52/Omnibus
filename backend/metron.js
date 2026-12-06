@@ -173,7 +173,13 @@ function createMetron({ axios, getToken, db, logger, sleep = ms => new Promise(r
         if (ms <= SHORT_WAIT_MS && !refusedOnce) { refusedOnce = true; await sleep(ms); continue; }
         throw limitedError();
       }
-      if (r.status === 401 || r.status === 403) throw Object.assign(new Error('Metron refused the API token'), { code: 'METRON_AUTH' });
+      // 401: the token. 403: the token, or Metron refusing this address (2026-12-06: a blocked VPN address looked
+      // like a wrong token). Metron's own reason is passed on when it gives one.
+      if (r.status === 401 || r.status === 403) {
+        const said = typeof r.data === 'object' && r.data ? String(r.data.detail || r.data.error || '').slice(0, 200) : '';
+        const msg = r.status === 401 ? 'Metron refused the API token (401)' : 'Metron refused access (403): the token, or a block on this address';
+        throw Object.assign(new Error(said ? `${msg}. Metron said: ${said}` : msg), { code: 'METRON_AUTH', status: r.status });
+      }
       if (r.status >= 400) throw new Error(`Metron answered ${r.status}`);
       return r.data;
     }
