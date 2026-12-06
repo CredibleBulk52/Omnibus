@@ -3,11 +3,11 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import OmnibusLogo from './OmnibusLogo';
 import { accountSide, chooseSide, homeOf, loadBooksFonts } from './sideChoice';
 import { getUser, doLogout } from '../App';
-import wood from '../pages/books/assets/wood-dark-oak.jpg';
+import BooksLogo from './BooksLogo';
 import './sidePicker.css';
 
 // Comics or Books (2026-11-25; claude/BOOKS_DESIGN.md "Shells"). Each side keeps its own look, so each
-// tile previews it: the comics banner, the Books night reading room on a wood shelf.
+// tile previews it. Since 2026-12-05 (claude/LANDING_AND_LOGOS.md) the tiles are two covers: a comic book and a hardcover.
 export default function SidePicker() {
   const navigate = useNavigate();
   const user = getUser();
@@ -22,22 +22,30 @@ export default function SidePicker() {
         <p className="sp-hello">{user ? `Hi ${user.username}` : 'Welcome'}</p>
         <h1 className="sp-ask">What are you reading?</h1>
         <div className="sp-tiles">
+          {/* Two covers (user 2026-12-05, mockup A on the "Omnibus landing page" canvas): Comics as a comic-book cover,
+              Books as a clothbound hardcover; the two logos the same size. */}
           <Link to="/" className="sp-tile sp-comics" onClick={pick('comics')}>
             <span className="sp-comics-dots" aria-hidden="true" />
-            <OmnibusLogo className="sp-comics-logo" />
-            <span className="sp-comics-word">Comics</span>
-            <span className="sp-sub">Series, events, Top Shelf and your pull box</span>
+            <span className="sp-comics-rays" aria-hidden="true" />
+            <span className="sp-mast">
+              <span className="sp-comics-word">Comics</span>
+              <span className="sp-issue" aria-hidden="true"><small>Omnibus</small>No.1</span>
+            </span>
+            <span className="sp-emblem"><OmnibusLogo className="sp-comics-logo" /></span>
+            <span className="sp-pow" aria-hidden="true">Pow!</span>
+            <span className="sp-caption">Your collection, series, events and pull box</span>
           </Link>
           <Link to="/books" className="sp-tile sp-books" onClick={pick('books')}>
-            <span className="sp-books-shelf" aria-hidden="true" style={{ backgroundImage: `linear-gradient(rgba(12,10,8,.55), rgba(12,10,8,.55)), url(${wood})` }}>
-              <span className="sp-spine" style={{ background: 'linear-gradient(160deg,#4C86AD,#162B3B)' }} />
-              <span className="sp-spine" style={{ background: 'linear-gradient(160deg,#D08A45,#5E2716)' }} />
-              <span className="sp-spine sp-spine-tall" style={{ background: 'linear-gradient(160deg,#5C9478,#1B3226)' }} />
-              <span className="sp-spine" style={{ background: 'linear-gradient(160deg,#856AAE,#271A3B)' }} />
-              <span className="sp-board" style={{ backgroundImage: `url(${wood})` }} />
+            <span className="sp-cloth">
+              <span className="sp-weave" aria-hidden="true" />
+              <span className="sp-hinge" aria-hidden="true" />
+              <span className="sp-foil-frame" aria-hidden="true" />
+              <span className="sp-imprint">Omnibus</span>
+              <span className="sp-emblem"><span className="sp-medallion"><BooksLogo className="sp-books-logo" /></span></span>
+              <span className="sp-books-word">Books</span>
+              <span className="sp-books-sub">Novels, nonfiction and audiobooks</span>
             </span>
-            <span className="sp-books-word">Books</span>
-            <span className="sp-sub">Novels and nonfiction, by author and series</span>
+            <span className="sp-pages" aria-hidden="true" />
           </Link>
         </div>
         <p className="sp-foot">You can switch sides any time from the top bar. <button type="button" className="sp-signout" onClick={() => doLogout(navigate)}>Sign out</button></p>

@@ -22,7 +22,7 @@ import ClubPage from './club/ClubPage';
 import BkIcon from './icons';
 import { getJson, chosenLibrary, chooseLibrary, BOOKS_ATTENTION_EVENT } from './booksApi';
 import { AiActivity } from '../../components/AiInfo';
-import OmnibusLogo from '../../components/OmnibusLogo';
+import BooksLogo, { BooksSplash } from '../../components/BooksLogo';
 import './books.css';
 
 // The Books shell (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): its own sidebar, top bar and look
@@ -31,7 +31,7 @@ import './books.css';
 function BooksBrand({ mobile = false }) {
   return (
     <Link to="/start" className={`bks-brand${mobile ? ' bks-brand-mobile' : ''}`} aria-label="Omnibus Books — choose Comics or Books">
-      <OmnibusLogo size="sm" className="bks-brand-mark" />
+      <BooksLogo size="sm" className="bks-brand-mark" />
       <span className="bks-brand-name">Omnibus<small>Books</small></span>
     </Link>
   );
@@ -57,6 +57,9 @@ export default function BooksShell() {
     return () => { delete document.body.dataset.side; };
   }, []);
   useEffect(() => { chooseSide('books'); loadBooksFonts(); }, []);
+  // The splash (user 2026-12-05: the Books logo there): at least 1.2 s, as the Comics shell does.
+  const [splashDone, setSplashDone] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSplashDone(true), 1200); return () => clearTimeout(t); }, []);
   // The ✓ on finished covers: read again on each visit (a book may have been finished in the reader).
   useEffect(() => { loadFinished(true); }, []);
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
@@ -68,6 +71,7 @@ export default function BooksShell() {
   }, [navOpen]);
   // Omnibus opened straight at the Books home in a new tab: the picker first.
   if (!chosenSide() && location.pathname.replace(/\/$/, '') === '/books') return <Navigate to="/start" replace />;
+  if (!splashDone) return <BooksSplash />;
   return (
     <div className={`bks-shell${navOpen ? ' is-nav-open' : ''}`}>
       <BooksSidebar onClose={() => setNavOpen(false)} library={library} onLibrary={pickLibrary} canDownload={canDownload} />

@@ -25,7 +25,7 @@ export function BkBack({ to, label }) {
 }
 
 export function BkLoading({ label = 'Loading…' }) {
-  return <div className="bks-state" role="status"><span className="bks-spinner" aria-hidden="true" />{label}</div>;
+  return <div className="bks-state" role="status"><span className="bks-spinner" aria-hidden="true" />{label}</div>;   // the Books logo, turning (2026-12-05)
 }
 
 export function BkError({ children, onRetry }) {

@@ -47,6 +47,7 @@ import AchievementsPage from './pages/AchievementsPage';
 // Comics or Books (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): the side picker, and the Books shell, loaded
 // only when Books is opened.
 import SidePicker from './components/SidePicker';
+import { BooksSplash } from './components/BooksLogo';
 import { chosenSide, chooseSide, accountSide, homeOf, refreshAccount } from './components/sideChoice';
 const BooksShell = React.lazy(() => import('./pages/books/BooksShell'));
 // The book club, Comics side (2026-12-05): one club across both sides; its own page in the Comics look.
@@ -347,8 +348,8 @@ export default function App() {
               <Route path="/auth-callback" element={<AuthCallbackPage />} />
               <Route path="/read/:bookId"  element={<RequireAuth><SideOnly side="comics"><ReaderPage /></SideOnly></RequireAuth>} />
               <Route path="/start"         element={<RequireAuth><SidePicker /></RequireAuth>} />
-              <Route path="/books/read/:id" element={<RequireAuth><SideOnly side="books"><React.Suspense fallback={<div className="books-loading" role="status">Opening the book…</div>}><BookReader /></React.Suspense></SideOnly></RequireAuth>} />
-              <Route path="/books/*"       element={<RequireAuth><SideOnly side="books"><React.Suspense fallback={<div className="books-loading" role="status">Opening Books…</div>}><BooksShell /></React.Suspense></SideOnly></RequireAuth>} />
+              <Route path="/books/read/:id" element={<RequireAuth><SideOnly side="books"><React.Suspense fallback={<BooksSplash label="Opening the book…" />}><BookReader /></React.Suspense></SideOnly></RequireAuth>} />
+              <Route path="/books/*"       element={<RequireAuth><SideOnly side="books"><React.Suspense fallback={<BooksSplash />}><BooksShell /></React.Suspense></SideOnly></RequireAuth>} />
               <Route path="/*"             element={<RequireAuth><SideOnly side="comics"><Shell /></SideOnly></RequireAuth>} />
             </Routes>
           </BrowserRouter>

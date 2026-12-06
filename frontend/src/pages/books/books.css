@@ -39,7 +39,7 @@ body[data-side="books"] { background: #121417; }
   background: radial-gradient(ellipse 140% 50% at 0% 0%, rgba(224,180,106,.10), transparent 70%), #15171B; border-right: 1px solid var(--bk-line); overflow-y: auto; z-index: 60; }
 .bks-sidebar-top { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
 .bks-shell .bks-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; line-height: 1; }
-.bks-brand-mark { width: 58px; height: 52px; flex: none; }
+.bks-brand-mark { width: 54px; height: 54px; flex: none; }
 .bks-brand-name { font: 600 24px/1 var(--bk-serif); color: var(--bk-head); }
 .bks-brand-name small { display: block; margin-top: 5px; color: var(--bk-accent); font: 600 10px/1 var(--bk-sans); letter-spacing: .24em; text-transform: uppercase; }
 .bks-side { display: flex; gap: 4px; background: var(--bk-panel); border: 1px solid var(--bk-line); border-radius: 9px; padding: 3px; }
@@ -145,8 +145,9 @@ body[data-side="books"] { background: #121417; }
 .bks-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 16px; color: var(--bk-soft); text-align: center; }
 .bks-state strong { font-family: var(--bk-serif); font-size: 22px; color: var(--bk-head); font-weight: 600; }
 .bks-state-error { color: var(--bk-danger); }
-.bks-spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--bk-line-strong); border-top-color: var(--bk-accent); animation: bks-spin .9s linear infinite; }
+.bks-spinner { width: 44px; height: 44px; border-radius: 50%; background: url('../../assets/logo/books-logo-160.png') center / contain no-repeat; animation: bks-spin 1.6s linear infinite; }
 @keyframes bks-spin { to { transform: rotate(360deg); } }
+@keyframes bks-pulse { 50% { opacity: .45; transform: scale(.92); } }
 .bks-h2 { font-family: var(--bk-serif); font-size: 24px; font-weight: 600; color: var(--bk-head); margin: 0; }
 .bks-shell .bks-h2 a { color: inherit; text-decoration: none; }
 .bks-shell .bks-h2 a:hover { color: var(--bk-accent-hi); }
@@ -720,7 +721,7 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
   .is-nav-open .bks-sidebar { transform: none; }
   .bks-sidebar-close, .bks-menu-btn { display: inline-flex; }
   .bks-shell .bks-brand-mobile { display: inline-flex; }
-  .bks-brand-mobile .bks-brand-mark { width: 40px; height: 36px; }
+  .bks-brand-mobile .bks-brand-mark { width: 40px; height: 40px; }
   .bks-brand-mobile .bks-brand-name { font-size: 18px; }
   .bks-brand-mobile small { margin-top: 3px; font-size: 9px; }
   .bks-scrim { display: block; position: fixed; inset: 0; z-index: 55; border: 0; background: rgba(0,0,0,.55); }
@@ -771,7 +772,7 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
   .bks-sort-label > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bks-spinner { animation: none; }
+  .bks-spinner { animation: bks-pulse 1.6s ease-in-out infinite; }
   .bks-shelf-book, .bks-sidebar, .bks-discover-card { transition: none; }
 }
 

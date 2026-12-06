@@ -1,6 +1,7 @@
 /* The Books assistant (2026-12-05): his button and chat in the reading-room look. BooksAssistant.jsx. */
 .bks-as-fab { position: fixed; right: 22px; bottom: 22px; z-index: 65; display: flex; align-items: center; gap: 0; padding: 0; border: 0; background: none; cursor: pointer; }
-.bks-as-fab .bks-as-face { width: 58px; height: 58px; box-shadow: 0 6px 18px #000a, 0 0 0 2px #a57c3a; transition: transform .15s ease, box-shadow .15s ease; }
+/* The same size as Comic Book Guy's button (68 px; 56 px on a phone), and zoomed to his head the same way (user 2026-12-05). */
+.bks-as-fab .bks-as-face { width: 68px; height: 68px; box-shadow: 0 6px 18px #000a, 0 0 0 2px #a57c3a; transition: transform .15s ease, box-shadow .15s ease; }
 .bks-as-fab:hover .bks-as-face, .bks-as-fab:focus-visible .bks-as-face { transform: translate(-2px, -2px) rotate(-4deg); box-shadow: 0 9px 20px #000b, 0 0 0 2px var(--bk-accent-hi); }
 /* "Ask" as a little speech bubble beside his head, clear of the face (user, 2026-12-05), with Comic Book Guy's wiggle. */
 .bks-as-fab-tag { position: absolute; top: -10px; right: calc(100% - 4px); padding: 3px 9px; border-radius: 12px; background: var(--bk-brass); color: var(--bk-on-brass);
@@ -10,6 +11,8 @@
 
 .bks-as-face { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--bk-binding); }
 .bks-as-face img { width: 100%; height: 100%; object-fit: cover; }
+.bks-as-fab .bks-as-face { display: block; position: relative; }
+.bks-as-fab .bks-as-face img { position: absolute; width: 145%; height: auto; max-width: none; left: -18%; top: -3%; object-fit: initial; }
 .bks-as-mono { font: 600 18px/1 var(--bk-serif); color: var(--bk-accent-hi); letter-spacing: .04em; text-shadow: 0 1px 0 #0009; }
 
 .bks-as { position: fixed; right: 22px; bottom: 22px; z-index: 66; animation: bks-as-pop 160ms ease-out; display: flex; flex-direction: column; width: min(420px, calc(100vw - 32px)); height: min(660px, calc(100dvh - 44px));
@@ -78,6 +81,7 @@
 
 @media (max-width: 767px) {
   .bks-as-fab { right: 14px; bottom: 14px; }
+  .bks-as-fab .bks-as-face { width: 56px; height: 56px; }
   .bks-as-fab .bks-as-face { width: 52px; height: 52px; }
   .bks-as { inset: 0; width: 100%; height: 100dvh; border-radius: 0; border: 0; }
 }
