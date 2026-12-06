@@ -77,6 +77,9 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   // (a stuck download is given up), and whether the client's job was removed after the import.
   if (!wcols.has('searches')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN searches INTEGER NOT NULL DEFAULT 0');
   if (!wcols.has('progress_at')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN progress_at INTEGER');
+  // You pick (2026-12-06, user: "manual selection without it being automatically swept"): searched as usual, never
+  // grabbed on its own; the releases wait in Releases.
+  if (!wcols.has('manual_only')) db.exec('ALTER TABLE book_download_wanted ADD COLUMN manual_only INTEGER NOT NULL DEFAULT 0');
   if (!wcols.has('cleaned')) {
     db.exec('ALTER TABLE book_download_wanted ADD COLUMN cleaned INTEGER');
     // Books imported before clean-up existed stay in their clients: nothing is removed that was not asked for then.
@@ -178,12 +181,13 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     } catch { /* no follows yet */ }
     return wantedLanguage(follow) || defaultLanguage();
   }
-  async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id)) {
+  // query: the person's own search words (Releases, 2026-12-06), for Prowlarr; releases whose title differs are shown, doubted.
+  async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id), query = null) {
     const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
     const sources = kindOf(book) === 'audio' ? [] : [...direct.enabled];   // the direct sources have ebooks only
     if (kindOf(book) === 'audio' && abb.enabled) sources.push('AudioBookBay');
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
-    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book) : s === 'AudioBookBay' ? abb.search(book) : direct.search(s,book)));
+    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? (query ? clients.search(book, { query }) : clients.search(book)) : s === 'AudioBookBay' ? abb.search(book) : direct.search(s,book)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
     const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
@@ -281,6 +285,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
         list.sort((a,b) => Number(a.format === 'pdf') - Number(b.format === 'pdf')
           || Number(b.protocol === 'anna') - Number(a.protocol === 'anna')
           || Number(b.format === 'epub') - Number(a.format === 'epub'));
+      }
+      if (row.manual_only) {
+        const [wait, when, searches] = nextSearch(row), n = list.length;
+        return update(row.id, n ? 'review' : 'wanted', n ? `${n} ${n === 1 ? 'release' : 'releases'} found. You pick: choose one in Releases. Searching again ${when}.`
+          : `No matching release yet. You pick when one turns up. Checking again ${when}.`, wait, { searches });
       }
       const unavailable = new Set();
       let setupMessage;
@@ -565,10 +574,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   }));
   app.get(api, access, handle(req => {
     const scope = req.query.current === '1' ? "WHERE status <> 'imported' OR id IN (SELECT id FROM book_download_wanted WHERE status='imported' ORDER BY updated DESC LIMIT 5)" : '';
-    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,token,language,
+    return db.prepare(`SELECT id,book,status,message,release_title,release_id,protocol,progress,book_id,updated,due,evidence,review_files,token,language,manual_only,
       (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
-      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(({token,language,...row}) => ({
-        ...row, book:JSON.parse(row.book), language:{ own: wantedLanguage(language), wanted: row.status === 'imported' ? null : languageFor(row.id) }, reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
+      FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(({token,language,manual_only,...row}) => ({
+        ...row, manual: !!manual_only, book:JSON.parse(row.book), language:{ own: wantedLanguage(language), wanted: row.status === 'imported' ? null : languageFor(row.id) }, reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
       ...(row.protocol === 'anna' && row.status === 'tracking' ? {transfer:direct.snapshot?.(token)} : {}),
       ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
       }));
@@ -596,10 +605,35 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const browserSearch = req.query.details === '1' && direct.archiveSearch?.(book);
     // language: look under another language than the book's own (the Releases filter); 'any' shows every release unjudged.
     const asked = wantedLanguage(req.query.language);
-    const list = await choices(book,browserSearch,req.query.details === '1',asked || languageFor(book.id));
+    const query = typeof req.query.q === 'string' && req.query.q.trim().length >= 2 ? req.query.q.trim().slice(0, 200) : null;
+    const list = await choices(book,browserSearch,req.query.details === '1',asked || languageFor(book.id),query);
     const rows = list.map(({url,hash,...release}) => release);
     return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}),
       language:{ wanted:list.language, own:wantedLanguage(read(book.id)?.language), default:defaultLanguage(), options:LANGUAGE_OPTIONS } } : rows;
+  }));
+  // Not this one (2026-12-06): a release set aside for this book is never picked on its own and shows under Hidden;
+  // DELETE puts it back. The same list as a release that failed or was rejected.
+  app.post(api + '/:id/releases/:release/aside', access, handle(req => {
+    db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(String(req.params.id), String(req.params.release).slice(0, 200));
+    return { ok: true };
+  }));
+  app.delete(api + '/:id/releases/:release/aside', access, handle(req => {
+    db.prepare('DELETE FROM book_download_bad WHERE wanted=? AND release_id=?').run(String(req.params.id), String(req.params.release));
+    return { ok: true };
+  }));
+  // Grab on its own, or you pick (2026-12-06). Turned back on: searched again at once.
+  app.post(api + '/:id/auto', access, handle(req => {
+    const row = read(req.params.id);
+    if (!row) throw fault('Add this book to Wanted first.', 404);
+    if (typeof req.body?.enabled !== 'boolean') throw fault('Choose whether Omnibus grabs a release on its own.', 400);
+    db.prepare('UPDATE book_download_wanted SET manual_only=? WHERE id=?').run(req.body.enabled ? 0 : 1, row.id);
+    if (req.body.enabled && ['wanted','review'].includes(row.status)) db.prepare('UPDATE book_download_wanted SET due=0 WHERE id=?').run(row.id);
+    return { ok: true, manual: !req.body.enabled };
+  }));
+  // Search all now (2026-12-06; comics' Scan & grab): every book waiting for a release is searched on the next turns.
+  app.post(api + '/search-all', access, handle(() => {
+    const n = db.prepare("UPDATE book_download_wanted SET due=0 WHERE status IN ('wanted','review')").run().changes;
+    return { ok: true, searching: n };
   }));
   // The language wanted for one book: a code, 'any', or empty for its follow's or the default. Searched again at once.
   app.post(api + '/:id/language', access, handle(req => {

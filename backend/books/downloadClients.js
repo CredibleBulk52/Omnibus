@@ -38,7 +38,7 @@ function onlySeriesLabel(title, wanted, brackets = /\[[^\]]*\]|\{[^}]*\}/g) {
   return true;
 }
 
-function rankReleases(book, results) {
+function rankReleases(book, results, { loose = false } = {}) {
   const found = new Map();
   const wanted = norm(book.title);
   const allowed = new Set([...tokens(book.subtitle), ...(book.series || []).flatMap(tokens)]);
@@ -51,7 +51,8 @@ function rankReleases(book, results) {
     if (/\b(audio\s?books?|mp3|m4b|cbz|cbr)\b/.test(words)) continue;
     const format = formats.find(f => phrase(words, f));
     const isbn = book.isbns.length > 0 && isbnsInText(title).some(n => book.isbns.includes(n));
-    if (!isbn && !phrase(words, wanted)) continue;
+    const titled = isbn || phrase(words, wanted);
+    if (!titled && !loose) continue;
     // Keep initials as evidence when the catalog credits an author by initials.
     // A title containing the author's surname cannot supply that surname a second time.
     const credit = (' ' + words + ' ').replace(' ' + wanted + ' ', ' ').trim();
@@ -75,7 +76,8 @@ function rankReleases(book, results) {
     if (!format) doubts.push('format not named');
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
-    if (!isbn && onlySeriesLabel(title, wanted)) doubts.push('title only as a series label');
+    if (!titled) doubts.push('title differs');
+    else if (!isbn && onlySeriesLabel(title, wanted)) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = reportedCount(hit.seeders);
       if (seeders == null) doubts.push('seeders not reported');
@@ -119,7 +121,8 @@ function createClients(getSetting, qbtLogin, http = axios) {
   // kind: 'ebook' or 'audio' (an audiobook's own category in each client, 2026-12-06).
   const category = (protocol, kind = 'ebook') => bookMapping(protocol, getSetting, process.env, kind).category;
   const what = kind => (kind === 'audio' ? 'audiobook' : 'ebook');
-  async function search(book) {
+  // query (2026-12-06): the person's own words, searched once; releases whose title differs are kept, doubted (loose).
+  async function search(book, { query = null } = {}) {
     const base = setting('prowlarr_url', 'PROWLARR_URL'), key = setting('prowlarr_api_key', 'PROWLARR_API_KEY');
     if (!base || !key) throw Error('Connect Prowlarr in Settings.');
     // An audiobook (book.format 'audio'): Prowlarr's audiobook category, ranked for audio (audioReleases.js).
@@ -127,6 +130,7 @@ function createClients(getSetting, qbtLogin, http = axios) {
     const find = async query => (await http.get(base.replace(/\/$/, '') + '/api/v1/search', {
       params: { query, categories: audio ? '3030' : '7020', type: 'search', limit: 100 }, headers: { 'X-Api-Key': key }, timeout: 45000
     })).data;
+    if (query) return rank(book, await find(query), { loose: true });
     const results = await find([book.title, book.authors[0]].filter(Boolean).join(' '));
     if (!rank(book,results).some(r => r.confident)) {
       const alternatives = [...new Set([...(audio ? [] : (book.isbns || []).slice(0,2)), book.authors.length && book.title])].filter(Boolean);

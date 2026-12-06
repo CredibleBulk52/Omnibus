@@ -32,7 +32,7 @@ test('Wanted opens release choices inline and Logs links an imported book to its
     await act(async () => root.render(<MemoryRouter><BookDownloads /></MemoryRouter>));
     expect(host.textContent).toContain('No series followed yet');
     await act(async () => [...host.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Wanted')).click());
-    expect(host.textContent).toContain('Needs attention');
+    expect(host.textContent).toContain('Needs you');
     expect(host.textContent).toContain('Following T. Reader');
     expect(host.textContent).toContain('Next search');
     await click('Releases');
@@ -43,10 +43,10 @@ test('Wanted opens release choices inline and Logs links an imported book to its
     expect(host.textContent).toContain('12 seeders');
     expect(host.textContent).toContain('0 leechers');
     expect(host.textContent).not.toContain('Posted 4 days ago');
-    await click('Grab release');
+    await click('Grab');
     expect(host.textContent).toContain('Downloading');
     expect(host.querySelector('.bks-dl-bar').getAttribute('aria-valuenow')).toBe('37');
-    expect(host.textContent).not.toContain('Grab release');
+    expect(host.querySelector('.bks-dl-choices')).toBeNull();
     await click('Logs');
     expect(host.querySelector('a').getAttribute('href')).toBe('/books/book/bk_salt');
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
@@ -71,8 +71,8 @@ test('Queue confirms the retained file for the displayed release without another
   try {
     await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']}><BookDownloads /></MemoryRouter>));
     expect(host.textContent).toContain('retail.epub');
-    expect(host.textContent).toContain('No embedded author');
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Import as this book').click());
+    expect(host.textContent).toContain('No author inside');
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Import anyway').click());
     expect(posts).toEqual([['/api/book-downloads/b1/confirm-file',{file:file.key,release:'release'}]]);
     expect(host.textContent).toContain('Confirmed file queued for import');
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
@@ -97,7 +97,7 @@ test('Queue can reject the release waiting at the import, with or without a file
   try {
     await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']}><BookDownloads /></MemoryRouter>));
     // Nothing kept: no file to confirm, but the release can be rejected.
-    expect(find('Import as this book')).toBeUndefined();
+    expect(find('Import anyway')).toBeUndefined();
     await act(async () => find('Reject release').click());
     expect(posts).toEqual([['/api/book-downloads/b1/reject',{release:'release'}]]);
     expect(host.textContent).toContain('Release rejected');
@@ -106,7 +106,7 @@ test('Queue can reject the release waiting at the import, with or without a file
     job = {...job,status:'import-review',review_files:[file]};
     await act(async () => root.render(<MemoryRouter initialEntries={['/books/downloads?tab=queue']} key="again"><BookDownloads /></MemoryRouter>));
     expect(host.textContent).toContain('PDF (named .epub)');
-    expect(find('Import as this book')).toBeDefined();
+    expect(find('Import anyway')).toBeDefined();
     expect(find('Reject release')).toBeDefined();
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
@@ -255,6 +255,7 @@ test('a followed series has a language menu; Releases hides other-language relea
     expect(posts).toEqual([['/api/book-downloads/monitor/follow1/language',{language:'es'}]]);
     // Wanted › Releases: the Spanish release is hidden while English is wanted, and can be shown.
     await press('Wanted'); await press('Releases');
+
     expect([...host.querySelectorAll('.bks-dl-choices strong')].map(e => e.textContent)).toEqual(['Alex Smith - Moon Library EPUB']);
     expect(host.textContent).toContain('Hidden: 1 release not in English.');
     await press('Show them');
@@ -321,7 +322,7 @@ test('the Queue reads live progress every 2 seconds, with speed and time left, a
     expect(host.textContent).toContain('2.1 MB/s · 1m 15s left');
     await act(async () => { vi.advanceTimersByTime(2100); });
     await act(async () => {});
-    expect(host.querySelector('.bks-dl-state').textContent).toBe('Downloaded · Importing');
+    expect(host.querySelector('.bks-dl-status .bks-pill').textContent).toBe('Downloaded · Importing');
     expect(host.textContent).toContain('SABnzbd: Extracting');
     expect(bar().getAttribute('aria-valuenow')).toBe('100');
     expect(asked).toBeGreaterThanOrEqual(2);

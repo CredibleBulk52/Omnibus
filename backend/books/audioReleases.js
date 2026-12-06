@@ -24,7 +24,7 @@ const tokens = text => norm(text).split(' ').filter(Boolean);
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
 
 // → releases, best first, each with why and doubts (as rankReleases), and kind 'audio'.
-function rankAudioReleases(book, results, { fromAudioBookBay = false } = {}) {
+function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = false } = {}) {
   const found = new Map();
   const wanted = norm(book.title);
   const allowed = new Set([...tokens(book.subtitle), ...(book.series || []).flatMap(tokens), ...(book.narrators || []).flatMap(tokens)]);
@@ -36,7 +36,9 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false } = {}) {
     // Abridged editions are never wanted ("unabridged" is fine).
     if (/\babridged\b/.test(words.replace(/\bunabridged\b/g, ' '))) continue;
     const isbn = (book.isbns || []).length > 0 && isbnsInText(title).some(n => book.isbns.includes(n));
-    if (!isbn && !phrase(words, wanted)) continue;
+    // loose (2026-12-06): the person's own search words; a release whose title differs is kept, doubted.
+    const titled = isbn || phrase(words, wanted);
+    if (!titled && !loose) continue;
     const format = AUDIO_FORMATS.find(f => phrase(words, f) || new RegExp(`\\b\\d{2,3}\\s?k(bps)?\\s?${f}\\b`).test(words)) || null;
     const credit = (' ' + words + ' ').replace(' ' + wanted + ' ', ' ').trim(), have = new Set(credit.split(' '));
     const author = (book.authors || []).map(tokens).find(parts => {
@@ -52,7 +54,8 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false } = {}) {
     const doubts = [];
     if (!isbn && !author) doubts.push('author not named');
     if (!isbn && unknown.length) doubts.push('other words: ' + unknown.slice(0, 4).join(' '));
-    if (!isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g)) doubts.push('title only as a series label');
+    if (!titled) doubts.push('title differs');
+    else if (!isbn && onlySeriesLabel(title, wanted, /\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g)) doubts.push('title only as a series label');
     if (protocol === 'torrent') {
       const seeders = count(hit.seeders);
       if (seeders == null) {
