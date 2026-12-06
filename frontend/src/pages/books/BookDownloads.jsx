@@ -73,7 +73,7 @@ function ReleaseChoices({ rows, grab, aside, bestId, disabled }) {
       <span className="bks-dl-match">{best ? <Pill tone="need">{r.confident ? '★ Best match' : '★ Best candidate'}</Pill> : r.decision === 'other' ? <Pill tone="skip">Other result</Pill> : r.previouslyTried ? <Pill tone="skip">Set aside</Pill> : r.confident ? <Pill tone="ok">Good</Pill> : <Pill tone="miss">Check</Pill>}</span>
       <div className="bks-dl-release-main">
         <strong>{r.title}</strong>
-        <small className="bks-dl-source">{[r.indexer || directName[r.protocol], methodName[r.protocol] && (methodName[r.protocol] + (['torrent','usenet'].includes(r.protocol) ? ' to ' + clientName(r.protocol) : '')), r.languageName].filter(Boolean).join(' · ')}</small>
+        <small className="bks-dl-source">{[r.indexer || directName[r.protocol], methodName[r.protocol] && (methodName[r.protocol] + (['torrent','usenet'].includes(r.protocol) ? ' to ' + clientName(r.protocol) : '')), r.languageName].filter(Boolean).join(' · ')}{r.listingUrl && <> · <a href={r.listingUrl} target="_blank" rel="noreferrer" aria-label={'View source listing for ' + r.title}>View source listing ↗</a></>}</small>
         {!r.confident && r.doubts?.length > 0 && <span className="bks-dl-flags">{r.doubts.map(d => <span key={d} className="bks-flag">{d}</span>)}</span>}
         {r.why?.length > 0 && <small className="bks-dl-why">{r.why.join(' · ')}</small>}
       </div>
@@ -342,7 +342,7 @@ export default function BookDownloads() {
           thin.length && count(thin.length, 'torrent', 'torrents') + ' with few seeders', tried.length && count(tried.length, 'release', 'releases') + ' set aside or tried before'].filter(Boolean).join(', ');
         return <>
           {shown.length > 0 && !bestId && <p className="bks-muted">No reliable match. Review the available releases.</p>}
-          {!shown.length ? <BkEmpty title={picker.warnings?.length ? "No releases returned" : other.length && !thin.length && !tried.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : hidden ? 'No releases in view' : "No matching releases"} /> :
+          {!shown.length ? <BkEmpty title={picker.warnings?.length && !picker.rows.length ? "Search incomplete" : other.length && !thin.length && !tried.length ? 'No releases in ' + languageLabel(picker.language, picker.info) : hidden ? 'No releases in view' : "No matching releases"} /> :
             <ReleaseChoices key={book.id + '|' + (picker.q || '')} rows={shown} bestId={bestId} grab={id => act(book, 'grab', id)} aside={(id, on) => aside(book, id, on)} disabled={working} />}
           {/* The bookseller's second opinion on the releases (2026-12-05, round 3; admins; advice only): torrent and Usenet releases. */}
           {isAdmin() && shown.some(r => ['torrent', 'usenet'].includes(r.protocol)) && <SecondOpinion subject="release" id={book.id} what={'the releases for ' + book.title}

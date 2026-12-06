@@ -219,7 +219,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       for (const release of found.filter(r => r.protocol === 'libgen')) {
         if (!/^[a-f0-9]{32}$/.test(release.hash) || indexed.has(release.hash)) continue;
         indexed.add(release.hash);
-        found.push({...release, id:'anna-'+release.hash, protocol:'anna', indexer:'Anna’s Archive (LibGen record)'});
+        found.push({...release, id:'anna-'+release.hash, protocol:'anna', listingUrl:direct.archiveRecord?.('anna-'+release.hash), indexer:'Anna’s Archive (LibGen record)'});
       }
     }
     const initial = found.map(evaluate);

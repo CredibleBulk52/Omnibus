@@ -33,7 +33,7 @@ function listings(html, origin) {
     const size = info.match(/\bFile Size:\s*([\d,.]+)\s*([KMG])I?BS?\b/i);
     const bytes = size && Number(size[1].replace(/,/g, '')) * 1024 ** ('KMG'.indexOf(size[2].toUpperCase()) + 1);
     hits.push({ title: plain(link[2]) + (format ? ' [' + format + ']' : ''), language, size: Math.round(bytes || 0),
-      indexer: 'AudioBookBay', guid: url.pathname, downloadUrl: url.href, protocol: 'torrent' });
+      indexer: 'AudioBookBay', guid: url.pathname, infoUrl: url.origin + url.pathname, downloadUrl: url.href, protocol: 'torrent' });
   }
   return hits;
 }

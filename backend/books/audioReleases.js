@@ -3,6 +3,7 @@
 // Prowlarr's audiobook category (3030). The same tests as an ebook release (downloadClients.js rankReleases): the title,
 // the author, nothing else in the name, size, seeders; then what an audiobook needs. User: "m4b, then mp3"; opus and AAC
 // too. Ranking: m4b → m4a/AAC → mp3 → opus/ogg → FLAC; unabridged first; an abridged edition is never picked.
+const { listingUrl } = require('./releaseListing');
 const { packLabel } = require('./releasePack');
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
@@ -95,7 +96,7 @@ function rankAudioReleases(book, results, { fromAudioBookBay = false, loose = fa
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol, 'audio'])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100 + (FORMAT_SCORE[format] || 0)
       + Number(!!narrator) * 4 + Number(unabridged) * 5 + Number(english) * 6;
-    found.set(id, { id, title, titleEvidence, indexer: hit.indexer, size: hit.size, protocol, url, format, kind: 'audio', confident, score, why, doubts,
+    found.set(id, { id, title, titleEvidence, listingUrl: listingUrl(hit), indexer: hit.indexer, size: hit.size, protocol, url, format, kind: 'audio', confident, score, why, doubts,
       ...(protocol === 'torrent'
         ? { seeders: count(hit.seeders), leechers: count(hit.leechers), ...(count(hit.seeders) != null && count(hit.seeders) < MIN_SEEDERS ? { fewSeeders: true } : {}) }
         : { ageDays: count(hit.age) }),

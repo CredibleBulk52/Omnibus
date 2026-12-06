@@ -156,7 +156,8 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       : await libgenGet(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' }, 'search');
     if (anna) checkPage(data,status);
     if (typeof data !== 'string' || /<title>[^<]*(?:just a moment|access denied|captcha|ddos.guard)/i.test(data)) throw Error(names[provider]+' search is unavailable.');
-    return parseResults(provider,data,book);
+    return parseResults(provider,data,book).map(row => ({ ...row, listingUrl: anna
+      ? archiveRecord(row.id) : base+'/ads.php?md5='+row.hash }));
   }
   function dir(token) {
     if (!/^omnibus-book-[a-f0-9-]{36}$/.test(token)) throw Error('Invalid transfer identifier.');

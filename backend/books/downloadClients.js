@@ -1,6 +1,7 @@
 'use strict';
 const axios = require('axios');
 const { bookMapping } = require('./downloadSettings');
+const { listingUrl } = require('./releaseListing');
 const { packLabel } = require('./releasePack');
 const { createHash } = require('crypto');
 const { isbnsInText } = require('./standard');
@@ -104,7 +105,7 @@ function rankReleases(book, results, { loose = false } = {}) {
     const id = createHash('sha256').update(JSON.stringify([hit.indexerId || hit.indexer, hit.guid || title, protocol])).digest('hex');
     const score = Number(confident) * 1000 + Number(isbn) * 200 + Number(!!author) * 100
       + (format ? (4 - formats.indexOf(format)) * 12 : 0) + Number(english) * 6 + Number(retail) * 2;
-    found.set(id, { id, title, titleEvidence, indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
+    found.set(id, { id, title, titleEvidence, listingUrl: listingUrl(hit), indexer: hit.indexer, size: hit.size, protocol, url, format, confident, score, why, doubts,
       ...(protocol === 'torrent'
         // fewSeeders: a count was reported and it is under the least for an automatic pick; Releases hides these
         // unless asked (2026-12-02). A torrent with no count reported stays in view.
