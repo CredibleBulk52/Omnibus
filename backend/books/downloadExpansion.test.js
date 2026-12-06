@@ -552,7 +552,13 @@ test('AA member key resolves a selected record without sharing the key with sear
   let apiCalls=0;
   const direct=createDirect({db,env:{BOOKS_AA_URL:base,BOOKS_AA_KEY:key,BOOKS_DDL_DIR:root},
     lookup:async host=>{assert.equal(host,'offline.test'); throw Object.assign(Error('DNS failure'),{code:'ENOTFOUND'});},
-    http:{get:async(url,opts)=>{
+    http:{post:async(url,body,opts)=>{
+      assert.equal(url,base+'/account/');
+      assert.equal(new URLSearchParams(body).get('key'),key);
+      assert.equal(opts.maxRedirects,0);
+      return {status:302,headers:{'set-cookie':['aa_account_id2=member-session; Secure; HttpOnly']}};
+    },get:async(url,opts)=>{
+    assert.equal(opts.headers?.Cookie,url===base+'/search' ? 'aa_account_id2=member-session' : undefined);
     calls.push(url);
     if (url===base+'/dyn/api/fast_download.json') {
       assert.equal(opts.maxRedirects,0); assert.deepEqual(opts.params,apiCalls ? {md5:hash,key,domain_index:apiCalls} : {md5:hash,key});

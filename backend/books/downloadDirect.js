@@ -118,12 +118,40 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       throw Object.assign(Error(pauseMessage(deadline)), { sourcePaused: true });
     }
   }
-  async function archivePage(url, params) {
+  let memberSession;
+  async function login(base, key) {
+    let response;
+    try {
+      response = await http.post(base+'/account/', new URLSearchParams({key}).toString(), {
+        ...opts, headers:{'Content-Type':'application/x-www-form-urlencoded'}, responseType:'text', validateStatus:() => true
+      });
+    } catch {
+      throw Error('Could not reach Anna’s Archive for member sign-in.');
+    }
+    if (![301,302,303,307,308].includes(response.status)) checkPage(response.data,response.status);
+    const cookies = [].concat(response.headers?.['set-cookie'] || []);
+    const account = cookies.map(header => header.split(';')[0].trim())
+      .find(pair => /^aa_account_id2=[^;\s]+$/.test(pair));
+    if (!account) throw Error('Anna’s Archive did not issue a member session. Check the account key and mirror in Connections.');
+    return account;
+  }
+
+  function searchSession(base, key) {
+    const id = createHash('sha256').update(base+'\n'+key).digest('hex');
+    if (!memberSession || memberSession.id !== id || memberSession.until <= now()) {
+      const entry = { id, until:now()+3600000, cookie:login(base,key) };
+      memberSession = entry;
+      entry.cookie.catch(() => { if (memberSession === entry) entry.until = now()+60000; });
+    }
+    return memberSession;
+  }
+
+  async function archivePage(url, params, cookie) {
     try {
       const mirror = new URL(url).origin;
       let page = url;
       for (let hop = 0; hop <= 4; hop++) {
-        const response = await http.get(page,{ ...opts, params: hop === 0 ? params : undefined, responseType:'text', validateStatus:() => true });
+        const response = await http.get(page,{ ...opts, ...(cookie ? {headers:{Cookie:cookie}} : {}), params: hop === 0 ? params : undefined, responseType:'text', validateStatus:() => true });
         if ([429,503].includes(response.status) && response.headers?.['retry-after']) {
           checkTemporaryPage(response);
         }
@@ -152,9 +180,17 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     const anna = provider === 'anna';
     const q = query || [book.title,book.authors[0]].filter(Boolean).join(' ');
     const base = origin(provider);
-    const { data, status = 200 } = anna ? await archivePage(base+'/search',{ q })
+    const key = anna && value('books_aa_key');
+    const session = key && searchSession(base,key);
+    const { data, status = 200 } = anna ? await archivePage(base+'/search',{ q },session ? await session.cookie : undefined)
       : await libgenGet(base+'/index.php',{ ...opts, params:{ req:q,res:50 }, responseType:'text' }, 'search');
-    if (anna) checkPage(data,status);
+    if (anna) {
+      try { checkPage(data,status); }
+      catch (error) {
+        if (session && memberSession === session && status === 401) memberSession = null;
+        throw error;
+      }
+    }
     if (typeof data !== 'string' || /<title>[^<]*(?:just a moment|access denied|captcha|ddos.guard)/i.test(data)) throw Error(names[provider]+' search is unavailable.');
     return parseResults(provider,data,book).map(row => ({ ...row, listingUrl: anna
       ? archiveRecord(row.id) : base+'/ads.php?md5='+row.hash }));
