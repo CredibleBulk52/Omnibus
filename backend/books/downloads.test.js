@@ -301,6 +301,12 @@ test('import identity: main title only, inverted article, doubled or dated autho
   assert.ok(same(sea, '02 The Encircling Sea', ['Adrian Goldsworthy']));
   assert.equal(same(sea, '03 The Encircling Sea', ['Adrian Goldsworthy']), false);
   assert.equal(same({ title:'Ambergris', authors:['Jeff VanderMeer'], series:['Ambergris'] }, 'City of Saints and Madmen', ['Jeff VanderMeer']), false);
+  // An omnibus whose file lists the books inside, as the catalog's description does.
+  const omnibus = { title:'Ambergris', authors:['Jeff VanderMeer'], series:['Ambergris'], description:'Collects City of Saints and Madmen, Shriek: An Afterword, and Finch in one volume.' };
+  assert.ok(same(omnibus, 'Ambergris: City of Saints and Madmen ; Shriek ; Finch', ['Jeff VanderMeer']));
+  assert.equal(same(omnibus, 'Ambergris: City of Saints and Madmen', ['Jeff VanderMeer']), false);
+  assert.equal(same(omnibus, 'Ambergris: City of Saints and Madmen ; Veniss Underground', ['Jeff VanderMeer']), false);
+  assert.equal(same({ ...omnibus, description:null }, 'Ambergris: City of Saints and Madmen ; Shriek ; Finch', ['Jeff VanderMeer']), false);
 });
 
 test('a release that names the wanted title only as its series label is not picked on its own', () => {

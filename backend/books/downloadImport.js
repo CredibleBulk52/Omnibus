@@ -88,6 +88,14 @@ function seriesInLabel(text, series) {
 // Words after a title that name no other book (user, same day: "New Spring: The Novel").
 const GENERIC_LABEL = /^(?:(?:a|the) )?(?:novel|novella)$|^(?:\d+(?:st|nd|rd|th) )?anniversary edition$/;
 
+// A label after the title that lists the books inside (2026-12-06, user: "Ambergris: City of Saints and Madmen ; Shriek ;
+// Finch", the omnibus wanted): two or more titles, each named in the catalog's subtitle or description.
+function listsContents(label, book) {
+  const items = String(label || '').split(/\s*[;,/]\s*/).map(norm).filter(Boolean);
+  const known = ' ' + norm([book.subtitle, book.description].filter(Boolean).join(' ')) + ' ';
+  return items.length >= 2 && items.every(item => known.includes(' ' + item + ' '));
+}
+
 function titleEvidence(title, book, series) {
   const subtitle = norm(book.subtitle);
   const numbers = [];
@@ -106,7 +114,7 @@ function titleEvidence(title, book, series) {
       // (2026-12-06, user: "The Silence of the Lambs (Hannibal Lecter Book 2)" for a book with no series given).
     } else if (named) {
       if (named.position != null) numbers.push(named);
-    } else if (text !== subtitle && !series.has(text) && !GENERIC_LABEL.test(text)) {
+    } else if (text !== subtitle && !series.has(text) && !GENERIC_LABEL.test(text) && !listsContents(label, book)) {
       break;
     }
     value = value.slice(0,tail.index).trim();
