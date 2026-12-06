@@ -16,7 +16,7 @@ function load(force = false) {
   return loading;
 }
 if (typeof window !== 'undefined') window.addEventListener(CHANGED, () => load(true));
-const STATE = { pool: '★ On the club’s shelf', reading: '★ The club’s read', read: 'Read by the club' };
+const STATE = { pool: '★ In the club’s long box', reading: '★ The club’s read', read: 'Read by the club' };
 
 export default function ClubNominateComic({ kind, id, title, className = 'order-list-button' }) {
   const [club, setClub] = useState(summary);
@@ -26,7 +26,7 @@ export default function ClubNominateComic({ kind, id, title, className = 'order-
   const state = club.comics?.[`${kind}:${id}`];
   // The dialog stays open after a nomination (the summary then says the item is the club's).
   return <>
-    {state ? <Link className={className} to="/books/club" title={`See it on ${club.name || 'the book club'}’s page`}>{STATE[state]}</Link>
+    {state ? <Link className={className} to="/club" title={`See it on ${club.name || 'the book club'}’s page`}>{STATE[state]}</Link>
       : <button type="button" className={className} onClick={() => setOpen(true)} title={`Put it on ${club.name || 'the book club'}’s nomination shelf`}>☆ Nominate for book club</button>}
     {open && <NominateDialog kind={kind} id={id} title={title} clubName={club.name} onClose={() => setOpen(false)} />}
   </>;
@@ -50,11 +50,11 @@ function NominateDialog({ kind, id, title, clubName, onClose }) {
   }
   return (
     <Modal title="Nominate for book club" onClose={onClose} width={480} initialFocus="textarea"
-      footer={done ? <><Link className="btn btn-primary" to="/books/club" onClick={onClose}>See the club</Link><button type="button" className="btn btn-secondary" onClick={onClose}>Done</button></>
+      footer={done ? <><Link className="btn btn-primary" to="/club" onClick={onClose}>See the club</Link><button type="button" className="btn btn-secondary" onClick={onClose}>Done</button></>
         : <><button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? 'Nominating…' : 'Nominate'}</button><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button></>}>
       <div style={{ padding: '4px 18px 12px', display: 'grid', gap: 10 }}>
         <p style={{ margin: 0 }}><strong>{title}</strong>{clubName ? <> · for {clubName}</> : null}</p>
-        {done ? <p style={{ margin: 0 }}>It is on the club’s nomination shelf, beside the books. The host spins the wheel or calls a vote.</p> : <form onSubmit={submit} style={{ display: 'grid', gap: 6 }}>
+        {done ? <p style={{ margin: 0 }}>It is in the club’s long box, beside the books. The host spins the wheel or calls a vote.</p> : <form onSubmit={submit} style={{ display: 'grid', gap: 6 }}>
           <label htmlFor="club-pitch">Why this one? <small>(optional)</small></label>
           <textarea id="club-pitch" className="rl-input" rows={3} maxLength={400} value={pitch} onChange={e => setPitch(e.target.value)} placeholder="A line to make the case for it" />
           {error && <p role="alert" style={{ margin: 0, color: '#ff8a80' }}>{error}</p>}

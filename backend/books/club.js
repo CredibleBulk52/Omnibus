@@ -162,12 +162,12 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     voteSettle: SETTLES.includes(getSetting('book_club_vote_settle')) ? getSetting('book_club_vote_settle') : 'top',
   });
 
-  // ── Members: the hosts and the Books users a host added (Comics-only users are not on the Books side) ──
+  // ── Members: the hosts and the users a host added (2026-12-05: one club across both sides, Comics-only users too) ──
   function members() {
     const c = cols();
     const rows = db.prepare(`SELECT id, username, role${c.has('club_host') ? ', club_host' : ''}${c.has('side') ? ', side' : ''} FROM users ORDER BY username COLLATE NOCASE`).all();
     const added = new Set(db.prepare('SELECT user_id FROM book_club_members').all().map(r => r.user_id));
-    return rows.filter(u => u.role === 'admin' || u.side !== 'comics').map(u => {
+    return rows.map(u => {
       const host = u.role === 'admin' || !!u.club_host;
       return { id: u.id, name: u.username, host, member: host || added.has(u.id) };
     });
@@ -192,9 +192,10 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     const b = db.prepare('SELECT library_id FROM books WHERE id = ?').get(bookId);
     if (!b) return 0;
     try {
-      return db.prepare(`SELECT COUNT(*) AS n FROM users u WHERE u.role <> 'admin' AND u.limit_books = 1 ${c.has('side') ? "AND u.side <> 'comics'" : ''}
-        AND u.id IN (SELECT user_id FROM book_club_members)
-        AND NOT EXISTS (SELECT 1 FROM user_libraries l WHERE l.user_id = u.id AND l.side = 'books' AND l.library_id = ?)`).get(String(b.library_id ?? '')).n;
+      // Comics-only accounts cannot open any book; limited Books readers only their libraries.
+      return db.prepare(`SELECT COUNT(*) AS n FROM users u WHERE u.role <> 'admin' AND u.id IN (SELECT user_id FROM book_club_members)
+        AND (${c.has('side') ? "u.side = 'comics' OR " : ''}(u.limit_books = 1
+        AND NOT EXISTS (SELECT 1 FROM user_libraries l WHERE l.user_id = u.id AND l.side = 'books' AND l.library_id = ?)))`).get(String(b.library_id ?? '')).n;
     } catch { return 0; }
   }
 
@@ -252,7 +253,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
       const card = cardsFor([row.book_id])[0];
       if (!card) { const w = parse(row.wanted, null); return w ? { ...base, type: 'wanted', title: w.title, wanted: { key: row.id, title: w.title, authors: w.author ? [w.author] : [], ...(w.pick || {}) } } : { ...base, type: 'gone', title: 'A book no longer in the library' }; }
       const out = { ...base, type: 'book', title: card.title, book: card };
-      if (!L.sees(db, row.book_id)) out.unavailable = true;
+      if (UA.current()?.side === 'comics' || !L.sees(db, row.book_id)) out.unavailable = true;
       if (host) { const n = blockedFor(row.book_id); if (n) out.blocked = n; }
       return out;
     }
@@ -607,7 +608,7 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
     if (!isHost(req)) throw fail('Only the club\'s host can add members.', 403);
     const uid = String(req.body?.userId || '');
     const m = members().find(x => x.id === uid);
-    if (!m) throw fail('That user cannot use the Books side.', 404);
+    if (!m) throw fail('No such user.', 404);
     if (!m.member) db.prepare('INSERT OR IGNORE INTO book_club_members (user_id, added_by) VALUES (?, ?)').run(uid, userOf(req));
     return { members: members().filter(x => x.member) };
   }));

@@ -8,13 +8,8 @@ import { useBookPeek } from './shelf/BookPeek';
 
 // Cloth bindings for books with no cover art (2026-11-25 visual pass): one colour per title, so the same
 // book always looks the same, with a gilt frame, the title and the author. Used everywhere a cover is shown.
-const CLOTH = [['#7A3030', '#3A1515'], ['#29476A', '#101E30'], ['#2F5A44', '#12281C'], ['#80602A', '#3A2A0E'], ['#54397A', '#221532'],
-  ['#2C5C60', '#11292B'], ['#4A4F57', '#1C1E22'], ['#6B3A52', '#2C1421']];
-export function clothFor(title) {
-  let h = 0;
-  for (const ch of String(title || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return CLOTH[h % CLOTH.length];
-}
+import { clothFor } from './cloth';
+export { clothFor };
 
 // Identifier-author-year filenames make poor display titles on a small cover or shelf.
 function displayTitle(title) {

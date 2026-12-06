@@ -8,8 +8,8 @@ import { useClubSummary } from './NominateButton';
 // ─── Nominate a book for the book club (2026-12-05; claude/BOOKS_CLUB_PLAN.md) ───
 // From a book's ⋮ menu or page (a library book: { bookId }), or a Discover card (a book the library lacks: the card
 // itself). A short pitch is optional. The club page listens for CLUB_CHANGED to reload.
-export const CLUB_CHANGED = 'omnibus:books-club-changed';
-export const clubSend = (url, body, method = 'POST') => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+import { CLUB_CHANGED, clubSend } from './clubCore';
+export { CLUB_CHANGED, clubSend };
 
 export default function Nominate({ bookId = null, item = null, comic = null, title, onClose }) {
   const [pitch, setPitch] = useState('');

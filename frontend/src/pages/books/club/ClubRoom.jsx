@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson, authorLine } from '../booksApi';
-import { BookCover, clothFor } from '../BookCard';
+import { BookCover } from '../BookCard';
+import { clothFor } from '../cloth';
 import { BookTile } from '../discover/discoverParts';
 import { Stars, RateRead, Questions } from './ClubReading';
-import { clubSend } from './Nominate';
+import { clubSend, METHOD, isLink, localInput, when, fromNow, roman } from './clubCore';
 
 // ─── The Club Room (2026-12-05; user picked direction A of the redesign canvas, claude/CLUB_ACROSS_SIDES.md) ───
 // The night reading room made literal: a cloth banner with a brass ticket for the next gathering; the club's read open
@@ -12,20 +13,8 @@ import { clubSend } from './Nominate';
 // pull out to show their pitch; then, as the club matures, the ledger of past reads, brass plaques and bookplates.
 // Comics stand beside the books (a series, a Timeline event, a Top Shelf run, a reading list, an Essential).
 const API = '/api/bookshelf/club';
-export const METHOD = { wheel: 'the wheel', vote: 'a vote', host: 'the host', 'vote, tie settled by the wheel': 'a vote (the wheel settled a tie)' };
+export { METHOD, isLink, localInput, when, fromNow, roman };
 const RSVP = [['going', 'Going'], ['maybe', 'Maybe'], ['no', 'Can’t make it']];
-export const isLink = p => /^https?:\/\//i.test(p || '');
-export const localInput = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
-export const when = iso => new Date(iso).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-export function fromNow(iso, now = Date.now()) {
-  const ms = Date.parse(iso) - now, rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-  const abs = Math.abs(ms);
-  if (abs < 3600000) return ms > -3 * 3600000 && ms <= 0 ? 'now' : rtf.format(Math.round(ms / 60000), 'minute');
-  if (abs < 86400000 * 2) return rtf.format(Math.round(ms / 3600000), 'hour');
-  return rtf.format(Math.round(ms / 86400000), 'day');
-}
-const ROMAN = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
-export const roman = n => { let out = '', x = Math.max(1, Math.min(39, n | 0)); for (const [v, s] of ROMAN) while (x >= v) { out += s; x -= v; } return out; };
 const hash = s => { let h = 0; for (const ch of String(s || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
 const INK = ['#E0B46A', '#8FB8A0', '#D98E7C', '#A9A0D6', '#7FB0D8', '#C9A27A', '#9CC1B9', '#D6A0B8'];
 export const inkOf = name => INK[hash(name) % INK.length];

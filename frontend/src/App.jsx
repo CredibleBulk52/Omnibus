@@ -1,4 +1,4 @@
-import { HomeIcon, CollectionsIcon, MyBoxesIcon, PullBoxIcon, SeriesIcon, BooksIcon, CanonIcon, EssentialsIcon, EventsIcon, OfflineIcon, DownloadMgrIcon, CVAdminIcon, SettingsIcon } from './components/NavigationIcons';
+import { HomeIcon, CollectionsIcon, MyBoxesIcon, PullBoxIcon, SeriesIcon, BooksIcon, CanonIcon, EssentialsIcon, EventsIcon, OfflineIcon, DownloadMgrIcon, CVAdminIcon, SettingsIcon, ClubIcon } from './components/NavigationIcons';
 import PullBoxPage from './pages/PullBoxPage';
 import Modal from './components/Modal';
 import { prepareReaderSession, revokeSession } from './session.mjs';
@@ -49,6 +49,8 @@ import AchievementsPage from './pages/AchievementsPage';
 import SidePicker from './components/SidePicker';
 import { chosenSide, chooseSide, accountSide, homeOf, refreshAccount } from './components/sideChoice';
 const BooksShell = React.lazy(() => import('./pages/books/BooksShell'));
+// The book club, Comics side (2026-12-05): one club across both sides; its own page in the Comics look.
+const ClubPageComic = React.lazy(() => import('./pages/ClubPageComic'));
 // The Books reader (2026-12-01): full screen, outside the Books shell, like the comics reader.
 const BookReader = React.lazy(() => import('./pages/books/reader/BookReader'));
 import AchievementToasts from './components/AchievementToasts';
@@ -420,6 +422,7 @@ function Shell() {
             <Route path="/downloads"       element={<RequireAuth><DownloadManager /></RequireAuth>} />
             <Route path="/settings"        element={<RequireAdmin><SettingsPage /></RequireAdmin>} />
             <Route path="/my-pull-box" element={<RequireAuth><PullBoxPage /></RequireAuth>} />
+            <Route path="/club"            element={<RequireAuth><React.Suspense fallback={<div className="state-loading" role="status">Opening the club…</div>}><ClubPageComic /></React.Suspense></RequireAuth>} />
             <Route path="/offline"         element={<OfflineLibraryPage />} />
             <Route path="/appearance"      element={<RequireAuth><AppearancePage /></RequireAuth>} />
             <Route path="/my-requests"     element={<RequireAuth><MyRequestsPage /></RequireAuth>} />
@@ -640,6 +643,7 @@ function navigationGroups(dlAdminOnly, libraryBadge) {
   ];
   const myReadingGroup = [
     {path:'/my-pull-box',icon:<PullBoxIcon />,label:'My Pull Box'},
+    {path:'/club',icon:<ClubIcon />,label:'Book Club'},
     {path:'/offline',icon:<OfflineIcon />,label:'Offline'},
     // Reading Lists retired 2026-11-03: reading orders are boxes (claude/BOXES_UNIFIED_PLAN.md).
     {path:'/my-boxes',icon:<MyBoxesIcon />,label:'My Comic Boxes'},
@@ -664,7 +668,7 @@ function BottomNav({ libraryBadge }) {
   const mine=groups.myReadingGroup;
   const more=[...groups.toolsGroup,{path:'/appearance',icon:<SettingsIcon />,label:'Appearance'},{path:'/my-requests',icon:<ReadingListIcon />,label:'My requests'}];
   const sections=[{label:'Browse',icon:<SeriesIcon />,items:groups.browseGroup},{label:'Must Reads',icon:<CanonIcon />,items:groups.curatedGroup},{label:'My Stuff',icon:<MyBoxesIcon />,items:mine},{label:'More',icon:<MoreIcon />,items:more}];
-  const explanations={'My Pull Box':'Series you follow, across all libraries','Comic Box':'Explore eras, worlds, and collections','Series':'Browse the entire library','Top Shelf':'Great runs, award winners, and staff picks','Essentials':'Guided character journeys','Timeline':'Events and their reading orders','My Comic Boxes':'Your boxes, reading orders, and the ones you follow','Offline':'Comics saved to this device'};
+  const explanations={'My Pull Box':'Series you follow, across all libraries','Comic Box':'Explore eras, worlds, and collections','Series':'Browse the entire library','Top Shelf':'Great runs, award winners, and staff picks','Essentials':'Guided character journeys','Timeline':'Events and their reading orders','My Comic Boxes':'Your boxes, reading orders, and the ones you follow','Offline':'Comics saved to this device','Book Club':'The club’s read, its next meeting and the long box'};
   const current=sections.find(group=>group.items.some(item=>!item.path.includes('#') && location.pathname.startsWith(item.path)));
   const chosen=sections.find(group=>group.label===open);
   return <>

@@ -25,6 +25,8 @@ export function EssentialsIcon() { return <InkIcon><path d="M6 4h29v39H6Z"/><pat
 
 export function EventsIcon() { return <InkIcon><path className="detail light-line" d="M5 36h36M12 22v14M25 31v5M38 22v14"/><path d="M2 5h16v19H2ZM18 13h15v19H18ZM31 4h15v19H31Z"/><path className="cut" d="m6 18 5-8 3 9ZM22 17h7v10h-7ZM35 9h7v4h-7Z"/><path d="m38 31 8 5-8 5Z"/></InkIcon>; }
 
+// The book club (2026-12-05): two speech balloons over an open book.
+export function ClubIcon() { return <InkIcon><path d="M3 30q10-4 21 2 11-6 21-2v14q-11-4-21 1-11-5-21-1Z"/><path className="cut" d="M7 33q7-2 15 1v7q-8-3-15-1ZM26 34q8-3 15-1v7q-7-2-15 1Z"/><path d="M4 5h22v14H15l-6 6v-6H4Z"/><path className="cut" d="M7 8h16v8H7Z"/><path d="M22 10h22v13h-5v6l-6-6H22Z"/><path className="cut" d="M25 13h16v7H25Z"/><path className="detail" d="M10 12h10M28 16h10"/></InkIcon>; }
 export function OfflineIcon() { return <InkIcon><rect x="5" y="2" width="31" height="44" rx="3"/><path className="cut" d="M9 7h23v31H9Z"/><path d="m22 10-10 16h8l-3 10 12-16h-8Z"/><circle className="cut" cx="20" cy="42" r="1.5"/><circle cx="36" cy="35" r="11"/><path className="detail" d="m30 35 4 4 8-9"/></InkIcon>; }
 
 export function DownloadMgrIcon() { return <InkIcon><path d="M4 30h9l4 7h14l4-7h9v14H4Z"/><path d="M18 3h12v16h10L24 35 8 19h10Z"/></InkIcon>; }

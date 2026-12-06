@@ -16,7 +16,8 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const SIDES = ['both', 'comics', 'books'];
 // The Books side's API; everything else is Comics, apart from what both sides use.
 const BOOKS_API = /^\/(?:bookshelf|admin\/bookshelf|book-downloads|books-assistant)(?:\/|$)/i;
-const SHARED_API = /^\/(?:auth|health|settings|users\/me|reports|branding|achievements)(?:\/|$)/i;
+// The book club is one club across both sides (2026-12-05; claude/CLUB_ACROSS_SIDES.md): its API is shared.
+const SHARED_API = /^\/(?:auth|health|settings|users\/me|reports|branding|achievements|bookshelf\/club)(?:\/|$)/i;
 const sideOfPath = path => (SHARED_API.test(path) ? 'shared' : BOOKS_API.test(path) ? 'books' : 'comics');
 
 // One context for the whole server (one app): the access of the request being served, or none (background work).

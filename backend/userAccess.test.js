@@ -21,6 +21,8 @@ test('paths: each belongs to a side, or both', () => {
   assert.equal(UA.sideOfPath('/book-downloads/monitor'), 'books');
   assert.equal(UA.sideOfPath('/books-assistant/chat'), 'books');
   assert.equal(UA.sideOfPath('/books/12/thumbnail'), 'comics', 'comics issues are /books/:id');
+  assert.equal(UA.sideOfPath('/bookshelf/club/summary'), 'shared', 'the book club spans both sides');
+  assert.equal(UA.sideOfPath('/bookshelf/clubs'), 'books');
   assert.equal(UA.sideOfPath('/series'), 'comics');
   for (const p of ['/settings', '/auth/me', '/users/me/appearance', '/reports/count', '/achievements/unseen', '/branding', '/health']) assert.equal(UA.sideOfPath(p), 'shared', p);
 });

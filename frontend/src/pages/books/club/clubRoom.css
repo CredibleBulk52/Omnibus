@@ -64,11 +64,12 @@
 /* The lectern: cloth page with the cover, paper page with the read. */
 .bkr-lectern { position: relative; display: flex; flex-wrap: wrap; border-radius: 10px; overflow: hidden; border: 1px solid var(--bk-binding-edge);
   box-shadow: 0 30px 60px -30px #000, 0 6px 0 #d8c193, 0 8px 0 var(--bk-binding-edge); margin-bottom: 8px; }
-.bkr-lectern-cloth { flex: 1 1 300px; display: grid; place-items: center; padding: 40px 32px; background: var(--bk-binding); box-shadow: inset -20px 0 30px -20px #000; }
-.bkr-lectern-cover { width: min(210px, 60vw); transform: rotate(-2deg); }
+.bkr-lectern-cloth { flex: 1.1 1 340px; display: grid; place-items: center; padding: 30px 26px; background: var(--bk-binding); box-shadow: inset -20px 0 30px -20px #000; }
+/* The club's read, big on its page (user, 2026-12-05: larger for its area). */
+.bkr-lectern-cover { width: min(340px, 86%); transform: rotate(-2deg); }
 .bkr-lectern-cover .bkc-cover { box-shadow: 14px 18px 30px -8px #000a; }
 .bkr-blank { width: 170px; aspect-ratio: 2 / 3; border: 2px dashed var(--bk-binding-rule); border-radius: 4px; }
-.bkr-lectern-paper { position: relative; flex: 1.35 1 380px; min-width: 0; box-sizing: border-box; padding: 44px clamp(20px, 3vw, 40px) 40px; color: var(--bk-paper-ink);
+.bkr-lectern-paper { position: relative; flex: 1.25 1 380px; min-width: 0; box-sizing: border-box; padding: 44px clamp(20px, 3vw, 40px) 40px; color: var(--bk-paper-ink);
   background: linear-gradient(90deg, #c9b48a 0, #eee5d1 6%, #f4ecd9 60%, #eee5d1); display: grid; gap: 8px; align-content: start; }
 .bkr-lectern-paper > * { margin: 0; }
 .bkr-lectern-paper a { color: #6b231c; }
@@ -216,6 +217,7 @@ a.bkr-read-title:hover { color: #6b231c; }
   .bkr-banner { padding: 22px 20px; }
   .bkr-settings { top: 10px; right: 10px; }
   .bkr-lectern-cloth { padding: 28px 20px; }
+  .bkr-lectern-cover { width: min(260px, 76%); }
   .bkr-lectern-paper { padding-top: 34px; }
   .bkr-read-title { padding-right: 0; }
   .bkr-ribbons { position: static; order: -1; max-width: none; margin: -34px 0 6px !important; }

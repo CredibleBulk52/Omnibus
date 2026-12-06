@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { clothFor } from '../BookCard';
+import { clothFor } from '../cloth';
 
 // ─── The club's roulette wheel (2026-12-05; claude/BOOKS_CLUB_PLAN.md) ───
 // The server draws the book; the wheel only shows it. A spin lands on slice `chosen`, at a spot inside it taken from
@@ -31,7 +31,8 @@ export function landing(shape, chosen, roundId, turns = 6) {
   return turns * 360 + (360 - (start + size / 2)) - jitter;
 }
 
-export default function Wheel({ entries, chosen = null, roundId = null, spin = 0, onSpun = null, label = 'The wheel' }) {
+// colors(title, i) → [a, b]: the slices' colours (the Comics side passes its own, 2026-12-05).
+export default function Wheel({ entries, chosen = null, roundId = null, spin = 0, onSpun = null, label = 'The wheel', colors = clothFor }) {
   const shape = slices(entries);
   const [angle, setAngle] = useState(() => (chosen != null && entries.length ? landing(shape, chosen, roundId, 0) : 0));
   const [moving, setMoving] = useState(false);
@@ -58,7 +59,7 @@ export default function Wheel({ entries, chosen = null, roundId = null, spin = 0
           {entries.map((e, i) => {
             const { start, size: seg } = shape[i];
             const [x1, y1] = point(start), [x2, y2] = point(start + seg);
-            const [a, b] = clothFor(e.title);
+            const [a, b] = colors(e.title, i);
             const mid = start + seg / 2;
             // A slice too thin for its title shows none (the list beside the wheel names every book).
             const fits = seg >= 7, label = fitLabel(e.title, Math.min(font, seg * 1.6)), size = label.size;

@@ -44,7 +44,7 @@ function setup(t, opts = {}) {
 test('members: the hosts and those added; the pool: a pitch, one each, a limit, no twice; a book the library lacks arrives', async t => {
   const { db, call } = setup(t);
   let r = await call('ann', '');
-  assert.deepEqual(r.body.members.map(m => m.name), ['ann', 'bob', 'root'], 'dee was not added; cy is Comics only');
+  assert.deepEqual(r.body.members.map(m => m.name), ['ann', 'bob', 'root'], 'dee and cy were not added');
   assert.equal(r.body.club.name, 'Book Club'); assert.equal(r.body.club.method, 'wheel'); assert.equal(r.body.club.poolLimit, 3);
   r = await call('ann', '/pool', 'POST', { bookId: 'd', pitch: 'Spice!' });
   assert.equal(r.status, 200); assert.equal(r.body.entry.pitch, 'Spice!'); assert.equal(r.body.entry.nominatedBy.name, 'ann');
@@ -165,8 +165,8 @@ test('membership (stage 2): nobody until a host adds them; a host stays; removin
   assert.equal((await call('ann', '/membership', 'POST', { member: true })).status, 403, 'joining is a host\'s choice');
   assert.equal((await call('ann', '/members', 'POST', { userId: 'bob' })).status, 403, 'not a host');
   r = await call('root', '');
-  assert.deepEqual(r.body.others.map(m => m.name), ['ann', 'bob', 'dee'], 'Comics-only cy is not offered');
-  assert.equal((await call('root', '/members', 'POST', { userId: 'cy' })).status, 404);
+  assert.deepEqual(r.body.others.map(m => m.name), ['ann', 'bob', 'cy', 'dee'], 'one club across both sides: Comics-only cy can join too');
+  assert.equal((await call('root', '/members', 'POST', { userId: 'nobody' })).status, 404);
   await call('root', '/members', 'POST', { userId: 'ann' }); await call('root', '/members', 'POST', { userId: 'bob' });
   assert.equal((await call('ann', '/pool', 'POST', { bookId: 'd' })).status, 200);
   await call('root', '/pool', 'POST', { bookId: 'h' });

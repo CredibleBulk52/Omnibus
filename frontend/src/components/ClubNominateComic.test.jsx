@@ -30,6 +30,6 @@ test('a member nominates a series; an event the club is reading links to the clu
   await act(async () => [...document.querySelectorAll('.rl-modal button')].find(b => b.textContent === 'Nominate').click());
   await flush();
   expect(posts).toEqual([{ comic: { kind: 'series', id: 's9' }, pitch: 'Space opera.' }]);
-  expect(document.querySelector('.rl-modal').textContent).toContain('It is on the club’s nomination shelf');
-  expect(host.querySelector('a').textContent).toBe('★ On the club’s shelf');
+  expect(document.querySelector('.rl-modal').textContent).toContain('It is in the club’s long box');
+  expect(host.querySelector('a').textContent).toBe('★ In the club’s long box');
 });
