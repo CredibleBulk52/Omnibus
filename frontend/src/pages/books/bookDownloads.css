@@ -129,6 +129,16 @@
 .bks-dl-about { max-width: 72ch; margin: 0 0 .5rem; color: var(--bk-soft); font-size: .92rem; line-height: 1.5; white-space: pre-line; }
 .bks-dl-state { flex: none; margin-left: auto; line-height: var(--bks-dl-thumb-h); white-space: nowrap; }
 @media (max-width: 640px) { .bks-dl-state { flex-basis: 100%; margin-left: 0; padding-left: calc(1rem + .5rem + 2.1rem + 1.2rem); line-height: 1.4; } }
+/* Each book's ebook and audiobook on a followed list (2026-12-06): owned, requested, upcoming, or a Want for the missing one. */
+.bks-dl-state > * + *::before { content: '·'; margin: 0 .5rem; color: var(--bk-soft); font-weight: 400; }
+.bks-dl-has.is-missing, .bks-dl-has.is-upcoming { color: var(--bk-soft); }
+.bks-dl-has.is-requested { color: var(--bk-text); }
+.bks-dl-want { margin-left: .25rem; padding: .1rem .65rem; border: 1px solid var(--bk-accent); border-radius: 999px; background: transparent;
+  color: var(--bk-accent); font: inherit; font-size: .85rem; line-height: 1.5; cursor: pointer; vertical-align: baseline; }
+.bks-dl-want:hover:not(:disabled) { background: var(--bk-accent); color: var(--bk-bg, #111); }
+.bks-dl-want:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+.bks-dl-want:disabled { opacity: .5; cursor: default; }
+@media (max-width: 640px) { .bks-dl-state { white-space: normal; } }
 
 /* The language wanted (2026-12-02): a menu on a followed series or author, and in Releases. */
 .bks-dl-actions label > select { margin-left: .4rem; }

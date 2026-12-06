@@ -182,6 +182,9 @@ function merge(file, sure) {
   if (!lineName && fileSeriesIsLine) { lineName = STD.seriesName(file.series); lineFrom = 'file'; }
   const au = firstWith(sure, ORDER.authors, c => c.authors?.length);
   // Authors, editors, translators and illustrators; narrators belong to audiobooks, "other" roles are left out.
+  // The catalog's narrators (2026-12-06): kept apart, for an audiobook whose files name none (audio.js audioOf).
+  const nar = firstWith(sure, ORDER.authors, c => c.authors?.some(p => p.role === 'narrator'));
+  if (nar) set('narrators', [...new Set(nar.authors.filter(p => p.role === 'narrator').map(p => STD.normalizePerson(p.name)?.name || p.name).filter(Boolean))].slice(0, 6), nar.source);
   if (au) set('authors', STD.normalizePeople(au.authors.filter(p => !['other', 'narrator'].includes(p.role)).map(p => (p.role && p.role !== 'author' ? `${p.name} (${p.role})` : p.name))), au.source);
   if (story) {
     set('series', seriesName, story.source); set('seriesIndex', STD.position(story.position), story.source);

@@ -256,6 +256,7 @@ function initBooksSchema(db) {
     ['ai_enriched_at', 'TEXT'],                        // the book enricher has looked at it (once per book on its own)
     ['genre_version', 'TEXT'],                         // genres.js GENRE_VERSION the AI last tagged it with
     ['ai_version', 'INTEGER'],                         // enricher.js REVIEW_VERSION of its last review (older: backlog again, on a click)
+    ['narrators', 'TEXT'],                             // JSON [name]: the catalog's narrators, for an audio copy whose files name none (2026-12-06)
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
   // A book in several series (series.js, 2026-11-27): main = 1 for the one it is filed under, 0 for the others.
   const ecols = new Set(db.prepare('PRAGMA table_info(book_series_entries)').all().map(c => c.name));

@@ -26,6 +26,22 @@ export function numberRuns(nums) {
   return out.map(([a, b]) => (a === b ? '#' + a : b === a + 1 ? '#' + a + ', #' + b : '#' + a + '–#' + b)).join(', ');
 }
 
+// Each book's ebook and audiobook, whatever the follow wants (2026-12-06, user: "show … owned and missing for audio books
+// and ebooks"; "if one format or the other is missing lets surface a way to grab releases for one or the other").
+// → { owned (a library book id) | state ('Requested', 'Upcoming', 'Missing'), want (a missing one that may be wanted now) }
+export function formatState(b, format) {
+  const owned = format === 'audio' ? b.ownedAudio : b.owned, status = format === 'audio' ? b.audioStatus : b.status;
+  if (owned) return { owned };
+  if (status) return { state: 'Requested' };
+  if (b.upcoming || b.extra === 'Not published yet') return { state: 'Upcoming' };
+  return { state: 'Missing', want: true };
+}
+// "Ebooks 4 of 4 · Audiobooks 1 of 4": what the library has of a follow's books (out now, extras left out).
+export function haveLine(have) {
+  if (!have?.total) return '';
+  return `Ebooks ${have.ebook} of ${have.total} · Audiobooks ${have.audio} of ${have.total}`;
+}
+
 // languages: { default, options } (the languages a follow's books may be wanted in; 2026-12-02).
 export default function BookMonitoring({ kind, groups, refresh, finding, initialQuery, initialGroup, onFollowed, languages = null, onOpen = null }) {
   const confirm = useConfirm();
@@ -77,12 +93,19 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
     if (await confirm({title:'Stop following '+group.name+'?',message:'Existing book requests stay in Wanted.',confirmLabel:'Unfollow',danger:true}))
       await action('/'+group.id,null,() => expand(null),'DELETE');
   }
-  const state = b => b.owned ? 'Owned' : b.status ? 'Requested' : b.upcoming ? 'Upcoming' : 'Missing';
   // The Show menu, over the formats wanted.
   const shows = (b, f) => f === 'Upcoming' ? b.upcoming : f === 'Missing' ? lacking(b) && !b.upcoming
     : f === 'Requested' ? (wantsEbook && !!b.status) || (wantsAudio && !!b.audioStatus)
     : f === 'Owned' ? (!wantsEbook || !!b.owned) && (!wantsAudio || !!b.ownedAudio) : true;
-  const audioState = b => b.ownedAudio ? 'Owned' : b.audioStatus ? 'Requested' : b.upcoming ? 'Upcoming' : 'Missing';
+  const FORMAT = { ebook: ['Ebook', 'ebook'], audio: ['Audiobook', 'audiobook'] };
+  const formatLine = (b, format) => {
+    const s = formatState(b, format), [label, noun] = FORMAT[format];
+    return <span className={'bks-dl-has is-' + (s.owned ? 'owned' : s.state.toLowerCase())}>{label}{' '}
+      {s.owned ? <Link to={'/books/book/'+encodeURIComponent(s.owned)}>Owned</Link>
+        : s.want ? <button type="button" className="bks-dl-want" disabled={working} title={'Add the '+noun+' to Wanted: Downloads finds and fetches a release'}
+          aria-label={'Want the '+noun+' of '+b.title} onClick={() => action('/'+open+'/fill',{ids:[b.id],formats:[format]})}>Want</button>
+        : s.state}</span>;
+  };
   return <section aria-label={kind === 'series' ? 'Monitored series' : 'Monitored authors'}>
     {error && <BkError>{error}</BkError>}
     {finding && <section className="bks-dl-picker"><form className="bks-dl-search" onSubmit={search}>
@@ -106,7 +129,7 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
         <button className="bks-dl-group" aria-expanded={open===g.id} onClick={() => expand(open===g.id ? null : g.id)}>
           <span className="bks-dl-group-name">{kind === 'author' && <span className="bks-dl-face" aria-hidden="true">
             {g.image ? <img src={g.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} /> : g.name.slice(0, 1)}</span>}
-            <strong>{g.name}</strong></span><span>{g.checked ? g.total+' books' : 'Awaiting first check'}{g.aliases?.length ? ' · with ' + g.aliases.join(', ') : ''} · {open===g.id ? 'Collapse' : 'Details'}</span></button>
+            <strong>{g.name}</strong></span><span>{!g.checked ? 'Awaiting first check' : haveLine(g.have) || g.total+' books'}{g.aliases?.length ? ' · with ' + g.aliases.join(', ') : ''} · {open===g.id ? 'Collapse' : 'Details'}</span></button>
         {open===g.id && <div className="bks-dl-group-body">
           <div className="bks-dl-actions"><label><input type="checkbox" checked={!!g.future} disabled={working}
             onChange={e => action('/'+g.id+'/future',{enabled:e.target.checked})} /> Want future releases</label>
@@ -143,8 +166,7 @@ export default function BookMonitoring({ kind, groups, refresh, finding, initial
                     {b.position != null && '#'+b.position+' · '}{b.title}</button>{b.extra && <small className="bks-dl-extra">{b.extra}</small>}
                   {about===b.id && <p className="bks-dl-about">{b.description || 'No description from Hardcover yet.'}</p>}
                 </div>
-                <span className="bks-dl-state">{b.released && b.released+' · '}{wantsEbook && (b.owned ? <Link to={'/books/book/'+encodeURIComponent(b.owned)}>Owned</Link> : state(b))}
-                  {wantsAudio && <>{wantsEbook && ' · '}<span className="bks-dl-audio-state">Audiobook: {b.ownedAudio ? <Link to={'/books/book/'+encodeURIComponent(b.ownedAudio)}>Owned</Link> : audioState(b)}</span></>}</span></li>)}</ul>
+                <span className="bks-dl-state">{b.released && <span className="bks-dl-date">{b.released}</span>}{formatLine(b, 'ebook')}{formatLine(b, 'audio')}</span></li>)}</ul>
           </> : <BkEmpty title={g.checked ? 'No books listed yet' : 'Bibliography pending'} />}</div>}</li>)}</ul>}
   </section>;
 }

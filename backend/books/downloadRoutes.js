@@ -709,8 +709,14 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   // ── A book the library has, wanted in the format it lacks (2026-12-06, user: on a book page "replace the read or
   // listen button with download or request"; also the hover cards, Top Shelf and the book club). The library book
   // becomes a work (its ids, ISBNs, series), wanted as the ebook or the audiobook, with the book page as its reason.
+  // A library book's narrators (2026-12-06): its audiobooks' own, else the catalog's.
+  const narratorsOf = b => {
+    const list = s => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; } catch { return []; } };
+    const own = db.prepare(`SELECT a.narrators FROM book_copies c JOIN book_audio a ON a.copy_id=c.id WHERE c.book_id=? AND c.kind='audio'`).all(b.id).flatMap(r => list(r.narrators));
+    return [...new Set(own.length ? own : list(b.narrators))].slice(0, 6);
+  };
   const libraryBook = id => {
-    const b = db.prepare('SELECT id, title, subtitle, isbn, first_published, year, language FROM books WHERE id=?').get(String(id));
+    const b = db.prepare('SELECT id, title, subtitle, isbn, first_published, year, language, narrators FROM books WHERE id=?').get(String(id));
     if (!b) throw fault('Book not found.', 404);
     const authors = db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id=c.person_id WHERE c.book_id=? AND c.role IN ('author','editor') ORDER BY c.role='editor', c.position`).all(b.id).map(r => r.name);
     const ids = {}, isbns = new Set([b.isbn].map(isbn13).filter(Boolean));
@@ -720,7 +726,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     }
     const series = db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id=e.series_id WHERE e.book_id=? ORDER BY e.main DESC LIMIT 1').get(b.id);
     const work = catalog.put({ title: b.title, subtitle: b.subtitle || null, authors, ids: { ...ids, library: b.id }, isbns: [...isbns], year: b.first_published || b.year || null,
-      ...(b.language ? { language: b.language } : {}), ...(series ? { series: [series.name], ...(series.position != null && Number.isFinite(Number(series.position)) ? { seriesPositions: { [series.name]: Number(series.position) } } : {}) } : {}) });
+      ...(b.language ? { language: b.language } : {}), ...(narratorsOf(b).length ? { narrators: narratorsOf(b) } : {}), ...(series ? { series: [series.name], ...(series.position != null && Number.isFinite(Number(series.position)) ? { seriesPositions: { [series.name]: Number(series.position) } } : {}) } : {}) });
     return { book: b, work };
   };
   function wantLibrary(bookId, format) {

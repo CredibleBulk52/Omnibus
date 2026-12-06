@@ -32,7 +32,9 @@ function registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger = nul
   };
   const bookRow = id => db.prepare('SELECT id, title, subtitle, cover_copy_id, cover_file FROM books WHERE id = ?').get(String(id));
   const authorsOf = db.prepare(`SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position`);
-  const audioCopies = id => db.prepare(`SELECT c.id, c.format, a.duration, a.chapters, a.parts, a.narrators FROM book_copies c JOIN book_audio a ON a.copy_id = c.id
+  // (narrators: the copy's own, else the catalog's for the book, 2026-12-06)
+  const audioCopies = id => db.prepare(`SELECT c.id, c.format, a.duration, a.chapters, a.parts, CASE WHEN a.narrators IS NULL OR a.narrators = '[]' THEN
+    (SELECT b.narrators FROM books b WHERE b.id = c.book_id) ELSE a.narrators END AS narrators FROM book_copies c JOIN book_audio a ON a.copy_id = c.id
     WHERE c.book_id = ? AND c.kind = 'audio' ORDER BY c.id`).all(String(id));
   const placeOf = (user, book) => {
     const r = db.prepare('SELECT copy_id AS copyId, position, duration, fraction, chapter, finished, updated_at AS updatedAt FROM book_listening WHERE user_id = ? AND book_id = ?').get(user, book);

@@ -52,6 +52,18 @@ const yearIn = s => { const m = /\((\d{4})\)\s*$/.exec(s || ''); return m ? Numb
 // The tags of one file (music-metadata, pure JS; loaded when first needed). No full decode: the length is read from
 // the headers (an estimate for VBR mp3 without a Xing header, close enough for a timeline).
 let MM = null;
+// A narrator tag of a file's own (2026-12-06, user: "close those gaps"): ID3 TXXX:NARRATOR, an iTunes freeform
+// ----:com.apple.iTunes:NARRATOR, the ©nrt atom, a Vorbis or APE NARRATOR. → the first one, or null.
+function nativeNarrator(native) {
+  for (const tags of Object.values(native || {})) {
+    for (const t of tags || []) {
+      const id = String(t?.id || ''), key = id.split(':').pop().toLowerCase();
+      const value = typeof t?.value === 'string' ? t.value : Array.isArray(t?.value) && typeof t.value[0] === 'string' ? t.value[0] : typeof t?.value?.text === 'string' ? t.value.text : null;
+      if (value && value.trim() && (id === '©nrt' || ['narrator', 'narrators', 'narratedby', 'narrated by'].includes(key))) return value.trim();
+    }
+  }
+  return null;
+}
 async function probe(file) {
   MM ||= await import('music-metadata');
   // Some m4b files' chapter tracks do not parse ("Expected equal chunk-offset-table & sample-size-table length"):
@@ -70,7 +82,7 @@ async function probe(file) {
   }).filter(ch => Number.isFinite(ch.start));
   if (mp4 && !chapters.length) chapters.push(...mp4Chapters(file));
   return { duration: Number(f.duration) || 0, title: c.title || null, album: c.album || null, artist: c.albumartist || c.artist || null,
-    narrator: (Array.isArray(c.composer) ? c.composer[0] : c.composer) || null, track: c.track?.no ?? null, disc: c.disk?.no ?? null, chapters, year: c.year || null };
+    narrator: nativeNarrator(m.native) || (Array.isArray(c.composer) ? c.composer[0] : c.composer) || null, track: c.track?.no ?? null, disc: c.disk?.no ?? null, chapters, year: c.year || null };
 }
 // The cover inside the first part (for a book with no cover.jpg). → Buffer or null
 async function pictureOf(file) {
@@ -334,10 +346,13 @@ function applyAudio(db, { books, notes = [] }, { root, now = () => new Date().to
 }
 
 // What an audio copy is, for the book page and the player. → { copyId, format, duration, chapters, narrators, parts: n, … }
+// Narrators: the copy's own (its tags or metadata.json), else the catalog's for the book (books.narrators, 2026-12-06).
 function audioOf(db, bookId) {
-  return db.prepare(`SELECT c.id, c.format, c.size, a.duration, a.chapters, a.narrators, a.parts, a.abridged, a.title, l.how, l.candidate
-      FROM book_copies c JOIN book_audio a ON a.copy_id = c.id LEFT JOIN book_audio_links l ON l.copy_id = c.id WHERE c.book_id = ? AND c.kind = 'audio' ORDER BY c.id`)
-    .all(String(bookId)).map(r => ({ copyId: r.id, format: r.format, size: r.size, duration: r.duration, chapters: parse(r.chapters, []), narrators: parse(r.narrators, []),
+  return db.prepare(`SELECT c.id, c.format, c.size, a.duration, a.chapters, a.narrators, a.parts, a.abridged, a.title, l.how, l.candidate, b.narrators AS book_narrators
+      FROM book_copies c JOIN book_audio a ON a.copy_id = c.id LEFT JOIN book_audio_links l ON l.copy_id = c.id LEFT JOIN books b ON b.id = c.book_id
+      WHERE c.book_id = ? AND c.kind = 'audio' ORDER BY c.id`)
+    .all(String(bookId)).map(r => ({ copyId: r.id, format: r.format, size: r.size, duration: r.duration, chapters: parse(r.chapters, []),
+      narrators: parse(r.narrators, []).length ? parse(r.narrators, []) : parse(r.book_narrators, []),
       parts: parse(r.parts, []).length, abridged: r.abridged == null ? null : !!r.abridged, title: r.title, how: r.how || null }));
 }
 
@@ -394,8 +409,13 @@ const dismissReview = (db, copyId) => db.prepare('UPDATE book_audio_links SET di
 function probeCache(db) {
   const get = db.prepare('SELECT size, mtime, tags FROM book_audio_probe WHERE path = ?'), put = db.prepare('INSERT OR REPLACE INTO book_audio_probe (path, size, mtime, tags) VALUES (?, ?, ?, ?)');
   return {
-    get: (p, st) => { const r = st && get.get(p); return r && r.size === st.size && r.mtime === Math.round(st.mtimeMs) ? parse(r.tags, null) : null; },
-    put: (p, st, tags) => { if (st) put.run(p, st.size, Math.round(st.mtimeMs), JSON.stringify(tags)); },
+    // (Tags read before a narrator tag of the file's own was looked for (2026-12-06, v 2), with no narrator found then:
+    // read once more.)
+    get: (p, st) => {
+      const r = st && get.get(p), tags = r && r.size === st.size && r.mtime === Math.round(st.mtimeMs) ? parse(r.tags, null) : null;
+      return tags && (tags.v >= 2 || tags.narrator) ? tags : null;
+    },
+    put: (p, st, tags) => { if (st) put.run(p, st.size, Math.round(st.mtimeMs), JSON.stringify({ ...tags, v: 2 })); },
   };
 }
 
@@ -424,4 +444,4 @@ function createAudioScanner({ db, logger = null, getRoot, probeFile = probe, aft
   return { scan, isRunning: () => !!running, last: () => last };
 }
 
-module.exports = { readAudioLibrary, applyAudio, createAudioScanner, audioOf, attach, detach, reviewList, dismissReview, pictureOf, probe, cleanName, partBase, partNo, ordered, copyIdFor };
+module.exports = { nativeNarrator, readAudioLibrary, applyAudio, createAudioScanner, audioOf, attach, detach, reviewList, dismissReview, pictureOf, probe, cleanName, partBase, partNo, ordered, copyIdFor };

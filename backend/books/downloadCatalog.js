@@ -54,6 +54,8 @@ function createDownloadCatalog(db) {
     const about = hit.description && !isPlaceholderDescription(hit.description) ? cleanDescription(hit.description, 1200) : null;
     return save({ title: hit.title, subtitle: hit.subtitle, ids: { [source]: String(hit.sourceId) }, ...(about ? { description: about } : {}),
       authors: (hit.authors || []).filter(a => !a.role || ['author','editor'].includes(a.role)).map(a => a.name).filter(Boolean),
+      // Its narrators, where the catalog names any: they help pick an audiobook release (audioReleases.js, 2026-12-06).
+      ...((hit.authors || []).some(a => a.role === 'narrator') ? { narrators: [...new Set((hit.authors || []).filter(a => a.role === 'narrator').map(a => a.name).filter(Boolean))].slice(0, 6) } : {}),
       isbns: [...new Set([hit.isbn13, hit.isbn10, ...(hit.isbns || [])].map(isbn13).filter(Boolean))],
       year: hit.firstPublished || hit.editionDate?.slice(0,4), cover: hit.coverUrl, date: hit.releaseDate || null,
       // Shown in Find a book and used by its filters (2026-11-30); Hardcover's search leaves them empty.

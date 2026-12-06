@@ -138,7 +138,12 @@ async function importAudiobook({ book, completed, getAudioRoot, db = null, libra
     if (cover) await fs.copyFile(cover, path.join(folder, 'cover' + path.extname(cover).toLowerCase().replace('.jpeg', '.jpg')));
     let own = null;
     if (found.metadata[0]) { try { own = JSON.parse(await fs.readFile(found.metadata[0], 'utf8')); } catch { /* unreadable: a new one */ } }
-    const narrators = [...new Set(list.map(p => p.tags?.narrator).filter(Boolean))];
+    // Narrators as the audiobook folder reads them (audio.js): a narrator tag, else an artist who is not the author;
+    // else the catalog's for the book wanted (2026-12-06).
+    const author = N.personKey(book.authors?.[0] || '');
+    const tagged = [...new Set(list.flatMap(p => (p.tags?.narrator ? N.splitPeople(p.tags.narrator) : [])))];
+    const artists = [...new Set(list.flatMap(p => (p.tags?.artist && N.personKey(p.tags.artist) !== author ? N.splitPeople(p.tags.artist) : [])))];
+    const narrators = tagged.length ? tagged : artists.length ? artists : (book.narrators || []);
     await fs.writeFile(path.join(folder, 'metadata.json'), JSON.stringify(sidecar(book, own, narrators), null, 2));
   } catch (e) {
     // Nothing half-filed is left behind.

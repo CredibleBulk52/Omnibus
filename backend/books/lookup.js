@@ -213,6 +213,7 @@ function createBookLookup({ db, lane, getSetting, getSecret = getSetting, dbDir,
     col('tags', 'tags', JSON.stringify(record.tags || []));
     col('kind', 'kind', record.kind || null);
     col('audience', 'audience', record.audience || null);
+    if (record.narrators?.length) col('narrators', 'narrators', JSON.stringify(record.narrators));
     col('line', 'line', record.line || null); if (record.line !== undefined && can('line')) cols.line_index = record.lineIndex || null;
     if ((record.coverUrls?.length || record.coverUrl) && can('cover')) {
       const list = record.coverUrls?.length ? record.coverUrls : [{ url: record.coverUrl, source: from.coverUrl || by }];

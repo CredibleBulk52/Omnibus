@@ -205,9 +205,21 @@ function registerMonitoring({ app, access, db, handle, fault, source, catalog, o
   }
   // The scheduled checks are background work (lane.js, 2026-12-05): a reader's own Hardcover requests go first.
   if (startWorker) setInterval(() => require('./sources/lane').background(() => tick()).catch(() => {}),30000).unref();
-  app.get(api, access, handle(() => db.prepare(`SELECT f.*,(SELECT COUNT(*) FROM book_download_members m WHERE m.follow=f.id) AS total,
+  // What the library has of a follow's books, by format (2026-12-06, user: "show on the monitored cards owned and missing
+  // for audio books and ebooks"): the books out now, extras left out. seen: a work's answer, shared across follows.
+  const haveOf = (id, seen) => {
+    const now = today(), have = { total: 0, ebook: 0, audio: 0 };
+    for (const row of memberList.all(id)) {
+      if (row.extra || (row.released && row.released > now)) continue;
+      if (!seen.has(row.work)) { const book = JSON.parse(row.book); seen.set(row.work, [!!owned(book), !!owned(asAudio(book))]); }
+      const [e, a] = seen.get(row.work);
+      have.total++; have.ebook += e; have.audio += a;
+    }
+    return have;
+  };
+  app.get(api, access, handle(() => { const seen = new Map(); return db.prepare(`SELECT f.*,(SELECT COUNT(*) FROM book_download_members m WHERE m.follow=f.id) AS total,
     (SELECT json_group_array(COALESCE(a.name, a.external)) FROM book_download_follow_aliases a WHERE a.follow=f.id) AS aliases
-    FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all().map(f => ({ ...f, aliases: JSON.parse(f.aliases || '[]') }))));
+    FROM book_download_follows f ORDER BY name COLLATE NOCASE`).all().map(f => ({ ...f, aliases: JSON.parse(f.aliases || '[]'), have: haveOf(f.id, seen) })); }));
   app.get(api + '/search', access, handle(req => searchGroups(req.query.kind, req.query.q)));
   // Coming soon (the Books home, 2026-12-02; user: recently released books are useful too): the books of followed
   // series and authors that are not out yet, soonest first, and those out in the last 45 days that the library does
