@@ -5,7 +5,7 @@
 // folder itself. Instead:
 //   • the whole drive is mounted once, read-only, at /host (HOST_ROOT in docker-compose.yml, D:/ by default), so the
 //     folder picker can browse it;
-//   • Settings › Folders chooses each folder (comics, downloads, books, audiobooks, the ebook clients' finished folders,
+//   • Settings › Folders chooses each folder (comics, downloads, books, audiobooks,
 //     the second backup copy). The choice is kept in <data>/storage.json;
 //   • deploy.ps1 reads storage.json and writes docker-compose.storage.yml, which mounts each chosen folder at the same
 //     place inside the container as before (/comics, /books …). No stored path changes, and nothing is rewritten.
@@ -16,13 +16,14 @@ const path = require('path');
 
 // Each folder Omnibus uses: where it is inside the container, whether it is written to, and what it is for.
 // env: the variable that named the host folder in .env; it is still read to show where a file is on the drive.
+// The separate ebook download folders (/book-downloads/sab and /qbt, BOOKS_*_HOST_DIR) are not here (2026-12-06, user:
+// "we have ebook download folders in two places"): each ebook client's folder is chosen inside Downloads in Download
+// folders (DownloadFolders.jsx, books_*_local_dir). The .env mounts still work for an install that uses them.
 const ROLES = [
   { id: 'comics', env: 'COMICS_HOST_PATH', target: '/comics', label: 'Comics library', write: true, note: 'Your comics. Omnibus renames and files the issues in it.' },
   { id: 'downloads', env: 'DOWNLOADS_HOST_PATH', target: '/downloads', label: 'Downloads', write: true, note: 'Where SABnzbd, qBittorrent and GetComics leave finished comics.' },
   { id: 'books', env: 'BOOKS_HOST_PATH', target: '/books', label: 'Books library', write: true, note: 'Your ebooks. Omnibus renames and files the books in it.' },
   { id: 'audiobooks', env: 'AUDIOBOOKS_HOST_PATH', target: '/audiobooks', label: 'Audiobooks', write: false, note: 'Your audiobooks. Read only, until the audiobook organiser is turned on.' },
-  { id: 'book_sab', env: 'BOOKS_SAB_HOST_DIR', target: '/book-downloads/sab', label: 'Finished ebooks from SABnzbd', write: false, note: 'Where SABnzbd leaves finished ebooks (read only).' },
-  { id: 'book_qbt', env: 'BOOKS_QBT_HOST_DIR', target: '/book-downloads/qbt', label: 'Finished ebooks from qBittorrent', write: false, note: 'Where qBittorrent leaves finished ebooks (read only).' },
   { id: 'backup_copy', env: 'BACKUP_COPY_HOST_PATH', target: '/backup-copy', label: 'Second backup copy', write: true, note: 'Optional: another drive or a NAS for a copy of the nightly backups.' },
 ];
 const HOST_MOUNT = '/host';

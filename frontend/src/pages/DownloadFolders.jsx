@@ -39,7 +39,8 @@ export default function DownloadFolders({ roles }) {
   const value = key => (key in draft ? draft[key] : saved(key));
   const set = (key, v) => setDraft(x => { const n = { ...x }; if (v === saved(key)) delete n[key]; else n[key] = v; return n; });
   const changed = Object.keys(draft).length > 0;
-  // Where Omnibus reads a row now: its setting, else the default (for ebooks, the ebook folder above).
+  // Where Omnibus reads a row now: its setting, else the default (for ebooks, the separate ebook folder an older setup
+  // shared with Docker from .env: /book-downloads/sab or /qbt).
   const reads = r => value(r.read) || (r.book ? book?.[r.book]?.mount || `/book-downloads/${r.book}` : r.fallback);
   async function save() {
     setBusy(true); setError(''); setMsg('');
@@ -72,11 +73,11 @@ export default function DownloadFolders({ roles }) {
           <tr key={r.id}>
             <th scope="row">{r.label}</th>
             <td>
-              <code>{here}</code>{r.book && !value(r.read) ? <small> the ebook folder above</small> : null}
+              <code>{here}</code>{r.book && !value(r.read) ? <small className="a-block">Not chosen: the separate ebook folder from .env. Choose one inside Downloads.</small> : null}
               {drive && <small className="a-block">On the drive: <code>{drive}</code></small>}
               <span className="a-flex a-gap-6 a-mt-4">
                 <button type="button" className="adm-btn" disabled={busy} onClick={() => setPicking(r)}>Browse…</button>
-                {r.book && value(r.read) && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => set(r.read, '')}>Use the ebook folder above</button>}
+                {r.book && value(r.read) && <button type="button" className="adm-btn adm-btn-ghost" disabled={busy} onClick={() => set(r.read, '')} title="The separate ebook folder shared with Docker from .env">Use the .env ebook folder</button>}
               </span>
             </td>
             <td>{r.client

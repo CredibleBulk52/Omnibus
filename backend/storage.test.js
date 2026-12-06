@@ -60,8 +60,10 @@ test('Settings › Folders: a pick under /host is kept with its drive path; othe
 
 test('the host folders shown in the app come from Settings when .env is gone', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stor-'));
-  S.write(dir, { version: 1, folders: { comics: { host: 'D:/Comics' }, book_qbt: { host: 'D:/Downloads/books' } } });
+  S.write(dir, { version: 1, folders: { comics: { host: 'D:/Comics' }, books: { host: 'D:/Books' } } });
   const env = { BOOKS_SAB_HOST_DIR: 'D:/sab' };
-  assert.deepEqual(S.hostEnvFromStorage(dir, env), ['COMICS_HOST_PATH', 'BOOKS_QBT_HOST_DIR']);
-  assert.deepEqual(env, { BOOKS_SAB_HOST_DIR: 'D:/sab', COMICS_HOST_PATH: 'D:/Comics', BOOKS_QBT_HOST_DIR: 'D:/Downloads/books' });
+  assert.deepEqual(S.hostEnvFromStorage(dir, env), ['COMICS_HOST_PATH', 'BOOKS_HOST_PATH']);
+  assert.deepEqual(env, { BOOKS_SAB_HOST_DIR: 'D:/sab', COMICS_HOST_PATH: 'D:/Comics', BOOKS_HOST_PATH: 'D:/Books' });
+  // The separate ebook download folders are chosen in Download folders now, not here (2026-12-06).
+  assert.ok(!S.ROLES.some(r => r.target.startsWith('/book-downloads')));
 });
