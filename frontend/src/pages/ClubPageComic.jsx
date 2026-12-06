@@ -6,7 +6,7 @@ import Modal from '../components/Modal';
 import { Loading } from '../components/StateMessage';
 import { useReadingTheme } from '../components/ReadingTheme';
 import { accountSide } from '../components/sideChoice';
-import { API, CLUB_CHANGED, clubSend, METHOD, isLink, localInput, when, countdown, calendarFile, useClub } from './books/club/clubCore';
+import { API, CLUB_CHANGED, clubSend, METHOD, isLink, localInput, when, countdown, calendarFile, useClub, placeOf } from './books/club/clubCore';
 import { getJson } from './books/booksApi';
 import Choose from './books/club/Choose';
 import ClubSettings, { AddMember } from './books/club/ClubSettings';
@@ -90,7 +90,7 @@ export default function ClubPageComic() {
             {host && <HostBar past={past} others={data.others || []} onAct={act} />}
             <BackIssues past={past} stamps={room.stamps} member={me.member} host={host} onAct={act} />
             {(room.held > 0 || room.reads > 0) && room.milestones.length > 0 && <Heroes milestones={room.milestones} />}
-            <RollCall members={members} plates={room.plates} me={me} host={host} onAct={act} />
+            <RollCall members={members} plates={room.plates} progress={me.member ? data.progress : null} readTitle={current?.entry?.title} me={me} host={host} onAct={act} />
           </>}
         </div>
       </div>
@@ -122,6 +122,7 @@ function Gathering({ meeting, club, host, member, hasBook, onAct }) {
   const c = meeting ? countdown(meeting.startsAt) : null;
   return (
     <section className="ccl-next" aria-labelledby="ccl-next">
+      <span className="ccl-next-cap" aria-hidden="true">Next issue…</span>
       <div className="ccl-burst-ink"><div className="ccl-burst">
         {meeting ? <span><b>{c.n === 'Now' ? 'Now!' : `${c.n} ${c.unit}!`}</b><small id="ccl-next">{c.n === 'Now' ? 'the meeting is on' : 'till the next issue'}</small></span>
           : <span><b>Soon!</b><small id="ccl-next">no meeting set yet</small></span>}
@@ -166,7 +167,7 @@ function Splash({ read, next, progress, me, host, onAct }) {
     <section className="ccl-splash is-empty ccl-panel-ink" aria-labelledby="ccl-splash">
       <h2 id="ccl-splash" className="ccl-plank">This issue’s read</h2>
       <p>Nothing on the cover yet. {host ? 'Spin the wheel of fate below once there are a few picks in the long box.' : 'The host picks the read from the long box.'}</p>
-      {next && <p className="ccl-caption">Next issue: <b>{next.entry.title}</b></p>}
+      {next && <NextIssue read={next} host={host} onAct={onAct} />}
     </section>
   );
   const mine = progress?.people.find(p => p.mine), pct = mine?.fraction != null ? Math.round(mine.fraction * 100) : null, link = linkOf(e);
@@ -185,7 +186,7 @@ function Splash({ read, next, progress, me, host, onAct }) {
           {e.type === 'comic' && !e.unavailable && <Link className="ccl-btn is-hot is-big" to={e.comic.link}>{pct && pct < 100 ? `Continue · ${mine.issues}` : 'Read it'}</Link>}
           {e.type === 'book' && !e.unavailable && accountSide() !== 'comics' && <Link className="ccl-btn is-hot is-big" to={`/books/read/${encodeURIComponent(e.book.id)}`}>{pct && pct < 100 ? `Continue · ${pct}%` : 'Read it'}</Link>}
           {host && read.status === 'current' && <button type="button" className="ccl-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
-          {host && !read.meetings && <button type="button" className="ccl-link" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/undo`), 'Back in the long box.')}>Put back in the box</button>}
+          {host && <PutBack read={read} onAct={onAct} />}
         </div>
         {people.length > 0 && <div className="ccl-race">
           <p>Who’s where{plan?.minutesPerDay ? ` · about ${plan.minutesPerDay} minutes a day gets you there` : plan?.issuesPerDay ? ` · about ${plan.issuesPerDay} issue${plan.issuesPerDay === 1 ? '' : 's'} a day gets you there` : ''}</p>
@@ -200,10 +201,18 @@ function Splash({ read, next, progress, me, host, onAct }) {
         </div>}
         {me.member && <div className="ccl-rate"><RateRead read={read} onAct={onAct} /></div>}
         {read.questions && <QuestionsComic questions={read.questions} />}
-        {next && <p className="ccl-caption">Next issue: <b>{next.entry.title}</b> · {byOf(next.entry)}</p>}
+        {next && <NextIssue read={next} host={host} onAct={onAct} />}
       </div>
     </section>
   );
+}
+// Hosts put the current or next read back in the long box (as on the Books side), once its meeting is removed.
+function PutBack({ read, onAct }) {
+  if (read.meetings) return <span className="ccl-small" title="A meeting is set for it: remove the meeting first">To put it back in the long box, remove its meeting first.</span>;
+  return <button type="button" className="ccl-link" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/undo`), 'Back in the long box.')}>Put back in the long box</button>;
+}
+function NextIssue({ read, host, onAct }) {
+  return <p className="ccl-caption ccl-next-up">Next issue: <b>{read.entry.title}</b> · {byOf(read.entry)}{host && <> <PutBack read={read} onAct={onAct} /></>}</p>;
 }
 function Share({ mode, onAct }) {
   return <div className="ccl-share" role="radiogroup" aria-label="Share my progress with the club">
@@ -253,7 +262,7 @@ function LongBox({ pool, club, me, host, members, onFind, onAct }) {
           </button>)}
           {pool.length < 4 && Array.from({ length: 4 - pool.length }, (_, i) => <span key={`g${i}`} className="ccl-card is-ghost" aria-hidden="true" />)}
         </div>
-        <div className="ccl-box-front"><span>Club picks · pull one out</span></div>
+        <div className="ccl-box-front shelf-plank-labeled"><span className="shelf-plank-label">Club picks · pull one out</span></div>
       </div>
       {sel && <div className="ccl-pick ccl-panel-ink" role="region" aria-label={`${sel.title}: its nomination`}>
         <span className="ccl-pick-art"><Art entry={sel} /></span>
@@ -348,13 +357,13 @@ function Heroes({ milestones }) {
 }
 
 // ── Roll call: members as trading cards. ──
-function RollCall({ members, plates, me, host, onAct }) {
+function RollCall({ members, plates, progress, readTitle, me, host, onAct }) {
   const byId = new Map((plates || []).map(p => [p.id, p]));
   return (
     <section className="ccl-section" aria-labelledby="ccl-roll">
       <h2 id="ccl-roll" className="ccl-plank">Roll call · {members.length}</h2>
       <ul className="ccl-roll">{members.map(m => {
-        const p = byId.get(m.id);
+        const p = byId.get(m.id), place = placeOf(progress, m.id);
         return <li key={m.id} className={m.host ? 'is-host' : ''}>
           {m.host && <span className="ccl-sticker is-host">Host</span>}
           {host && !m.host && <button type="button" className="ccl-x" aria-label={`Remove ${m.name} from the club`} title="Remove from the club"
@@ -362,6 +371,10 @@ function RollCall({ members, plates, me, host, onAct }) {
           <div className="ccl-tcard">
             <p className="ccl-tcard-name">{m.name}{m.id === me.id ? ' (you)' : ''}</p>
             <div className="ccl-tcard-art"><span className="ccl-head is-big" style={{ '--head': headOf(m.name) }} aria-hidden="true">{m.name[0]?.toUpperCase()}</span></div>
+            {place && <div className={`ccl-tcard-meter${place.pct == null ? ' is-status' : ''}`} title={`${m.name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`}>
+              <span className="ccl-tcard-bar" {...(place.pct != null ? { role: 'progressbar', 'aria-valuenow': place.pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuetext': place.label } : { role: 'img' })}
+                aria-label={`${m.name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`}><i style={{ width: `${place.pct ?? 0}%` }} /></span>
+              <small>{place.label}</small></div>}
             <div className="ccl-tcard-stats"><span><b>{p?.reads || 0}</b><small>Reads</small></span><span><b>{p?.finished || 0}</b><small>Finished</small></span><span><b>{p?.chosen || 0}</b><small>Picks</small></span></div>
             <p className="ccl-tcard-power">{p?.reads ? `Power: ${p.badge}` : p?.since ? `Joined ${new Date(p.since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : 'New to the club'}</p>
           </div>

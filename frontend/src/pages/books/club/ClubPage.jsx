@@ -92,7 +92,7 @@ export default function ClubPage({ canDownload: allowed = false }) {
       </> : <>
       <Ledger past={past} stamps={room.stamps} member={me.member} host={host} onOpen={setOpenCard} onAct={act} />
       {grown && room.milestones.length > 0 && <Plaques milestones={room.milestones} />}
-      <Members members={members} plates={room.plates} me={me} host={host}
+      <Members members={members} plates={room.plates} progress={me.member ? data.progress : null} readTitle={current?.entry?.title} me={me} host={host}
         onRemove={m => act(() => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }), `${m.name} is no longer in the club.`)}>
         <div className="bkr-members-foot">
           {host && <AddMember others={data.others || []} onAdd={uid => act(() => clubSend(`${API}/members`, { userId: uid }), 'Added to the club.')} />}

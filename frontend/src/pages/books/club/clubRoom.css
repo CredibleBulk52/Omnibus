@@ -283,3 +283,11 @@ a.bkr-read-title:hover { color: #6b231c; }
 .bkr-wall .bkr-plaques li.is-ahead b { color: #e6d6bd; font: 600 15px/1.2 var(--bk-serif); letter-spacing: .05em; text-transform: uppercase; opacity: .85; }
 .bkr-wall .bkr-plaques li.is-ahead .bkr-plaque-how { font-size: 12px; color: #cbb99c; }
 .bkr-wall .bkr-plaque-bar { width: 80%; margin-top: 6px; background: #0005; }
+
+/* A member's progress in the current read (user 2026-12-05): a ribbon-red bar on the bookplate, or the state alone. */
+.bkr-place { display: grid; gap: 4px; width: 100%; margin-top: auto; padding-top: 10px; }
+.bkr-place-bar { display: block; height: 10px; border-radius: 5px; background: #7a2f2826; box-shadow: inset 0 0 0 1px #7a2f2855; overflow: hidden; }
+.bkr-place-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #8e3a30, #b0483b); transition: width .6s ease; }
+.bkr-place.is-status .bkr-place-bar { background: repeating-linear-gradient(-45deg, #7a2f2833 0 4px, transparent 4px 8px); }
+.bkr-place small { font: italic 13px var(--bk-serif); letter-spacing: 0; text-transform: none; color: #5b5140; }
+.bkr-place.is-finished small { color: #7a2f28; }

@@ -5,7 +5,7 @@ import { BookCover } from '../BookCard';
 import { clothFor } from '../cloth';
 import { BookTile } from '../discover/discoverParts';
 import { Stars, RateRead, Questions } from './ClubReading';
-import { clubSend, METHOD, isLink, localInput, when, fromNow, roman } from './clubCore';
+import { clubSend, METHOD, isLink, localInput, when, fromNow, roman, placeOf } from './clubCore';
 
 // ─── The Club Room (2026-12-05; user picked direction A of the redesign canvas, claude/CLUB_ACROSS_SIDES.md) ───
 // The night reading room made literal: a cloth banner with a brass ticket for the next gathering; the club's read open
@@ -177,7 +177,8 @@ export function Lectern({ read, next, progress, me, host, room, onOpen, onAct })
           {e.type === 'comic' && !e.unavailable && <Link className="bkr-read-btn" to={e.comic.link}>{pct && pct < 100 ? `Continue · ${mine.issues}` : 'Open in Comics'}</Link>}
           {host && <>
             {read.status === 'current' && <button type="button" className="bkr-ink-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
-            {!read.meetings && <button type="button" className="bkr-link" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/undo`), 'Put back on the shelf.')}>Put back on the shelf</button>}
+            {!read.meetings ? <button type="button" className="bkr-link" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/undo`), 'Put back on the shelf.')}>Put back on the shelf</button>
+              : <span className="bkr-paper-note">To put it back on the shelf, remove its meeting first.</span>}
           </>}
         </div>
         {plan?.finished ? <p className="bkr-plan">You’ve finished it.</p>
@@ -362,7 +363,7 @@ export function Plaques({ milestones }) {
 
 // ── The members, as bookplates (user, 2026-12-05: the bookplates and the roll in one section). ──
 // Every member has a plate from the day they join; its lines grow with every read. Hosts remove members from here.
-export function Members({ members, plates, me, host, onRemove, children }) {
+export function Members({ members, plates, progress, readTitle, me, host, onRemove, children }) {
   const byId = new Map((plates || []).map(p => [p.id, p]));
   return (
     <section className="bkr-section bkr-members-plates" aria-labelledby="bkr-plates">
@@ -380,11 +381,23 @@ export function Members({ members, plates, me, host, onRemove, children }) {
             <span>{p.chosen ? `${p.chosen} pick${p.chosen === 1 ? '' : 's'} chosen` : 'No picks chosen yet'}{p.seconds ? ` · ${p.seconds} second${p.seconds === 1 ? '' : 's'}` : ''}</span>
           </> : <span>{p?.since ? `Joined ${monthYear(p.since)}` : 'New to the club'}</span>}
           {p?.reads > 0 && <i>{p.badge}</i>}
+          <PlaceBar place={placeOf(progress, m.id)} name={m.name} readTitle={readTitle} />
         </li>;
       })}</ul>
       {children}
     </section>
   );
+}
+
+// A member's progress in the current read, as a bar (a percentage, or the state alone when that is all they share).
+function PlaceBar({ place, name, readTitle }) {
+  if (!place) return null;
+  const label = `${name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`;
+  return <span className={`bkr-place is-${place.state.replace(/ /g, '-')}${place.pct == null ? ' is-status' : ''}`} title={label}>
+    <span className="bkr-place-bar" {...(place.pct != null ? { role: 'progressbar', 'aria-valuenow': place.pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuetext': place.label } : { role: 'img' })} aria-label={label}>
+      <i style={{ width: `${place.pct ?? 0}%` }} /></span>
+    <small>{place.label}</small>
+  </span>;
 }
 
 // ── A year ago this week. ──

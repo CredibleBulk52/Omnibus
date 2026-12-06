@@ -29,6 +29,17 @@ export function countdown(iso) {
   if (h >= 1) return { n: String(h), unit: `hour${h === 1 ? '' : 's'}` };
   return { n: String(Math.max(1, Math.round(ms / 60000))), unit: 'minutes' };
 }
+// A member's place in the current read, for the roll call's progress bars (user 2026-12-05). The member's own
+// sharing choice holds: a percentage when shared in full (or for yourself), the state alone when shared as status,
+// null when hidden or when the club has no current read. → { pct (null for status only), label, state }
+const PLACE = { finished: 'Finished', 'on track': 'On track', behind: 'Behind', reading: 'Reading', 'not started': 'Not started' };
+export function placeOf(progress, id) {
+  const p = progress?.people?.find(x => x.id === id);
+  if (!p) return null;
+  if (p.fraction == null) return { pct: p.state === 'finished' ? 100 : null, label: PLACE[p.state] || p.state, state: p.state };
+  const pct = Math.max(0, Math.min(100, Math.round(p.fraction * 100)));
+  return { pct, label: pct >= 100 || p.state === 'finished' ? 'Finished' : p.issues ? `${p.issues} issues · ${pct}%` : `${pct}%`, state: p.state };
+}
 export async function calendarFile(meetingId) {
   const r = await fetch(`${API}/meetings/${meetingId}/ics`);
   if (!r.ok) return;
