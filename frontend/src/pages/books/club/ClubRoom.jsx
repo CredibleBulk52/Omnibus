@@ -133,13 +133,8 @@ export function Charter({ steps }) {
   );
 }
 
-// ── The lectern: the club's read, open; ribbons for who's where; up next. ──
+// ── The lectern: the club's read, open; up next. Who's where lives on the members' bookplates (user 2026-12-05). ──
 const SHARE = [['off', 'Not shared'], ['status', 'On track or behind'], ['full', 'How far I am']];
-const STATE = { finished: 'finished', 'on track': 'on track', behind: 'behind', reading: 'reading', 'not started': 'not started' };
-function ribbonOf(p, expected) {
-  const f = p.fraction != null ? p.fraction : p.state === 'finished' ? 1 : p.state === 'on track' ? (expected ?? 0.5) : p.state === 'behind' ? (expected ?? 0.5) * 0.5 : p.state === 'reading' ? 0.3 : 0.04;
-  return Math.max(0, Math.min(1, f));
-}
 export function Lectern({ read, next, progress, me, host, room, onOpen, onAct }) {
   if (!read) return (
     <section className="bkr-lectern is-empty" aria-labelledby="bkr-lectern">
@@ -153,17 +148,12 @@ export function Lectern({ read, next, progress, me, host, room, onOpen, onAct })
     </section>
   );
   const e = read.entry, mine = progress?.people.find(p => p.mine);
-  const ribbons = (progress?.people || []).slice(0, 9);
   const pct = mine?.fraction != null ? Math.round(mine.fraction * 100) : null;
   const plan = progress?.plan;
   return (
     <section className="bkr-lectern" aria-labelledby="bkr-lectern">
       <div className="bkr-lectern-cloth"><div className="bkr-lectern-cover"><EntryCover entry={e} onOpen={onOpen} /></div></div>
       <div className="bkr-lectern-paper">
-        {ribbons.length > 0 && <div className="bkr-ribbons" role="img" aria-label={`Who's where: ${ribbons.map(p => `${p.name} ${p.fraction != null ? `${Math.round(p.fraction * 100)}%` : STATE[p.state]}`).join(', ')}`}>
-          {ribbons.map(p => <span key={p.id} className={`bkr-ribbon is-${p.state.replace(' ', '-')}`} style={{ '--ink': inkOf(p.name), '--len': ribbonOf(p, progress.expected) }}
-            title={`${p.name}: ${p.fraction != null ? `${Math.round(p.fraction * 100)}%` : ''} ${STATE[p.state]}${p.issues ? ` (${p.issues} issues)` : ''}`.replace(/\s+/g, ' ')}><b>{p.name[0]?.toUpperCase()}</b></span>)}
-        </div>}
         <p className="bkr-paper-kicker" id="bkr-lectern">On the lectern{e.type === 'comic' ? ` · ${e.comic.label}` : ''}</p>
         {e.type === 'book' && !e.unavailable ? <Link className="bkr-read-title" to={`/books/book/${encodeURIComponent(e.book.id)}`}>{e.title}</Link>
           : e.type === 'comic' && !e.unavailable ? <Link className="bkr-read-title" to={e.comic.link}>{e.title}</Link> : <h2 className="bkr-read-title">{e.title}</h2>}
@@ -184,11 +174,6 @@ export function Lectern({ read, next, progress, me, host, room, onOpen, onAct })
         {plan?.finished ? <p className="bkr-plan">You’ve finished it.</p>
           : plan?.minutesPerDay ? <p className="bkr-plan">To finish by the gathering: about <b>{plan.minutesPerDay} minute{plan.minutesPerDay === 1 ? '' : 's'} a day</b> ({plan.daysLeft} day{plan.daysLeft === 1 ? '' : 's'} left).</p>
             : plan?.issuesPerDay ? <p className="bkr-plan">To finish by the gathering: about <b>{plan.issuesPerDay} issue{plan.issuesPerDay === 1 ? '' : 's'} a day</b> ({plan.issuesLeft} left).</p> : null}
-        {me.member && progress && <div className="bkr-share" role="radiogroup" aria-label="Share my progress with the club">
-          <span>My ribbon:</span>
-          {SHARE.map(([m, label]) => <label key={m} className={me.sharing === m ? 'is-on' : ''}><input type="radio" name="bkr-share" checked={me.sharing === m}
-            onChange={() => onAct(() => clubSend(`${API}/sharing`, { mode: m }, 'PUT'))} />{label}</label>)}
-        </div>}
         {me.member && <RateRead read={read} onAct={onAct} />}
         {(read.questions || host) && <Questions questions={read.questions} readId={read.id} host={host} onAct={onAct} hasText={e.type === 'book'} />}
         {next && <UpNext read={next} host={host} onOpen={onOpen} onAct={onAct} />}
@@ -363,12 +348,17 @@ export function Plaques({ milestones }) {
 
 // ── The members, as bookplates (user, 2026-12-05: the bookplates and the roll in one section). ──
 // Every member has a plate from the day they join; its lines grow with every read. Hosts remove members from here.
-export function Members({ members, plates, progress, readTitle, me, host, onRemove, children }) {
+export function Members({ members, plates, progress, readTitle, me, host, onRemove, onShare, children }) {
   const byId = new Map((plates || []).map(p => [p.id, p]));
   return (
     <section className="bkr-section bkr-members-plates" aria-labelledby="bkr-plates">
       <header className="bkr-head-row"><div><h2 className="bkr-h2" id="bkr-plates">The members</h2>
-        <p className="bkr-sub">{members.length} member{members.length === 1 ? '' : 's'}. Each ex libris grows with every read. Hosts: admins, and members marked Club host in Settings › People.</p></div></header>
+        <p className="bkr-sub">{members.length} member{members.length === 1 ? '' : 's'}. Each ex libris grows with every read. Hosts: admins, and members marked Club host in Settings › People.</p></div>
+        {me.member && onShare && <div className="bkr-share is-plates" role="radiogroup" aria-label="Share my progress in the club's read on my bookplate">
+          <span>My progress on my bookplate:</span>
+          {SHARE.map(([m, label]) => <label key={m} className={me.sharing === m ? 'is-on' : ''}><input type="radio" name="bkr-share" checked={me.sharing === m}
+            onChange={() => onShare(m)} />{label}</label>)}
+        </div>}</header>
       <ul className="bkr-plates">{members.map(m => {
         const p = byId.get(m.id), you = m.id === me.id;
         return <li key={m.id} className="bkr-paper">

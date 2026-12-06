@@ -171,7 +171,7 @@ function Splash({ read, next, progress, me, host, onAct }) {
     </section>
   );
   const mine = progress?.people.find(p => p.mine), pct = mine?.fraction != null ? Math.round(mine.fraction * 100) : null, link = linkOf(e);
-  const people = (progress?.people || []).slice(0, 10), plan = progress?.plan;
+  const plan = progress?.plan;
   return (
     <section className="ccl-splash rl-themed" style={theme.style} aria-labelledby="ccl-splash">
       <div className="ccl-splash-art">{link ? <Link to={link} aria-label={`Open ${e.title}`}><Art entry={e} className="is-big" /></Link> : <Art entry={e} className="is-big" />}</div>
@@ -188,17 +188,9 @@ function Splash({ read, next, progress, me, host, onAct }) {
           {host && read.status === 'current' && <button type="button" className="ccl-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
           {host && <PutBack read={read} onAct={onAct} />}
         </div>
-        {people.length > 0 && <div className="ccl-race">
-          <p>Who’s where{plan?.minutesPerDay ? ` · about ${plan.minutesPerDay} minutes a day gets you there` : plan?.issuesPerDay ? ` · about ${plan.issuesPerDay} issue${plan.issuesPerDay === 1 ? '' : 's'} a day gets you there` : ''}</p>
-          <div className="ccl-track" role="img" aria-label={people.map(p => `${p.name}: ${p.fraction != null ? `${Math.round(p.fraction * 100)}%` : p.state}`).join(', ')}>
-            {[0, 1, 2, 3, 4, 5].map(i => <span key={i} className="ccl-cell" />)}
-            {people.map((p, i) => {
-              const f = p.fraction != null ? p.fraction : p.state === 'finished' ? 1 : p.state === 'on track' ? (progress.expected ?? 0.5) : p.state === 'behind' ? (progress.expected ?? 0.5) / 2 : 0.04;
-              return <span key={p.id} className="ccl-racer" style={{ '--x': Math.max(0.03, Math.min(0.97, f)), '--row': i % 2, '--head': headOf(p.name) }} title={`${p.name}: ${p.fraction != null ? `${Math.round(p.fraction * 100)}%` : p.state}`}>{p.name[0]?.toUpperCase()}</span>;
-            })}
-          </div>
-          {me.member && <Share mode={me.sharing} onAct={onAct} />}
-        </div>}
+        {plan?.finished ? <p className="ccl-small">You’ve finished it.</p>
+          : plan?.minutesPerDay ? <p className="ccl-small">To finish by the meeting: about <b>{plan.minutesPerDay} minute{plan.minutesPerDay === 1 ? '' : 's'} a day</b>.</p>
+            : plan?.issuesPerDay ? <p className="ccl-small">To finish by the meeting: about <b>{plan.issuesPerDay} issue{plan.issuesPerDay === 1 ? '' : 's'} a day</b> ({plan.issuesLeft} left).</p> : null}
         {me.member && <div className="ccl-rate"><RateRead read={read} onAct={onAct} /></div>}
         {read.questions && <QuestionsComic questions={read.questions} />}
         {next && <NextIssue read={next} host={host} onAct={onAct} />}
@@ -216,7 +208,7 @@ function NextIssue({ read, host, onAct }) {
 }
 function Share({ mode, onAct }) {
   return <div className="ccl-share" role="radiogroup" aria-label="Share my progress with the club">
-    <span>My token:</span>
+    <span>My progress on my card:</span>
     {[['off', 'Hidden'], ['status', 'On track or behind'], ['full', 'How far I am']].map(([m, label]) => <label key={m} className={mode === m ? 'is-on' : ''}>
       <input type="radio" name="ccl-share" checked={mode === m} onChange={() => onAct(() => clubSend(`${API}/sharing`, { mode: m }, 'PUT'))} />{label}</label>)}
   </div>;
@@ -380,6 +372,7 @@ function RollCall({ members, plates, progress, readTitle, me, host, onAct }) {
           </div>
         </li>;
       })}</ul>
+      {me.member && <Share mode={me.sharing} onAct={onAct} />}
       {me.member && !host && <p><button type="button" className="ccl-link" onClick={() => onAct(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}>Leave the club</button></p>}
     </section>
   );

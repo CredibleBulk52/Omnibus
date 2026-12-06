@@ -73,7 +73,7 @@
   background: linear-gradient(90deg, #c9b48a 0, #eee5d1 6%, #f4ecd9 60%, #eee5d1); display: grid; gap: 8px; align-content: start; }
 .bkr-lectern-paper > * { margin: 0; }
 .bkr-lectern-paper a { color: #6b231c; }
-.bkr-read-title { font: 600 clamp(30px, 4vw, 44px)/1.05 var(--bk-serif); color: var(--bk-paper-ink); text-decoration: none; padding-right: 140px; }
+.bkr-read-title { font: 600 clamp(30px, 4vw, 44px)/1.05 var(--bk-serif); color: var(--bk-paper-ink); text-decoration: none; }
 a.bkr-read-title { color: var(--bk-paper-ink); }
 a.bkr-read-title:hover { color: #6b231c; }
 .bkr-read-by { margin: 0; font: italic 17px var(--bk-serif); color: #5b5140; }
@@ -105,11 +105,11 @@ a.bkr-read-title:hover { color: #6b231c; }
 .bkr-lectern-paper .bks-btn { background: #fff8; color: #5a1e18; border-color: #6b231c88; }
 .bkr-folio { position: absolute; right: 28px; bottom: 12px; font: 600 11px var(--bk-sans); letter-spacing: .16em; text-transform: uppercase; color: #8b7d62; }
 
-/* Ribbons: one per member who shares, hanging from the top of the page. */
-.bkr-ribbons { position: absolute; top: 0; right: clamp(14px, 3vw, 34px); display: flex; gap: 6px; align-items: flex-start; max-width: 50%; margin: 0; }
-.bkr-ribbon { display: flex; align-items: flex-end; justify-content: center; width: 20px; height: calc(30px + var(--len) * 130px); padding-bottom: 9px; box-sizing: border-box;
-  background: var(--ink); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 86%, 0 100%); box-shadow: 0 2px 3px #0003; transition: height .7s cubic-bezier(.2, .8, .2, 1); }
-.bkr-ribbon b { font: 700 10px var(--bk-sans); color: #22170A; }
+/* Sharing my progress, beside the members' bookplates (on the dark page, not the paper). */
+.bkr-share.is-plates { color: var(--bk-soft); }
+.bkr-share.is-plates label { border-color: var(--bk-line-strong); background: transparent; color: var(--bk-text); }
+.bkr-share.is-plates label.is-on { border-color: var(--bk-accent); background: var(--bk-accent); color: var(--bk-on-accent); }
+.bkr-share.is-plates label:focus-within { outline-color: var(--bk-accent); }
 
 .bkr-upnext { display: flex; align-items: center; gap: 14px; margin-top: 14px !important; padding-top: 14px; border-top: 1px solid #b8a06e; }
 .bkr-upnext-cover { flex: none; width: 40px; }
@@ -220,14 +220,12 @@ a.bkr-read-title:hover { color: #6b231c; }
   .bkr-lectern-cover { width: min(260px, 76%); }
   .bkr-lectern-paper { padding-top: 34px; }
   .bkr-read-title { padding-right: 0; }
-  .bkr-ribbons { position: static; order: -1; max-width: none; margin: -34px 0 6px !important; }
-  .bkr-ribbon { height: calc(24px + var(--len) * 70px); }
   .bkr-shelf { padding: 26px 14px 0; min-height: 240px; }
   .bkr-ledger { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .bkr-ticket.is-set, .bkr-slip { animation: none; }
-  .bkr-spine, .bkr-ribbon { transition: none; }
+  .bkr-spine, .bkr-place-bar i { transition: none; }
 }
 
 /* The members as bookplates (one section with the roll), and a folded pitch. */

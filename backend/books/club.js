@@ -364,7 +364,10 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
 
   // ── Rounds ──
   const openRound = () => db.prepare("SELECT * FROM book_club_rounds WHERE status = 'open' ORDER BY opened_at DESC LIMIT 1").get();
-  const lastRound = () => db.prepare("SELECT * FROM book_club_rounds WHERE status = 'done' ORDER BY closed_at DESC LIMIT 1").get();
+  // The last spin or vote is shown only while its pick is still the current or next read (user 2026-12-05: a pick put
+  // back on the shelf left its old spin on the wheel). Finished, put back or cleared: the wheel is ready again.
+  const lastRound = () => db.prepare(`SELECT * FROM book_club_rounds o WHERE status = 'done'
+    AND EXISTS (SELECT 1 FROM book_club_reads r WHERE r.round_id = o.id AND r.status IN ('current', 'next')) ORDER BY closed_at DESC LIMIT 1`).get();
   // A vote whose time is up is settled when anyone looks.
   // The slices' sizes for a round's entries (pool ids), in order. → [number]
   function weightsFor(entries, how, roundId = null) {

@@ -89,10 +89,12 @@ test('the wheel: the host spins, the server draws, the book becomes the current 
   r = await call('ann', '');
   assert.equal(r.body.current.entry.title, 'Dune'); assert.equal(r.body.next, null);
   assert.deepEqual(r.body.past.map(p => p.entry.title), ['Hyperion']);
-  // Put a pick back (no meeting yet).
+  assert.equal(r.body.round.chosen, pool[0].id, 'the host’s pick is shown while Dune is the read');
+  // Put a pick back (no meeting yet): its round is no longer shown, so the wheel is ready to spin again.
   await call('ann', `/reads/${r.body.current.id}/undo`, 'POST');
   r = await call('ann', '');
   assert.equal(r.body.current, null); assert.ok(r.body.pool.some(e => e.title === 'Dune'));
+  assert.equal(r.body.round, null, 'no stale spin after the pick is put back');
 });
 
 test('a vote: approval ballots until the closing time; counts shown after; a tie goes to the wheel among the tied', async t => {
