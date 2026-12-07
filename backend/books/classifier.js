@@ -96,7 +96,12 @@ function cleanAnswer(raw) {
     if (second === genre) second = null;
     const allowed = [...(S.fiction(genre)?.[2] || []), ...(S.fiction(second)?.[2] || []), ...S.FICTION_ANY];
     const tags = [];
-    for (const t of Array.isArray(raw.tags) ? raw.tags : []) { const n = S.named(allowed, t); if (n && !tags.includes(n)) { if (tags.length < LIMITS.fictionTags) tags.push(n); } else if (!n) dropped.push(String(t)); }
+    for (const t of Array.isArray(raw.tags) ? raw.tags : []) {
+      const n = S.named(allowed, t);
+      if (n && !tags.includes(n)) {
+        if (tags.length < LIMITS.fictionTags) tags.push(n);
+      } else if (!n) dropped.push(String(t));
+    }
     return { ...base, genre, second, tags, period: keep(raw.period, S.named(S.PERIODS, raw.period)), form: keep(raw.form, S.named(S.FORMS, raw.form)) };
   }
   if (kind === 'nonfiction') {
@@ -114,7 +119,12 @@ function cleanAnswer(raw) {
     }
     // Topics of the home subject or of the second (Impossible Exodus: History, with Migration & Diaspora from Society).
     const topics = [], allowed = [...(subj?.[3] || []), ...(sb?.[3] || [])];
-    for (const t of Array.isArray(raw.topics) ? raw.topics : []) { const n = S.named(allowed, t); if (n && !topics.includes(n)) { if (topics.length < LIMITS.topics) topics.push(n); } else if (!n) dropped.push(String(t)); }
+    for (const t of Array.isArray(raw.topics) ? raw.topics : []) {
+      const n = S.named(allowed, t);
+      if (n && !topics.includes(n)) {
+        if (topics.length < LIMITS.topics) topics.push(n);
+      } else if (!n) dropped.push(String(t));
+    }
     return { ...base, subject: keep(raw.subject, subj?.[0]), shelf, topics, second, mainPlace: place(raw.mainPlace), secondPlace: place(raw.secondPlace) };
   }
   return { ...base };
@@ -140,7 +150,10 @@ function proposalOf(answer, { callNumbers = [], description = '', firstYear = nu
     // Science Fantasy says a science fiction or fantasy book mixes the two; on any other genre it is a mistake (Outlander).
     if (tags.includes('Science Fantasy') && !genres.some(g => g === 'Science Fiction' || g === 'Fantasy')) { tags = tags.filter(t => t !== 'Science Fantasy'); flags.push('Science Fantasy left off: neither Science Fiction nor Fantasy'); }
     const year = Number(firstYear);
-    if (tags.includes('Classics') && Number.isFinite(year) && year > new Date().getFullYear() - 50) { tags = tags.filter(t => t !== 'Classics'); flags.push(`Classics left off: first published ${year}`); }
+    if (tags.includes('Classics') && Number.isFinite(year) && year > new Date().getFullYear() - 50) {
+      tags = tags.filter(t => t !== 'Classics');
+      flags.push(`Classics left off: first published ${year}`);
+    }
     const period = answer.period && (genres.some(g => S.PERIOD_GENRES.has(g)) || tags.includes('Alternate History')) ? answer.period : null;
     return { kind: 'fiction', home: { genre: answer.genre }, second: second ? { genre: second } : null, tags: tags.slice(0, 4), period, form: forms ? null : answer.form, forms, copies, flags };
   }
@@ -186,7 +199,15 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   const authorsOf = id => db.prepare("SELECT p.name FROM book_credits c JOIN book_people p ON p.id = c.person_id WHERE c.book_id = ? AND c.role IN ('author', 'editor') ORDER BY c.role = 'editor', c.position").all(id).map(r => r.name);
   const subjectsOf = id => {
     const out = [];
-    try { for (const r of db.prepare('SELECT data FROM book_candidates WHERE book_id = ? AND score >= 0.9').all(id)) for (const s of parse(r.data, {}).subjects || []) { const t = clip(s, 60); if (t && !out.some(x => x.toLowerCase() === t.toLowerCase())) out.push(t); } } catch { /* none */ }
+    try {
+      for (const r of db.prepare('SELECT data FROM book_candidates WHERE book_id = ? AND score >= 0.9').all(id))
+        for (const s of parse(r.data, {}).subjects || []) {
+          const t = clip(s, 60);
+          if (t && !out.some(x => x.toLowerCase() === t.toLowerCase())) out.push(t);
+        }
+    } catch {
+      /* none */
+    }
     return out.slice(0, 25);
   };
   const mainSeries = id => db.prepare('SELECT s.id, s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1').get(id) || null;
@@ -219,11 +240,25 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   }
   function blockOf(id, { short = false } = {}) {
     const b = book(id), cn = PL.callNumbersOf(b);
-    return [`title: ${b.title}${b.subtitle ? `: ${b.subtitle}` : ''}`, `authors: ${authorsOf(id).join('; ') || '—'}`,
-      ...(kindDecided(b) ? [`fiction or non-fiction: ${b.kind === 'fiction' ? 'fiction' : 'non-fiction'} (decided by the librarian: keep it, and classify the book as ${b.kind === 'fiction' ? 'fiction' : 'non-fiction'})`] : []),
-      ...(short ? [] : [`first published: ${b.first_published || b.year || '—'}`, `pages: ${b.pages || '—'}`, `publisher${b.line ? ' and line' : ''}: ${[b.publisher, b.line].filter(Boolean).join(' · ') || '—'}`,
-        `Library of Congress call number: ${cn[0] || '—'}`, `the book sites' subjects (hints only): ${subjectsOf(id).join('; ') || '—'}`]),
-      `description: ${b.description ? `"${clip(b.description, short ? 500 : 1500)}"` : '— (none)'}`].join('\n');
+    return [
+      `title: ${b.title}${b.subtitle ? `: ${b.subtitle}` : ''}`,
+      `authors: ${authorsOf(id).join('; ') || '—'}`,
+      ...(kindDecided(b)
+        ? [
+            `fiction or non-fiction: ${b.kind === 'fiction' ? 'fiction' : 'non-fiction'} (decided by the librarian: keep it, and classify the book as ${b.kind === 'fiction' ? 'fiction' : 'non-fiction'})`,
+          ]
+        : []),
+      ...(short
+        ? []
+        : [
+            `first published: ${b.first_published || b.year || '—'}`,
+            `pages: ${b.pages || '—'}`,
+            `publisher${b.line ? ' and line' : ''}: ${[b.publisher, b.line].filter(Boolean).join(' · ') || '—'}`,
+            `Library of Congress call number: ${cn[0] || '—'}`,
+            `the book sites' subjects (hints only): ${subjectsOf(id).join('; ') || '—'}`,
+          ]),
+      `description: ${b.description ? `"${clip(b.description, short ? 500 : 1500)}"` : '— (none)'}`,
+    ].join('\n');
   }
   function promptOf(it) {
     if (!it.seriesId) return `A book to classify for a library's shelves:\n${blockOf(it.bookIds[0])}`;
@@ -245,11 +280,24 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       try {
         // An unreadable reply is asked once more, within the same run the admin started.
         for (let attempt = 1; attempt <= 2 && !answer; attempt++) {
-          const r = await ai.complete({ task: TASK, system: 'You are a careful librarian classifying books with a fixed vocabulary.', prompt: [promptOf(it), hint, `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].filter(Boolean).join('\n\n'),
-            maxTokens: 1200, thinking: 'off', source: 'books', jobId, timeout: 90000 });
+          const r = await ai.complete({
+            task: TASK,
+            system: 'You are a careful librarian classifying books with a fixed vocabulary.',
+            prompt: [promptOf(it), hint, `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].filter(Boolean).join('\n\n'),
+            maxTokens: 1200,
+            thinking: 'off',
+            source: 'books',
+            jobId,
+            timeout: 90000,
+          });
           model = r.model; cost += callCost(r) || 0;
           answer = cleanAnswer(firstJson(r.text));
-          if (!answer && attempt === 2) { const t = String(r.text || '').trim(); throw new Error(`The AI's reply could not be read, twice (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`); }
+          if (!answer && attempt === 2) {
+            const t = String(r.text || '').trim();
+            throw new Error(
+              `The AI's reply could not be read, twice (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`
+            );
+          }
         }
       } catch (e) { error = e.message; }
     }
@@ -258,9 +306,27 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const proposal = answer ? proposalOf(answer, { callNumbers: cn, description: first.description, firstYear: years.length ? Math.min(...years) : null, forms }) : null;
     // Fiction or non-fiction decides the library folder: a disagreement waits for an admin (2026-12-02).
     const kindName = k => (k === 'fiction' ? 'fiction' : 'non-fiction');
-    if (proposal && answer.kind && ['fiction', 'nonfiction'].includes(first.kind) && answer.kind !== first.kind) proposal.flags = [...(proposal.flags || []), `The classifier says ${kindName(answer.kind)}; the book is filed as ${kindName(first.kind)}`];
-    const ins = db.prepare(`INSERT INTO book_classify_answers (item, book_ids, run_id, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(it.item, JSON.stringify(it.bookIds), runId, hash, model, answer ? JSON.stringify(answer) : null, proposal ? JSON.stringify(proposal) : null, answer?.confidence || null, cost || null, error);
+    if (proposal && answer.kind && ['fiction', 'nonfiction'].includes(first.kind) && answer.kind !== first.kind)
+      proposal.flags = [
+        ...(proposal.flags || []),
+        `The classifier says ${kindName(answer.kind)}; the book is filed as ${kindName(first.kind)}`,
+      ];
+    const ins = db
+      .prepare(
+        `INSERT INTO book_classify_answers (item, book_ids, run_id, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        it.item,
+        JSON.stringify(it.bookIds),
+        runId,
+        hash,
+        model,
+        answer ? JSON.stringify(answer) : null,
+        proposal ? JSON.stringify(proposal) : null,
+        answer?.confidence || null,
+        cost || null,
+        error
+      );
     return { id: Number(ins.lastInsertRowid), answer, proposal, cost, error, reused: !!kept };
   }
 
@@ -323,7 +389,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   }
   // ── The book's own labels from its row (step 2): genres = home and second; tags = fiction's tags, form and period,
   // or non-fiction's shelves, topics, places (a country brings its region); audience. Locked fields stay. ──
-  const labelsOf = id => { const b = db.prepare('SELECT genres, tags, audience, kind, field_sources FROM books WHERE id = ?').get(id); return b ? { genres: b.genres, tags: b.tags, audience: b.audience, kind: b.kind, field_sources: b.field_sources } : null; };
+  const labelsOf = id => {
+    const b = db.prepare('SELECT genres, tags, audience, kind, field_sources FROM books WHERE id = ?').get(id);
+    return b ? { genres: b.genres, tags: b.tags, audience: b.audience, kind: b.kind, field_sources: b.field_sources } : null;
+  };
   function labelsFrom(c) {
     const T = G.taxonomy(), onList = n => T.tagOf.get(String(n).toLowerCase())?.name;
     const placeTags = p => { if (!p) return []; const r = S.regionOf(p); return r && r !== p ? [p, r] : [p]; };
@@ -339,7 +408,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     if (!locked.has('tags')) { set.tags = JSON.stringify(out.tags); src.tags = 'classifier'; }
     if (!locked.has('audience') && c.audience) { set.audience = c.audience; src.audience = 'classifier'; }
     const cols = Object.keys(set);
-    db.prepare(`UPDATE books SET ${[...cols.map(k => `${k} = @${k}`), 'field_sources = @src', "updated_at = datetime('now')"].join(', ')} WHERE id = @id`).run({ ...set, src: JSON.stringify(src), id });
+    db.prepare(
+      `UPDATE books SET ${[...cols.map(k => `${k} = @${k}`), 'field_sources = @src', "updated_at = datetime('now')"].join(', ')} WHERE id = @id`
+    ).run({ ...set, src: JSON.stringify(src), id });
     return true;
   }
   // Once, at the cutover (2026-12-02): every classified book takes its row's labels.
@@ -443,7 +514,15 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
         else {
           db.prepare('DELETE FROM book_class WHERE book_id = ?').run(u.book_id);
           const was = parse(u.book_before, null);   // the book's labels as they were before the run
-          if (was) db.prepare('UPDATE books SET genres = ?, tags = ?, audience = ?, kind = ?, field_sources = ? WHERE id = ?').run(was.genres, was.tags, was.audience, was.kind, was.field_sources, u.book_id);
+          if (was)
+            db.prepare('UPDATE books SET genres = ?, tags = ?, audience = ?, kind = ?, field_sources = ? WHERE id = ?').run(
+              was.genres,
+              was.tags,
+              was.audience,
+              was.kind,
+              was.field_sources,
+              u.book_id
+            );
         }
         restored++;
       }
@@ -462,7 +541,24 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const runId = given || crypto.randomUUID();
     // A run for new imports has its own row already (runImports); the others get one here.
     if (!given) db.prepare("INSERT INTO book_class_runs (id, kind, user_id, model, started_at, items) VALUES (?, ?, ?, ?, datetime('now'), ?)").run(runId, kind, userId, modelFor(TASK), items.length);
-    job = { kind, running: true, runId, total: items.length, done: 0, failed: 0, reused: 0, applied: 0, review: 0, skipped: 0, cost: 0, current: null, errors: [], stop: false, startedAt: new Date().toISOString(), finishedAt: null };
+    job = {
+      kind,
+      running: true,
+      runId,
+      total: items.length,
+      done: 0,
+      failed: 0,
+      reused: 0,
+      applied: 0,
+      review: 0,
+      skipped: 0,
+      cost: 0,
+      current: null,
+      errors: [],
+      stop: false,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+    };
     const j = job;
     const work = async () => {
       for (const it of items) {
@@ -487,7 +583,14 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       finally {
         Object.assign(j, { running: false, current: null, finishedAt: new Date().toISOString() });
         db.prepare("UPDATE book_class_runs SET finished_at = datetime('now') WHERE id = ?").run(runId);
-        logger?.info?.('books-classifier', `${label} finished`, { applied: j.applied, review: j.review, skipped: j.skipped, failed: j.failed, reused: j.reused, cost: Math.round(j.cost * 10000) / 100 + '¢' });
+        logger?.info?.('books-classifier', `${label} finished`, {
+          applied: j.applied,
+          review: j.review,
+          skipped: j.skipped,
+          failed: j.failed,
+          reused: j.reused,
+          cost: Math.round(j.cost * 10000) / 100 + '¢',
+        });
       }
     })();
     return job;
@@ -516,13 +619,29 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return { ...out, shelving: viewOf(bookId) };
   }
   // The terms an item's latest answer suggested.
-  const proposedBy = item => (parse(db.prepare('SELECT answer FROM book_classify_answers WHERE item = ? AND answer IS NOT NULL ORDER BY id DESC LIMIT 1').get(item)?.answer, {}).propose || []).map(p => String(p.term || ''));
+  const proposedBy = item =>
+    (
+      parse(
+        db.prepare('SELECT answer FROM book_classify_answers WHERE item = ? AND answer IS NOT NULL ORDER BY id DESC LIMIT 1').get(item)
+          ?.answer,
+        {}
+      ).propose || []
+    ).map(p => String(p.term || ''));
   // A note for the prompt when terms a book suggested have since been added to the scheme.
   function hintFor(terms) {
     const want = new Set(terms.map(t => String(t).toLowerCase()));
     const added = addedList().filter(a => want.has(a.term.toLowerCase()));
     if (!added.length) return null;
-    const what = a => (a.as === 'subject' ? 'a non-fiction subject' : a.as === 'shelf' ? `a shelf in ${a.parent}` : a.as === 'topic' ? `a topic in ${a.parent}` : a.as === 'tag' ? `a tag in ${a.parent}` : 'a tag for any fiction genre');
+    const what = a =>
+      a.as === 'subject'
+        ? 'a non-fiction subject'
+        : a.as === 'shelf'
+          ? `a shelf in ${a.parent}`
+          : a.as === 'topic'
+            ? `a topic in ${a.parent}`
+            : a.as === 'tag'
+              ? `a tag in ${a.parent}`
+              : 'a tag for any fiction genre';
     return `NOTE FROM THE LIBRARIAN: ${added.map(a => `"${a.term}" (${what(a)}${a.note ? `: ${a.note}` : ''})`).join('; ')} ${added.length > 1 ? 'were' : 'was'} added to the vocabulary because this book asked for ${added.length > 1 ? 'them' : 'it'}. Use ${added.length > 1 ? 'them' : 'it'} when the book belongs there: a term that describes the book closely is a better home than a general subject such as Reference.`;
   }
   // term: the books that suggested a term an admin has since added (2026-12-05; user: the classifier kept its own
@@ -699,9 +818,44 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const asks = new Map(suggestedTerms({ all: true }).map(t => [t.term.toLowerCase(), t]));
     return addedList().map(a => { const t = asks.get(a.term.toLowerCase()); return { ...a, count: t?.count || 0, items: t?.items || [] }; });
   }
-  return { addTerm, dismissTerm, added, classify, itemsFor, runBacklog, backlogItems, stop, suggestedTerms, reviewList, applyReview, dismissReview, undoRun, runs, summary, booksUnder, classOf, perItem,
-    projectBook, labelsFrom, setByAdmin, classifyBookAgain, classifyItemsAgain, clearAdmin, viewOf, schemeFor, cutoverOnce, runImports, importIds, busy: () => !!job?.running,
-    job: () => job, ready: () => !!aiReady(TASK), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; } };
+  return {
+    addTerm,
+    dismissTerm,
+    added,
+    classify,
+    itemsFor,
+    runBacklog,
+    backlogItems,
+    stop,
+    suggestedTerms,
+    reviewList,
+    applyReview,
+    dismissReview,
+    undoRun,
+    runs,
+    summary,
+    booksUnder,
+    classOf,
+    perItem,
+    projectBook,
+    labelsFrom,
+    setByAdmin,
+    classifyBookAgain,
+    classifyItemsAgain,
+    clearAdmin,
+    viewOf,
+    schemeFor,
+    cutoverOnce,
+    runImports,
+    importIds,
+    busy: () => !!job?.running,
+    job: () => job,
+    ready: () => !!aiReady(TASK),
+    model: () => {
+      const m = modelFor(TASK);
+      return m ? modelName(m) : null;
+    },
+  };
 }
 
 function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...deps }) {
@@ -727,7 +881,17 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
   // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
   app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
-  app.post('/api/admin/bookshelf/classify/again', requireAdmin, send(req => ({ job: C.classifyItemsAgain(req.body?.items, { userId: user(req), term: req.body?.term || null, label: req.body?.term ? `Book classifier: the books that suggested "${String(req.body.term).slice(0, 40)}"` : null }) })));
+  app.post(
+    '/api/admin/bookshelf/classify/again',
+    requireAdmin,
+    send(req => ({
+      job: C.classifyItemsAgain(req.body?.items, {
+        userId: user(req),
+        term: req.body?.term || null,
+        label: req.body?.term ? `Book classifier: the books that suggested "${String(req.body.term).slice(0, 40)}"` : null,
+      }),
+    }))
+  );
   // Suggested terms (2026-12-05): add one to the scheme, or dismiss it.
   app.post('/api/admin/bookshelf/classify/terms', requireAdmin, send(req => C.addTerm(req.body || {})));
   app.post('/api/admin/bookshelf/classify/terms/dismiss', requireAdmin, send(req => C.dismissTerm(req.body?.term)));

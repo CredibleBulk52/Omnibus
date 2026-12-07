@@ -89,83 +89,280 @@ export function UsersSection() {
     load();
   };
 
-  const fs = { padding:'7px 10px', background:'rgba(255,255,255,0.05)', border:'1px solid rgba(255,255,255,0.1)', borderRadius:5, color: 'var(--om-text)', fontSize:12, width:'100%', boxSizing:'border-box' };
+  const fs = {
+    padding: '7px 10px',
+    background: 'rgba(255,255,255,0.05)',
+    border: '1px solid rgba(255,255,255,0.1)',
+    borderRadius: 5,
+    color: 'var(--om-text)',
+    fontSize: 12,
+    width: '100%',
+    boxSizing: 'border-box',
+  };
 
   return (
-    <section style={{ padding:'32px 40px', maxWidth:760 }}>
+    <section style={{ padding: '32px 40px', maxWidth: 760 }}>
       <div className="a-flex a-ai-c a-jc-b a-mb-20">
         <div>
           <h2 className="a-m0 a-fs-15 a-text">Users</h2>
-          <p className="a-fs-13 a-faint" style={{ margin:'4px 0 0' }}>
+          <p className="a-fs-13 a-faint" style={{ margin: '4px 0 0' }}>
             Local accounts and Authentik SSO users. Authentik users are created automatically on first login.
           </p>
-          <p className="a-fs-13 a-faint" style={{ margin:'6px 0 0', lineHeight:1.5 }}>
-            <strong className="a-text2">Admin</strong>: everything. <strong className="a-text2">Downloader</strong>: reads, and may use Downloads for comics and books. <strong className="a-text2">Reader</strong>: reads, and sends requests.{' '}
-            {limited ? 'Downloads are limited to Admins and Downloaders.' : 'Every user may download at present, so Reader and Downloader act the same. To limit downloads, turn on “Limit downloads to admins and Downloaders” under Access Control.'}
+          <p className="a-fs-13 a-faint" style={{ margin: '6px 0 0', lineHeight: 1.5 }}>
+            <strong className="a-text2">Admin</strong>: everything. <strong className="a-text2">Downloader</strong>: reads, and may use
+            Downloads for comics and books. <strong className="a-text2">Reader</strong>: reads, and sends requests.{' '}
+            {limited
+              ? 'Downloads are limited to Admins and Downloaders.'
+              : 'Every user may download at present, so Reader and Downloader act the same. To limit downloads, turn on “Limit downloads to admins and Downloaders” under Access Control.'}
           </p>
         </div>
-        <button onClick={() => setShowAdd(s => !s)} className="a-ptr a-fw6 a-fs-12 a-noshrink" style={{ padding:'7px 14px', marginLeft:16, background: 'var(--td-yellow)', color: 'var(--adm-g1)', border:'none', borderRadius:6, whiteSpace:'nowrap' }}>
+        <button
+          onClick={() => setShowAdd(s => !s)}
+          className="a-ptr a-fw6 a-fs-12 a-noshrink"
+          style={{
+            padding: '7px 14px',
+            marginLeft: 16,
+            background: 'var(--td-yellow)',
+            color: 'var(--adm-g1)',
+            border: 'none',
+            borderRadius: 6,
+            whiteSpace: 'nowrap',
+          }}
+        >
           + Add User
         </button>
       </div>
 
-      {msg && <div className="a-mb-12 a-ok a-fs-12" style={{ padding:'8px 12px', background:'rgba(100,180,100,0.15)', borderRadius:5 }}>{msg}</div>}
+      {msg && (
+        <div className="a-mb-12 a-ok a-fs-12" style={{ padding: '8px 12px', background: 'rgba(100,180,100,0.15)', borderRadius: 5 }}>
+          {msg}
+        </div>
+      )}
 
       {showAdd && (
-        <form onSubmit={createUser} className="a-mb-20 a-grid a-gap-10" style={{ background:'rgba(255,255,255,0.04)', border:'1px solid rgba(255,255,255,0.08)', borderRadius:8, padding:18, gridTemplateColumns:'1fr 1fr' }}>
-          <div><label className="a-fs-11 a-muted a-block a-mb-2">Username *</label><input style={fs} value={form.username} onChange={e => setForm(f=>({...f,username:e.target.value}))} required /></div>
-          <div><label className="a-fs-11 a-muted a-block a-mb-2">Email</label><input style={fs} type="email" value={form.email} onChange={e => setForm(f=>({...f,email:e.target.value}))} /></div>
-          <div><label className="a-fs-11 a-muted a-block a-mb-2">Password *</label><input style={fs} type="password" value={form.password} onChange={e => setForm(f=>({...f,password:e.target.value}))} required /></div>
-          <div><label className="a-fs-11 a-muted a-block a-mb-2" htmlFor="new-user-kind">Kind of user</label>
-            <select id="new-user-kind" style={fs} value={kindOf(form)} onChange={e => setForm(f=>({...f,...asKind(e.target.value)}))}>
-              {KINDS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        <form
+          onSubmit={createUser}
+          className="a-mb-20 a-grid a-gap-10"
+          style={{
+            background: 'rgba(255,255,255,0.04)',
+            border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 8,
+            padding: 18,
+            gridTemplateColumns: '1fr 1fr',
+          }}
+        >
+          <div>
+            <label className="a-fs-11 a-muted a-block a-mb-2">Username *</label>
+            <input style={fs} value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} required />
+          </div>
+          <div>
+            <label className="a-fs-11 a-muted a-block a-mb-2">Email</label>
+            <input style={fs} type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
+          </div>
+          <div>
+            <label className="a-fs-11 a-muted a-block a-mb-2">Password *</label>
+            <input
+              style={fs}
+              type="password"
+              value={form.password}
+              onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
+              required
+            />
+          </div>
+          <div>
+            <label className="a-fs-11 a-muted a-block a-mb-2" htmlFor="new-user-kind">
+              Kind of user
+            </label>
+            <select id="new-user-kind" style={fs} value={kindOf(form)} onChange={e => setForm(f => ({ ...f, ...asKind(e.target.value) }))}>
+              {KINDS.map(([value, name]) => (
+                <option key={value} value={value}>
+                  {name}
+                </option>
+              ))}
             </select>
           </div>
-          <div className="a-flex a-gap-8 a-jc-e a-mt-4" style={{ gridColumn:'1/-1' }}>
-            <button type="button" onClick={() => setShowAdd(false)} className="a-text2 a-ptr a-fs-12" style={{ padding:'6px 14px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Cancel</button>
-            <button type="submit" className="a-ptr a-fw6 a-fs-12" style={{ padding:'6px 14px', background: 'var(--td-yellow)', color: 'var(--adm-g1)', border:'none', borderRadius:5 }}>Create</button>
+          <div className="a-flex a-gap-8 a-jc-e a-mt-4" style={{ gridColumn: '1/-1' }}>
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="a-text2 a-ptr a-fs-12"
+              style={{ padding: '6px 14px', background: 'transparent', border: '1px solid var(--adm-g5)', borderRadius: 5 }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="a-ptr a-fw6 a-fs-12"
+              style={{ padding: '6px 14px', background: 'var(--td-yellow)', color: 'var(--adm-g1)', border: 'none', borderRadius: 5 }}
+            >
+              Create
+            </button>
           </div>
         </form>
       )}
 
-      {loading ? <div className="a-faint a-fs-13">Loading…</div> : (
+      {loading ? (
+        <div className="a-faint a-fs-13">Loading…</div>
+      ) : (
         <div className="a-flex a-col a-gap-8">
           {users.map(u => (
-            <div key={u.id} style={{ background:'rgba(255,255,255,0.03)', border:'1px solid rgba(255,255,255,0.07)', borderRadius:8, padding:'12px 16px' }}>
+            <div
+              key={u.id}
+              style={{
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.07)',
+                borderRadius: 8,
+                padding: '12px 16px',
+              }}
+            >
               {editId === u.id ? (
-                <form onSubmit={saveEdit} className="a-grid a-gap-8" style={{ gridTemplateColumns:'1fr 1fr' }}>
-                  <div><label className="a-fs-11 a-muted a-block a-mb-2">Username</label><input style={fs} value={editForm.username||''} onChange={e => setEditForm(f=>({...f,username:e.target.value}))} /></div>
-                  <div><label className="a-fs-11 a-muted a-block a-mb-2">Email</label><input style={fs} type="email" value={editForm.email||''} onChange={e => setEditForm(f=>({...f,email:e.target.value}))} /></div>
-                  <div><label className="a-fs-11 a-muted a-block a-mb-2">New Password</label><input style={fs} type="password" placeholder="leave blank to keep" value={editForm.password||''} onChange={e => setEditForm(f=>({...f,password:e.target.value}))} /></div>
-                  <div><label className="a-fs-11 a-muted a-block a-mb-2" htmlFor={`user-kind-${u.id}`}>Kind of user</label>
-                    <select id={`user-kind-${u.id}`} style={fs} value={kindOf(editForm)} onChange={e => setEditForm(f=>({...f,...asKind(e.target.value)}))}>
-                      {KINDS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+                <form onSubmit={saveEdit} className="a-grid a-gap-8" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <div>
+                    <label className="a-fs-11 a-muted a-block a-mb-2">Username</label>
+                    <input
+                      style={fs}
+                      value={editForm.username || ''}
+                      onChange={e => setEditForm(f => ({ ...f, username: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="a-fs-11 a-muted a-block a-mb-2">Email</label>
+                    <input
+                      style={fs}
+                      type="email"
+                      value={editForm.email || ''}
+                      onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="a-fs-11 a-muted a-block a-mb-2">New Password</label>
+                    <input
+                      style={fs}
+                      type="password"
+                      placeholder="leave blank to keep"
+                      value={editForm.password || ''}
+                      onChange={e => setEditForm(f => ({ ...f, password: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="a-fs-11 a-muted a-block a-mb-2" htmlFor={`user-kind-${u.id}`}>
+                      Kind of user
+                    </label>
+                    <select
+                      id={`user-kind-${u.id}`}
+                      style={fs}
+                      value={kindOf(editForm)}
+                      onChange={e => setEditForm(f => ({ ...f, ...asKind(e.target.value) }))}
+                    >
+                      {KINDS.map(([value, name]) => (
+                        <option key={value} value={value}>
+                          {name}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   {/* A side of the app and some Comics libraries, for guests and friends (2026-12-05); admins see everything. */}
                   {/* The Books club's host (2026-12-05; claude/BOOKS_CLUB_PLAN.md): runs the wheel, votes and meetings. Admins always can. */}
-                  {kindOf(editForm) !== 'admin' && editForm.clubHost !== undefined && <label className="a-fs-12 a-text2 a-flex a-ai-c a-gap-6" style={{ gridColumn:'1/-1' }}>
-                    <input type="checkbox" checked={!!editForm.clubHost} onChange={e => setEditForm(f => ({ ...f, clubHost: e.target.checked }))} /> Book club host <span className="a-faint">(spins the wheel, holds votes, sets meetings)</span></label>}
-                  {kindOf(editForm) !== 'admin' && <UserAccessFields idPrefix={`ua-${u.id}`} fieldStyle={fs} value={editForm.access} onChange={access => setEditForm(f => ({ ...f, access }))} />}
-                  <div className="a-flex a-gap-8 a-jc-e" style={{ gridColumn:'1/-1' }}>
-                    <button type="button" onClick={() => setEditId(null)} className="a-text2 a-ptr a-fs-11" style={{ padding:'5px 12px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Cancel</button>
-                    <button type="submit" className="a-ptr a-fw6 a-fs-11" style={{ padding:'5px 12px', background: 'var(--td-yellow)', color: 'var(--adm-g1)', border:'none', borderRadius:5 }}>Save</button>
+                  {kindOf(editForm) !== 'admin' && editForm.clubHost !== undefined && (
+                    <label className="a-fs-12 a-text2 a-flex a-ai-c a-gap-6" style={{ gridColumn: '1/-1' }}>
+                      <input
+                        type="checkbox"
+                        checked={!!editForm.clubHost}
+                        onChange={e => setEditForm(f => ({ ...f, clubHost: e.target.checked }))}
+                      />{' '}
+                      Book club host <span className="a-faint">(spins the wheel, holds votes, sets meetings)</span>
+                    </label>
+                  )}
+                  {kindOf(editForm) !== 'admin' && (
+                    <UserAccessFields
+                      idPrefix={`ua-${u.id}`}
+                      fieldStyle={fs}
+                      value={editForm.access}
+                      onChange={access => setEditForm(f => ({ ...f, access }))}
+                    />
+                  )}
+                  <div className="a-flex a-gap-8 a-jc-e" style={{ gridColumn: '1/-1' }}>
+                    <button
+                      type="button"
+                      onClick={() => setEditId(null)}
+                      className="a-text2 a-ptr a-fs-11"
+                      style={{ padding: '5px 12px', background: 'transparent', border: '1px solid var(--adm-g5)', borderRadius: 5 }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="a-ptr a-fw6 a-fs-11"
+                      style={{
+                        padding: '5px 12px',
+                        background: 'var(--td-yellow)',
+                        color: 'var(--adm-g1)',
+                        border: 'none',
+                        borderRadius: 5,
+                      }}
+                    >
+                      Save
+                    </button>
                   </div>
                 </form>
               ) : (
                 <div className="a-flex a-ai-c a-gap-12">
-                  <div className="a-flex a-ai-c a-jc-c a-fs-13 a-fw7 a-noshrink" style={{ width:32, height:32, borderRadius:'50%', background: u.role==='admin' ? 'var(--td-yellow)' : kindOf(u)==='downloader' ? '#2f6f5e' : '#3a5a8a', color: u.role==='admin' ? 'var(--om-base)' : 'var(--om-text)' }}>
+                  <div
+                    className="a-flex a-ai-c a-jc-c a-fs-13 a-fw7 a-noshrink"
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: '50%',
+                      background: u.role === 'admin' ? 'var(--td-yellow)' : kindOf(u) === 'downloader' ? '#2f6f5e' : '#3a5a8a',
+                      color: u.role === 'admin' ? 'var(--om-base)' : 'var(--om-text)',
+                    }}
+                  >
                     {u.username[0].toUpperCase()}
                   </div>
                   <div className="a-grow a-min0">
-                    <div className="a-fs-15 a-text a-fw6">{u.username}
-                      {u.authentik_id && <span className="a-ml-8 a-fs-10 a-muted" style={{ background:'rgba(255,255,255,0.07)', padding:'1px 6px', borderRadius:3 }}>SSO</span>}
+                    <div className="a-fs-15 a-text a-fw6">
+                      {u.username}
+                      {u.authentik_id && (
+                        <span
+                          className="a-ml-8 a-fs-10 a-muted"
+                          style={{ background: 'rgba(255,255,255,0.07)', padding: '1px 6px', borderRadius: 3 }}
+                        >
+                          SSO
+                        </span>
+                      )}
                     </div>
-                    <div className="a-fs-12 a-faint a-mt-0">{u.email || '—'} · {kindName(u)}{u.role !== 'admin' && u.club_host ? ' · Club host' : ''}{u.role !== 'admin' && accessSummary(u.access) ? ` · ${accessSummary(u.access)}` : ''} · last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}</div>
+                    <div className="a-fs-12 a-faint a-mt-0">
+                      {u.email || '—'} · {kindName(u)}
+                      {u.role !== 'admin' && u.club_host ? ' · Club host' : ''}
+                      {u.role !== 'admin' && accessSummary(u.access) ? ` · ${accessSummary(u.access)}` : ''} · last login:{' '}
+                      {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'never'}
+                    </div>
                   </div>
                   <div className="a-flex a-gap-6">
-                    <button onClick={() => { setEditId(u.id); setEditForm({ username:u.username, email:u.email||'', role:u.role, canDownload:!!u.can_download, ...(u.club_host !== undefined ? { clubHost:!!u.club_host } : {}), ...(u.access ? { access: { side: u.access.side, comics: u.access.comics, books: u.access.books } } : {}) }); }} className="a-text2 a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border: '1px solid var(--adm-g5)', borderRadius:5 }}>Edit</button>
-                    <button onClick={() => deleteUser(u.id, u.username)} className="a-err a-ptr a-fs-11" style={{ padding:'4px 10px', background:'transparent', border:'1px solid rgba(200,60,60,0.4)', borderRadius:5 }}>Delete</button>
+                    <button
+                      onClick={() => {
+                        setEditId(u.id);
+                        setEditForm({
+                          username: u.username,
+                          email: u.email || '',
+                          role: u.role,
+                          canDownload: !!u.can_download,
+                          ...(u.club_host !== undefined ? { clubHost: !!u.club_host } : {}),
+                          ...(u.access ? { access: { side: u.access.side, comics: u.access.comics, books: u.access.books } } : {}),
+                        });
+                      }}
+                      className="a-text2 a-ptr a-fs-11"
+                      style={{ padding: '4px 10px', background: 'transparent', border: '1px solid var(--adm-g5)', borderRadius: 5 }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => deleteUser(u.id, u.username)}
+                      className="a-err a-ptr a-fs-11"
+                      style={{ padding: '4px 10px', background: 'transparent', border: '1px solid rgba(200,60,60,0.4)', borderRadius: 5 }}
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
               )}
@@ -173,9 +370,9 @@ export function UsersSection() {
           ))}
         </div>
       )}
-      <p className="a-mt-20 a-fs-12 a-faint" style={{ lineHeight:1.5 }}>
-        Default admin credentials: <code className="a-muted">admin / admin</code> — change immediately after first login.
-        Authentik SSO users are created automatically on first login and can be promoted to admin here.
+      <p className="a-mt-20 a-fs-12 a-faint" style={{ lineHeight: 1.5 }}>
+        Default admin credentials: <code className="a-muted">admin / admin</code> — change immediately after first login. Authentik SSO
+        users are created automatically on first login and can be promoted to admin here.
       </p>
     </section>
   );
@@ -318,8 +515,13 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
     <section className="settings-section">
       <div className="settings-section-header">
         <div>
-          <h2 className="settings-section-title">Libraries <InfoTip text="Libraries are root folders Omnibus scans for comics. Each subfolder inside a library is treated as a separate series. Add one library per publisher folder (e.g. /comics/DC Comics) or one root library for everything." /></h2>
-          <p className="settings-section-sub">Each library is a root folder on disk. The library dropdown in the top bar filters the whole app by library.</p>
+          <h2 className="settings-section-title">
+            Libraries{' '}
+            <InfoTip text="Libraries are root folders Omnibus scans for comics. Each subfolder inside a library is treated as a separate series. Add one library per publisher folder (e.g. /comics/DC Comics) or one root library for everything." />
+          </h2>
+          <p className="settings-section-sub">
+            Each library is a root folder on disk. The library dropdown in the top bar filters the whole app by library.
+          </p>
         </div>
         <div className="a-flex a-gap-8 a-noshrink">
           {!compact && libraries.length > 0 && (
@@ -330,14 +532,18 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
           <button className="adm-btn adm-btn-primary" onClick={() => setShowAdd(v => !v)}>
             {showAdd ? 'Cancel' : '+ Add Library'}
           </button>
-          {!compact && <button
-            className="adm-btn"
-            onClick={triggerCbrQueue}
-            disabled={cbrRunning}
-            title={cbrStatus ? `${cbrStatus.cached}/${cbrStatus.total} series have CBR ratings` : 'Fetch critic scores from Comic Book Roundup'}
-          >
-            {cbrRunning ? '⏳ Fetching Scores…' : '★ Fetch CBR Scores'}
-          </button>}
+          {!compact && (
+            <button
+              className="adm-btn"
+              onClick={triggerCbrQueue}
+              disabled={cbrRunning}
+              title={
+                cbrStatus ? `${cbrStatus.cached}/${cbrStatus.total} series have CBR ratings` : 'Fetch critic scores from Comic Book Roundup'
+              }
+            >
+              {cbrRunning ? '⏳ Fetching Scores…' : '★ Fetch CBR Scores'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -347,19 +553,18 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
         <div className="scan-progress">
           <div className="scan-progress-meta">
             <span className="scan-progress-label">
-              {scanStatus.currentPath
-                ? scanStatus.currentPath.split('/').slice(-2).join('/')
-                : 'Starting…'}
+              {scanStatus.currentPath ? scanStatus.currentPath.split('/').slice(-2).join('/') : 'Starting…'}
             </span>
-            <span className="scan-progress-pct">
-              {scanPct !== null ? `${scanStatus.progress} / ${scanStatus.total}` : ''}
-            </span>
+            <span className="scan-progress-pct">{scanPct !== null ? `${scanStatus.progress} / ${scanStatus.total}` : ''}</span>
           </div>
           <div className="scan-track">
-            <div className="scan-fill" style={{
-              width: scanPct !== null ? `${scanPct}%` : '20%',
-              animation: scanPct === null ? 'pulse 1.4s ease-in-out infinite' : 'none',
-            }} />
+            <div
+              className="scan-fill"
+              style={{
+                width: scanPct !== null ? `${scanPct}%` : '20%',
+                animation: scanPct === null ? 'pulse 1.4s ease-in-out infinite' : 'none',
+              }}
+            />
           </div>
           {scanStatus.errors?.length > 0 && (
             <div className="a-mt-6 a-fs-12 a-err">
@@ -384,8 +589,14 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
           </div>
           <div className="form-group">
             <label className="form-label">Root Path</label>
-            <FolderInput value={addPath} onChange={setAddPath} placeholder="/comics" ariaLabel="Root Path" title="Choose the library folder"
-              inputClassName="form-input a-grow a-mono a-fs-13" />
+            <FolderInput
+              value={addPath}
+              onChange={setAddPath}
+              placeholder="/comics"
+              ariaLabel="Root Path"
+              title="Choose the library folder"
+              inputClassName="form-input a-grow a-mono a-fs-13"
+            />
             <p className="form-hint">A folder inside the container. A scan starts automatically after adding.</p>
           </div>
           <div className="a-flex a-gap-8 a-mt-4">
@@ -393,10 +604,13 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
               className="adm-btn adm-btn-primary"
               onClick={addLibrary}
               disabled={saving || !addName.trim() || !addPath.trim()}
-              style={{ opacity: saving ? 0.6 : 1 }}>
+              style={{ opacity: saving ? 0.6 : 1 }}
+            >
               {saving ? 'Adding…' : 'Add & Scan'}
             </button>
-            <button className="adm-btn adm-btn-ghost" onClick={() => setShowAdd(false)}>Cancel</button>
+            <button className="adm-btn adm-btn-ghost" onClick={() => setShowAdd(false)}>
+              Cancel
+            </button>
           </div>
         </div>
       )}
@@ -410,7 +624,14 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
         </div>
       ) : (
         <div className="library-list">
-          {compact && <div className="library-column-head"><span>Library</span><span>Series</span><span>Auto-scan</span><span>Actions</span></div>}
+          {compact && (
+            <div className="library-column-head">
+              <span>Library</span>
+              <span>Series</span>
+              <span>Auto-scan</span>
+              <span>Actions</span>
+            </div>
+          )}
           {(compact && !showAll && !isScanning ? libraries.slice(0, 3) : libraries).map((lib, idx) => {
             const color = libColor(idx);
             const thisScanning = isScanning && (scanStatus.libraryId === lib.id || scanningId === lib.id || scanningId === 'all');
@@ -422,16 +643,22 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
                   <code className="library-path">{lib.path}</code>
                 </div>
                 <div className="library-meta">
-                  <span className="library-count">
-                    {lib.seriesCount != null ? `${lib.seriesCount} series` : '—'}
-                  </span>
+                  <span className="library-count">{lib.seriesCount != null ? `${lib.seriesCount} series` : '—'}</span>
                   {/* Scan interval selector */}
                   <select
                     value={lib.scan_interval_hours || 0}
                     onChange={e => updateInterval(lib, e.target.value)}
                     disabled={isScanning}
                     title="Auto-scan frequency"
-                    className="a-muted a-fs-12 a-ptr" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', borderRadius: 5, padding: '3px 6px', fontFamily: 'inherit' }}>
+                    className="a-muted a-fs-12 a-ptr"
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 5,
+                      padding: '3px 6px',
+                      fontFamily: 'inherit',
+                    }}
+                  >
                     <option value={0}>Manual</option>
                     <option value={3}>Every 3 h</option>
                     <option value={6}>Every 6 h</option>
@@ -445,17 +672,28 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
                     style={{ padding: '4px 10px' }}
                     onClick={() => scanOne(lib)}
                     disabled={isScanning}
-                    title="Rescan this library">
+                    title="Rescan this library"
+                  >
                     <ScanIcon /> {thisScanning ? 'Scanning…' : 'Scan'}
                   </button>
-                  {compact ? <details className="library-row-menu"><summary aria-label={`Actions for ${lib.name}`}>⋯</summary><button className="adm-btn adm-btn-ghost" onClick={() => deleteLib(lib.id)} disabled={isScanning}>Remove library</button></details> : <button
-                    className="adm-btn adm-btn-ghost a-err"
-                    style={{ padding: '4px 8px' }}
-                    onClick={() => deleteLib(lib.id)}
-                    disabled={isScanning}
-                    title="Remove library">
-                    <TrashIcon />
-                  </button>}
+                  {compact ? (
+                    <details className="library-row-menu">
+                      <summary aria-label={`Actions for ${lib.name}`}>⋯</summary>
+                      <button className="adm-btn adm-btn-ghost" onClick={() => deleteLib(lib.id)} disabled={isScanning}>
+                        Remove library
+                      </button>
+                    </details>
+                  ) : (
+                    <button
+                      className="adm-btn adm-btn-ghost a-err"
+                      style={{ padding: '4px 8px' }}
+                      onClick={() => deleteLib(lib.id)}
+                      disabled={isScanning}
+                      title="Remove library"
+                    >
+                      <TrashIcon />
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -463,8 +701,26 @@ export function LibrariesSection({ compact = false, scanRefresh = 0, onCount } =
         </div>
       )}
 
-      {compact && libraries.length > 3 && !isScanning && <button className="adm-btn adm-btn-ghost library-show-all" onClick={() => setShowAll(v => !v)}>{showAll ? 'Show fewer libraries ▴' : `Show all ${libraries.length} libraries ▾`}</button>}
-      {compact && <div className="library-scores"><div><strong>Comic Book Roundup</strong>{cbrStatus && <small>{cbrStatus.cached} of {cbrStatus.total} series have ratings</small>}</div><button className="adm-btn" onClick={triggerCbrQueue} disabled={cbrRunning}>{cbrRunning ? 'Fetching scores…' : 'Fetch scores'}</button></div>}
+      {compact && libraries.length > 3 && !isScanning && (
+        <button className="adm-btn adm-btn-ghost library-show-all" onClick={() => setShowAll(v => !v)}>
+          {showAll ? 'Show fewer libraries ▴' : `Show all ${libraries.length} libraries ▾`}
+        </button>
+      )}
+      {compact && (
+        <div className="library-scores">
+          <div>
+            <strong>Comic Book Roundup</strong>
+            {cbrStatus && (
+              <small>
+                {cbrStatus.cached} of {cbrStatus.total} series have ratings
+              </small>
+            )}
+          </div>
+          <button className="adm-btn" onClick={triggerCbrQueue} disabled={cbrRunning}>
+            {cbrRunning ? 'Fetching scores…' : 'Fetch scores'}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -563,12 +819,32 @@ export function ConnectionsSection({ compact = false } = {}) {
       : { bg: 'color-mix(in srgb, color-mix(in srgb, var(--td-red) 75%, white) 12%, transparent)', border: 'color-mix(in srgb, color-mix(in srgb, var(--td-red) 75%, white) 30%, transparent)', color: 'color-mix(in srgb, var(--td-red) 70%, white)' };
     return (
       <div className="a-flex a-col a-gap-4">
-        <span className="a-iflex a-ai-c a-gap-4 a-fs-12" style={{ padding: '3px 8px', borderRadius: 20, background: palette.bg, border: `1px solid ${palette.border}`, color: palette.color, width: 'fit-content' }}>
-          {hasWarning ? '⚠' : (r.ok ? <CheckIcon /> : '✗')}
+        <span
+          className="a-iflex a-ai-c a-gap-4 a-fs-12"
+          style={{
+            padding: '3px 8px',
+            borderRadius: 20,
+            background: palette.bg,
+            border: `1px solid ${palette.border}`,
+            color: palette.color,
+            width: 'fit-content',
+          }}
+        >
+          {hasWarning ? '⚠' : r.ok ? <CheckIcon /> : '✗'}
           {label}
         </span>
         {hasWarning && (
-          <div className="a-fs-12 a-accent" style={{ lineHeight: 1.4, padding: '4px 8px', background: 'color-mix(in srgb, var(--td-yellow) 5%, transparent)', border: '1px solid color-mix(in srgb, var(--td-yellow) 20%, transparent)', borderRadius: 4, maxWidth: 540 }}>
+          <div
+            className="a-fs-12 a-accent"
+            style={{
+              lineHeight: 1.4,
+              padding: '4px 8px',
+              background: 'color-mix(in srgb, var(--td-yellow) 5%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--td-yellow) 20%, transparent)',
+              borderRadius: 4,
+              maxWidth: 540,
+            }}
+          >
             {r.warning}
           </div>
         )}
@@ -867,7 +1143,11 @@ export function OIDCSection() {
 }
 
 // ─── Post-Processing Section ──────────────────────────────────────
-export const namingExample = template => String(template || '').replace(/\$(Series|Issue|Year|Title)/g, (_, key) => ({ Series: 'Secret Wars', Issue: '001', Year: '1984', Title: 'The War Begins!' }[key]));
+export const namingExample = template =>
+  String(template || '').replace(
+    /\$(Series|Issue|Year|Title)/g,
+    (_, key) => ({ Series: 'Secret Wars', Issue: '001', Year: '1984', Title: 'The War Begins!' })[key]
+  );
 
 export function PostProcessingSection({ compact = false } = {}) {
   const [settings, setSettings] = useState({});
@@ -910,41 +1190,69 @@ export function PostProcessingSection({ compact = false } = {}) {
     <section className="settings-section" style={{ borderBottom: 'none' }}>
       <div className="settings-section-header">
         <div>
-          <h2 className="settings-section-title">Post-Processing <InfoTip text="Controls how downloaded files are renamed and organised after download completes. Variables like $Series and $Year are replaced with actual metadata." /></h2>
+          <h2 className="settings-section-title">
+            Post-Processing{' '}
+            <InfoTip text="Controls how downloaded files are renamed and organised after download completes. Variables like $Series and $Year are replaced with actual metadata." />
+          </h2>
           <p className="settings-section-sub">File naming, folder structure, and automation settings.</p>
         </div>
-        <button
-          className="adm-btn adm-btn-primary a-noshrink"
-          onClick={save}
-          disabled={saving}
-          style={{ opacity: saving ? 0.6 : 1 }}>
-          {saved ? <><CheckIcon /> Saved</> : saving ? 'Saving…' : 'Save Changes'}
+        <button className="adm-btn adm-btn-primary a-noshrink" onClick={save} disabled={saving} style={{ opacity: saving ? 0.6 : 1 }}>
+          {saved ? (
+            <>
+              <CheckIcon /> Saved
+            </>
+          ) : saving ? (
+            'Saving…'
+          ) : (
+            'Save Changes'
+          )}
         </button>
       </div>
 
       <div className="settings-two-col">
         <div className="settings-card">
-          <div className="settings-card-title">File Naming <InfoTip text="Templates for how files and folders are named after download. Variables: $Series (series name), $Issue (zero-padded number), $Year (start year), $Title (issue title)." /></div>
+          <div className="settings-card-title">
+            File Naming{' '}
+            <InfoTip text="Templates for how files and folders are named after download. Variables: $Series (series name), $Issue (zero-padded number), $Year (start year), $Title (issue title)." />
+          </div>
           {field('file_format', 'File Format', 'text', 'Variables: $Series $Issue $Year $Title')}
           {field('folder_format', 'Folder Format', 'text', 'Variables: $Series $Year')}
-          {compact && <div className="library-name-example"><small>Example · Secret Wars #1</small><code>{namingExample(settings.folder_format)} / {namingExample(settings.file_format)}.cbz</code></div>}
+          {compact && (
+            <div className="library-name-example">
+              <small>Example · Secret Wars #1</small>
+              <code>
+                {namingExample(settings.folder_format)} / {namingExample(settings.file_format)}.cbz
+              </code>
+            </div>
+          )}
         </div>
         <div className="settings-card">
-          <div className="settings-card-title">Automation <InfoTip text="Controls how often Omnibus checks Comic Vine for new issues on monitored series. Lower values mean more frequent checks but more API usage." /></div>
+          <div className="settings-card-title">
+            Automation{' '}
+            <InfoTip text="Controls how often Omnibus checks Comic Vine for new issues on monitored series. Lower values mean more frequent checks but more API usage." />
+          </div>
           {field('cv_poll_interval_days', 'CV Poll Interval', 'number', 'Days between Comic Vine checks for new issues')}
         </div>
 
-        {!compact && <div className="settings-card">
-          <div className="settings-card-title">Inventory Report <InfoTip text="Exports a flat list of monitored series, events, and Top Shelf canon runs grouped by publisher. Useful for feeding to an AI to identify gaps — 'what major X-Men runs am I missing?' etc." position="right" /></div>
-          <p className="form-hint a-mt-0 a-mb-12">
-            Download a flat list of everything tracked in Omnibus, grouped by publisher.
-            Designed to paste into an AI chat for gap analysis.
-          </p>
-          <div className="a-flex a-gap-10">
-            <InventoryDownloadBtn format="md"  label="↓ Download Markdown" />
-            <InventoryDownloadBtn format="json" label="↓ Download JSON" />
+        {!compact && (
+          <div className="settings-card">
+            <div className="settings-card-title">
+              Inventory Report{' '}
+              <InfoTip
+                text="Exports a flat list of monitored series, events, and Top Shelf canon runs grouped by publisher. Useful for feeding to an AI to identify gaps — 'what major X-Men runs am I missing?' etc."
+                position="right"
+              />
+            </div>
+            <p className="form-hint a-mt-0 a-mb-12">
+              Download a flat list of everything tracked in Omnibus, grouped by publisher. Designed to paste into an AI chat for gap
+              analysis.
+            </p>
+            <div className="a-flex a-gap-10">
+              <InventoryDownloadBtn format="md" label="↓ Download Markdown" />
+              <InventoryDownloadBtn format="json" label="↓ Download JSON" />
+            </div>
           </div>
-        </div>}
+        )}
       </div>
     </section>
   );
@@ -998,12 +1306,22 @@ export function LogsSection() {
         <div className="a-flex a-gap-8 a-ai-c a-noshrink">
           <button
             onClick={() => setPaused(p => !p)}
-            className="a-ptr a-fs-12" style={{ padding: '6px 14px', borderRadius: 5, border: '1px solid var(--adm-g4)', background: paused ? 'color-mix(in srgb, var(--om-base) 90%, white)' : 'transparent', color: paused ? 'var(--td-yellow)' : 'color-mix(in srgb, var(--om-text) 55%, var(--om-base))' }}>
+            className="a-ptr a-fs-12"
+            style={{
+              padding: '6px 14px',
+              borderRadius: 5,
+              border: '1px solid var(--adm-g4)',
+              background: paused ? 'color-mix(in srgb, var(--om-base) 90%, white)' : 'transparent',
+              color: paused ? 'var(--td-yellow)' : 'color-mix(in srgb, var(--om-text) 55%, var(--om-base))',
+            }}
+          >
             {paused ? '▶ Resume' : '⏸ Pause'}
           </button>
           <button
             onClick={() => setEntries([])}
-            className="a-faint a-ptr a-fs-12" style={{ padding: '6px 14px', borderRadius: 5, border: '1px solid var(--adm-g4)', background: 'transparent' }}>
+            className="a-faint a-ptr a-fs-12"
+            style={{ padding: '6px 14px', borderRadius: 5, border: '1px solid var(--adm-g4)', background: 'transparent' }}
+          >
             Clear
           </button>
         </div>
@@ -1012,31 +1330,76 @@ export function LogsSection() {
       {/* Toolbar */}
       <div className="a-flex a-gap-8 a-mb-10 a-wrap a-ai-c">
         <input
-          value={search} onChange={e => setSearch(e.target.value)}
+          value={search}
+          onChange={e => setSearch(e.target.value)}
           placeholder="Filter by category or message…"
-          className="a-grow a-text2 a-fs-12" style={{ minWidth: 180, padding: '5px 10px', background: 'var(--adm-g0)', border: '1px solid var(--adm-g3)', borderRadius: 5 }}
+          className="a-grow a-text2 a-fs-12"
+          style={{ minWidth: 180, padding: '5px 10px', background: 'var(--adm-g0)', border: '1px solid var(--adm-g3)', borderRadius: 5 }}
         />
-        {['all','error','warn','info','debug'].map(l => (
-          <button key={l} onClick={() => setFilter(l)} className="a-fs-11 a-ptr" style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid', borderColor: filter === l ? (LOG_LEVEL_COLORS[l] || 'var(--td-yellow)') : 'color-mix(in srgb, var(--om-base) 90%, white)', background: filter === l ? `${LOG_LEVEL_COLORS[l] || 'var(--td-yellow)'}22` : 'transparent', color: filter === l ? (LOG_LEVEL_COLORS[l] || 'var(--td-yellow)') : 'color-mix(in srgb, var(--om-text) 30%, var(--om-base))' }}>{l}</button>
+        {['all', 'error', 'warn', 'info', 'debug'].map(l => (
+          <button
+            key={l}
+            onClick={() => setFilter(l)}
+            className="a-fs-11 a-ptr"
+            style={{
+              padding: '4px 10px',
+              borderRadius: 4,
+              border: '1px solid',
+              borderColor: filter === l ? LOG_LEVEL_COLORS[l] || 'var(--td-yellow)' : 'color-mix(in srgb, var(--om-base) 90%, white)',
+              background: filter === l ? `${LOG_LEVEL_COLORS[l] || 'var(--td-yellow)'}22` : 'transparent',
+              color: filter === l ? LOG_LEVEL_COLORS[l] || 'var(--td-yellow)' : 'color-mix(in srgb, var(--om-text) 30%, var(--om-base))',
+            }}
+          >
+            {l}
+          </button>
         ))}
         <span className="a-dim a-fs-11 a-ml-auto">{displayed.length} entries</span>
       </div>
 
       {/* Log output */}
-      <div className="a-mono a-fs-11" style={{ background: 'var(--adm-g0)', border: '1px solid var(--adm-g1)', borderRadius: 6, height: 480, overflowY: 'auto' }}>
+      <div
+        className="a-mono a-fs-11"
+        style={{ background: 'var(--adm-g0)', border: '1px solid var(--adm-g1)', borderRadius: 6, height: 480, overflowY: 'auto' }}
+      >
         {displayed.length === 0 && (
-          <div className="a-dim a-ta-c" style={{ padding: 20 }}>No log entries yet — events will appear here in real-time.</div>
+          <div className="a-dim a-ta-c" style={{ padding: 20 }}>
+            No log entries yet — events will appear here in real-time.
+          </div>
         )}
         {displayed.map((entry, i) => (
-          <div key={i} className="a-flex a-gap-10" style={{ padding: '3px 12px', borderBottom: '1px solid var(--adm-g1)', background: entry.level === 'error' ? 'color-mix(in srgb, color-mix(in srgb, var(--om-base) 90%, black) 27%, transparent)' : 'transparent' }}>
-            <span className="a-dim a-noshrink" style={{ minWidth: 170 }}>{entry.ts}</span>
-            <span className="a-noshrink" style={{ color: LOG_LEVEL_COLORS[entry.level] || 'color-mix(in srgb, var(--om-text) 55%, var(--om-base))', minWidth: 50, fontWeight: entry.level === 'error' || entry.level === 'warn' ? 700 : 400 }}>
+          <div
+            key={i}
+            className="a-flex a-gap-10"
+            style={{
+              padding: '3px 12px',
+              borderBottom: '1px solid var(--adm-g1)',
+              background:
+                entry.level === 'error'
+                  ? 'color-mix(in srgb, color-mix(in srgb, var(--om-base) 90%, black) 27%, transparent)'
+                  : 'transparent',
+            }}
+          >
+            <span className="a-dim a-noshrink" style={{ minWidth: 170 }}>
+              {entry.ts}
+            </span>
+            <span
+              className="a-noshrink"
+              style={{
+                color: LOG_LEVEL_COLORS[entry.level] || 'color-mix(in srgb, var(--om-text) 55%, var(--om-base))',
+                minWidth: 50,
+                fontWeight: entry.level === 'error' || entry.level === 'warn' ? 700 : 400,
+              }}
+            >
               {entry.level?.toUpperCase()}
             </span>
-            <span className="a-noshrink" style={{ color: '#5a8a6a', minWidth: 100 }}>[{entry.category}]</span>
+            <span className="a-noshrink" style={{ color: '#5a8a6a', minWidth: 100 }}>
+              [{entry.category}]
+            </span>
             <span className="a-text2 a-grow a-breakword">
               {entry.message}
-              {entry.data && <span className="a-faint a-ml-6">{typeof entry.data === 'string' ? entry.data : JSON.stringify(entry.data)}</span>}
+              {entry.data && (
+                <span className="a-faint a-ml-6">{typeof entry.data === 'string' ? entry.data : JSON.stringify(entry.data)}</span>
+              )}
             </span>
           </div>
         ))}
@@ -1083,7 +1446,11 @@ export function PublisherSection() {
 
   const addEra = async (pubId, name, startYear, endYear, folder = null) => {
     if (!name.trim()) return;
-    await fetch(`/api/publishers/${pubId}/eras`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, start_year: startYear || null, end_year: endYear || null, folder }) });
+    await fetch(`/api/publishers/${pubId}/eras`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, start_year: startYear || null, end_year: endYear || null, folder }),
+    });
     load(); flash('Era added');
   };
 
@@ -1130,28 +1497,51 @@ export function PublisherSection() {
     <section className="settings-section" style={{ borderBottom: 'none' }}>
       <div className="settings-section-header">
         <div>
-          <h2 className="settings-section-title">Publishers & Eras <InfoTip text="Configure publisher era definitions used by the metadata enricher and the directory suggestion system when adding monitored series. Each publisher can have era year ranges, imprint folder mappings, and folders to skip." /></h2>
+          <h2 className="settings-section-title">
+            Publishers & Eras{' '}
+            <InfoTip text="Configure publisher era definitions used by the metadata enricher and the directory suggestion system when adding monitored series. Each publisher can have era year ranges, imprint folder mappings, and folders to skip." />
+          </h2>
           <p className="settings-section-sub">
-            Configure publisher era definitions for metadata enrichment. Eras are detected by year range (primary).
-            Enable folder detection per publisher if your folder structure encodes era names.
+            Configure publisher era definitions for metadata enrichment. Eras are detected by year range (primary). Enable folder detection
+            per publisher if your folder structure encodes era names.
           </p>
         </div>
-        <button onClick={() => setAdding(a => !a)} className="a-ptr a-fw6 a-fs-12" style={{ padding: '7px 14px', background: 'var(--td-yellow)', color: 'var(--adm-g1)', border: 'none', borderRadius: 6 }}>
+        <button
+          onClick={() => setAdding(a => !a)}
+          className="a-ptr a-fw6 a-fs-12"
+          style={{ padding: '7px 14px', background: 'var(--td-yellow)', color: 'var(--adm-g1)', border: 'none', borderRadius: 6 }}
+        >
           + Add Publisher
         </button>
       </div>
 
-      {msg && <div className="a-mb-12 a-ok a-fs-12" style={{ padding: '7px 12px', background: 'rgba(100,180,100,0.12)', borderRadius: 5 }}>{msg}</div>}
-
-      {adding && (
-        <div className="a-flex a-gap-8 a-mb-16 a-ai-c">
-          <input style={{ ...is, flex: 1 }} placeholder="Publisher name (e.g. DC Comics)" value={newPubName} onChange={e => setNewPubName(e.target.value)} onKeyDown={e => e.key === 'Enter' && addPublisher()} />
-          <button style={btn()} onClick={addPublisher}>Add</button>
-          <button style={btn('color-mix(in srgb, var(--om-text) 55%, var(--om-base))')} onClick={() => setAdding(false)}>Cancel</button>
+      {msg && (
+        <div className="a-mb-12 a-ok a-fs-12" style={{ padding: '7px 12px', background: 'rgba(100,180,100,0.12)', borderRadius: 5 }}>
+          {msg}
         </div>
       )}
 
-      {loading ? <div className="a-faint a-fs-13">Loading…</div> : (
+      {adding && (
+        <div className="a-flex a-gap-8 a-mb-16 a-ai-c">
+          <input
+            style={{ ...is, flex: 1 }}
+            placeholder="Publisher name (e.g. DC Comics)"
+            value={newPubName}
+            onChange={e => setNewPubName(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && addPublisher()}
+          />
+          <button style={btn()} onClick={addPublisher}>
+            Add
+          </button>
+          <button style={btn('color-mix(in srgb, var(--om-text) 55%, var(--om-base))')} onClick={() => setAdding(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="a-faint a-fs-13">Loading…</div>
+      ) : (
         <div className="a-flex a-col a-gap-12">
           {publishers.length === 0 && <div className="a-faint a-fs-13">No publishers configured. Add one to enable era detection.</div>}
           {publishers.map(pub => {
@@ -1159,14 +1549,33 @@ export function PublisherSection() {
             return (
               <div key={pub.id} style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
                 {/* Publisher header */}
-                <div className="a-flex a-ai-c a-gap-12 a-ptr" style={{ padding: '12px 16px' }} onClick={() => setExpanded(e => ({ ...e, [pub.id]: !open }))}>
+                <div
+                  className="a-flex a-ai-c a-gap-12 a-ptr"
+                  style={{ padding: '12px 16px' }}
+                  onClick={() => setExpanded(e => ({ ...e, [pub.id]: !open }))}
+                >
                   <span className="a-fs-15 a-fw6 a-text a-grow">{pub.publisher}</span>
-                  <span className="a-fs-11 a-faint">{pub.eras.length} eras · {pub.imprints.length} imprints</span>
+                  <span className="a-fs-11 a-faint">
+                    {pub.eras.length} eras · {pub.imprints.length} imprints
+                  </span>
                   <label className="a-flex a-ai-c a-gap-6 a-fs-11 a-muted a-ptr" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={pub.use_folder_detection} onChange={() => toggleFolder(pub)} />
-                    Folder detection <InfoTip text="When enabled, era is matched by looking for the era's folder name in the series path. When disabled, era is determined by the series start year matching a year range. Folder detection fires first; year ranges are used as fallback." position="left" width={260} />
+                    Folder detection{' '}
+                    <InfoTip
+                      text="When enabled, era is matched by looking for the era's folder name in the series path. When disabled, era is determined by the series start year matching a year range. Folder detection fires first; year ranges are used as fallback."
+                      position="left"
+                      width={260}
+                    />
                   </label>
-                  <button style={btn('#c06060')} onClick={e => { e.stopPropagation(); deletePublisher(pub.id, pub.publisher); }}>Delete</button>
+                  <button
+                    style={btn('#c06060')}
+                    onClick={e => {
+                      e.stopPropagation();
+                      deletePublisher(pub.id, pub.publisher);
+                    }}
+                  >
+                    Delete
+                  </button>
                   <span className="a-faint a-fs-12">{open ? '▲' : '▼'}</span>
                 </div>
 
@@ -1263,20 +1672,45 @@ function ImprintEditor({ pub, onAddImprint, onDeleteImprint }) {
   const is = { padding: '4px 7px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 4, color: 'var(--om-text)', fontSize: 12 };
   return (
     <div className="a-mb-16">
-      <div className="a-fs-11 a-upper a-accent a-mb-8" style={{ letterSpacing: '0.1em' }}>Imprints (folder pattern → imprint name)</div>
+      <div className="a-fs-11 a-upper a-accent a-mb-8" style={{ letterSpacing: '0.1em' }}>
+        Imprints (folder pattern → imprint name)
+      </div>
       {pub.imprints.length === 0 && <div className="a-fs-12 a-faint a-mb-8">No imprints defined.</div>}
       {pub.imprints.map(imp => (
         <div key={imp.id} className="a-flex a-ai-c a-gap-8 a-mb-6">
           <span className="a-fs-12 a-muted a-mono">{imp.pattern}</span>
           <span className="a-fs-12 a-text2">→ {imp.name}</span>
-          <button className="a-err a-ptr a-fs-10 a-ml-auto" style={{ padding: '2px 8px', background: 'transparent', border: '1px solid #c0606044', borderRadius: 3 }} onClick={() => onDeleteImprint(pub.id, imp.id)}>✕</button>
+          <button
+            className="a-err a-ptr a-fs-10 a-ml-auto"
+            style={{ padding: '2px 8px', background: 'transparent', border: '1px solid #c0606044', borderRadius: 3 }}
+            onClick={() => onDeleteImprint(pub.id, imp.id)}
+          >
+            ✕
+          </button>
         </div>
       ))}
       <div className="a-flex a-gap-6 a-mt-8">
-        <input style={{ ...is, flex: 1 }} placeholder="Folder pattern (e.g. Black Label)" value={pattern} onChange={e => setPattern(e.target.value)} />
+        <input
+          style={{ ...is, flex: 1 }}
+          placeholder="Folder pattern (e.g. Black Label)"
+          value={pattern}
+          onChange={e => setPattern(e.target.value)}
+        />
         <input style={{ ...is, flex: 1 }} placeholder="Imprint name" value={name} onChange={e => setName(e.target.value)} />
-        <button className="a-accent a-ptr a-fs-11" style={{ padding: '4px 10px', background: 'transparent', border: '1px solid color-mix(in srgb, var(--td-yellow) 27%, transparent)', borderRadius: 4 }}
-          onClick={() => { onAddImprint(pub.id, pattern, name); setPattern(''); setName(''); }}>
+        <button
+          className="a-accent a-ptr a-fs-11"
+          style={{
+            padding: '4px 10px',
+            background: 'transparent',
+            border: '1px solid color-mix(in srgb, var(--td-yellow) 27%, transparent)',
+            borderRadius: 4,
+          }}
+          onClick={() => {
+            onAddImprint(pub.id, pattern, name);
+            setPattern('');
+            setName('');
+          }}
+        >
           Add
         </button>
       </div>
@@ -1289,18 +1723,42 @@ function SkipPatternEditor({ pub, onAdd, onDelete }) {
   const is = { padding: '4px 7px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 4, color: 'var(--om-text)', fontSize: 12 };
   return (
     <div>
-      <div className="a-fs-11 a-upper a-accent a-mb-8" style={{ letterSpacing: '0.1em' }}>Skip Patterns (folders to exclude from enrichment)</div>
+      <div className="a-fs-11 a-upper a-accent a-mb-8" style={{ letterSpacing: '0.1em' }}>
+        Skip Patterns (folders to exclude from enrichment)
+      </div>
       {pub.skip_patterns.length === 0 && <div className="a-fs-12 a-faint a-mb-8">No skip patterns defined.</div>}
-      {pub.skip_patterns.map((p) => (
+      {pub.skip_patterns.map(p => (
         <div key={p.id} className="a-flex a-ai-c a-gap-8 a-mb-6">
           <span className="a-fs-12 a-muted a-mono a-grow">{p.pattern}</span>
-          <button className="a-err a-ptr a-fs-10" style={{ padding: '2px 8px', background: 'transparent', border: '1px solid #c0606044', borderRadius: 3 }} onClick={() => onDelete(pub.id, p.id)}>✕</button>
+          <button
+            className="a-err a-ptr a-fs-10"
+            style={{ padding: '2px 8px', background: 'transparent', border: '1px solid #c0606044', borderRadius: 3 }}
+            onClick={() => onDelete(pub.id, p.id)}
+          >
+            ✕
+          </button>
         </div>
       ))}
       <div className="a-flex a-gap-6 a-mt-8">
-        <input style={{ ...is, flex: 1 }} placeholder="Pattern to skip (e.g. Events and Crossovers)" value={pattern} onChange={e => setPattern(e.target.value)} />
-        <button className="a-accent a-ptr a-fs-11" style={{ padding: '4px 10px', background: 'transparent', border: '1px solid color-mix(in srgb, var(--td-yellow) 27%, transparent)', borderRadius: 4 }}
-          onClick={() => { onAdd(pub.id, pattern); setPattern(''); }}>
+        <input
+          style={{ ...is, flex: 1 }}
+          placeholder="Pattern to skip (e.g. Events and Crossovers)"
+          value={pattern}
+          onChange={e => setPattern(e.target.value)}
+        />
+        <button
+          className="a-accent a-ptr a-fs-11"
+          style={{
+            padding: '4px 10px',
+            background: 'transparent',
+            border: '1px solid color-mix(in srgb, var(--td-yellow) 27%, transparent)',
+            borderRadius: 4,
+          }}
+          onClick={() => {
+            onAdd(pub.id, pattern);
+            setPattern('');
+          }}
+        >
           Add
         </button>
       </div>
@@ -1354,28 +1812,40 @@ export function WeeklySection() {
         <div>
           <h2 className="settings-section-title">Weekly Releases</h2>
           <p className="settings-section-sub">
-            Publishers excluded here are hidden from the weekly releases tab entirely.
-            Useful for filtering out foreign reprint publishers (Panini), digital platforms (Webtoon),
-            or any other noisy source that causes false matches.
+            Publishers excluded here are hidden from the weekly releases tab entirely. Useful for filtering out foreign reprint publishers
+            (Panini), digital platforms (Webtoon), or any other noisy source that causes false matches.
           </p>
         </div>
-        {saved && <span className="a-fs-12 a-accent" style={{ alignSelf: 'flex-start', paddingTop: 6 }}>&#10003; Saved</span>}
+        {saved && (
+          <span className="a-fs-12 a-accent" style={{ alignSelf: 'flex-start', paddingTop: 6 }}>
+            &#10003; Saved
+          </span>
+        )}
       </div>
       <div style={{ padding: '0 4px' }}>
         <div className="a-fs-12 a-muted a-mb-10">
-          Each entry is a case-insensitive substring match against the publisher name.
-          E.g. "Panini" blocks "Panini Comics", "Panini Deutschland", etc.
+          Each entry is a case-insensitive substring match against the publisher name. E.g. "Panini" blocks "Panini Comics", "Panini
+          Deutschland", etc.
         </div>
         <div className="a-flex a-wrap a-gap-8 a-mb-12">
           {excluded.map(pub => (
-            <span key={pub} className="a-iflex a-ai-c a-gap-6 a-fs-12 a-text" style={{ background: 'var(--adm-g2)', border: '1px solid var(--adm-g4)', borderRadius: 20, padding: '4px 10px 4px 12px' }}>
+            <span
+              key={pub}
+              className="a-iflex a-ai-c a-gap-6 a-fs-12 a-text"
+              style={{ background: 'var(--adm-g2)', border: '1px solid var(--adm-g4)', borderRadius: 20, padding: '4px 10px 4px 12px' }}
+            >
               {pub}
-              <button onClick={() => remove(pub)} className="a-ptr a-faint a-fs-13" style={{ background: 'none', border: 'none', lineHeight: 1, padding: 0 }} title="Remove">×</button>
+              <button
+                onClick={() => remove(pub)}
+                className="a-ptr a-faint a-fs-13"
+                style={{ background: 'none', border: 'none', lineHeight: 1, padding: 0 }}
+                title="Remove"
+              >
+                ×
+              </button>
             </span>
           ))}
-          {excluded.length === 0 && (
-            <span className="a-fs-12 a-faint a-italic">No publishers excluded</span>
-          )}
+          {excluded.length === 0 && <span className="a-fs-12 a-faint a-italic">No publishers excluded</span>}
         </div>
         <div className="a-flex a-gap-8 a-ai-c">
           <input
@@ -1383,13 +1853,24 @@ export function WeeklySection() {
             onChange={e => setNewPub(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && add()}
             placeholder="Publisher name or substring…"
-            className="a-text a-fs-13" style={{ background: 'var(--adm-g2)', border: '1px solid var(--adm-g4)', borderRadius: 6, padding: '7px 12px', width: 260 }}
+            className="a-text a-fs-13"
+            style={{ background: 'var(--adm-g2)', border: '1px solid var(--adm-g4)', borderRadius: 6, padding: '7px 12px', width: 260 }}
           />
           <button
             onClick={add}
             disabled={!newPub.trim() || saving}
-            className="a-fs-13 a-ptr a-fw6" style={{ background: 'var(--td-yellow)', border: 'none', borderRadius: 6, color: 'var(--adm-g0)', padding: '7px 16px', opacity: !newPub.trim() || saving ? 0.5 : 1 }}
-          >Add</button>
+            className="a-fs-13 a-ptr a-fw6"
+            style={{
+              background: 'var(--td-yellow)',
+              border: 'none',
+              borderRadius: 6,
+              color: 'var(--adm-g0)',
+              padding: '7px 16px',
+              opacity: !newPub.trim() || saving ? 0.5 : 1,
+            }}
+          >
+            Add
+          </button>
         </div>
       </div>
     </section>
@@ -1425,15 +1906,36 @@ export function AccessControlSection() {
     <div className="a-flex a-ai-s a-jc-b a-gap-16" style={{ padding: '12px 0', borderBottom: '1px solid var(--adm-g2)' }}>
       <div>
         <div className="a-fs-13 a-text a-fw5 a-mb-2">{label}</div>
-        {hint && <div className="a-fs-12 a-faint" style={{ lineHeight: 1.5 }}>{hint}</div>}
+        {hint && (
+          <div className="a-fs-12 a-faint" style={{ lineHeight: 1.5 }}>
+            {hint}
+          </div>
+        )}
       </div>
       <button
         onClick={() => toggle(settingKey)}
-        className="a-noshrink a-ptr a-rel" style={{ width: 40, height: 22, borderRadius: 11, border: 'none', background: settings[settingKey] === 'true' ? 'var(--td-yellow)' : 'color-mix(in srgb, var(--om-base) 90%, white)', transition: 'background 0.2s' }}>
-        <span style={{
-          position: 'absolute', top: 3, left: settings[settingKey] === 'true' ? 20 : 3,
-          width: 16, height: 16, borderRadius: '50%', background: 'var(--om-text)', transition: 'left 0.2s',
-        }} />
+        className="a-noshrink a-ptr a-rel"
+        style={{
+          width: 40,
+          height: 22,
+          borderRadius: 11,
+          border: 'none',
+          background: settings[settingKey] === 'true' ? 'var(--td-yellow)' : 'color-mix(in srgb, var(--om-base) 90%, white)',
+          transition: 'background 0.2s',
+        }}
+      >
+        <span
+          style={{
+            position: 'absolute',
+            top: 3,
+            left: settings[settingKey] === 'true' ? 20 : 3,
+            width: 16,
+            height: 16,
+            borderRadius: '50%',
+            background: 'var(--om-text)',
+            transition: 'left 0.2s',
+          }}
+        />
       </button>
     </div>
   );
@@ -1550,12 +2052,55 @@ export default function SettingsPage() {
         <p className="admin-groups-note">
           Manage folders, scans and metadata in <Link to="/library">Library</Link>.
         </p>
-        {group('folders', 'Folders', 'The folders on your drive for comics, downloads, books and audiobooks (no .env needed)', <StorageSection />)}
-        {group('connections', 'Connections', 'Metadata and download services · connection tests · Comic Vine usage', <><ConnectionsSection compact /><CvUsagePanel /></>)}
-        {group('ai', 'AI & Comic Book Guy', 'Provider keys, model choices, assistant behaviour and usage', <AiModelsSettings compact><details className="ai-disclosure"><summary><strong>Comic Book Guy</strong><span>Assistant, limits, avatar &amp; usage</span></summary><AssistantSettings compact /></details></AiModelsSettings>)}
-        {group('people', 'People', 'Users, access control and single sign-on', <><UsersSection /><AccessControlSection /><OIDCSection /></>)}
+        {group(
+          'folders',
+          'Folders',
+          'The folders on your drive for comics, downloads, books and audiobooks (no .env needed)',
+          <StorageSection />
+        )}
+        {group(
+          'connections',
+          'Connections',
+          'Metadata and download services · connection tests · Comic Vine usage',
+          <>
+            <ConnectionsSection compact />
+            <CvUsagePanel />
+          </>
+        )}
+        {group(
+          'ai',
+          'AI & Comic Book Guy',
+          'Provider keys, model choices, assistant behaviour and usage',
+          <AiModelsSettings compact>
+            <details className="ai-disclosure">
+              <summary>
+                <strong>Comic Book Guy</strong>
+                <span>Assistant, limits, avatar &amp; usage</span>
+              </summary>
+              <AssistantSettings compact />
+            </details>
+          </AiModelsSettings>
+        )}
+        {group(
+          'people',
+          'People',
+          'Users, access control and single sign-on',
+          <>
+            <UsersSection />
+            <AccessControlSection />
+            <OIDCSection />
+          </>
+        )}
         {group('backups', 'Backups', 'Nightly database backups, a second copy, restore · API key encryption', <BackupsSection />)}
-        {group('system', 'System', 'Restart and live logs', <><RestartSection /><LogsSection /></>)}
+        {group(
+          'system',
+          'System',
+          'Restart and live logs',
+          <>
+            <RestartSection />
+            <LogsSection />
+          </>
+        )}
       </div>
       <SettingsStyles />
     </div>

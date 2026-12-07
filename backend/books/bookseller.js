@@ -98,7 +98,10 @@ function createBookseller(deps) {
   const byLine = id => q.authors.all(id).map(a => a.name).join(', ');
   const year = b => Number(b.first_published || b.year) || null;
   const bookLine = b => `"${b.title}"${byLine(b.id) ? ` by ${byLine(b.id)}` : ''}${year(b) ? ` (${year(b)})` : ''} [book_id ${b.id}]`;
-  const stateOf = (userId, id) => { const r = reading && userId ? reading.get(String(userId), id) : null; return !r ? null : r.finished ? 'finished' : r.fraction > 0 ? `${Math.round(r.fraction * 100)}% read` : null; };
+  const stateOf = (userId, id) => {
+    const r = reading && userId ? reading.get(String(userId), id) : null;
+    return !r ? null : r.finished ? 'finished' : r.fraction > 0 ? `${Math.round(r.fraction * 100)}% read` : null;
+  };
 
   // The reader's book club (club.js, 2026-12-05): its book and next meeting; on the club page, the pool too.
   function clubLine(userId, onPage) {
@@ -108,8 +111,15 @@ function createBookseller(deps) {
       const book = e => (e ? `"${e.title}"${e.book?.id ? ` [book_id ${e.book.id}]` : ' (not in the library yet)'}` : null);
       const parts = [c.current ? `reading ${book(c.current)}` : 'no book chosen yet', c.next ? `next up ${book(c.next)}` : null,
         c.meeting ? `next meeting ${new Date(c.meeting.startsAt).toUTCString()}` : 'no meeting set'].filter(Boolean);
-      return `\nCLUB: the reader is in the book club "${clean(c.name, 80)}": ${parts.join('; ')}.`
-        + (onPage && c.pool.length ? ` In the pool (nominated, not yet chosen): ${c.pool.slice(0, 30).map(p => `"${p.title}"${p.by ? ` by ${p.by}` : ''}${p.book_id ? ` [book_id ${p.book_id}]` : ''}`).join('; ')}.` : '');
+      return (
+        `\nCLUB: the reader is in the book club "${clean(c.name, 80)}": ${parts.join('; ')}.` +
+        (onPage && c.pool.length
+          ? ` In the pool (nominated, not yet chosen): ${c.pool
+              .slice(0, 30)
+              .map(p => `"${p.title}"${p.by ? ` by ${p.by}` : ''}${p.book_id ? ` [book_id ${p.book_id}]` : ''}`)
+              .join('; ')}.`
+          : '')
+      );
     } catch (e) { logger?.warn?.('books-assistant', 'Club line failed', { error: e.message }); return ''; }
   }
   function pageLine(ctx = {}, userId) {
@@ -124,12 +134,21 @@ function createBookseller(deps) {
         if (s) {
           const list = q.seriesBooks.all(s.id);
           const done = list.filter(b => stateOf(userId, b.id) === 'finished').length;
-          return `PAGE: the reader has a series page open: "${s.name}" [series_id ${s.id}], ${list.length} book${list.length === 1 ? '' : 's'} in the library${done ? `, ${done} finished by the reader` : ''}: ${list.slice(0, 25).map(b => `${b.position ? `#${b.position} ` : ''}"${b.title}" [book_id ${b.id}]`).join('; ')}.`;
+          return `PAGE: the reader has a series page open: "${s.name}" [series_id ${s.id}], ${list.length} book${list.length === 1 ? '' : 's'} in the library${done ? `, ${done} finished by the reader` : ''}: ${list
+            .slice(0, 25)
+            .map(b => `${b.position ? `#${b.position} ` : ''}"${b.title}" [book_id ${b.id}]`)
+            .join('; ')}.`;
         }
       }
       if (page === 'author' && ctx.authorId) {
         const p = q.person.get(String(ctx.authorId));
-        if (p) { const list = q.personBooks.all(p.id); return `PAGE: the reader has an author page open: ${p.name} [author_id ${p.id}], ${list.length} book${list.length === 1 ? '' : 's'} in the library: ${list.slice(0, 25).map(b => `"${b.title}" [book_id ${b.id}]`).join('; ')}.`; }
+        if (p) {
+          const list = q.personBooks.all(p.id);
+          return `PAGE: the reader has an author page open: ${p.name} [author_id ${p.id}], ${list.length} book${list.length === 1 ? '' : 's'} in the library: ${list
+            .slice(0, 25)
+            .map(b => `"${b.title}" [book_id ${b.id}]`)
+            .join('; ')}.`;
+        }
       }
       if (page === 'shelf' && ctx.shelfId) {
         const s = q.shelf.get(String(ctx.shelfId));
@@ -168,7 +187,12 @@ function createBookseller(deps) {
     return `PAGE: the reader is on ${names[page] || 'a Books page'}.${ctx.q ? ` They searched for "${clean(ctx.q, 80)}".` : ''}`;
   }
   // Where a listener is: "chapter "Chapter 12" (12 of 40), 3:02:11 of 14:20:05 (21%)" (the player's context, 2026-12-06).
-  const hms = s => { s = Math.max(0, Math.floor(Number(s) || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`; };
+  const hms = s => {
+    s = Math.max(0, Math.floor(Number(s) || 0));
+    const h = Math.floor(s / 3600),
+      m = Math.floor((s % 3600) / 60);
+    return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`;
+  };
   function listenWhere(ctx) {
     const n = Number(ctx.listenChapterIndex ?? ctx.chapterIndex), m = Number(ctx.listenChapterCount ?? ctx.chapterCount), pos = Number(ctx.listenPosition), len = Number(ctx.listenDuration);
     const title = clean(ctx.listenChapter ?? ctx.chapter, 80);
@@ -190,53 +214,195 @@ function createBookseller(deps) {
 
   // ── Tools ──
   const TOOL_DEFS = [
-    { name: 'library_search', description: 'Find books, series and authors in the library by title, name or words ("dune herbert", "mistborn").',
-      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } } },
-    { name: 'library_browse', description: 'The library\'s own books by kind: genre or subject ("Historical Fiction", "Mystery", "History"), period ("Ancient", "Medieval", "19th century"), place ("Rome", "Japan"), tag ("Classics", "War", "cozy") and/or words in the title or description ("Rome emperor"). Every field optional; give what the question names. Unread books first. With no match, lists the genres and periods the library has. Use it for every "something like…", genre, period, place or subject question.',
-      input_schema: { type: 'object', additionalProperties: false, properties: { genre: { type: 'string' }, period: { type: 'string' }, place: { type: 'string' }, tag: { type: 'string' }, words: { type: 'string' }, unread_only: { type: 'boolean' } } } },
-    { name: 'library_like', description: 'Books in the library most like one library book: the same genre, period, place and tags, and the same author. For "something like <a book the library has>".',
-      input_schema: { type: 'object', additionalProperties: false, required: ['book_id'], properties: { book_id: { type: 'string' } } } },
-    { name: 'book_details', description: 'One library book: series and number, length and reading time, awards, adaptations, description (no spoilers in it beyond the blurb) and the reader\'s progress.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['book_id'], properties: { book_id: { type: 'string' } } } },
-    { name: 'series_books', description: 'A library series in order: every book the library has, its number and year, and what the reader has read.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['series_id'], properties: { series_id: { type: 'string' } } } },
-    { name: 'reading_history', description: 'The reader\'s reading: in progress, recently finished (with authors and genres), and their Nightstand. Only for questions about the reader.',
-      input_schema: { type: 'object', additionalProperties: false, properties: {} } },
-    { name: 'top_shelf', description: 'The library\'s own award winners and books adapted to screen (books the reader has, or the household has).',
-      input_schema: { type: 'object', additionalProperties: false, properties: {} } },
-    { name: 'discover_search', description: 'Books the library does NOT have that Omnibus knows: prize winners, books on screen, New York Times number ones since 1950, Hardcover\'s most read, free classics. Search by title, author, mood or genre ("cozy", "space opera"); "mood:dark" or "genre:horror" for that field only. Returns keys for picks.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } } },
-    { name: 'find_book', description: 'One book by title and author, wherever it is: in the library (a book_id for refs) or not (a key for picks, with a cover and blurb when found). Use it for a book you want to recommend that the library may not have.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['title'], properties: { title: { type: 'string' }, author: { type: 'string' } } } },
-    { name: 'downloads_status', description: 'Read only: the series and authors the library\'s downloader follows (with their follow_id), and the books it has on Wanted. You never start a download; the reader does, from a pick\'s card.',
-      input_schema: { type: 'object', additionalProperties: false, properties: {} } },
-    { name: 'followed_books', description: 'Read only: the book list of one followed series or author, as its card on the Downloads page shows it: every book listed (number, title, release date) and its state (in the library, on Wanted, upcoming, missing, or set aside as an extra with the reason). By follow_id, or by name.',
-      input_schema: { type: 'object', additionalProperties: false, properties: { follow_id: { type: 'string' }, name: { type: 'string' } } } },
+    {
+      name: 'library_search',
+      description: 'Find books, series and authors in the library by title, name or words ("dune herbert", "mistborn").',
+      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } },
+    },
+    {
+      name: 'library_browse',
+      description:
+        'The library\'s own books by kind: genre or subject ("Historical Fiction", "Mystery", "History"), period ("Ancient", "Medieval", "19th century"), place ("Rome", "Japan"), tag ("Classics", "War", "cozy") and/or words in the title or description ("Rome emperor"). Every field optional; give what the question names. Unread books first. With no match, lists the genres and periods the library has. Use it for every "something like…", genre, period, place or subject question.',
+      input_schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          genre: { type: 'string' },
+          period: { type: 'string' },
+          place: { type: 'string' },
+          tag: { type: 'string' },
+          words: { type: 'string' },
+          unread_only: { type: 'boolean' },
+        },
+      },
+    },
+    {
+      name: 'library_like',
+      description:
+        'Books in the library most like one library book: the same genre, period, place and tags, and the same author. For "something like <a book the library has>".',
+      input_schema: { type: 'object', additionalProperties: false, required: ['book_id'], properties: { book_id: { type: 'string' } } },
+    },
+    {
+      name: 'book_details',
+      description:
+        "One library book: series and number, length and reading time, awards, adaptations, description (no spoilers in it beyond the blurb) and the reader's progress.",
+      input_schema: { type: 'object', additionalProperties: false, required: ['book_id'], properties: { book_id: { type: 'string' } } },
+    },
+    {
+      name: 'series_books',
+      description: 'A library series in order: every book the library has, its number and year, and what the reader has read.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['series_id'], properties: { series_id: { type: 'string' } } },
+    },
+    {
+      name: 'reading_history',
+      description:
+        "The reader's reading: in progress, recently finished (with authors and genres), and their Nightstand. Only for questions about the reader.",
+      input_schema: { type: 'object', additionalProperties: false, properties: {} },
+    },
+    {
+      name: 'top_shelf',
+      description: "The library's own award winners and books adapted to screen (books the reader has, or the household has).",
+      input_schema: { type: 'object', additionalProperties: false, properties: {} },
+    },
+    {
+      name: 'discover_search',
+      description:
+        'Books the library does NOT have that Omnibus knows: prize winners, books on screen, New York Times number ones since 1950, Hardcover\'s most read, free classics. Search by title, author, mood or genre ("cozy", "space opera"); "mood:dark" or "genre:horror" for that field only. Returns keys for picks.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } },
+    },
+    {
+      name: 'find_book',
+      description:
+        'One book by title and author, wherever it is: in the library (a book_id for refs) or not (a key for picks, with a cover and blurb when found). Use it for a book you want to recommend that the library may not have.',
+      input_schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title'],
+        properties: { title: { type: 'string' }, author: { type: 'string' } },
+      },
+    },
+    {
+      name: 'downloads_status',
+      description:
+        "Read only: the series and authors the library's downloader follows (with their follow_id), and the books it has on Wanted. You never start a download; the reader does, from a pick's card.",
+      input_schema: { type: 'object', additionalProperties: false, properties: {} },
+    },
+    {
+      name: 'followed_books',
+      description:
+        'Read only: the book list of one followed series or author, as its card on the Downloads page shows it: every book listed (number, title, release date) and its state (in the library, on Wanted, upcoming, missing, or set aside as an extra with the reason). By follow_id, or by name.',
+      input_schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { follow_id: { type: 'string' }, name: { type: 'string' } },
+      },
+    },
   ];
   const STORY_TOOLS = [
-    { name: 'story_so_far', description: 'The story so far of a library book, from the book\'s own text: notes on each part the reader has passed and the last pages before their place. In the reader it defaults to the open book and stops at the reader\'s place; for another book (an earlier one in a series) it stops at the reader\'s saved place, or covers the whole book when they finished it. The first time for a book it is slow (notes are written once).',
-      input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' }, whole: { type: 'boolean', description: 'The whole book: only when the reader asked for all of a book they have not finished in Omnibus.' } } } },
-    { name: 'passages', description: 'Where a name or a phrase appears in the part of a book the reader has read: how often, and the first and latest mentions with the text around them. In the reader it defaults to the open book.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string', description: 'A name ("Mrs Danvers") or a few exact words.' }, book_id: { type: 'string' } } } },
-    { name: 'story_detail', description: 'One earlier chapter of a book in detail (story_so_far gives far stretches only as summaries): the notes on that chapter, up to the reader\'s place. By its number or name as the contents give it ("4", "Prologue"), or a span ("3-5"). In the reader or player it defaults to the open book.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['chapter'], properties: { chapter: { type: 'string' }, book_id: { type: 'string' } } } },
-    { name: 'my_notes', description: 'The reader\'s own notes on a book: the audiobook player\'s notepad, and their ebook highlights, notes and bookmarks (with chapter and place). Only when the reader asks about their notes, highlights or bookmarks.',
-      input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' } } } },
+    {
+      name: 'story_so_far',
+      description:
+        "The story so far of a library book, from the book's own text: notes on each part the reader has passed and the last pages before their place. In the reader it defaults to the open book and stops at the reader's place; for another book (an earlier one in a series) it stops at the reader's saved place, or covers the whole book when they finished it. The first time for a book it is slow (notes are written once).",
+      input_schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          book_id: { type: 'string' },
+          whole: {
+            type: 'boolean',
+            description: 'The whole book: only when the reader asked for all of a book they have not finished in Omnibus.',
+          },
+        },
+      },
+    },
+    {
+      name: 'passages',
+      description:
+        'Where a name or a phrase appears in the part of a book the reader has read: how often, and the first and latest mentions with the text around them. In the reader it defaults to the open book.',
+      input_schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['query'],
+        properties: { query: { type: 'string', description: 'A name ("Mrs Danvers") or a few exact words.' }, book_id: { type: 'string' } },
+      },
+    },
+    {
+      name: 'story_detail',
+      description:
+        'One earlier chapter of a book in detail (story_so_far gives far stretches only as summaries): the notes on that chapter, up to the reader\'s place. By its number or name as the contents give it ("4", "Prologue"), or a span ("3-5"). In the reader or player it defaults to the open book.',
+      input_schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['chapter'],
+        properties: { chapter: { type: 'string' }, book_id: { type: 'string' } },
+      },
+    },
+    {
+      name: 'my_notes',
+      description:
+        "The reader's own notes on a book: the audiobook player's notepad, and their ebook highlights, notes and bookmarks (with chapter and place). Only when the reader asks about their notes, highlights or bookmarks.",
+      input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' } } },
+    },
   ];
   const WEB_LOOKUP = { name: 'web_lookup', description: 'Ask the web ONE plain, self-contained question (name the book, author or series) and get short notes. At most once per question, only when the library, the tools and your memory cannot answer.',
     input_schema: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } } };
   const HAND_OFF = { name: 'hand_off', description: 'Pass the question to Long Answers: a whole author or series explained, a detailed comparison, a reading path across many books.',
     input_schema: { type: 'object', additionalProperties: false, required: ['reason'], properties: { reason: { type: 'string' } } } };
-  const RESPOND = { name: 'respond', description: 'Your final answer to the reader. Always end with this.',
-    input_schema: { type: 'object', additionalProperties: false, required: ['answer', 'follow_ups'], properties: {
-      answer: { type: 'string', description: 'The answer, in character, as plain prose (no ids, keys, links or headings).' },
-      follow_ups: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Two or three short follow-up questions the reader might tap next, in the reader\'s words (under 10 words each), specific to what you just said: deeper on the person, the history, the story behind it, related stories. Shown as buttons under your answer. Never a spoiler in them. Empty after a how-to tour, a list you built, or when nothing natural follows.' },
-      refs: { type: 'array', maxItems: 12, description: 'Library items named in the answer, from the tools or the PAGE line.', items: { type: 'object', additionalProperties: false, required: ['type', 'id'],
-        properties: { type: { type: 'string', enum: ['book', 'series', 'author'] }, id: { type: 'string' } } } },
-      picks: { type: 'array', maxItems: 6, description: 'Keys of books the library does not have that you recommend (from discover_search or find_book), in the order you mention them.', items: { type: 'string' } },
-      shelf: { type: 'object', additionalProperties: false, required: ['name', 'books'], description: 'Only when the reader asks for a shelf (or a list of books to keep): the shelf you propose. The app shows it with a Save button.',
-        properties: { name: { type: 'string' }, description: { type: 'string' }, books: { type: 'array', maxItems: 40, description: 'In shelf order: a library book as {"book_id"}, a book the library lacks as {"key"} (a key from discover_search or find_book).',
-          items: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' }, key: { type: 'string' } } } } } } } } };
+  const RESPOND = {
+    name: 'respond',
+    description: 'Your final answer to the reader. Always end with this.',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['answer', 'follow_ups'],
+      properties: {
+        answer: { type: 'string', description: 'The answer, in character, as plain prose (no ids, keys, links or headings).' },
+        follow_ups: {
+          type: 'array',
+          maxItems: 3,
+          items: { type: 'string' },
+          description:
+            "Two or three short follow-up questions the reader might tap next, in the reader's words (under 10 words each), specific to what you just said: deeper on the person, the history, the story behind it, related stories. Shown as buttons under your answer. Never a spoiler in them. Empty after a how-to tour, a list you built, or when nothing natural follows.",
+        },
+        refs: {
+          type: 'array',
+          maxItems: 12,
+          description: 'Library items named in the answer, from the tools or the PAGE line.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['type', 'id'],
+            properties: { type: { type: 'string', enum: ['book', 'series', 'author'] }, id: { type: 'string' } },
+          },
+        },
+        picks: {
+          type: 'array',
+          maxItems: 6,
+          description:
+            'Keys of books the library does not have that you recommend (from discover_search or find_book), in the order you mention them.',
+          items: { type: 'string' },
+        },
+        shelf: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'books'],
+          description:
+            'Only when the reader asks for a shelf (or a list of books to keep): the shelf you propose. The app shows it with a Save button.',
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            books: {
+              type: 'array',
+              maxItems: 40,
+              description:
+                'In shelf order: a library book as {"book_id"}, a book the library lacks as {"key"} (a key from discover_search or find_book).',
+              items: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' }, key: { type: 'string' } } },
+            },
+          },
+        },
+      },
+    },
+  };
 
   // ── The library by kind (2026-12-05, user: "Roman historical fiction" missed I, Claudius, which the library has) ──
   // The classifier's genre, period, place and tags (book_class), the books' own genres and tags, and their descriptions.
@@ -265,8 +431,21 @@ function createBookseller(deps) {
       return true;
     }).sort(unreadFirst(st));
     if (!rows.length) {
-      const all = kindRows(), count = f => { const m = new Map(); for (const r of all) for (const v of f(kindOf(r))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([v, n]) => `${v} (${n})`); };
-      return { total: 0, note: 'No library book matches all of that. Try fewer fields, or the genres and periods the library uses:', genres: count(k => k.genres.slice(0, 1)), periods: count(k => [k.period]) };
+      const all = kindRows(),
+        count = f => {
+          const m = new Map();
+          for (const r of all) for (const v of f(kindOf(r))) if (v) m.set(v, (m.get(v) || 0) + 1);
+          return [...m]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 30)
+            .map(([v, n]) => `${v} (${n})`);
+        };
+      return {
+        total: 0,
+        note: 'No library book matches all of that. Try fewer fields, or the genres and periods the library uses:',
+        genres: count(k => k.genres.slice(0, 1)),
+        periods: count(k => [k.period]),
+      };
     }
     return { total: rows.length, books: rows.slice(0, 20).map(r => shown(r, st)), note: rows.length > 20 ? 'The first 20 (unread first). Narrow it with more fields.' : undefined };
   }
@@ -284,7 +463,11 @@ function createBookseller(deps) {
       if (q.authors.all(r.id).some(a => authors.has(a.id))) { score += 1; why.push('same author'); }
       return { r, score, why };
     }).filter(x => x.score >= 3).sort((x, y) => y.score - x.score || unreadFirst(st)(x.r, y.r)).slice(0, 12);
-    return { like: shown(base, st), books: scored.map(x => shown(x.r, st, { shared: x.why.join(', ') })), note: scored.length ? undefined : 'Nothing in the library shares its genre and period; try library_browse with other words.' };
+    return {
+      like: shown(base, st),
+      books: scored.map(x => shown(x.r, st, { shared: x.why.join(', ') })),
+      note: scored.length ? undefined : 'Nothing in the library shares its genre and period; try library_browse with other words.',
+    };
   }
 
   function runTool(name, input, st) {
@@ -300,27 +483,74 @@ function createBookseller(deps) {
       const c = L.sees(db, input.book_id) ? cards.card(String(input.book_id), userId) : null;
       if (!c) return { error: 'No such book in the library.' };
       const b = q.book.get(c.id);
-      return { book_id: c.id, title: c.title, authors: c.authors, year: year(b), kind: b?.kind || undefined, series: c.series ? { series_id: c.series.id, name: c.series.name, number: c.series.position } : null,
-        length: c.minutes ? `${c.words ? `${c.words.toLocaleString()} words, ` : c.pages ? `${c.pages} pages, ` : ''}about ${Math.round(c.minutes / 60 * 10) / 10} hours to read${c.estimate === 'pages' ? ' (estimated from pages)' : ''}` : null,
-        description: synopsisOf(c.synopsis, 1500), awards: c.awards.list.map(a => `${a.name}, ${a.year}${a.result === 'won' ? '' : ` (${a.result})`}`), awards_total: c.awards.total,
+      return {
+        book_id: c.id,
+        title: c.title,
+        authors: c.authors,
+        year: year(b),
+        kind: b?.kind || undefined,
+        series: c.series ? { series_id: c.series.id, name: c.series.name, number: c.series.position } : null,
+        length: c.minutes
+          ? `${c.words ? `${c.words.toLocaleString()} words, ` : c.pages ? `${c.pages} pages, ` : ''}about ${Math.round((c.minutes / 60) * 10) / 10} hours to read${c.estimate === 'pages' ? ' (estimated from pages)' : ''}`
+          : null,
+        description: synopsisOf(c.synopsis, 1500),
+        awards: c.awards.list.map(a => `${a.name}, ${a.year}${a.result === 'won' ? '' : ` (${a.result})`}`),
+        awards_total: c.awards.total,
         adaptations: c.adaptations.list.map(a => `${a.kind === 'tv' ? 'TV series' : 'Film'}: ${a.title}${a.year ? ` (${a.year})` : ''}`),
-        reader: c.progress ? (c.progress.finished ? 'finished' : `${Math.round(c.progress.fraction * 100)}% read${c.progress.minutesLeft ? `, about ${Math.round(c.progress.minutesLeft / 6) / 10} hours left` : ''}`) : 'not started' };
+        reader: c.progress
+          ? c.progress.finished
+            ? 'finished'
+            : `${Math.round(c.progress.fraction * 100)}% read${c.progress.minutesLeft ? `, about ${Math.round(c.progress.minutesLeft / 6) / 10} hours left` : ''}`
+          : 'not started',
+      };
     }
     if (name === 'series_books') {
       const s = q.series.get(String(input.series_id));
       if (!s) return { error: 'No such series in the library.' };
-      return { series_id: s.id, name: s.name, books: q.seriesBooks.all(s.id).filter(b => L.sees(db, b.id)).map(b => ({ book_id: b.id, number: b.position || undefined, title: b.title, year: year(b) || undefined, reader: stateOf(userId, b.id) || undefined })),
-        note: 'Only the books the library has; numbers may skip where it lacks one.' };
+      return {
+        series_id: s.id,
+        name: s.name,
+        books: q.seriesBooks
+          .all(s.id)
+          .filter(b => L.sees(db, b.id))
+          .map(b => ({
+            book_id: b.id,
+            number: b.position || undefined,
+            title: b.title,
+            year: year(b) || undefined,
+            reader: stateOf(userId, b.id) || undefined,
+          })),
+        note: 'Only the books the library has; numbers may skip where it lacks one.',
+      };
     }
     if (name === 'reading_history') {
       if (!reading) return { note: 'No reading recorded.' };
       const rows = db.prepare('SELECT book_id, fraction, finished, updated_at, finished_at FROM book_progress WHERE user_id = ? ORDER BY COALESCE(finished_at, updated_at) DESC LIMIT 60').all(String(userId || ''));
-      const view = r => { const b = q.book.get(r.book_id); if (!b) return null; let genres = []; try { genres = JSON.parse(db.prepare('SELECT genres FROM books WHERE id = ?').get(b.id)?.genres || '[]').slice(0, 4); } catch { /* none */ }
-        return { book_id: b.id, title: b.title, authors: byLine(b.id) || undefined, genres: genres.length ? genres : undefined }; };
+      const view = r => {
+        const b = q.book.get(r.book_id);
+        if (!b) return null;
+        let genres = [];
+        try {
+          genres = JSON.parse(db.prepare('SELECT genres FROM books WHERE id = ?').get(b.id)?.genres || '[]').slice(0, 4);
+        } catch {
+          /* none */
+        }
+        return { book_id: b.id, title: b.title, authors: byLine(b.id) || undefined, genres: genres.length ? genres : undefined };
+      };
       const nightstand = (() => { try {
         const s = db.prepare("SELECT id FROM book_shelves WHERE owner_id = ? AND kind = 'nightstand'").get(String(userId || ''));
-        return s ? db.prepare('SELECT item_type, item_id, label FROM book_shelf_items WHERE shelf_id = ? AND item_type IN (\'book\', \'series\') ORDER BY position, added_at LIMIT 20').all(s.id)
-          .map(i => (i.item_type === 'book' ? { book_id: i.item_id, title: q.book.get(i.item_id)?.title || i.label } : { series_id: i.item_id, series: q.series.get(i.item_id)?.name || i.label })) : [];
+        return s
+          ? db
+              .prepare(
+                "SELECT item_type, item_id, label FROM book_shelf_items WHERE shelf_id = ? AND item_type IN ('book', 'series') ORDER BY position, added_at LIMIT 20"
+              )
+              .all(s.id)
+              .map(i =>
+                i.item_type === 'book'
+                  ? { book_id: i.item_id, title: q.book.get(i.item_id)?.title || i.label }
+                  : { series_id: i.item_id, series: q.series.get(i.item_id)?.name || i.label }
+              )
+          : [];
       } catch { return []; } })();
       return { reading: rows.filter(r => !r.finished && r.fraction > 0).slice(0, 8).map(r => ({ ...view(r), progress: `${Math.round(r.fraction * 100)}%` })).filter(x => x.book_id),
         finished: rows.filter(r => r.finished).slice(0, 30).map(view).filter(Boolean), nightstand,
@@ -329,10 +559,30 @@ function createBookseller(deps) {
     if (name === 'top_shelf') {
       if (!topShelf) return { note: 'The Top Shelf is not available.' };
       const p = topShelf.page(L.scoped(null), userId);
-      const entry = e => (e.type === 'book' ? { book_id: e.book.id, title: e.title, author: e.author?.name, awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}${a.result === 'won' ? '' : ' (shortlist)'}`), reader: e.book.finished ? 'finished' : undefined }
-        : { series_id: e.series.id, series: e.title, author: e.author?.name, awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}`) });
-      return { groups: p.groups.map(g => ({ group: g.label, books: g.entries.slice(0, 12).map(entry) })),
-        on_screen: (p.adapted?.entries || []).slice(0, 15).map(e => ({ ...entry(e), screen: e.adaptation ? `${e.adaptation.kind === 'tv' ? 'TV' : 'Film'} ${e.adaptation.year || ''}`.trim() : undefined })) };
+      const entry = e =>
+        e.type === 'book'
+          ? {
+              book_id: e.book.id,
+              title: e.title,
+              author: e.author?.name,
+              awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}${a.result === 'won' ? '' : ' (shortlist)'}`),
+              reader: e.book.finished ? 'finished' : undefined,
+            }
+          : {
+              series_id: e.series.id,
+              series: e.title,
+              author: e.author?.name,
+              awards: e.awards.slice(0, 3).map(a => `${a.short} ${a.year}`),
+            };
+      return {
+        groups: p.groups.map(g => ({ group: g.label, books: g.entries.slice(0, 12).map(entry) })),
+        on_screen: (p.adapted?.entries || [])
+          .slice(0, 15)
+          .map(e => ({
+            ...entry(e),
+            screen: e.adaptation ? `${e.adaptation.kind === 'tv' ? 'TV' : 'Film'} ${e.adaptation.year || ''}`.trim() : undefined,
+          })),
+      };
     }
     if (name === 'discover_search') {
       if (!discover) return { note: 'Discover is not available.' };
@@ -369,8 +619,18 @@ function createBookseller(deps) {
     let members = [];
     try { members = monitor.membersOf(f.id); } catch (e) { return { note: `The list could not be read: ${e.message}` }; }
     const state = m => (m.owned ? 'in the library' : m.status ? `on Wanted (${m.status})` : m.upcoming ? 'upcoming' : 'missing');
-    const books = members.map(m => ({ number: m.position ?? undefined, title: m.title, authors: (m.authors || []).map(a => (typeof a === 'string' ? a : a?.name)).filter(Boolean).join(', ') || undefined,
-      released: m.released || undefined, state: m.extra ? `set aside as an extra: ${m.extra}` : state(m), book_id: m.owned && typeof m.owned === 'string' ? m.owned : undefined }));
+    const books = members.map(m => ({
+      number: m.position ?? undefined,
+      title: m.title,
+      authors:
+        (m.authors || [])
+          .map(a => (typeof a === 'string' ? a : a?.name))
+          .filter(Boolean)
+          .join(', ') || undefined,
+      released: m.released || undefined,
+      state: m.extra ? `set aside as an extra: ${m.extra}` : state(m),
+      book_id: m.owned && typeof m.owned === 'string' ? m.owned : undefined,
+    }));
     const count = k => books.filter(b => b.state.startsWith(k)).length;
     return { follow_id: f.id, name: f.name, kind: f.kind, wants_future_books: !!f.future, listed: books.length,
       summary: { in_library: count('in the library'), on_wanted: count('on Wanted'), upcoming: count('upcoming'), missing: count('missing'), extras: count('set aside') },
@@ -378,9 +638,25 @@ function createBookseller(deps) {
   }
 
   // A book not in the library, as the reader's card shows it (Discover's item shape), and as the model sees it.
-  const pickOf = i => ({ key: i.key, title: i.title, authors: i.authors || [], year: i.year || null, cover: i.cover || null, blurb: i.blurb || null, link: i.link || null, linkSource: i.linkSource || null,
-    awards: i.awards || undefined, adaptations: i.adaptations || undefined, weeks: i.weeks || undefined, kind: i.kind || undefined, readers: i.readers || undefined, free: i.free || undefined,
-    series: i.series || undefined, genres: i.genres || [], moods: i.moods || [] });
+  const pickOf = i => ({
+    key: i.key,
+    title: i.title,
+    authors: i.authors || [],
+    year: i.year || null,
+    cover: i.cover || null,
+    blurb: i.blurb || null,
+    link: i.link || null,
+    linkSource: i.linkSource || null,
+    awards: i.awards || undefined,
+    adaptations: i.adaptations || undefined,
+    weeks: i.weeks || undefined,
+    kind: i.kind || undefined,
+    readers: i.readers || undefined,
+    free: i.free || undefined,
+    series: i.series || undefined,
+    genres: i.genres || [],
+    moods: i.moods || [],
+  });
   const describePick = i => ({ key: i.key, title: i.title, authors: (i.authors || []).join(', '), year: i.year || undefined,
     why: [i.awards?.length ? i.awards.slice(0, 2).map(a => `${a.short} ${a.year}${a.result === 'shortlisted' ? ' (shortlist)' : ''}`).join(', ') : null,
       i.adaptations?.length ? `${i.adaptations[0].kind === 'tv' ? 'TV series' : 'film'} ${i.adaptations[0].year || ''}`.trim() : null,
@@ -407,7 +683,13 @@ function createBookseller(deps) {
   function placeFor(id, input, st) {
     const ctx = st.context || {};
     const n = v => (Number.isFinite(Number(v)) ? Number(v) : undefined);
-    if (ctx.page === 'reader' && ctx.bookId === id) return { format: ctx.format || undefined, pageText: ctx.pageText || undefined, fraction: Number(ctx.fraction) || 0, chapter: ctx.chapter ? { label: ctx.chapter } : undefined };
+    if (ctx.page === 'reader' && ctx.bookId === id)
+      return {
+        format: ctx.format || undefined,
+        pageText: ctx.pageText || undefined,
+        fraction: Number(ctx.fraction) || 0,
+        chapter: ctx.chapter ? { label: ctx.chapter } : undefined,
+      };
     const live = ctx.listenBookId === id ? ctx : ctx.page === 'listen' && ctx.bookId === id ? ctx : null;
     if (live && n(live.listenDuration) > 0) {
       const chapter = live.listenChapter ? { label: live.listenChapter, within: n(live.listenWithin) ?? 0 } : undefined;
@@ -430,9 +712,18 @@ function createBookseller(deps) {
     const user = String(st.userId || '');
     let pad = ''; try { pad = db.prepare('SELECT text FROM book_listen_notes WHERE user_id = ? AND book_id = ?').get(user, id)?.text || ''; } catch { /* none */ }
     let marks = []; try { marks = db.prepare('SELECT kind, text, note, chapter, fraction FROM book_annotations WHERE user_id = ? AND book_id = ? ORDER BY fraction, created_at LIMIT 80').all(user, id); } catch { /* none */ }
-    return { book: b.title, notepad: pad ? clean(pad, 6000) : undefined,
-      marks: marks.map(m => ({ kind: m.kind, chapter: m.chapter || undefined, at: m.fraction != null ? `${Math.round(m.fraction * 100)}%` : undefined, text: m.text ? clean(m.text, 400) : undefined, note: m.note ? clean(m.note, 600) : undefined })),
-      note: !pad && !marks.length ? 'The reader has no notes, highlights or bookmarks in this book.' : undefined };
+    return {
+      book: b.title,
+      notepad: pad ? clean(pad, 6000) : undefined,
+      marks: marks.map(m => ({
+        kind: m.kind,
+        chapter: m.chapter || undefined,
+        at: m.fraction != null ? `${Math.round(m.fraction * 100)}%` : undefined,
+        text: m.text ? clean(m.text, 400) : undefined,
+        note: m.note ? clean(m.note, 600) : undefined,
+      })),
+      note: !pad && !marks.length ? 'The reader has no notes, highlights or bookmarks in this book.' : undefined,
+    };
   }
 
   async function storyTool(name, input, st) {
@@ -469,7 +760,13 @@ function createBookseller(deps) {
     if (owned) return { in_library: true, book_id: owned.id, title: owned.label, about: owned.sub || undefined, reader: stateOf(st.userId, owned.id) || undefined };
     // Discover's pool, then Hardcover.
     if (discover) {
-      const hit = discover.search(null, st.userId, title, { limit: 20 }).items.find(i => (want.has(titleKey(i.title)) || want.has(titleKey(mainPart(i.title)))) && (!sn || (i.authors || []).some(a => surname(a) === sn)));
+      const hit = discover
+        .search(null, st.userId, title, { limit: 20 })
+        .items.find(
+          i =>
+            (want.has(titleKey(i.title)) || want.has(titleKey(mainPart(i.title)))) &&
+            (!sn || (i.authors || []).some(a => surname(a) === sn))
+        );
       if (hit) { st.picks.set(hit.key, pickOf(hit)); return { in_library: false, ...describePick(hit) }; }
     }
     if (hardcover) {
@@ -662,7 +959,17 @@ function createBookseller(deps) {
       seenRef.add(`${type}:${id}`);
       // The book open in the reader or the player is no link worth showing (2026-12-06).
       if (type === 'book' && ['reader', 'listen'].includes(String(context?.page || '')) && id === String(context?.bookId || '')) continue;
-      refs.push({ type, id, label: type === 'book' ? row.title : row.name, url: type === 'book' ? `/books/book/${encodeURIComponent(id)}` : type === 'series' ? `/books/series/${encodeURIComponent(id)}` : `/books/author/${encodeURIComponent(id)}` });
+      refs.push({
+        type,
+        id,
+        label: type === 'book' ? row.title : row.name,
+        url:
+          type === 'book'
+            ? `/books/book/${encodeURIComponent(id)}`
+            : type === 'series'
+              ? `/books/series/${encodeURIComponent(id)}`
+              : `/books/author/${encodeURIComponent(id)}`,
+      });
     }
     const picks = [...new Set((Array.isArray(final.picks) ? final.picks : []).map(String))].map(k => st.picks.get(k)).filter(Boolean).slice(0, 6);
     // A proposed shelf (round 3): library books that exist, books it lacks only by keys a tool returned; at least two.
@@ -672,20 +979,45 @@ function createBookseller(deps) {
       for (const e of final.shelf.books.slice(0, 40)) {
         if (e?.book_id) {
           const b = q.book.get(String(e.book_id));
-          if (b && !seen.has(`b:${b.id}`)) { seen.add(`b:${b.id}`); entries.push({ type: 'book', id: b.id, title: b.title, authors: q.authors.all(b.id).map(a => a.name), year: year(b) || null, reader: stateOf(userId, b.id) || null }); }
+          if (b && !seen.has(`b:${b.id}`)) {
+            seen.add(`b:${b.id}`);
+            entries.push({
+              type: 'book',
+              id: b.id,
+              title: b.title,
+              authors: q.authors.all(b.id).map(a => a.name),
+              year: year(b) || null,
+              reader: stateOf(userId, b.id) || null,
+            });
+          }
         } else if (e?.key && st.picks.has(String(e.key)) && !seen.has(`k:${e.key}`)) { seen.add(`k:${e.key}`); entries.push({ type: 'wanted', ...st.picks.get(String(e.key)) }); }
       }
       if (entries.length >= 2) shelf = { name: clean(final.shelf.name, 120) || 'A shelf', description: clean(final.shelf.description, 600) || null, entries };
     }
     const answer = strip(final.answer);
     const kind = tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick';
-    logger?.info?.('books-assistant', 'Answered', { route: role, model, kind: tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick', shelf: final.shelf ? 1 : 0, tools: toolLog.join(',') || 'none', refs: refs.length, picks: picks.length, calls: usage.model_calls, web: usage.web_searches + st.lookups });
+    logger?.info?.('books-assistant', 'Answered', {
+      route: role,
+      model,
+      kind: tour || help ? 'books-help' : role === 'long' ? 'books-long' : 'books-quick',
+      shelf: final.shelf ? 1 : 0,
+      tools: toolLog.join(',') || 'none',
+      refs: refs.length,
+      picks: picks.length,
+      calls: usage.model_calls,
+      web: usage.web_searches + st.lookups,
+    });
     if (!tour && source === 'live') rememberPhrases(userId, answer);
     const follow_ups = [...new Set((Array.isArray(final.follow_ups) ? final.follow_ups : []).map(x => clean(x, 90)).filter(x => x.length >= 4))].slice(0, tour ? 0 : 3);
     return { reply: { answer, follow_ups, refs, picks, proposed_shelf: shelf, sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
   }
 
-  const tourKey = (context, admin) => `books-tour|${String(context?.page || '')}|${admin ? 'admin' : 'user'}|${cfg().name}|${crypto.createHash('md5').update(systemPrompt({ name: cfg().name }) + JSON.stringify(PAGE_GUIDES) + APP_GUIDE).digest('hex').slice(0, 10)}`;
+  const tourKey = (context, admin) =>
+    `books-tour|${String(context?.page || '')}|${admin ? 'admin' : 'user'}|${cfg().name}|${crypto
+      .createHash('md5')
+      .update(systemPrompt({ name: cfg().name }) + JSON.stringify(PAGE_GUIDES) + APP_GUIDE)
+      .digest('hex')
+      .slice(0, 10)}`;
 
   // The chat, as the route runs it (the limits, the cached tour, the usage row).
   async function chat({ messages, context, userId, isAdminUser, canDownload }) {
@@ -695,7 +1027,12 @@ function createBookseller(deps) {
     const counts = () => ({ used_today: usedToday(userId), daily_limit: c.dailyLimit, unlimited: !!isAdminUser });
     if (isTour) {
       const hit = db.prepare(`SELECT reply FROM ai_answer_cache WHERE key = ? AND created_at >= datetime('now', ?)`).get(tourKey(context, isAdminUser), `-${TOUR_TTL_DAYS} days`);
-      if (hit) { const r = db.prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-help',1)`).run(userId, today()); return { status: 200, body: { ...JSON.parse(hit.reply), cached: true, usage_id: Number(r.lastInsertRowid), ...counts() } }; }
+      if (hit) {
+        const r = db
+          .prepare(`INSERT INTO ai_usage (user_id, day, model, kind, ok) VALUES (?,?,'cache','books-help',1)`)
+          .run(userId, today());
+        return { status: 200, body: { ...JSON.parse(hit.reply), cached: true, usage_id: Number(r.lastInsertRowid), ...counts() } };
+      }
     }
     // A full recap at the same place in the same book is the same for every reader: kept 30 days (2026-12-06, cost; as
     // Comic Book Guy's recaps). Keyed by the part of the text the reader is in.
@@ -715,8 +1052,16 @@ function createBookseller(deps) {
         return { status: 200, body: { ...JSON.parse(hit.reply), name: c.name, cached: true, usage_id: Number(r.lastInsertRowid), ...counts() } };
       }
     }
-    if (!isAdminUser && c.dailyLimit && usedToday(userId) >= c.dailyLimit) return { status: 429, body: { error: `That is ${c.dailyLimit} questions today. The back room is closed until tomorrow.`, ...counts() } };
-    if (!isAdminUser && c.monthlyCap && monthCost() >= c.monthlyCap) return { status: 429, body: { error: `The month's budget is spent. ${c.name} has locked the back room until the 1st.`, ...counts() } };
+    if (!isAdminUser && c.dailyLimit && usedToday(userId) >= c.dailyLimit)
+      return {
+        status: 429,
+        body: { error: `That is ${c.dailyLimit} questions today. The back room is closed until tomorrow.`, ...counts() },
+      };
+    if (!isAdminUser && c.monthlyCap && monthCost() >= c.monthlyCap)
+      return {
+        status: 429,
+        body: { error: `The month's budget is spent. ${c.name} has locked the back room until the 1st.`, ...counts() },
+      };
     try {
       const out = await run({ label: `${c.name}: ${clean(messages[messages.length - 1].content, 80)}`, userId }, () => converse({ messages, context, userId, isAdminUser, canDownload, tour: isTour }));
       const ins = db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, cache_read, cache_write, model_calls, tool_calls, escalated, web_searches, kind, ok)
@@ -735,7 +1080,25 @@ function createBookseller(deps) {
     }
   }
   const hasAvatar = () => fs.existsSync(AVATAR_FILE);
-  return { cfg, callModel, converse, chat, pageLine, runTool, findBook, storyTool, myNotes, placeFor, recentNote, usedToday, hasAvatar, AVATAR_FILE, setSetting, story, progressOf: userId => story?.progressOf(userId) || null };
+  return {
+    cfg,
+    callModel,
+    converse,
+    chat,
+    pageLine,
+    runTool,
+    findBook,
+    storyTool,
+    myNotes,
+    placeFor,
+    recentNote,
+    usedToday,
+    hasAvatar,
+    AVATAR_FILE,
+    setSetting,
+    story,
+    progressOf: userId => story?.progressOf(userId) || null,
+  };
 }
 
 // His picture as a 256 px square for the round face (2026-12-05): transparent edges trimmed, and a standing figure
@@ -754,21 +1117,52 @@ function registerBookseller({ app, express = require('express'), requireAuth, re
   const admin = req => req.user?.role === 'admin';
   app.get('/api/books-assistant/status', requireAuth, (req, res) => {
     const c = B.cfg();
-    res.json({ enabled: c.enabled, name: c.name, avatar: B.hasAvatar() ? '/api/books-assistant/avatar' : null, used_today: B.usedToday(userOf(req)), daily_limit: c.dailyLimit, unlimited: admin(req), admin: admin(req) });
+    res.json({
+      enabled: c.enabled,
+      name: c.name,
+      avatar: B.hasAvatar() ? '/api/books-assistant/avatar' : null,
+      used_today: B.usedToday(userOf(req)),
+      daily_limit: c.dailyLimit,
+      unlimited: admin(req),
+      admin: admin(req),
+    });
   });
   app.post('/api/books-assistant/chat', requireAuth, async (req, res) => {
     const messages = (Array.isArray(req.body?.messages) ? req.body.messages : [])
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
       .slice(-24)
-      .map(m => ({ role: m.role, content: m.content.slice(0, 8000),
-        refs: m.role === 'assistant' && Array.isArray(m.refs) ? m.refs.slice(0, 12).map(r => ({ type: clean(r?.type, 10), id: clean(r?.id, 80), label: clean(r?.label, 160) })) : undefined,
-        picks: m.role === 'assistant' && Array.isArray(m.picks) ? m.picks.slice(0, 6).map(p => ({ key: clean(p?.key, 200), title: clean(p?.title, 200), authors: Array.isArray(p?.authors) ? p.authors.slice(0, 4).map(a => clean(a, 100)) : [],
-          cover: /^https:\/\//.test(p?.cover || '') ? clean(p.cover, 500) : null, series: p?.series?.name ? { name: clean(p.series.name, 200) } : undefined })) : undefined,
+      .map(m => ({
+        role: m.role,
+        content: m.content.slice(0, 8000),
+        refs:
+          m.role === 'assistant' && Array.isArray(m.refs)
+            ? m.refs.slice(0, 12).map(r => ({ type: clean(r?.type, 10), id: clean(r?.id, 80), label: clean(r?.label, 160) }))
+            : undefined,
+        picks:
+          m.role === 'assistant' && Array.isArray(m.picks)
+            ? m.picks
+                .slice(0, 6)
+                .map(p => ({
+                  key: clean(p?.key, 200),
+                  title: clean(p?.title, 200),
+                  authors: Array.isArray(p?.authors) ? p.authors.slice(0, 4).map(a => clean(a, 100)) : [],
+                  cover: /^https:\/\//.test(p?.cover || '') ? clean(p.cover, 500) : null,
+                  series: p?.series?.name ? { name: clean(p.series.name, 200) } : undefined,
+                }))
+            : undefined,
         // A shelf he proposed: its books as lines ("I, Claudius [book_id x]" or "Imperium (not in the library) [key k]"), so "add two more" works.
-        shelf: m.role === 'assistant' && Array.isArray(m.shelf) ? m.shelf.slice(0, 40).map(x => clean(x, 260)) : undefined }));
+        shelf: m.role === 'assistant' && Array.isArray(m.shelf) ? m.shelf.slice(0, 40).map(x => clean(x, 260)) : undefined,
+      }));
     if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Ask a question.' });
     const LONG = { pageText: 4000, quote: 1500 };
-    const ctx = req.body?.context && typeof req.body.context === 'object' ? Object.fromEntries(Object.entries(req.body.context).slice(0, 24).map(([k, v]) => [clean(k, 30), clean(v, LONG[k] || 200)])) : {};
+    const ctx =
+      req.body?.context && typeof req.body.context === 'object'
+        ? Object.fromEntries(
+            Object.entries(req.body.context)
+              .slice(0, 24)
+              .map(([k, v]) => [clean(k, 30), clean(v, LONG[k] || 200)])
+          )
+        : {};
     const out = await B.chat({ messages, context: ctx, userId: userOf(req), isAdminUser: admin(req), canDownload: canDownload(req) });
     res.status(out.status).json(out.body);
   });

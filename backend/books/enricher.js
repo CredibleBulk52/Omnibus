@@ -134,14 +134,38 @@ function pageHolds(text, field, value) {
   if (!text) return false;
   const T = String(text);
   switch (field) {
-    case 'firstPublished': case 'year': { const y = STD.validYear(value); return !!y && new RegExp(`\\b${y}\\b`).test(T); }
-    case 'isbn': return !!verifiedIsbn(value, T);
-    case 'authors': { const names = Array.isArray(value) ? value : [value]; const k = N.titleKey(T); return names.length > 0 && names.every(n => { const last = N.personKey(n).split(' ').pop(); return last && k.includes(last); }); }
-    case 'language': case 'pages': case 'seriesIndex': return false;
+    case 'firstPublished':
+    case 'year': {
+      const y = STD.validYear(value);
+      return !!y && new RegExp(`\\b${y}\\b`).test(T);
+    }
+    case 'isbn':
+      return !!verifiedIsbn(value, T);
+    case 'authors': {
+      const names = Array.isArray(value) ? value : [value];
+      const k = N.titleKey(T);
+      return (
+        names.length > 0 &&
+        names.every(n => {
+          const last = N.personKey(n).split(' ').pop();
+          return last && k.includes(last);
+        })
+      );
+    }
+    case 'language':
+    case 'pages':
+    case 'seriesIndex':
+      return false;
     // A publisher by its own name: "Editorial Porrúa" in "…-Mexico-Porrua.pdf", "Tor" in "Tor, an imprint of …".
-    case 'publisher': { const k = pubKey(value); return !!k && ` ${N.titleKey(T)} `.includes(` ${k} `); }
+    case 'publisher': {
+      const k = pubKey(value);
+      return !!k && ` ${N.titleKey(T)} `.includes(` ${k} `);
+    }
     // Whole words: "Tor" is not in "history".
-    default: { const v = N.titleKey(value); return !!v && ` ${N.titleKey(T)} `.includes(` ${v} `); }
+    default: {
+      const v = N.titleKey(value);
+      return !!v && ` ${N.titleKey(T)} `.includes(` ${v} `);
+    }
   }
 }
 
@@ -236,11 +260,21 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     }
     return out;
   }
-  const candLine = (c, i, isOwn = () => false) => [`C${i + 1}. ${SRC[c.source] || c.source}${c.sure ? ' (matched)' : ''}${isOwn(c) ? ' (same ISBN: this file\'s edition)' : ''}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
-    (c.authors || []).map(a => a.name).join(', ') || null, c.firstPublished ? `first published ${String(c.firstPublished).slice(0, 10)}` : null,
-    c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null, c.publisher ? `publisher ${c.publisher}` : null, c.language ? `language ${c.language}` : null,
-    c.pages ? `${c.pages} pages` : null, c.series?.length ? `series ${c.series.map(x => `${x.name}${x.position ? ` #${x.position}` : ''}`).join('; ')}` : null,
-    c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null, c.description && !STD.isPlaceholderDescription(c.description) ? `description: "${clip(c.description, 600)}"` : null].filter(Boolean).join(' · ');
+  const candLine = (c, i, isOwn = () => false) =>
+    [
+      `C${i + 1}. ${SRC[c.source] || c.source}${c.sure ? ' (matched)' : ''}${isOwn(c) ? " (same ISBN: this file's edition)" : ''}: "${c.title || '?'}${c.subtitle ? `: ${c.subtitle}` : ''}"`,
+      (c.authors || []).map(a => a.name).join(', ') || null,
+      c.firstPublished ? `first published ${String(c.firstPublished).slice(0, 10)}` : null,
+      c.editionDate ? `edition ${String(c.editionDate).slice(0, 10)}` : null,
+      c.publisher ? `publisher ${c.publisher}` : null,
+      c.language ? `language ${c.language}` : null,
+      c.pages ? `${c.pages} pages` : null,
+      c.series?.length ? `series ${c.series.map(x => `${x.name}${x.position ? ` #${x.position}` : ''}`).join('; ')}` : null,
+      c.isbn13 || c.matchedIsbn ? `ISBN ${c.matchedIsbn || c.isbn13}` : null,
+      c.description && !STD.isPlaceholderDescription(c.description) ? `description: "${clip(c.description, 600)}"` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   function recordBlock(id, b) {
     const f = L.facts(id) || {};
     const s = parse(b.field_sources, {});
@@ -251,9 +285,16 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       `subtitle: ${b.subtitle || '—'}${at('subtitle')}`,
       `authors: ${(f.authors || []).map(a => a.name + (a.role && a.role !== 'author' ? ` (${a.role})` : '')).join('; ') || '—'}${at('authors')}`,
       `series: ${f.series || '—'}${f.series && f.seriesIndex ? ` #${f.seriesIndex}` : ''}${at('series')}`,
-      `firstPublished: ${b.first_published || '—'}${at('firstPublished')}`, `year (this edition): ${b.year || '—'}${at('year')}`,
-      `publisher: ${b.publisher || '—'}${at('publisher')}`, `language: ${b.language || '—'}${at('language')}`, `pages: ${b.pages || '—'}${at('pages')}`,
-      `isbn: ${b.isbn || '—'}${at('isbn')}`, `genres: ${parse(b.genres, []).join(', ') || '—'}`, `tags: ${parse(b.tags, []).join(', ') || '—'}`, `kind: ${b.kind || '—'}`, `audience: ${b.audience || '—'}`,
+      `firstPublished: ${b.first_published || '—'}${at('firstPublished')}`,
+      `year (this edition): ${b.year || '—'}${at('year')}`,
+      `publisher: ${b.publisher || '—'}${at('publisher')}`,
+      `language: ${b.language || '—'}${at('language')}`,
+      `pages: ${b.pages || '—'}${at('pages')}`,
+      `isbn: ${b.isbn || '—'}${at('isbn')}`,
+      `genres: ${parse(b.genres, []).join(', ') || '—'}`,
+      `tags: ${parse(b.tags, []).join(', ') || '—'}`,
+      `kind: ${b.kind || '—'}`,
+      `audience: ${b.audience || '—'}`,
       `description: ${b.description ? `"${clip(b.description, 1200)}"` : '—'}${at('description')}`,
       `files: ${files.join(' · ') || '—'}`,
     ].join('\n');
@@ -293,7 +334,12 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     const out = { changes: [] };
     if (a.pick && typeof a.pick === 'object') out.pick = { candidate: s(a.pick.candidate), confidence: conf(a.pick.confidence), reason: clip(a.pick.reason, 300) };
     if (a.identity && typeof a.identity === 'object' && s(a.identity.title)) {
-      out.identity = { title: s(a.identity.title), subtitle: s(a.identity.subtitle), authors: (Array.isArray(a.identity.authors) ? a.identity.authors : []).map(s).filter(Boolean).slice(0, 6), confidence: conf(a.identity.confidence) };
+      out.identity = {
+        title: s(a.identity.title),
+        subtitle: s(a.identity.subtitle),
+        authors: (Array.isArray(a.identity.authors) ? a.identity.authors : []).map(s).filter(Boolean).slice(0, 6),
+        confidence: conf(a.identity.confidence),
+      };
     }
     for (const c of Array.isArray(a.changes) ? a.changes : []) {
       if (!c || !FIELDS.includes(c.field)) continue;
@@ -427,7 +473,14 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
           const { record, from } = merge(L.facts(id), [{ ...full, match: c.match || {}, sure: true }]);
           await L.apply(id, record, from, { by: 'assistant' });
           markAs('pick');
-        } else if (c && answer.pick.confidence === 'likely') suggestion.pick = { source: c.source, sourceId: c.sourceId, title: c.title, authors: (c.authors || []).map(a => a.name), reason: answer.pick.reason };
+        } else if (c && answer.pick.confidence === 'likely')
+          suggestion.pick = {
+            source: c.source,
+            sourceId: c.sourceId,
+            title: c.title,
+            authors: (c.authors || []).map(a => a.name),
+            reason: answer.pick.reason,
+          };
       }
       // A book known only by a file name: its title page.
       b = row(id);
@@ -435,8 +488,18 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         const idn = answer.identity;
         const same = N.titleKey(idn.title) === N.titleKey(b.title) && (!idn.subtitle || N.titleKey(idn.subtitle) === N.titleKey(b.subtitle));
         if (!same && idn.confidence === 'sure' && pageHolds(`${text} ${fileNames}`, 'title', idn.title)) {
-          await L.apply(id, { title: idn.title, ...(idn.subtitle ? { subtitle: idn.subtitle } : {}), ...(idn.authors.length && pageHolds(text, 'authors', idn.authors) ? { authors: idn.authors.map(name => ({ name, role: 'author' })) } : {}) },
-            {}, { by: 'assistant', keepStatus: true });
+          await L.apply(
+            id,
+            {
+              title: idn.title,
+              ...(idn.subtitle ? { subtitle: idn.subtitle } : {}),
+              ...(idn.authors.length && pageHolds(text, 'authors', idn.authors)
+                ? { authors: idn.authors.map(name => ({ name, role: 'author' })) }
+                : {}),
+            },
+            {},
+            { by: 'assistant', keepStatus: true }
+          );
           markAs('identity');
           // Ask the sources again with the real title.
           try { const r = await L.lookup(id); if (r.status === 'matched') { await L.apply(id, r.record, r.from, { by: 'lookup' }); markAs('lookup'); } } catch { /* keep the identity */ }
@@ -556,25 +619,55 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
         // word the description the book already had: nothing to change, so no line. The rest dropped praise and rejoined
         // the sentences, which moves words: a tidy keeps 70% of its words from the source, not 80%.)
         const same = N.titleKey(d.text) === N.titleKey(b.description);
-        if (d.action === 'clean' && same) { /* already clean: nothing to change */ }
-        else if (d.action === 'clean' && source && overlap(d.text, source) >= TIDY_KEEPS) { rec.description = d.text.slice(0, 3000); markAs('description'); log.push({ field: 'description', status: 'tidied', from: d.from }); }
+        if (d.action === 'clean' && same) {
+          /* already clean: nothing to change */
+        } else if (d.action === 'clean' && source && overlap(d.text, source) >= TIDY_KEEPS) {
+          rec.description = d.text.slice(0, 3000);
+          markAs('description');
+          log.push({ field: 'description', status: 'tidied', from: d.from });
+        }
         // No record has a real description ("Publisher Description" is none, 2026-11-27): one written from the pages,
         // or the book's own blurb taken word for word from them (the AI may call that a tidy).
-        else if (!real(b.description) && !cands.some(c => real(c.description)) && text.length > 400 && (d.action === 'write' || overlap(d.text, text) >= 0.8)) {
-          rec.description = d.text.slice(0, 1500); markAs('description'); log.push({ field: 'description', status: overlap(d.text, text) >= 0.8 ? 'taken from the book\'s pages' : 'written from the pages' });
+        else if (
+          !real(b.description) &&
+          !cands.some(c => real(c.description)) &&
+          text.length > 400 &&
+          (d.action === 'write' || overlap(d.text, text) >= 0.8)
+        ) {
+          rec.description = d.text.slice(0, 1500);
+          markAs('description');
+          log.push({
+            field: 'description',
+            status: overlap(d.text, text) >= 0.8 ? "taken from the book's pages" : 'written from the pages',
+          });
         }
         // Nothing anywhere and no pages to read: written from what the AI knows of the book (user, 2026-11-27: "okay
         // that it falls back to writing a description from memory"), only for a book whose identity is settled.
         // (A "tidy" whose words are in no record is the same thing: the AI wrote it. 2026-11-27, Derecho internacional.)
-        else if (['write', 'clean'].includes(d.action) && !real(b.description) && !cands.some(c => real(c.description)) && ['settled', 'edited'].includes(b.metadata_status) && !unidentified(b)) {
-          rec.description = d.text.slice(0, 1200); markAs('description'); log.push({ field: 'description', status: 'written by the AI from what it knows of the book' });
+        else if (
+          ['write', 'clean'].includes(d.action) &&
+          !real(b.description) &&
+          !cands.some(c => real(c.description)) &&
+          ['settled', 'edited'].includes(b.metadata_status) &&
+          !unidentified(b)
+        ) {
+          rec.description = d.text.slice(0, 1200);
+          markAs('description');
+          log.push({ field: 'description', status: 'written by the AI from what it knows of the book' });
         }
         // A description the review already tidied is not tidied again: no "rejected" line for that (2026-11-27).
         else if (!(d.action === 'clean' && srcOf.description === 'assistant')) {
           const best = source ? overlap(d.text, source) : 0;
-          log.push({ field: 'description', status: 'rejected', why: d.action !== 'clean' ? 'a record already has one (the AI writes one only when none exists), or no pages to read'
-            : best < 0.3 ? 'it matches no record\'s description (likely another book\'s); the current one is kept'
-            : 'it rewrote the description rather than tidying it; the current one is kept' });
+          log.push({
+            field: 'description',
+            status: 'rejected',
+            why:
+              d.action !== 'clean'
+                ? 'a record already has one (the AI writes one only when none exists), or no pages to read'
+                : best < 0.3
+                  ? "it matches no record's description (likely another book's); the current one is kept"
+                  : 'it rewrote the description rather than tidying it; the current one is kept',
+          });
         }
       }
       if (!b.kind && answer.kind && !locked.has('kind')) { rec.kind = answer.kind; markAs('kind'); }
@@ -591,9 +684,24 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
           cost += web.cost;
           const wf = web.found, wrec = {};
           if (wf.firstPublished) { wrec.firstPublished = wf.firstPublished; markAs('firstPublished'); log.push({ field: 'firstPublished', value: wf.firstPublished, status: 'filled from the web' }); }
-          if (wf.series) { wrec.series = wf.series; wrec.seriesIndex = wf.seriesIndex; markAs('series'); log.push({ field: 'series', value: `${wf.series}${wf.seriesIndex ? ` #${wf.seriesIndex}` : ''}`, status: 'filled from the web' }); }
+          if (wf.series) {
+            wrec.series = wf.series;
+            wrec.seriesIndex = wf.seriesIndex;
+            markAs('series');
+            log.push({
+              field: 'series',
+              value: `${wf.series}${wf.seriesIndex ? ` #${wf.seriesIndex}` : ''}`,
+              status: 'filled from the web',
+            });
+          }
           if (Object.keys(wrec).length) await L.apply(id, wrec, Object.fromEntries(Object.keys(wrec).map(k => [k, 'web'])), { by: 'assistant', keepStatus: true });
-          if (wf.coverUrl) { await L.apply(id, { coverUrls: [{ url: wf.coverUrl, source: 'web' }] }, {}, { by: 'assistant', keepStatus: true }); if (row(id).cover_file) { markAs('cover'); log.push({ field: 'cover', status: 'found on the web' }); } }
+          if (wf.coverUrl) {
+            await L.apply(id, { coverUrls: [{ url: wf.coverUrl, source: 'web' }] }, {}, { by: 'assistant', keepStatus: true });
+            if (row(id).cover_file) {
+              markAs('cover');
+              log.push({ field: 'cover', status: 'found on the web' });
+            }
+          }
         } catch (e) { log.push({ field: 'web', status: 'skipped', reason: e.message }); }
       }
       return finish(applied.length ? 'applied' : Object.keys(suggestion).length ? 'suggested' : 'nothing');
@@ -643,7 +751,13 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
     try { await (ai.run ? ai.run({ label: label2, userId }, work) : work()); }
     finally {
       Object.assign(job, { running: false, current: null, finishedAt: new Date().toISOString() });
-      logger?.info?.('books-enricher', `${label2} finished`, { applied: job.applied, suggested: job.suggested, nothing: job.nothing, failed: job.failed, cost: Math.round(job.cost * 10000) / 100 + '¢' });
+      logger?.info?.('books-enricher', `${label2} finished`, {
+        applied: job.applied,
+        suggested: job.suggested,
+        nothing: job.nothing,
+        failed: job.failed,
+        cost: Math.round(job.cost * 10000) / 100 + '¢',
+      });
       // The books it changed are written when writing is on (metadataRoutes.js; 2026-11-27: a whole-library run
       // finished after the lookup run had written, and 294 books' files kept the lookup's record).
       if (afterRun && job.applied) { try { afterRun(job); } catch (e) { logger?.warn?.('books-enricher', 'After the run', e.message); } }
@@ -772,16 +886,58 @@ function createBookEnricher({ db, lookup: L, ai, aiReady = () => false, callCost
       undoable: !!a.snapshot && ['applied', 'accepted'].includes(a.status) && !(a.looked_up_at && a.asked_at && a.looked_up_at > a.asked_at) };
   };
   function runs(limit = 8) {
-    return db.prepare(`SELECT run_id, MIN(asked_at) AS at, COUNT(*) AS books, SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) AS applied, SUM(CASE WHEN status = 'suggested' THEN 1 ELSE 0 END) AS suggested,
+    return db
+      .prepare(
+        `SELECT run_id, MIN(asked_at) AS at, COUNT(*) AS books, SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) AS applied, SUM(CASE WHEN status = 'suggested' THEN 1 ELSE 0 END) AS suggested,
       SUM(CASE WHEN status = 'undone' THEN 1 ELSE 0 END) AS undone, SUM(COALESCE(cost, 0)) AS cost, MAX(kind) AS kind, MAX(reason) AS reason, MAX(job_id) AS job_id
-      FROM book_ai_answers WHERE run_id IS NOT NULL GROUP BY run_id ORDER BY at DESC LIMIT ?`).all(limit)
-      .map(r => ({ runId: r.run_id, at: r.at, books: r.books, applied: r.applied, suggested: r.suggested, undone: r.undone, cost: r.cost, kind: r.kind, reason: r.reason, aiRunId: aiRunOf(r.job_id) }));
+      FROM book_ai_answers WHERE run_id IS NOT NULL GROUP BY run_id ORDER BY at DESC LIMIT ?`
+      )
+      .all(limit)
+      .map(r => ({
+        runId: r.run_id,
+        at: r.at,
+        books: r.books,
+        applied: r.applied,
+        suggested: r.suggested,
+        undone: r.undone,
+        cost: r.cost,
+        kind: r.kind,
+        reason: r.reason,
+        aiRunId: aiRunOf(r.job_id),
+      }));
   }
 
-  return { enrichBook, run, stop, job: () => job, busy, backlog, newImports, undoAnswer, undoRun, accept, dismiss, answersOf, suggestions, runs, perBook,
-    ready: () => !!aiReady(), model: () => { const m = modelFor(TASK); return m ? modelName(m) : null; }, needsOf: id => needsOf(row(id)),
-    web: () => ({ on: webOn(), available: !!webLookup, model: modelFor('web_lookup') ? modelName(modelFor('web_lookup')) : null, gemini: /^gemini:/.test(modelFor('web_lookup') || ''), setting: getSetting('books_enricher_web') }),
-    version: REVIEW_VERSION };
+  return {
+    enrichBook,
+    run,
+    stop,
+    job: () => job,
+    busy,
+    backlog,
+    newImports,
+    undoAnswer,
+    undoRun,
+    accept,
+    dismiss,
+    answersOf,
+    suggestions,
+    runs,
+    perBook,
+    ready: () => !!aiReady(),
+    model: () => {
+      const m = modelFor(TASK);
+      return m ? modelName(m) : null;
+    },
+    needsOf: id => needsOf(row(id)),
+    web: () => ({
+      on: webOn(),
+      available: !!webLookup,
+      model: modelFor('web_lookup') ? modelName(modelFor('web_lookup')) : null,
+      gemini: /^gemini:/.test(modelFor('web_lookup') || ''),
+      setting: getSetting('books_enricher_web'),
+    }),
+    version: REVIEW_VERSION,
+  };
 }
 
 module.exports = { samePublisher, createBookEnricher, parseAnswer, verifiedIsbn, candHolds, pageHolds, overlap, TASK, REVIEW_VERSION };

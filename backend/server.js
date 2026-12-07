@@ -132,7 +132,11 @@ app.use((req, res, next) => {
   next();
 });
 // Event generation and the guide-page test may carry a pasted guide page (up to ~60k characters kept).
-app.use((req, res, next) => (/^\/api\/events\/(generate|guide-page\/test)$|^\/api\/curated\/import$/.test(req.path) ? express.json({ limit: req.path === '/api/curated/import' ? '5mb' : '1mb' }) : express.json())(req, res, next));
+app.use((req, res, next) =>
+  (/^\/api\/events\/(generate|guide-page\/test)$|^\/api\/curated\/import$/.test(req.path)
+    ? express.json({ limit: req.path === '/api/curated/import' ? '5mb' : '1mb' })
+    : express.json())(req, res, next)
+);
 app.use(require('./metadata/requestDiagnostics').metadataRequestDiagnostics({logger:{warn:(...args)=>logger.warn(...args)}}));
 
 // ─── SSE endpoints ────────────────────────────────────────────────
@@ -1025,7 +1029,13 @@ function recordAiCall(e) {
   insertAiCall.run(row);
   if (row.run_id) insertAiRun.run(row.run_id, at - row.ms, e.run.label || null, e.run.userId || null);
   if (row.job_id) upsertAiJob.run({ ...row, failed: row.ok ? 0 : 1 });
-  if (!row.ok) logger.warn('ai', 'AI call failed', { task: aiTaskLabel(row.task), model: aiPrices.displayName(row.model), error: row.error, run: String(row.run_id || row.job_id || '').slice(0, 8) || undefined });
+  if (!row.ok)
+    logger.warn('ai', 'AI call failed', {
+      task: aiTaskLabel(row.task),
+      model: aiPrices.displayName(row.model),
+      error: row.error,
+      run: String(row.run_id || row.job_id || '').slice(0, 8) || undefined,
+    });
   noteAiRun(row, e.run);
 }
 // System log (2026-10-23): one line per finished run (no new call for 60 s) instead of one per call.
@@ -1037,7 +1047,23 @@ function noteAiRun(row, run) {
   const key = row.run_id || row.job_id;
   if (!key) return;
   let r = openAiRuns.get(key);
-  if (!r) openAiRuns.set(key, r = { label: run?.label || null, userId: run?.userId || null, source: row.source, tasks: new Set(), models: new Set(), jobs: new Set(), calls: 0, failed: 0, cost: 0, start: row.at - row.ms, last: row.at });
+  if (!r)
+    openAiRuns.set(
+      key,
+      (r = {
+        label: run?.label || null,
+        userId: run?.userId || null,
+        source: row.source,
+        tasks: new Set(),
+        models: new Set(),
+        jobs: new Set(),
+        calls: 0,
+        failed: 0,
+        cost: 0,
+        start: row.at - row.ms,
+        last: row.at,
+      })
+    );
   r.tasks.add(row.task); r.models.add(row.model); if (row.job_id) r.jobs.add(row.job_id);
   r.calls++; if (!row.ok) r.failed++; r.cost += row.cost || 0; r.last = row.at;
 }
@@ -1089,7 +1115,16 @@ function finishEnricherRun(run) {
     }
   } catch (e) { logger.warn('ai', 'Enricher run not recorded', { error: e.message }); }
 }
-const ai = require('./ai/aiClient').createAiClient({ axios, getAnthropicKey, getOpenAIKey, getGeminiKey, modelFor: id => aiRouting.modelFor(id), pick: id => aiRouting.pick(id), logger, onCall: recordAiCall });
+const ai = require('./ai/aiClient').createAiClient({
+  axios,
+  getAnthropicKey,
+  getOpenAIKey,
+  getGeminiKey,
+  modelFor: id => aiRouting.modelFor(id),
+  pick: id => aiRouting.pick(id),
+  logger,
+  onCall: recordAiCall,
+});
 // Routes that start AI work (2026-11-09, aiInfo.js): their AI calls, including background work
 // they start, are saved with the request's id, which admins get back (ai_request / X-AI-Request)
 // for the ⓘ details. Work started any other way shows in the top-bar AI activity feed.
@@ -2785,7 +2820,12 @@ app.get('/api/admin/untagged-sweep', requireAdmin, (req,res)=>{
 app.post('/api/admin/untagged-sweep/extra-volume', requireAdmin, (req,res)=>res.status(410).json({error:'Folder sweeper controls are retired. Choose the Comic Vine issue for an individual book.'}));
 app.delete('/api/admin/untagged-sweep/extra-volume/:seriesId/:volumeId', requireAdmin, (req,res)=>res.status(410).json({error:'Folder sweeper controls are retired.'}));
 app.post('/api/admin/untagged-sweep/run', requireAdmin, async(req,res)=>{
-  try{const work=cvCtx.run({lane:'background',caller:'library-metadata'},()=>metadataMaintenance.run());await require('./metadata/respondToCheck').respondToCheck({work,res,logger});}catch(e){retagHandlers.errorResponse(res,e);}
+  try {
+    const work = cvCtx.run({ lane: 'background', caller: 'library-metadata' }, () => metadataMaintenance.run());
+    await require('./metadata/respondToCheck').respondToCheck({ work, res, logger });
+  } catch (e) {
+    retagHandlers.errorResponse(res, e);
+  }
 });
 
 // Book thumbnail and thumbnail cache eviction routes: covers.js (2026-11-19).
@@ -3112,7 +3152,12 @@ app.post('/api/series/batch/mark-read', requireAuth, (req, res) => {
 // Series-detail deletion: disk and catalog, serialized with other library work.
 app.delete('/api/series/:id', requireAdmin, libraryAccess.route('write', (req,res)=>{
   try {
-    if(scanner.scanState.running||metadataRuntime.status().length||[...activeDownloads.values()].some(d=>!['completed','failed','cancelled'].includes(d.status)))return res.status(409).json({error:'Finish active library work and downloads before deleting a series.'});
+    if (
+      scanner.scanState.running ||
+      metadataRuntime.status().length ||
+      [...activeDownloads.values()].some(d => !['completed', 'failed', 'cancelled'].includes(d.status))
+    )
+      return res.status(409).json({ error: 'Finish active library work and downloads before deleting a series.' });
     const result=require('./deleteLibrarySeries').deleteSeries(db,req.params.id,req.body?.confirmName);
     for(const id of result.bookIds)evictThumbCache(id);
     jsonMemCache.delete(req.params.id);invalidateSeriesJsonCache(req.params.id);invalidateDirectoryExistsCache(req.params.id);
@@ -3219,8 +3264,18 @@ app.put('/api/read-progress/:bookId', requireAuth, (req, res) => {
       try { readingContexts?.record(userId, bookId, require('./readingContexts').parse(req.body.context), { page: pageNum, completed: completedVal }); }
       catch (e) { logger.warn('progress', 'Reading context not saved', e.message); }
       if (completedVal && (req.body.finished || !prev?.completed)) {
-        try { earned = achievements ? achievements.recordFinish(userId, bookId, { tz: req.body.tz, pages: req.body.pages, seconds: req.body.seconds, context: req.body.context ? JSON.stringify(req.body.context) : null }) : []; }
-        catch (e) { logger.warn('achievements', 'Reading log not saved', e.message); }
+        try {
+          earned = achievements
+            ? achievements.recordFinish(userId, bookId, {
+                tz: req.body.tz,
+                pages: req.body.pages,
+                seconds: req.body.seconds,
+                context: req.body.context ? JSON.stringify(req.body.context) : null,
+              })
+            : [];
+        } catch (e) {
+          logger.warn('achievements', 'Reading log not saved', e.message);
+        }
       }
     } else {
       // No user context — update existing row if present, else insert
@@ -3520,8 +3575,14 @@ app.get('/api/collections/:id', requireAuth, async (req, res) => {
     const manualSeries = db.prepare('SELECT series_id FROM collection_series WHERE collection_id = ?').all(req.params.id).map(r => r.series_id);
     // A hand-picked box's series from libraries this user does not have (Settings › People, 2026-12-05): shown greyed.
     const lim = auth.userAccess.allowed('comics');
-    const closedSeries = lim && manualSeries.length ? db.prepare(`SELECT id, name, year, library_id FROM scanned_series WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(manualSeries.map(String)))
-      .filter(r => !lim.has(String(r.library_id))).map(r => ({ id: r.id, name: r.name, year: r.year || null })) : [];
+    const closedSeries =
+      lim && manualSeries.length
+        ? db
+            .prepare(`SELECT id, name, year, library_id FROM scanned_series WHERE id IN (SELECT value FROM json_each(?))`)
+            .all(JSON.stringify(manualSeries.map(String)))
+            .filter(r => !lim.has(String(r.library_id)))
+            .map(r => ({ id: r.id, name: r.name, year: r.year || null }))
+        : [];
     res.json({ ...col, conditionGroup: col.condition_group, collectionType: col.collection_type, rules, manualSeries, closedSeries, ...boxSharing.describe(col, userId) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3535,8 +3596,22 @@ app.post('/api/collections', requireAuth, (req, res) => {
     const isAdminUser = req.user?.role === 'admin';
     const ownerId = isAdminUser && req.body.personal !== true ? null : req.user.sub;
     const visibility = ownerId ? 'private' : 'public';
-    db.prepare('INSERT INTO collections (id, name, description, era, publisher, cover_series_id, condition_group, collection_type, owner_id, visibility, sort_order, library_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, name.trim(), description || null, era || null, publisher || null, cover_series_id || null, conditionGroup || null, collectionType || 'manual', ownerId, visibility, sortOrder != null ? parseInt(sortOrder, 10) : 0, libraryId || null);
+    db.prepare(
+      'INSERT INTO collections (id, name, description, era, publisher, cover_series_id, condition_group, collection_type, owner_id, visibility, sort_order, library_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      id,
+      name.trim(),
+      description || null,
+      era || null,
+      publisher || null,
+      cover_series_id || null,
+      conditionGroup || null,
+      collectionType || 'manual',
+      ownerId,
+      visibility,
+      sortOrder != null ? parseInt(sortOrder, 10) : 0,
+      libraryId || null
+    );
     if (req.body.cardDescription !== undefined) db.prepare('UPDATE collections SET card_description=? WHERE id=?').run(req.body.cardDescription.trim(),id);
     if (rules && rules.length) {
       const stmt = db.prepare('INSERT INTO collection_rules (collection_id, rule_type, rule_value) VALUES (?, ?, ?)');
@@ -3556,12 +3631,23 @@ app.put('/api/collections/:id', requireAuth, (req, res) => {
   if (!col) return res.status(404).json({ error: 'Not found' });
   if (col.owner_id ? col.owner_id !== userId : !isAdminUser) return res.status(403).json({ error: 'Forbidden' });
   const { name, description, era, publisher, cover_series_id, rules = [], conditionGroup, collectionType, sortOrder, libraryId } = req.body;
-    if (req.body.cardDescription !== undefined && (typeof req.body.cardDescription !== 'string' || [...req.body.cardDescription].length > 140)) return res.status(400).json({error:'Card description must be 140 characters or fewer.'});
-  if (col.purpose === 'pull' && ((collectionType && collectionType !== 'manual') || conditionGroup || rules.length || libraryId)) return res.status(400).json({error:'My Pull Box stays manual and available across all libraries.'});
+    if (
+      req.body.cardDescription !== undefined &&
+      (typeof req.body.cardDescription !== 'string' || [...req.body.cardDescription].length > 140)
+    )
+      return res.status(400).json({ error: 'Card description must be 140 characters or fewer.' });
+  if (col.purpose === 'pull' && ((collectionType && collectionType !== 'manual') || conditionGroup || rules.length || libraryId))
+    return res.status(400).json({ error: 'My Pull Box stays manual and available across all libraries.' });
   const memberIds=req.body.memberIds;
   if(memberIds!==undefined){
     const type=db.prepare('SELECT collection_type FROM collections WHERE id=?').get(req.params.id)?.collection_type;
-    if(col.purpose==='pull'||type!=='manual'||!Array.isArray(memberIds)||memberIds.some(id=>typeof id!=='string'||!db.prepare('SELECT id FROM scanned_series WHERE id=?').get(id)))return res.status(400).json({error:'Choose existing series for a manual box.'});
+    if (
+      col.purpose === 'pull' ||
+      type !== 'manual' ||
+      !Array.isArray(memberIds) ||
+      memberIds.some(id => typeof id !== 'string' || !db.prepare('SELECT id FROM scanned_series WHERE id=?').get(id))
+    )
+      return res.status(400).json({ error: 'Choose existing series for a manual box.' });
   }
   // Fetch current values so we never silently overwrite type/conditionGroup if the edit form omitted them
   const existing = db.prepare('SELECT collection_type, condition_group, sort_order, library_id FROM collections WHERE id = ?').get(req.params.id);
@@ -4769,7 +4855,12 @@ async function runGenreRetag({ test = false, userId = null, model = null, again 
   }
   const testModel = GENRE_TEST_MODELS[model] || null;   // test or all
   const names = new Map(targets.map(t => [t.id, t.year ? `${t.name} (${t.year})` : t.name]));
-  const run = startEnricherRun(test ? `Genre retag (test, ${targets.length} series${again ? ', again' : ''}${testModel ? `, model ${testModel}` : ''})` : `Genre retag: ${targets.length} series${testModel ? `, model ${testModel}` : ''}`, userId);
+  const run = startEnricherRun(
+    test
+      ? `Genre retag (test, ${targets.length} series${again ? ', again' : ''}${testModel ? `, model ${testModel}` : ''})`
+      : `Genre retag: ${targets.length} series${testModel ? `, model ${testModel}` : ''}`,
+    userId
+  );
   Object.assign(genreRetag, { running: true, test, model: testModel, again: !!(test && again), total: targets.length, done: 0, written: 0, changed: 0, noAnswer: 0, failed: 0,
     startedAt: new Date().toISOString(), finishedAt: null, stopped: false, error: null, problem: null, runId: run.id, results: [] });
   const dir = fs.mkdtempSync(path.join(path.dirname(DB_PATH), 'genre-retag-'));
@@ -4796,7 +4887,10 @@ async function runGenreRetag({ test = false, userId = null, model = null, again 
     if (msg.warning) { genreRetag.problem = String(msg.warning); logger.warn('genres', `Genre retag: ${msg.warning}`); return; }
     if (msg.progress) { genreRetag.done = msg.progress.done; finishEnricherRun(run); return; }
     const r = msg.result; if (!r) return;
-    const note = status => { if (test || genreRetag.results.length < 200) genreRetag.results.push({ id: r.id, name: names.get(r.id) || r.id, status, before: r.before || null, after: r.after || null }); };
+    const note = status => {
+      if (test || genreRetag.results.length < 200)
+        genreRetag.results.push({ id: r.id, name: names.get(r.id) || r.id, status, before: r.before || null, after: r.after || null });
+    };
     const failed = (status, error) => { genreRetag.failed++; note(status); logger.warn('genres', `Genre retag: ${names.get(r.id) || r.id} not changed (${status})`, error ? { error } : undefined); };
     if (r.status === 'answered' && Array.isArray(r.after) && r.after.length) {
       writes = writes.then(() => writeGenres(r.id, r.after)).then(() => {
@@ -4826,7 +4920,11 @@ async function runGenreRetag({ test = false, userId = null, model = null, again 
     Object.assign(genreRetag, { running: false, proc: null, finishedAt: new Date().toISOString() });
     invalidateSeriesCache();
     const st = genreRetagStatus();
-    logger.info('genres', `Genre retag ${genreRetag.stopped ? 'stopped' : genreRetag.error ? 'failed' : 'finished'}${test ? ' (test)' : ''}: ${st.written} of ${st.total} series written (${st.changed} changed), ${st.noAnswer} without an answer, ${st.failed} failed; ${Math.round(st.cost * 10000) / 100}¢`, genreRetag.error ? { error: genreRetag.error } : undefined);
+    logger.info(
+      'genres',
+      `Genre retag ${genreRetag.stopped ? 'stopped' : genreRetag.error ? 'failed' : 'finished'}${test ? ' (test)' : ''}: ${st.written} of ${st.total} series written (${st.changed} changed), ${st.noAnswer} without an answer, ${st.failed} failed; ${Math.round(st.cost * 10000) / 100}¢`,
+      genreRetag.error ? { error: genreRetag.error } : undefined
+    );
   }
 }
 app.get('/api/admin/genres/retag', requireAdmin, (req, res) => res.json(genreRetagStatus()));
@@ -4869,7 +4967,20 @@ app.get('/api/books/in-progress', requireAuth, (req, res) => {
 // GET /api/home/v2, /api/home/discover, the older /api/home and the Continue Reading dismissals.
 // Each reader's series view, Issues only (default) or Reading order (seriesView.js, 2026-11-22).
 const seriesView = require('./seriesView').createSeriesView({ app, db, requireAuth });
-require('./home').registerHome({ app, charMapCache, db, fetchAllSeries, getReadingContexts: () => readingContexts, getSeriesPlacement: () => seriesPlacement, getSeriesView: id => seriesView.viewOf(id), getSeriesJsonCached, getSeriesRating, mergeSeriesWithJson, parseComicInfo, requireAuth });
+require('./home').registerHome({
+  app,
+  charMapCache,
+  db,
+  fetchAllSeries,
+  getReadingContexts: () => readingContexts,
+  getSeriesPlacement: () => seriesPlacement,
+  getSeriesView: id => seriesView.viewOf(id),
+  getSeriesJsonCached,
+  getSeriesRating,
+  mergeSeriesWithJson,
+  parseComicInfo,
+  requireAuth,
+});
 
 // ─── SERVE FRONTEND ───────────────────────────────────────────────
 
@@ -5290,12 +5401,34 @@ app.get('/api/ai/models', requireAdmin, async (req, res) => {
 // Two top-level models and the tasks that follow them, plus provider keys.
 app.get('/api/ai/settings', requireAdmin, (req, res) => {
   try {
-    res.json({ ...aiRouting.snapshot(), tiers: aiModels.TIERS,
+    res.json({
+      ...aiRouting.snapshot(),
+      tiers: aiModels.TIERS,
       providers: [
-        { id: 'anthropic', label: 'Anthropic (Claude)', keySet: !!getAnthropicKey(), fromEnv: !getSetting('anthropic_api_key') && !!process.env.ANTHROPIC_API_KEY, features: aiModels.PROVIDER_FEATURES.anthropic },
-        { id: 'openai', label: 'OpenAI (GPT)', keySet: !!getOpenAIKey(), fromEnv: !getSetting('openai_api_key') && !!process.env.OPENAI_API_KEY, features: aiModels.PROVIDER_FEATURES.openai },
-        { id: 'gemini', label: 'Google (Gemini)', keySet: !!getGeminiKey(), fromEnv: !getSetting('gemini_api_key') && !!process.env.GEMINI_API_KEY, features: aiModels.PROVIDER_FEATURES.gemini, lookupOnly: true },
-      ] });
+        {
+          id: 'anthropic',
+          label: 'Anthropic (Claude)',
+          keySet: !!getAnthropicKey(),
+          fromEnv: !getSetting('anthropic_api_key') && !!process.env.ANTHROPIC_API_KEY,
+          features: aiModels.PROVIDER_FEATURES.anthropic,
+        },
+        {
+          id: 'openai',
+          label: 'OpenAI (GPT)',
+          keySet: !!getOpenAIKey(),
+          fromEnv: !getSetting('openai_api_key') && !!process.env.OPENAI_API_KEY,
+          features: aiModels.PROVIDER_FEATURES.openai,
+        },
+        {
+          id: 'gemini',
+          label: 'Google (Gemini)',
+          keySet: !!getGeminiKey(),
+          fromEnv: !getSetting('gemini_api_key') && !!process.env.GEMINI_API_KEY,
+          features: aiModels.PROVIDER_FEATURES.gemini,
+          lookupOnly: true,
+        },
+      ],
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/ai/settings', requireAdmin, (req, res) => {
@@ -5347,7 +5480,21 @@ app.get('/api/ai/usage', requireAdmin, (req, res) => {
     const parts = new Map();
     for (const c of calls) {
       const key = `${c.job_id || `call-${c.id}`}|${c.task || ''}`;
-      if (!parts.has(key)) parts.set(key, { job_id: c.job_id, task: c.task, tier: c.tier || aiModels.TASKS.find(t => t.id === c.task)?.tier || null, day: c.day, calls: 0, failed_calls: 0, ms: 0, cost: 0, input_tokens: 0, output_tokens: 0, cache_read: 0, web_searches: 0 });
+      if (!parts.has(key))
+        parts.set(key, {
+          job_id: c.job_id,
+          task: c.task,
+          tier: c.tier || aiModels.TASKS.find(t => t.id === c.task)?.tier || null,
+          day: c.day,
+          calls: 0,
+          failed_calls: 0,
+          ms: 0,
+          cost: 0,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read: 0,
+          web_searches: 0,
+        });
       const j = parts.get(key);
       j.provider = c.provider; j.model = c.model;   // the last call's model (the one that produced the result)
       j.calls++; if (!c.ok) j.failed_calls++; j.ms += c.ms || 0;
@@ -5378,7 +5525,14 @@ app.get('/api/ai/usage', requireAdmin, (req, res) => {
     const split = (keyOf, meta) => {
       const groups = new Map();
       for (const j of work) { const k = keyOf(j) || 'other'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); }
-      return [...groups].map(([k, list]) => ({ key: k, ...meta(k, list), anthropic: stats(list.filter(j => j.provider === 'anthropic')), openai: stats(list.filter(j => j.provider === 'openai')), gemini: stats(list.filter(j => j.provider === 'gemini')), all: stats(list) }));
+      return [...groups].map(([k, list]) => ({
+        key: k,
+        ...meta(k, list),
+        anthropic: stats(list.filter(j => j.provider === 'anthropic')),
+        openai: stats(list.filter(j => j.provider === 'openai')),
+        gemini: stats(list.filter(j => j.provider === 'gemini')),
+        all: stats(list),
+      }));
     };
     const taskOrder = aiModels.TASKS.map(t => t.id);
     const byTask = split(j => j.task, k => { const t = aiModels.TASKS.find(x => x.id === k); return { label: t?.label || `Other (${k})`, tier: t?.tier || null }; })
@@ -5397,10 +5551,31 @@ app.get('/api/ai/usage', requireAdmin, (req, res) => {
     // Daily cost per provider (oldest first).
     const daysMap = new Map();
     for (const j of work) { const d = j.day || 'unknown'; if (!daysMap.has(d)) daysMap.set(d, { day: d, anthropic: 0, openai: 0, gemini: 0 }); daysMap.get(d)[j.provider] += j.cost; }
-    const daily = [...daysMap.values()].sort((a, b) => a.day.localeCompare(b.day)).map(d => ({ ...d, anthropic: Math.round(d.anthropic * 1e4) / 1e4, openai: Math.round(d.openai * 1e4) / 1e4, gemini: Math.round(d.gemini * 1e4) / 1e4 }));
+    const daily = [...daysMap.values()]
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .map(d => ({
+        ...d,
+        anthropic: Math.round(d.anthropic * 1e4) / 1e4,
+        openai: Math.round(d.openai * 1e4) / 1e4,
+        gemini: Math.round(d.gemini * 1e4) / 1e4,
+      }));
     const trials = aiModels.TASKS.map(t => ({ id: t.id, label: t.label, trial: aiRouting.trialFor(t.id) })).filter(t => t.trial);
-    res.json({ since, from, source: source || 'all', total: stats(work), anthropic: stats(work.filter(j => j.provider === 'anthropic')), openai: stats(work.filter(j => j.provider === 'openai')),
-      gemini: stats(work.filter(j => j.provider === 'gemini')), providerModels, byTask, byTier, byModel, daily, trials, connectionTests: { count: tests.length, failed: tests.filter(j => j.outcome === 'error').length } });
+    res.json({
+      since,
+      from,
+      source: source || 'all',
+      total: stats(work),
+      anthropic: stats(work.filter(j => j.provider === 'anthropic')),
+      openai: stats(work.filter(j => j.provider === 'openai')),
+      gemini: stats(work.filter(j => j.provider === 'gemini')),
+      providerModels,
+      byTask,
+      byTier,
+      byModel,
+      daily,
+      trials,
+      connectionTests: { count: tests.length, failed: tests.filter(j => j.outcome === 'error').length },
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // A task's runs, newest first (2026-10-23, opened from a row of "By task"). A run is one piece of work
@@ -5416,7 +5591,18 @@ app.get('/api/ai/usage/runs', requireAdmin, (req, res) => {
     const runs = new Map();
     for (const c of calls) {
       const key = c.run_id || c.job_id || `call-${c.id}`;
-      if (!runs.has(key)) runs.set(key, { key, run_id: c.run_id, start: Infinity, end: 0, calls: 0, cost: 0, tasks: new Set(), jobs: new Set(), mine: { calls: 0, failed: 0, cost: 0, models: new Set(), errors: [] } });
+      if (!runs.has(key))
+        runs.set(key, {
+          key,
+          run_id: c.run_id,
+          start: Infinity,
+          end: 0,
+          calls: 0,
+          cost: 0,
+          tasks: new Set(),
+          jobs: new Set(),
+          mine: { calls: 0, failed: 0, cost: 0, models: new Set(), errors: [] },
+        });
       const r = runs.get(key);
       r.start = Math.min(r.start, c.at - (c.ms || 0)); r.end = Math.max(r.end, c.at);
       r.calls++; r.cost += callCost(c); r.tasks.add(c.task); if (c.job_id) r.jobs.add(c.job_id);
@@ -5453,7 +5639,12 @@ app.get('/api/admin/ai/calls', requireAdmin, (req, res) => {
       .all(Date.now() - minutes * 60000)
       .map(r => ({ ...r, time: new Date(r.at).toISOString(), cost_cents: Math.round(callCost(r) * 100 * 1000) / 1000 }));
     let file = null;
-    try { file = path.join(DB_BACKUP_DIR, `ai-calls-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16)}.json`); fs.writeFileSync(file, JSON.stringify(rows, null, 1)); } catch (e) { file = null; }
+    try {
+      file = path.join(DB_BACKUP_DIR, `ai-calls-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16)}.json`);
+      fs.writeFileSync(file, JSON.stringify(rows, null, 1));
+    } catch (e) {
+      file = null;
+    }
     res.json({ minutes, calls: rows.length, total_cents: Math.round(rows.reduce((a, r) => a + r.cost_cents, 0) * 100) / 100, file });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -5654,10 +5845,30 @@ require('./storage').registerStorage({ app, requireAdmin, dataDir: path.dirname(
 // Names declared further down or wrapped at the end of the file are passed as calls.
 const annuals = require('./annuals').createAnnuals({ ai, app, cvApiGet, db, getCVKey, getSetting, logger, requireAdmin, runRefreshDirectory: (...a) => runRefreshDirectory(...a), setAiJobOutcome });
 const { annualStillPublishing, autoDiscoverAnnuals, yearlyTag } = annuals;
-const monitor = require('./monitorRoutes').registerMonitorRoutes({ activePackFor, annotateWaiting, annualStillPublishing, app, autoDiscoverAnnuals,
-  createSeriesJsonIfMissing: (...a) => createSeriesJsonIfMissing(...a), cvApiGet, db, deriveStatusFromSeriesJson: (...a) => deriveStatusFromSeriesJson(...a), fetchAndSetSeriesStatus: (...a) => fetchAndSetSeriesStatus(...a), getCVKey, LOCG_BASE, logger,
-  requireAdmin, requireAuth, requireDownloadAccess, runRefreshDirectory: (...a) => runRefreshDirectory(...a), scanSeriesComicInfo: (...a) => scanSeriesComicInfo(...a), scheduleGroupingRun, seriesGrouping, shelvesOn,
-  visibleInSeriesAnnuals: annuals.visibleInSeriesAnnuals });
+const monitor = require('./monitorRoutes').registerMonitorRoutes({
+  activePackFor,
+  annotateWaiting,
+  annualStillPublishing,
+  app,
+  autoDiscoverAnnuals,
+  createSeriesJsonIfMissing: (...a) => createSeriesJsonIfMissing(...a),
+  cvApiGet,
+  db,
+  deriveStatusFromSeriesJson: (...a) => deriveStatusFromSeriesJson(...a),
+  fetchAndSetSeriesStatus: (...a) => fetchAndSetSeriesStatus(...a),
+  getCVKey,
+  LOCG_BASE,
+  logger,
+  requireAdmin,
+  requireAuth,
+  requireDownloadAccess,
+  runRefreshDirectory: (...a) => runRefreshDirectory(...a),
+  scanSeriesComicInfo: (...a) => scanSeriesComicInfo(...a),
+  scheduleGroupingRun,
+  seriesGrouping,
+  shelvesOn,
+  visibleInSeriesAnnuals: annuals.visibleInSeriesAnnuals,
+});
 const { detectSeriesType, invalidateDirectoryExistsCache, invalidateSeriesJsonCache, removeMonitoredSeriesRows } = monitor;
 
 
@@ -5738,17 +5949,53 @@ require('./retagIssueRoutes').registerRetagIssueRoutes({ activeDownloads, app, d
 
 
 // ─── Missing issues: missingIssues.js (server.js split step 7A, 2026-11-19); names created further down are passed as calls ───
-const missingIssues = require('./missingIssues').createMissingIssues({ activeDownloads, app, bookIndex: { lookup: (...a) => bookIndex.lookup(...a) }, cvApiGet, db,
-  deriveStatusFromSeriesJson: (...a) => deriveStatusFromSeriesJson(...a), detectSeriesType, downloadRequests: { canDownload: (...a) => downloadRequests.canDownload(...a), mineFor: (...a) => downloadRequests.mineFor(...a), monitoredFor: (...a) => downloadRequests.monitoredFor(...a) },
-  fetchAndSetSeriesStatus: (...a) => fetchAndSetSeriesStatus(...a), getCVKey, logger, readSeriesJson, removeMonitoredSeriesRows, requireAdmin, requireAuth, requireDownloadAccess, runRefreshDirectory: (...a) => runRefreshDirectory(...a),
-  scanSeriesComicInfo: (...a) => scanSeriesComicInfo(...a), startAutoGrab: (...a) => startAutoGrab(...a) });
+const missingIssues = require('./missingIssues').createMissingIssues({
+  activeDownloads,
+  app,
+  bookIndex: { lookup: (...a) => bookIndex.lookup(...a) },
+  cvApiGet,
+  db,
+  deriveStatusFromSeriesJson: (...a) => deriveStatusFromSeriesJson(...a),
+  detectSeriesType,
+  downloadRequests: {
+    canDownload: (...a) => downloadRequests.canDownload(...a),
+    mineFor: (...a) => downloadRequests.mineFor(...a),
+    monitoredFor: (...a) => downloadRequests.monitoredFor(...a),
+  },
+  fetchAndSetSeriesStatus: (...a) => fetchAndSetSeriesStatus(...a),
+  getCVKey,
+  logger,
+  readSeriesJson,
+  removeMonitoredSeriesRows,
+  requireAdmin,
+  requireAuth,
+  requireDownloadAccess,
+  runRefreshDirectory: (...a) => runRefreshDirectory(...a),
+  scanSeriesComicInfo: (...a) => scanSeriesComicInfo(...a),
+  startAutoGrab: (...a) => startAutoGrab(...a),
+});
 const { editorAcquirePlan, editorIssueRow, fetchVolumeIssues, fillContext, GAPS_VOLUME, runFillAutoRemove, withTimeout } = missingIssues;
 
 
 // ─── Download watcher: downloadWatcher.js (server.js split step 7A, 2026-11-19); names declared further down or wrapped at the end are passed as calls ───
-const downloadWatcher = require('./downloadWatcher').createDownloadWatcher({ activeDownloads, asArrival, blacklistAndRetry: (...a) => blacklistAndRetry(...a), db,
-  deriveStatusFromSeriesJson: (...a) => deriveStatusFromSeriesJson(...a), getSetting, logger, metadataRuntime: { status: (...a) => metadataRuntime.status(...a) }, postProcess: (...a) => postProcess(...a), postProcessPack: (...a) => postProcessPack(...a),
-  pushDownloadUpdate, qbtLogin, runLibraryScan: (...a) => runLibraryScan(...a), SABNZBD_API_KEY, SABNZBD_URL, scanner });
+const downloadWatcher = require('./downloadWatcher').createDownloadWatcher({
+  activeDownloads,
+  asArrival,
+  blacklistAndRetry: (...a) => blacklistAndRetry(...a),
+  db,
+  deriveStatusFromSeriesJson: (...a) => deriveStatusFromSeriesJson(...a),
+  getSetting,
+  logger,
+  metadataRuntime: { status: (...a) => metadataRuntime.status(...a) },
+  postProcess: (...a) => postProcess(...a),
+  postProcessPack: (...a) => postProcessPack(...a),
+  pushDownloadUpdate,
+  qbtLogin,
+  runLibraryScan: (...a) => runLibraryScan(...a),
+  SABNZBD_API_KEY,
+  SABNZBD_URL,
+  scanner,
+});
 const { ddlPostProcessing, runCompletionWatcher } = downloadWatcher;
 
 
@@ -5756,9 +6003,29 @@ const { ddlPostProcessing, runCompletionWatcher } = downloadWatcher;
 
 // ═══════════════════════════════════════════════════════════════════
 // ─── Timeline event routes: eventRoutes.js (server.js split, events, 2026-11-24); names wrapped at the end or created further down are passed as calls ───
-const { bookCvId } = require('./eventRoutes').registerEventRoutes({ ai, aiInfo, app, coverThumb, cvApiGet, db, editorTools: { fillUnmatched: (...a) => editorTools.fillUnmatched(...a) },
-  EVENT_ADMIN_ONLY, filterImages, findThumbCache, getCVKey, listArchiveFiles: (...a) => listArchiveFiles(...a), logger, modelCatalog, readArchiveMember, reconcileEventIssues, requireAdmin, requireAuth,
-  setAiJobOutcome, THUMB_CACHE_DIR, withThumbSlot: (...a) => withThumbSlot(...a) });
+const { bookCvId } = require('./eventRoutes').registerEventRoutes({
+  ai,
+  aiInfo,
+  app,
+  coverThumb,
+  cvApiGet,
+  db,
+  editorTools: { fillUnmatched: (...a) => editorTools.fillUnmatched(...a) },
+  EVENT_ADMIN_ONLY,
+  filterImages,
+  findThumbCache,
+  getCVKey,
+  listArchiveFiles: (...a) => listArchiveFiles(...a),
+  logger,
+  modelCatalog,
+  readArchiveMember,
+  reconcileEventIssues,
+  requireAdmin,
+  requireAuth,
+  setAiJobOutcome,
+  THUMB_CACHE_DIR,
+  withThumbSlot: (...a) => withThumbSlot(...a),
+});
 
 // ─── CV API enrichment: look up cv_issue_id for ALL generated event issues ───
 // All cv_issue_ids are sourced authoritatively from CV — Claude-supplied IDs are
@@ -5785,7 +6052,29 @@ const seriesStatusLib = require('./seriesStatus');
 // Metron reading lists (2026-10-21): the event generator's starting list when Metron has the event.
 const metron = metronLib.createMetron({ axios, getToken: () => getSetting('metron_api_token') || process.env.METRON_API_TOKEN || '', db, logger });
 // Timeline event generation: eventGenerator.js (moved 2026-11-10, server.js split).
-require('./eventGenerator').registerEventGenerator({ ai, aiInfo, aiRunStep, app, axios, canonResolve, cvApiGet, db, eventSources, forGptPrompt, getAnthropicKey, getCVKey, getSetting, guidePages, IN, logger, metron, metronLib, modelCatalog, requireAdmin, setAiJobOutcome });
+require('./eventGenerator').registerEventGenerator({
+  ai,
+  aiInfo,
+  aiRunStep,
+  app,
+  axios,
+  canonResolve,
+  cvApiGet,
+  db,
+  eventSources,
+  forGptPrompt,
+  getAnthropicKey,
+  getCVKey,
+  getSetting,
+  guidePages,
+  IN,
+  logger,
+  metron,
+  metronLib,
+  modelCatalog,
+  requireAdmin,
+  setAiJobOutcome,
+});
 
 // Compatibility URL: use the same physical-book queue and explicit batch policy.
 app.post('/api/monitor/retag-rotation/run', requireAdmin, async (req,res)=>{
@@ -5804,8 +6093,27 @@ const { backupAndRemoveSeriesJson, restoreSeriesJsonBackup, writeSeriesJsonSynce
 
 
 // ─── Weekly new-issue poll, library status and series link checks: scheduledChecks.js (server.js split step 7B, 2026-11-23) ───
-const scheduledChecks = require('./scheduledChecks').createScheduledChecks({ app, createSeriesJsonFromVolume, CV_CAP_BACKGROUND, CV_CAP_INTERACTIVE, cvApiGet, cvWindow, db,
-  getCVKey, getSetting, invalidateSeriesCache, libraryAccess, logger, metron, requireAdmin, runRefreshDirectory: (...a) => runRefreshDirectory(...a), seriesGrouping, seriesStatusLib, sleepMs, writeSeriesJsonSynced });
+const scheduledChecks = require('./scheduledChecks').createScheduledChecks({
+  app,
+  createSeriesJsonFromVolume,
+  CV_CAP_BACKGROUND,
+  CV_CAP_INTERACTIVE,
+  cvApiGet,
+  cvWindow,
+  db,
+  getCVKey,
+  getSetting,
+  invalidateSeriesCache,
+  libraryAccess,
+  logger,
+  metron,
+  requireAdmin,
+  runRefreshDirectory: (...a) => runRefreshDirectory(...a),
+  seriesGrouping,
+  seriesStatusLib,
+  sleepMs,
+  writeSeriesJsonSynced,
+});
 const { cvBusyUntil, metronToken, seriesLinkCheck } = scheduledChecks;
 
 
@@ -6328,8 +6636,23 @@ function normalizeIssueNum(n) {
 const extractIssueNumber = IN.extractIssueNumber;
 
 // ─── Refresh a series folder: refreshDirectory.js (server.js split step 7B, 2026-11-23); extractComicInfo is wrapped at the end ───
-const refreshDirectory = require('./refreshDirectory').createRefreshDirectory({ activeDownloads, app, appendResetLog, archiveHasComicInfo, backfillMonitoredLinksByCv, db,
-  decideMetadataIdentity, extractComicInfo: (...a) => extractComicInfo(...a), extractIssueNumber, invalidateDirectoryExistsCache, logger, normalizeIssueNum, pushDownloadUpdate, refreshSeriesIssuesFromCV, requireAdmin });
+const refreshDirectory = require('./refreshDirectory').createRefreshDirectory({
+  activeDownloads,
+  app,
+  appendResetLog,
+  archiveHasComicInfo,
+  backfillMonitoredLinksByCv,
+  db,
+  decideMetadataIdentity,
+  extractComicInfo: (...a) => extractComicInfo(...a),
+  extractIssueNumber,
+  invalidateDirectoryExistsCache,
+  logger,
+  normalizeIssueNum,
+  pushDownloadUpdate,
+  refreshSeriesIssuesFromCV,
+  requireAdmin,
+});
 let { runRefreshDirectory, scanSeriesComicInfo } = refreshDirectory;   // wrapped with the library read lock at the end of the file
 
 
@@ -6434,20 +6757,78 @@ app.get('/api/stats/page', requireAuth, (req, res) => {
 // ─── Top Shelf: topShelf.js (2026-11-19) ───────────────────────────
 // Runs and their issues, Comic Vine resolution, imports, de-duplication and Notable Creators.
 // tidyBadge is declared further down, so it is passed as a call.
-const { resolveCanonRun, canonResolveResults } = require('./topShelf').registerTopShelf({ app, bookCvId, cvApiGet, db, getCVKey, getSeriesAwards, logger, parseComicInfo, personPhotos, requireAdmin, requireAuth,
-  tidyBadge: (...a) => tidyBadge(...a) });
+const { resolveCanonRun, canonResolveResults } = require('./topShelf').registerTopShelf({
+  app,
+  bookCvId,
+  cvApiGet,
+  db,
+  getCVKey,
+  getSeriesAwards,
+  logger,
+  parseComicInfo,
+  personPhotos,
+  requireAdmin,
+  requireAuth,
+  tidyBadge: (...a) => tidyBadge(...a),
+});
 // filterRunsByCategory is declared further down, so it is passed as a call.
-require('./canonGenerator').registerCanonGenerator({ ai, aiInfo, aiRunStep, app, db, filterRunsByCategory: (...a) => filterRunsByCategory(...a), forGptPrompt, getAnthropicKey, logger, modelCatalog, requireAdmin, setAiJobOutcome });
+require('./canonGenerator').registerCanonGenerator({
+  ai,
+  aiInfo,
+  aiRunStep,
+  app,
+  db,
+  filterRunsByCategory: (...a) => filterRunsByCategory(...a),
+  forGptPrompt,
+  getAnthropicKey,
+  logger,
+  modelCatalog,
+  requireAdmin,
+  setAiJobOutcome,
+});
 
 // ─── Books side (phase 1a, 2026-11-25; claude/BOOKS_DESIGN.md): catalogue, folder scan, Books pages' routes ───
-const bookRoutes = require('./books/routes').registerBookRoutes({ app, db, dbDir, getSetting, logger, requireAdmin, requireAuth, requireDownloadAccess, mayDownload: auth.mayDownload, qbtLogin, sharp: require('sharp'),
+const bookRoutes = require('./books/routes').registerBookRoutes({
+  app,
+  db,
+  dbDir,
+  getSetting,
+  logger,
+  requireAdmin,
+  requireAuth,
+  requireDownloadAccess,
+  mayDownload: auth.mayDownload,
+  qbtLogin,
+  sharp: require('sharp'),
   // The book enricher (books/enricher.js, task 'book_enricher'): the shared AI client, so its calls show in Usage and the AI activity feed.
-  ai, aiReady: (task = 'book_enricher') => { try { return hasAiProvider(aiModels.providerOfModel(aiRouting.modelFor(task))); } catch { return false; } },
-  callCost: x => { const u = x?.usage || {}; try { return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0; } catch { return 0; } },
-  estimateCost: (model, usage) => { try { return modelCatalog.estimateCost(model, usage) || 0; } catch { return 0; } },
-  modelFor: id => aiRouting.modelFor(id), modelName: m => aiPrices.displayName(m),
+  ai,
+  aiReady: (task = 'book_enricher') => {
+    try {
+      return hasAiProvider(aiModels.providerOfModel(aiRouting.modelFor(task)));
+    } catch {
+      return false;
+    }
+  },
+  callCost: x => {
+    const u = x?.usage || {};
+    try {
+      return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0;
+    } catch {
+      return 0;
+    }
+  },
+  estimateCost: (model, usage) => {
+    try {
+      return modelCatalog.estimateCost(model, usage) || 0;
+    } catch {
+      return 0;
+    }
+  },
+  modelFor: id => aiRouting.modelFor(id),
+  modelName: m => aiPrices.displayName(m),
   // Web Search (task web_lookup; Gemini by default) for the gaps the book sources leave. webLookup is created further down.
-  webLookup: { lookup: (...a) => webLookup.lookup(...a) } });
+  webLookup: { lookup: (...a) => webLookup.lookup(...a) },
+});
 
 // ─── STATIC + CATCH-ALL — MUST BE LAST — NO NEW ROUTES BELOW THIS LINE ───
 // Safe to cache those for 1 year — the hash changes when content changes.
@@ -6579,7 +6960,10 @@ function categoryHints(run) {
   if (sid) {
     const r = db.prepare('SELECT cbr_score, cbr_count FROM series_ratings WHERE series_id = ?').get(sid);
     const ss = db.prepare('SELECT name, year FROM scanned_series WHERE id = ?').get(sid);
-    if (r && r.cbr_score && r.cbr_count >= 5) out.push(`Comic Book Roundup critics ${r.cbr_score}/10 from ${r.cbr_count} reviews for the whole ${ss ? `${ss.name}${ss.year ? ` (${ss.year})` : ''}` : ''} series`);
+    if (r && r.cbr_score && r.cbr_count >= 5)
+      out.push(
+        `Comic Book Roundup critics ${r.cbr_score}/10 from ${r.cbr_count} reviews for the whole ${ss ? `${ss.name}${ss.year ? ` (${ss.year})` : ''}` : ''} series`
+      );
   }
   return out;
 }
@@ -6690,7 +7074,21 @@ app.get('/api/catalog-issues/:id/cover', requireAuth, (req,res) => {
   if (!url) return res.set('Cache-Control','no-store').status(404).end();
   res.set('Cache-Control','private, max-age=86400').redirect(url);
 });
-const recaps = require('./recaps')({ app, db, ai, logger, getPageImage: (...a) => getPageImageForAssistant(...a), modelCatalog, cvApiGet, getCVKey, readingLists, bookIndex, requireAdmin, axios, webLookup });
+const recaps = require('./recaps')({
+  app,
+  db,
+  ai,
+  logger,
+  getPageImage: (...a) => getPageImageForAssistant(...a),
+  modelCatalog,
+  cvApiGet,
+  getCVKey,
+  readingLists,
+  bookIndex,
+  requireAdmin,
+  axios,
+  webLookup,
+});
 // Installed synchronously before startup timers or HTTP requests can run.
 // Metron's store date for one Comic Vine issue: the metadata writer's second source when Comic Vine
 // has none (claude/SERIES_READING_ORDER.md, store-date plan). Off for the rest of the run after
@@ -6716,7 +7114,11 @@ const metadataRuntime = require('./metadata/retagRuntime').createRetagRuntime({
   // Phase 6.6: per-step timing for every tag, conversion and arrival.
   onTimings: summary => {
     const steps = Object.entries(summary.steps || {}).filter(([, ms]) => ms >= 50).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)}s`).join(', ');
-    logger.info('metadata-timing', `${summary.kind}${summary.outcome ? ' ' + summary.outcome : ''}: ${(summary.total_ms / 1000).toFixed(1)}s${steps ? ' — ' + steps : ''}`, { file: summary.file, bookId: summary.bookId });
+    logger.info(
+      'metadata-timing',
+      `${summary.kind}${summary.outcome ? ' ' + summary.outcome : ''}: ${(summary.total_ms / 1000).toFixed(1)}s${steps ? ' — ' + steps : ''}`,
+      { file: summary.file, bookId: summary.bookId }
+    );
   },
   discoverCandidates: require('./metadata/candidateDiscovery').createCandidateDiscovery({
     apiGet:cvApiGet,getKey:getCVKey,
@@ -6763,7 +7165,10 @@ const metadataRuntime = require('./metadata/retagRuntime').createRetagRuntime({
       const book = db.prepare('SELECT series_id FROM scanned_books WHERE id = ?').get(bookId);
       if (book) db.prepare('UPDATE scanned_series SET dir_mtime = -1 WHERE id = ?').run(book.series_id);
       const physical=db.prepare('SELECT path,cv_issue_id FROM scanned_books WHERE id=?').get(bookId);
-      if(physical?.cv_issue_id){const monitored=db.prepare('SELECT id,status,file_path FROM monitored_issues WHERE id=?').get(physical.cv_issue_id);if(monitored)linkMonitoredByCv(monitored,physical.path);}
+      if (physical?.cv_issue_id) {
+        const monitored = db.prepare('SELECT id,status,file_path FROM monitored_issues WHERE id=?').get(physical.cv_issue_id);
+        if (monitored) linkMonitoredByCv(monitored, physical.path);
+      }
       metadataMaintenance.enqueue(bookId,'scanner');
       // Page bytes/order and stable IDs are verified unchanged: offline pages,
       // reading progress and cover images remain valid across this metadata edit.
@@ -6813,7 +7218,11 @@ async function runLinkReconcile() {
     });
     const asked = Number(getSetting(LINK_RECHECK) || 0);
     if (asked && asked <= started) db.prepare('DELETE FROM settings WHERE key = ?').run(LINK_RECHECK);
-    logger.info('metadata', `Event, Top Shelf and reading-list links re-checked after tagging (${((Date.now() - started) / 1000).toFixed(1)}s: Timeline ${parts.timeline}s, Top Shelf ${parts.topShelf}s, reading lists ${parts.readingLists}s, crossovers ${parts.crossovers}s)`, parts);
+    logger.info(
+      'metadata',
+      `Event, Top Shelf and reading-list links re-checked after tagging (${((Date.now() - started) / 1000).toFixed(1)}s: Timeline ${parts.timeline}s, Top Shelf ${parts.topShelf}s, reading lists ${parts.readingLists}s, crossovers ${parts.crossovers}s)`,
+      parts
+    );
   } catch (e) {
     logger.warn('metadata', 'Link re-check after tagging failed; trying again in a minute', { error: e.message, code: e.code });
     setTimeout(scheduleLinkReconcile, 60000);
@@ -6825,7 +7234,14 @@ async function runLinkReconcile() {
 // A request left over from before a restart.
 setTimeout(() => { try { if (getSetting(LINK_RECHECK)) scheduleLinkReconcile(); } catch {} }, 30000);
 // Replaced files tagged before this version (stableIds.js reclaimAfterTagging, 2026-11-24): once, after startup.
-setTimeout(() => { try { const r = stableIds.reclaimAfterTagging(); if (r.reclaimed) logger.info('stable-ids', `Reclaimed ${r.reclaimed} replaced book(s) after tagging`); } catch (e) { logger.warn('stable-ids', 'Reclaim after tagging failed', e.message); } }, 40000);
+setTimeout(() => {
+  try {
+    const r = stableIds.reclaimAfterTagging();
+    if (r.reclaimed) logger.info('stable-ids', `Reclaimed ${r.reclaimed} replaced book(s) after tagging`);
+  } catch (e) {
+    logger.warn('stable-ids', 'Reclaim after tagging failed', e.message);
+  }
+}, 40000);
 const metadataDateCacheRead=db.prepare('SELECT cv_data FROM monitored_issues WHERE id=?');
 const metadataMaintenance = require('./metadata/maintenance').createMetadataMaintenance({db,runtime:metadataRuntime,logger,
   executionWindow:require('./metadata/maintenanceWindow').maintenanceWindow,
@@ -7027,12 +7443,36 @@ async function getPageImageForAssistant(bookId, pageIndex, size) {
 }
 
 const assistant = require('./assistant')({
-  app, db, express, axios, requireAuth, requireAdmin, getSetting, logger, IN,
-  getAnthropicKey, getEventModel, getValidationModel, fetchAllSeries, getSeriesJsonCached, collectionSeriesIds, bookIndex, readingLists,
-  modelFor: id => aiRouting.modelFor(id), pick: id => aiRouting.pick(id), aiRequest: (body, opts) => ai.request(body, opts), aiComplete: opts => ai.complete(opts), aiRun: (o, fn) => ai.run(o, fn), webLookup, modelCatalog, getOpenAIKey, setAiJobOutcome,
+  app,
+  db,
+  express,
+  axios,
+  requireAuth,
+  requireAdmin,
+  getSetting,
+  logger,
+  IN,
+  getAnthropicKey,
+  getEventModel,
+  getValidationModel,
+  fetchAllSeries,
+  getSeriesJsonCached,
+  collectionSeriesIds,
+  bookIndex,
+  readingLists,
+  modelFor: id => aiRouting.modelFor(id),
+  pick: id => aiRouting.pick(id),
+  aiRequest: (body, opts) => ai.request(body, opts),
+  aiComplete: opts => ai.complete(opts),
+  aiRun: (o, fn) => ai.run(o, fn),
+  webLookup,
+  modelCatalog,
+  getOpenAIKey,
+  setAiJobOutcome,
   getPageImage: (...args) => getPageImageForAssistant(...args),
-  dataDir: path.dirname(DB_PATH), recaps,
-  club: bookRoutes?.club || null,   // the book club: his club page and discussion questions (assistantClub.js)
+  dataDir: path.dirname(DB_PATH),
+  recaps,
+  club: bookRoutes?.club || null, // the book club: his club page and discussion questions (assistantClub.js)
 });
 
 app.post('/api/reading-lists-admin/refresh', requireAdmin, (req, res) => {

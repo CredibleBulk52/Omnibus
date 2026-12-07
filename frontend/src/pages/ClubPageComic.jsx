@@ -50,52 +50,179 @@ export default function ClubPageComic() {
   const [settings, setSettings] = useState(false);
   const [finding, setFinding] = useState(false);
   useEffect(() => { document.title = 'Book Club · Omnibus'; }, []);
-  if (error) return <div className="ccl"><PageHeader title="The Omnibus Book Club" /><p className="ccl-note" role="alert">{error} <button type="button" onClick={() => load()}>Try again</button></p></div>;
+  if (error)
+    return (
+      <div className="ccl">
+        <PageHeader title="The Omnibus Book Club" />
+        <p className="ccl-note" role="alert">
+          {error}{' '}
+          <button type="button" onClick={() => load()}>
+            Try again
+          </button>
+        </p>
+      </div>
+    );
   if (!data) return <div className="ccl"><PageHeader title="The Omnibus Book Club" /><Loading label="Opening the club…" /></div>;
   const { club, me, members, current, next, meeting, round, pool, past } = data;
   const room = data.room || { volume: 1, meetingNumber: 1, held: 0, reads: 0, stamps: {}, milestones: [], plates: [], charter: null, memory: null };
   const host = me.host;
   return (
     <div className="ccl">
-      <PageHeader title="The Omnibus Book Club" note={room.held || room.reads ? `Vol. ${room.volume} · Issue #${room.meetingNumber}` : 'Issue #1'} borderSeed={3} />
+      <PageHeader
+        title="The Omnibus Book Club"
+        note={room.held || room.reads ? `Vol. ${room.volume} · Issue #${room.meetingNumber}` : 'Issue #1'}
+        borderSeed={3}
+      />
       <div className="ccl-wrap">
         <section className="ccl-hero" aria-label={club.name}>
           <div className="ccl-cover">
-            <span className="ccl-tag">{room.founded ? `Since ${new Date(room.founded).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : 'A new club'}{room.reads ? ` · ${room.reads} read${room.reads === 1 ? '' : 's'} together` : ''}</span>
+            <span className="ccl-tag">
+              {room.founded
+                ? `Since ${new Date(room.founded).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`
+                : 'A new club'}
+              {room.reads ? ` · ${room.reads} read${room.reads === 1 ? '' : 's'} together` : ''}
+            </span>
             <ComicInkTitle title={club.name} as="h1" />
-            <p className="ccl-sub">Books and comics · {members.length} member{members.length === 1 ? '' : 's'}{club.place && isLink(club.place) ? (/discord/i.test(club.place) ? ' · meets on Discord' : ' · meets online') : club.place ? ` · meets at ${club.place}` : ''}</p>
-            <div className="ccl-heads">{members.slice(0, 14).map(m => <span key={m.id} className="ccl-head" style={{ '--head': headOf(m.name) }} title={`${m.name}${m.host ? ' (host)' : ''}`}>{m.name[0]?.toUpperCase()}</span>)}</div>
-            {host && <button type="button" className="ccl-gear" onClick={() => setSettings(o => !o)} aria-expanded={settings} aria-label="Club settings" title="Club settings">⚙</button>}
+            <p className="ccl-sub">
+              Books and comics · {members.length} member{members.length === 1 ? '' : 's'}
+              {club.place && isLink(club.place)
+                ? /discord/i.test(club.place)
+                  ? ' · meets on Discord'
+                  : ' · meets online'
+                : club.place
+                  ? ` · meets at ${club.place}`
+                  : ''}
+            </p>
+            <div className="ccl-heads">
+              {members.slice(0, 14).map(m => (
+                <span key={m.id} className="ccl-head" style={{ '--head': headOf(m.name) }} title={`${m.name}${m.host ? ' (host)' : ''}`}>
+                  {m.name[0]?.toUpperCase()}
+                </span>
+              ))}
+            </div>
+            {host && (
+              <button
+                type="button"
+                className="ccl-gear"
+                onClick={() => setSettings(o => !o)}
+                aria-expanded={settings}
+                aria-label="Club settings"
+                title="Club settings"
+              >
+                ⚙
+              </button>
+            )}
           </div>
           <Gathering meeting={meeting} club={club} host={host} member={me.member} hasBook={!!(current || next)} onAct={act} />
         </section>
-        {host && settings && <ClubSettings club={club} onClose={() => setSettings(false)} onSaved={() => { setSettings(false); load(); }} />}
-        {!me.member && <p className="ccl-note">You’re not in the club yet. Ask a host ({members.filter(m => m.host).map(m => m.name).join(', ') || 'an admin'}) to add you; until then you can look around.</p>}
-        {note && <p className="ccl-note" role="status">{note}</p>}
+        {host && settings && (
+          <ClubSettings
+            club={club}
+            onClose={() => setSettings(false)}
+            onSaved={() => {
+              setSettings(false);
+              load();
+            }}
+          />
+        )}
+        {!me.member && (
+          <p className="ccl-note">
+            You’re not in the club yet. Ask a host (
+            {members
+              .filter(m => m.host)
+              .map(m => m.name)
+              .join(', ') || 'an admin'}
+            ) to add you; until then you can look around.
+          </p>
+        )}
+        {note && (
+          <p className="ccl-note" role="status">
+            {note}
+          </p>
+        )}
 
         <div className="ccl-tabs" role="tablist" aria-label="The club">
-          <button type="button" role="tab" id="ccl-tab-room" aria-selected={tab === 'room'} aria-controls="ccl-panel" className={tab === 'room' ? 'is-on' : ''} onClick={() => goTab('room')}>The room</button>
-          <button type="button" role="tab" id="ccl-tab-history" aria-selected={tab === 'history'} aria-controls="ccl-panel" className={tab === 'history' ? 'is-on' : ''} onClick={() => goTab('history')}>Back issues &amp; roll call</button>
+          <button
+            type="button"
+            role="tab"
+            id="ccl-tab-room"
+            aria-selected={tab === 'room'}
+            aria-controls="ccl-panel"
+            className={tab === 'room' ? 'is-on' : ''}
+            onClick={() => goTab('room')}
+          >
+            The room
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="ccl-tab-history"
+            aria-selected={tab === 'history'}
+            aria-controls="ccl-panel"
+            className={tab === 'history' ? 'is-on' : ''}
+            onClick={() => goTab('history')}
+          >
+            Back issues &amp; roll call
+          </button>
         </div>
         <div className="ccl-panel" id="ccl-panel" role="tabpanel" aria-labelledby={`ccl-tab-${tab}`}>
-          {tab === 'room' ? <>
-            {room.charter && <Origin steps={room.charter} />}
-            <Splash read={current} next={next} progress={me.member ? data.progress : null} me={me} host={host} onAct={act} />
-            <LongBox pool={pool} club={club} me={me} host={host} members={members} onFind={() => setFinding(true)} onAct={act} />
-            <div className="ccl-fate">
-              <Choose round={round} pool={pool} club={club} host={host} me={me} spin={spin} blocked={!!(current && next)} onAct={act} onSpin={replay} colors={wheelColors} />
-            </div>
-            {room.memory && <aside className="ccl-caption is-memory"><b>{room.memory.years === 1 ? 'One year ago' : `${room.memory.years} years ago`} this week…</b>
-              <span>The club met for <i>{room.memory.title}</i>{room.memory.line ? <>. {room.memory.line.name} gave it {room.memory.line.stars} star{room.memory.line.stars === 1 ? '' : 's'}: “{room.memory.line.line}”</> : '.'}</span></aside>}
-          </> : <>
-            {host && <HostBar past={past} others={data.others || []} onAct={act} />}
-            <BackIssues past={past} stamps={room.stamps} member={me.member} host={host} onAct={act} />
-            {(room.held > 0 || room.reads > 0) && room.milestones.length > 0 && <Heroes milestones={room.milestones} />}
-            <RollCall members={members} plates={room.plates} progress={me.member ? data.progress : null} readTitle={current?.entry?.title} me={me} host={host} onAct={act} />
-          </>}
+          {tab === 'room' ? (
+            <>
+              {room.charter && <Origin steps={room.charter} />}
+              <Splash read={current} next={next} progress={me.member ? data.progress : null} me={me} host={host} onAct={act} />
+              <LongBox pool={pool} club={club} me={me} host={host} members={members} onFind={() => setFinding(true)} onAct={act} />
+              <div className="ccl-fate">
+                <Choose
+                  round={round}
+                  pool={pool}
+                  club={club}
+                  host={host}
+                  me={me}
+                  spin={spin}
+                  blocked={!!(current && next)}
+                  onAct={act}
+                  onSpin={replay}
+                  colors={wheelColors}
+                />
+              </div>
+              {room.memory && (
+                <aside className="ccl-caption is-memory">
+                  <b>{room.memory.years === 1 ? 'One year ago' : `${room.memory.years} years ago`} this week…</b>
+                  <span>
+                    The club met for <i>{room.memory.title}</i>
+                    {room.memory.line ? (
+                      <>
+                        . {room.memory.line.name} gave it {room.memory.line.stars} star{room.memory.line.stars === 1 ? '' : 's'}: “
+                        {room.memory.line.line}”
+                      </>
+                    ) : (
+                      '.'
+                    )}
+                  </span>
+                </aside>
+              )}
+            </>
+          ) : (
+            <>
+              {host && <HostBar past={past} others={data.others || []} onAct={act} />}
+              <BackIssues past={past} stamps={room.stamps} member={me.member} host={host} onAct={act} />
+              {(room.held > 0 || room.reads > 0) && room.milestones.length > 0 && <Heroes milestones={room.milestones} />}
+              <RollCall
+                members={members}
+                plates={room.plates}
+                progress={me.member ? data.progress : null}
+                readTitle={current?.entry?.title}
+                me={me}
+                host={host}
+                onAct={act}
+              />
+            </>
+          )}
         </div>
       </div>
-      {finding && <FindComic pool={pool} club={club} me={me} host={host} members={members} onClose={() => setFinding(false)} onDone={() => load()} />}
+      {finding && (
+        <FindComic pool={pool} club={club} me={me} host={host} members={members} onClose={() => setFinding(false)} onDone={() => load()} />
+      )}
     </div>
   );
 }
@@ -114,36 +241,120 @@ function Gathering({ meeting, club, host, member, hasBook, onAct }) {
   }
   if (form) return (
     <form className="ccl-next ccl-panel-ink ccl-form" onSubmit={save} aria-label="The next meeting">
-      <label><span>When</span><input type="datetime-local" required value={form.startsAt} onChange={e => setForm(f => ({ ...f, startsAt: e.target.value }))} /></label>
-      <label><span>Where (a Discord link, or a place)</span><input value={form.place} maxLength={500} onChange={e => setForm(f => ({ ...f, place: e.target.value }))} /></label>
-      <label><span>Notes (optional)</span><textarea rows={2} maxLength={2000} value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></label>
-      <p className="ccl-row"><button type="submit" className="ccl-btn is-hot">{meeting ? 'Save' : 'Set the meeting'}</button><button type="button" className="ccl-btn" onClick={() => setForm(null)}>Cancel</button></p>
+      <label>
+        <span>When</span>
+        <input type="datetime-local" required value={form.startsAt} onChange={e => setForm(f => ({ ...f, startsAt: e.target.value }))} />
+      </label>
+      <label>
+        <span>Where (a Discord link, or a place)</span>
+        <input value={form.place} maxLength={500} onChange={e => setForm(f => ({ ...f, place: e.target.value }))} />
+      </label>
+      <label>
+        <span>Notes (optional)</span>
+        <textarea rows={2} maxLength={2000} value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
+      </label>
+      <p className="ccl-row">
+        <button type="submit" className="ccl-btn is-hot">
+          {meeting ? 'Save' : 'Set the meeting'}
+        </button>
+        <button type="button" className="ccl-btn" onClick={() => setForm(null)}>
+          Cancel
+        </button>
+      </p>
     </form>
   );
   const c = meeting ? countdown(meeting.startsAt) : null;
   return (
     <section className="ccl-next" aria-labelledby="ccl-next">
-      <span className="ccl-next-cap" aria-hidden="true">Next issue…</span>
-      <div className="ccl-burst-ink"><div className="ccl-burst">
-        {meeting ? <span><b>{c.n === 'Now' ? 'Now!' : `${c.n} ${c.unit}!`}</b><small id="ccl-next">{c.n === 'Now' ? 'the meeting is on' : 'till the next issue'}</small></span>
-          : <span><b>Soon!</b><small id="ccl-next">no meeting set yet</small></span>}
-      </div></div>
-      {meeting ? <>
-        <p className="ccl-caption">{when(meeting.startsAt)}{meeting.title ? <> · on <i>{meeting.title}</i></> : null}</p>
-        {meeting.notes && <p className="ccl-small">{meeting.notes}</p>}
-        <div className="ccl-row is-center">
-          {meeting.place && isLink(meeting.place) && <a className="ccl-btn is-hot" href={meeting.place} target="_blank" rel="noreferrer noopener">{/discord/i.test(meeting.place) ? 'Join on Discord' : 'Join'} ↗</a>}
-          {member && RSVP.map(([a, label]) => <button key={a} type="button" className={`ccl-btn${meeting.mine === a ? ' is-on' : ''}`} aria-pressed={meeting.mine === a}
-            onClick={() => onAct(() => clubSend(`${API}/meetings/${meeting.id}/rsvp`, { answer: meeting.mine === a ? null : a }, 'PUT'))}>{label}</button>)}
+      <span className="ccl-next-cap" aria-hidden="true">
+        Next issue…
+      </span>
+      <div className="ccl-burst-ink">
+        <div className="ccl-burst">
+          {meeting ? (
+            <span>
+              <b>{c.n === 'Now' ? 'Now!' : `${c.n} ${c.unit}!`}</b>
+              <small id="ccl-next">{c.n === 'Now' ? 'the meeting is on' : 'till the next issue'}</small>
+            </span>
+          ) : (
+            <span>
+              <b>Soon!</b>
+              <small id="ccl-next">no meeting set yet</small>
+            </span>
+          )}
         </div>
-        {meeting.place && !isLink(meeting.place) && <p className="ccl-small">At {meeting.place}</p>}
-        {meeting.rsvp.going.length > 0 && <p className="ccl-small">Going: {meeting.rsvp.going.map(x => x.name).join(', ')}{meeting.rsvp.maybe.length ? ` · maybe: ${meeting.rsvp.maybe.map(x => x.name).join(', ')}` : ''}</p>}
-        <p className="ccl-row is-center ccl-links"><button type="button" onClick={() => calendarFile(meeting.id)}>Add to calendar</button>
-          {host && <><button type="button" onClick={begin}>Change</button><button type="button" onClick={() => onAct(() => getJson(`${API}/meetings/${meeting.id}`, { method: 'DELETE' }), 'Meeting removed.')}>Remove</button></>}</p>
-      </> : <>
-        <p className="ccl-small">{hasBook ? (host ? 'Pick a date for the club’s read.' : 'The host will set a date.') : 'Choose a read first; then a date.'}</p>
-        {host && <button type="button" className="ccl-btn is-hot" onClick={begin} disabled={!hasBook}>Set the next meeting</button>}
-      </>}
+      </div>
+      {meeting ? (
+        <>
+          <p className="ccl-caption">
+            {when(meeting.startsAt)}
+            {meeting.title ? (
+              <>
+                {' '}
+                · on <i>{meeting.title}</i>
+              </>
+            ) : null}
+          </p>
+          {meeting.notes && <p className="ccl-small">{meeting.notes}</p>}
+          <div className="ccl-row is-center">
+            {meeting.place && isLink(meeting.place) && (
+              <a className="ccl-btn is-hot" href={meeting.place} target="_blank" rel="noreferrer noopener">
+                {/discord/i.test(meeting.place) ? 'Join on Discord' : 'Join'} ↗
+              </a>
+            )}
+            {member &&
+              RSVP.map(([a, label]) => (
+                <button
+                  key={a}
+                  type="button"
+                  className={`ccl-btn${meeting.mine === a ? ' is-on' : ''}`}
+                  aria-pressed={meeting.mine === a}
+                  onClick={() =>
+                    onAct(() => clubSend(`${API}/meetings/${meeting.id}/rsvp`, { answer: meeting.mine === a ? null : a }, 'PUT'))
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+          </div>
+          {meeting.place && !isLink(meeting.place) && <p className="ccl-small">At {meeting.place}</p>}
+          {meeting.rsvp.going.length > 0 && (
+            <p className="ccl-small">
+              Going: {meeting.rsvp.going.map(x => x.name).join(', ')}
+              {meeting.rsvp.maybe.length ? ` · maybe: ${meeting.rsvp.maybe.map(x => x.name).join(', ')}` : ''}
+            </p>
+          )}
+          <p className="ccl-row is-center ccl-links">
+            <button type="button" onClick={() => calendarFile(meeting.id)}>
+              Add to calendar
+            </button>
+            {host && (
+              <>
+                <button type="button" onClick={begin}>
+                  Change
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAct(() => getJson(`${API}/meetings/${meeting.id}`, { method: 'DELETE' }), 'Meeting removed.')}
+                >
+                  Remove
+                </button>
+              </>
+            )}
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="ccl-small">
+            {hasBook ? (host ? 'Pick a date for the club’s read.' : 'The host will set a date.') : 'Choose a read first; then a date.'}
+          </p>
+          {host && (
+            <button type="button" className="ccl-btn is-hot" onClick={begin} disabled={!hasBook}>
+              Set the next meeting
+            </button>
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -152,9 +363,19 @@ function Gathering({ meeting, club, host, member, hasBook, onAct }) {
 function Origin({ steps }) {
   return (
     <section className="ccl-origin ccl-panel-ink" aria-labelledby="ccl-origin">
-      <h2 id="ccl-origin" className="ccl-plank">Origin story</h2>
+      <h2 id="ccl-origin" className="ccl-plank">
+        Origin story
+      </h2>
       <p>Every club starts somewhere. Four panels to the first meeting:</p>
-      <ol>{steps.map((s, i) => <li key={s.key} className={s.done ? 'is-done' : ''}><b aria-hidden="true">{s.done ? '✓' : i + 1}</b>{s.label}<span className="ccl-sr">{s.done ? ' (done)' : ' (to do)'}</span></li>)}</ol>
+      <ol>
+        {steps.map((s, i) => (
+          <li key={s.key} className={s.done ? 'is-done' : ''}>
+            <b aria-hidden="true">{s.done ? '✓' : i + 1}</b>
+            {s.label}
+            <span className="ccl-sr">{s.done ? ' (done)' : ' (to do)'}</span>
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
@@ -175,27 +396,88 @@ function Splash({ read, next, progress, me, host, onAct }) {
   const plan = progress?.plan;
   return (
     <section className="ccl-splash rl-themed" style={theme.style} aria-labelledby="ccl-splash">
-      <div className="ccl-splash-art">{link ? <Link to={link} aria-label={`Open ${e.title}`}><Art entry={e} className="is-big" /></Link> : <Art entry={e} className="is-big" />}</div>
+      <div className="ccl-splash-art">
+        {link ? (
+          <Link to={link} aria-label={`Open ${e.title}`}>
+            <Art entry={e} className="is-big" />
+          </Link>
+        ) : (
+          <Art entry={e} className="is-big" />
+        )}
+      </div>
       <div className="ccl-splash-copy">
         <span className="ccl-tag">This issue’s read · chosen by {METHOD[read.chosenBy] || read.chosenBy}</span>
         {/* The title opens the entry too (2026-12-06, user). */}
-        {link ? <Link className="ccl-title-link" to={link}><ComicInkTitle title={e.title} as="h2" /></Link> : <ComicInkTitle title={e.title} as="h2" />}
-        <p className="ccl-by">{byOf(e)} · {kindOf(e)}</p>
-        {e.pitch && <Bubble name={e.nominatedBy.name} who={e.mine ? 'You' : e.nominatedBy.name} text={e.pitch} after={e.seconds?.count ? `seconded by ${e.seconds.names.join(' and ')}` : ''} />}
+        {link ? (
+          <Link className="ccl-title-link" to={link}>
+            <ComicInkTitle title={e.title} as="h2" />
+          </Link>
+        ) : (
+          <ComicInkTitle title={e.title} as="h2" />
+        )}
+        <p className="ccl-by">
+          {byOf(e)} · {kindOf(e)}
+        </p>
+        {e.pitch && (
+          <Bubble
+            name={e.nominatedBy.name}
+            who={e.mine ? 'You' : e.nominatedBy.name}
+            text={e.pitch}
+            after={e.seconds?.count ? `seconded by ${e.seconds.names.join(' and ')}` : ''}
+          />
+        )}
         {!e.pitch && <p className="ccl-small">Nominated by {e.mine ? 'you' : e.nominatedBy.name}</p>}
-        {e.unavailable && <p className="ccl-small is-warn">{e.type === 'comic' ? 'Not in your libraries.' : 'A book: open it on the Books side.'}</p>}
+        {e.unavailable && (
+          <p className="ccl-small is-warn">{e.type === 'comic' ? 'Not in your libraries.' : 'A book: open it on the Books side.'}</p>
+        )}
         <div className="ccl-row">
-          {e.type === 'comic' && !e.unavailable && <Link className="ccl-btn is-hot is-big" to={e.comic.link}>{pct && pct < 100 ? `Continue · ${mine.issues}` : 'Read it'}</Link>}
-          {e.type === 'book' && !e.unavailable && accountSide() !== 'comics' && <Link className="ccl-btn is-hot is-big" to={`/books/read/${encodeURIComponent(e.book.id)}`}>{pct && pct < 100 ? `Continue · ${pct}%` : 'Read it'}</Link>}
+          {e.type === 'comic' && !e.unavailable && (
+            <Link className="ccl-btn is-hot is-big" to={e.comic.link}>
+              {pct && pct < 100 ? `Continue · ${mine.issues}` : 'Read it'}
+            </Link>
+          )}
+          {e.type === 'book' && !e.unavailable && accountSide() !== 'comics' && (
+            <Link className="ccl-btn is-hot is-big" to={`/books/read/${encodeURIComponent(e.book.id)}`}>
+              {pct && pct < 100 ? `Continue · ${pct}%` : 'Read it'}
+            </Link>
+          )}
           {/* The club's read on this device (2026-12-06). */}
           <ClubOffline entry={e} className="ccl-btn" />
-          {host && read.status === 'current' && <button type="button" className="ccl-btn" onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}>We’ve finished it</button>}
+          {host && read.status === 'current' && (
+            <button
+              type="button"
+              className="ccl-btn"
+              onClick={() => onAct(() => clubSend(`${API}/reads/${read.id}/finish`), 'Marked as finished.')}
+            >
+              We’ve finished it
+            </button>
+          )}
           {host && <PutBack read={read} onAct={onAct} />}
         </div>
-        {plan?.finished ? <p className="ccl-small">You’ve finished it.</p>
-          : plan?.minutesPerDay ? <p className="ccl-small">To finish by the meeting: about <b>{plan.minutesPerDay} minute{plan.minutesPerDay === 1 ? '' : 's'} a day</b>.</p>
-            : plan?.issuesPerDay ? <p className="ccl-small">To finish by the meeting: about <b>{plan.issuesPerDay} issue{plan.issuesPerDay === 1 ? '' : 's'} a day</b> ({plan.issuesLeft} left).</p> : null}
-        {me.member && <div className="ccl-rate"><RateRead read={read} onAct={onAct} /></div>}
+        {plan?.finished ? (
+          <p className="ccl-small">You’ve finished it.</p>
+        ) : plan?.minutesPerDay ? (
+          <p className="ccl-small">
+            To finish by the meeting: about{' '}
+            <b>
+              {plan.minutesPerDay} minute{plan.minutesPerDay === 1 ? '' : 's'} a day
+            </b>
+            .
+          </p>
+        ) : plan?.issuesPerDay ? (
+          <p className="ccl-small">
+            To finish by the meeting: about{' '}
+            <b>
+              {plan.issuesPerDay} issue{plan.issuesPerDay === 1 ? '' : 's'} a day
+            </b>{' '}
+            ({plan.issuesLeft} left).
+          </p>
+        ) : null}
+        {me.member && (
+          <div className="ccl-rate">
+            <RateRead read={read} onAct={onAct} />
+          </div>
+        )}
         {(read.questions || host) && <QuestionsComic questions={read.questions} readId={read.id} host={host} onAct={onAct} />}
         {next && <NextIssue read={next} host={host} onAct={onAct} />}
       </div>
@@ -277,44 +559,124 @@ function LongBox({ pool, club, me, host, members, onFind, onAct }) {
   return (
     <section className="ccl-box-wrap" aria-labelledby="ccl-box">
       <div className="ccl-head-row">
-        <h2 id="ccl-box" className="ccl-plank">The long box · {pool.length} pick{pool.length === 1 ? '' : 's'}</h2>
-        {me.member && <button type="button" className="ccl-btn is-yellow" onClick={onFind}>+ Find a book or comic</button>}
+        <h2 id="ccl-box" className="ccl-plank">
+          The long box · {pool.length} pick{pool.length === 1 ? '' : 's'}
+        </h2>
+        {me.member && (
+          <button type="button" className="ccl-btn is-yellow" onClick={onFind}>
+            + Find a book or comic
+          </button>
+        )}
       </div>
-      <p className="ccl-small">{club.poolLimit == null ? `You have ${me.nominations} in the box.` : `You have ${me.nominations} of ${club.poolLimit}.`}{seconding ? ' Give a +1 to the ones you’d read: each one makes a slice of the wheel bigger.' : ''}</p>
+      <p className="ccl-small">
+        {club.poolLimit == null ? `You have ${me.nominations} in the box.` : `You have ${me.nominations} of ${club.poolLimit}.`}
+        {seconding ? ' Give a +1 to the ones you’d read: each one makes a slice of the wheel bigger.' : ''}
+      </p>
       <div className="ccl-box">
         <div className="ccl-box-cards" role="group" aria-label="Nominations">
-          {pool.map((e, i) => <button key={e.id} type="button" className={`ccl-card${e.id === picked ? ' is-out' : ''}${e.type === 'comic' ? ' is-comic' : ' is-book'}${e.unavailable ? ' is-unavailable' : ''}`}
-            style={{ '--h': `${150 + (hash(e.id) % 3) * 14}px`, '--tilt': `${((i % 3) - 1) * 0.8}deg` }} aria-pressed={e.id === picked} aria-label={`${e.title}, nominated by ${e.mine ? 'you' : e.nominatedBy.name}`}
-            onClick={() => setPicked(e.id === picked ? null : e.id)}>
-            <span className="ccl-card-tab">{e.title}</span>
-            <Art entry={e} className="is-card" />
-            {e.seconds?.count > 0 && <span className="ccl-pow" aria-hidden="true">+{e.seconds.count}</span>}
-          </button>)}
-          {pool.length < 4 && Array.from({ length: 4 - pool.length }, (_, i) => <span key={`g${i}`} className="ccl-card is-ghost" aria-hidden="true" />)}
+          {pool.map((e, i) => (
+            <button
+              key={e.id}
+              type="button"
+              className={`ccl-card${e.id === picked ? ' is-out' : ''}${e.type === 'comic' ? ' is-comic' : ' is-book'}${e.unavailable ? ' is-unavailable' : ''}`}
+              style={{ '--h': `${150 + (hash(e.id) % 3) * 14}px`, '--tilt': `${((i % 3) - 1) * 0.8}deg` }}
+              aria-pressed={e.id === picked}
+              aria-label={`${e.title}, nominated by ${e.mine ? 'you' : e.nominatedBy.name}`}
+              onClick={() => setPicked(e.id === picked ? null : e.id)}
+            >
+              <span className="ccl-card-tab">{e.title}</span>
+              <Art entry={e} className="is-card" />
+              {e.seconds?.count > 0 && (
+                <span className="ccl-pow" aria-hidden="true">
+                  +{e.seconds.count}
+                </span>
+              )}
+            </button>
+          ))}
+          {pool.length < 4 &&
+            Array.from({ length: 4 - pool.length }, (_, i) => <span key={`g${i}`} className="ccl-card is-ghost" aria-hidden="true" />)}
         </div>
-        <div className="ccl-box-front shelf-plank-labeled"><span className="shelf-plank-label">Club picks · pull one out</span></div>
+        <div className="ccl-box-front shelf-plank-labeled">
+          <span className="shelf-plank-label">Club picks · pull one out</span>
+        </div>
       </div>
-      {sel && <div className="ccl-pick ccl-panel-ink" role="region" aria-label={`${sel.title}: its nomination`}>
-        <span className="ccl-pick-art"><Art entry={sel} /></span>
-        <div className="ccl-pick-copy">
-          <span className={`ccl-kind${sel.type === 'comic' ? ' is-comic' : ''}`}>{kindOf(sel)}</span>
-          <h3>{linkOf(sel) ? <Link to={linkOf(sel)}>{sel.title}</Link> : sel.title}</h3>
-          <p className="ccl-small">{byOf(sel)}</p>
-          {sel.pitch ? <Bubble name={sel.nominatedBy.name} who={sel.mine ? 'You' : sel.nominatedBy.name} text={sel.pitch} /> : <p className="ccl-small">No pitch yet.</p>}
-          {host ? <p className="ccl-small"><label>Nominated by <select value={sel.nominatedBy.id} onChange={ev => onAct(() => clubSend(`${API}/pool/${sel.id}`, { nominatedBy: ev.target.value }, 'PUT'), 'Nomination credited.')}>
-            {members.some(m => m.id === sel.nominatedBy.id) ? null : <option value={sel.nominatedBy.id}>{sel.nominatedBy.name}</option>}
-            {members.map(m => <option key={m.id} value={m.id}>{m.id === me.id ? `${m.name} (you)` : m.name}</option>)}</select></label></p>
-            : <p className="ccl-small">Nominated by {sel.mine ? 'you' : sel.nominatedBy.name}</p>}
-          {sel.unavailable && <p className="ccl-small is-warn">{sel.type === 'comic' ? 'Not in your libraries.' : 'A book: you can read it on the Books side.'}</p>}
-          {host && sel.blocked > 0 && <p className="ccl-small is-warn">{sel.blocked} member{sel.blocked === 1 ? '' : 's'} can’t open this.</p>}
-          <div className="ccl-row">
-            {sel.seconds?.names.map(n => <span key={n} className="ccl-pow is-inline" title={n}>{n[0]?.toUpperCase()}+1</span>)}
-            {seconding && me.member && !sel.mine && <button type="button" className={`ccl-btn${sel.seconds?.mine ? ' is-on' : ''}`} aria-pressed={!!sel.seconds?.mine}
-              onClick={() => onAct(() => clubSend(`${API}/pool/${sel.id}/second`, { on: !sel.seconds?.mine }))}>{sel.seconds?.mine ? '✓ +1 given' : '+1 Second it'}</button>}
-            {(sel.mine || host) && <button type="button" className="ccl-link" onClick={() => onAct(() => getJson(`${API}/pool/${sel.id}`, { method: 'DELETE' })).then(ok => ok && setPicked(null))}>{sel.mine ? 'Withdraw' : 'Take it out of the box'}</button>}
+      {sel && (
+        <div className="ccl-pick ccl-panel-ink" role="region" aria-label={`${sel.title}: its nomination`}>
+          <span className="ccl-pick-art">
+            <Art entry={sel} />
+          </span>
+          <div className="ccl-pick-copy">
+            <span className={`ccl-kind${sel.type === 'comic' ? ' is-comic' : ''}`}>{kindOf(sel)}</span>
+            <h3>{linkOf(sel) ? <Link to={linkOf(sel)}>{sel.title}</Link> : sel.title}</h3>
+            <p className="ccl-small">{byOf(sel)}</p>
+            {sel.pitch ? (
+              <Bubble name={sel.nominatedBy.name} who={sel.mine ? 'You' : sel.nominatedBy.name} text={sel.pitch} />
+            ) : (
+              <p className="ccl-small">No pitch yet.</p>
+            )}
+            {host ? (
+              <p className="ccl-small">
+                <label>
+                  Nominated by{' '}
+                  <select
+                    value={sel.nominatedBy.id}
+                    onChange={ev =>
+                      onAct(() => clubSend(`${API}/pool/${sel.id}`, { nominatedBy: ev.target.value }, 'PUT'), 'Nomination credited.')
+                    }
+                  >
+                    {members.some(m => m.id === sel.nominatedBy.id) ? null : (
+                      <option value={sel.nominatedBy.id}>{sel.nominatedBy.name}</option>
+                    )}
+                    {members.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.id === me.id ? `${m.name} (you)` : m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </p>
+            ) : (
+              <p className="ccl-small">Nominated by {sel.mine ? 'you' : sel.nominatedBy.name}</p>
+            )}
+            {sel.unavailable && (
+              <p className="ccl-small is-warn">
+                {sel.type === 'comic' ? 'Not in your libraries.' : 'A book: you can read it on the Books side.'}
+              </p>
+            )}
+            {host && sel.blocked > 0 && (
+              <p className="ccl-small is-warn">
+                {sel.blocked} member{sel.blocked === 1 ? '' : 's'} can’t open this.
+              </p>
+            )}
+            <div className="ccl-row">
+              {sel.seconds?.names.map(n => (
+                <span key={n} className="ccl-pow is-inline" title={n}>
+                  {n[0]?.toUpperCase()}+1
+                </span>
+              ))}
+              {seconding && me.member && !sel.mine && (
+                <button
+                  type="button"
+                  className={`ccl-btn${sel.seconds?.mine ? ' is-on' : ''}`}
+                  aria-pressed={!!sel.seconds?.mine}
+                  onClick={() => onAct(() => clubSend(`${API}/pool/${sel.id}/second`, { on: !sel.seconds?.mine }))}
+                >
+                  {sel.seconds?.mine ? '✓ +1 given' : '+1 Second it'}
+                </button>
+              )}
+              {(sel.mine || host) && (
+                <button
+                  type="button"
+                  className="ccl-link"
+                  onClick={() => onAct(() => getJson(`${API}/pool/${sel.id}`, { method: 'DELETE' })).then(ok => ok && setPicked(null))}
+                >
+                  {sel.mine ? 'Withdraw' : 'Take it out of the box'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
-      </div>}
+      )}
     </section>
   );
 }
@@ -322,16 +684,37 @@ function LongBox({ pool, club, me, host, members, onFind, onAct }) {
 // ── Hosts: clear the history, add a member. ──
 function HostBar({ past, others, onAct }) {
   const [asking, setAsking] = useState(false);
-  return <div className="ccl-hostbar">
-    <span className="ccl-hostbar-label">Host</span>
-    <AddMember others={others} onAdd={uid => onAct(() => clubSend(`${API}/members`, { userId: uid }), 'Added to the club.')} />
-    {past.length > 0 && !asking && <button type="button" className="ccl-btn" onClick={() => setAsking(true)}>Clear the history…</button>}
-    {asking && <div className="ccl-confirm" role="alertdialog" aria-label="Clear the club history">
-      <p>Remove all {past.length} back issue{past.length === 1 ? '' : 's'}, with their ratings, questions and meetings? Members, the long box and the current read stay. This can’t be undone.</p>
-      <p className="ccl-row"><button type="button" className="ccl-btn is-hot" onClick={() => onAct(() => clubSend(`${API}/history/clear`), 'The club’s history is cleared.').then(() => setAsking(false))}>Clear the history</button>
-        <button type="button" className="ccl-btn" onClick={() => setAsking(false)}>Cancel</button></p>
-    </div>}
-  </div>;
+  return (
+    <div className="ccl-hostbar">
+      <span className="ccl-hostbar-label">Host</span>
+      <AddMember others={others} onAdd={uid => onAct(() => clubSend(`${API}/members`, { userId: uid }), 'Added to the club.')} />
+      {past.length > 0 && !asking && (
+        <button type="button" className="ccl-btn" onClick={() => setAsking(true)}>
+          Clear the history…
+        </button>
+      )}
+      {asking && (
+        <div className="ccl-confirm" role="alertdialog" aria-label="Clear the club history">
+          <p>
+            Remove all {past.length} back issue{past.length === 1 ? '' : 's'}, with their ratings, questions and meetings? Members, the long
+            box and the current read stay. This can’t be undone.
+          </p>
+          <p className="ccl-row">
+            <button
+              type="button"
+              className="ccl-btn is-hot"
+              onClick={() => onAct(() => clubSend(`${API}/history/clear`), 'The club’s history is cleared.').then(() => setAsking(false))}
+            >
+              Clear the history
+            </button>
+            <button type="button" className="ccl-btn" onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── Back issues: past reads, slabbed and graded by the club. ──
@@ -341,32 +724,129 @@ function BackIssues({ past, stamps, member, host, onAct }) {
   const sel = past.find(p => p.id === open) || null;
   return (
     <section className="ccl-section" aria-labelledby="ccl-back">
-      <h2 id="ccl-back" className="ccl-plank">Back issues · graded by the club</h2>
-      {!past.length ? <p className="ccl-small">No back issues yet. Each read lands here, slabbed and graded, when the host marks it finished.</p> : <>
-        <div className="ccl-slabs">{past.map(p => {
-          const g = p.rating.average, st = stamps?.[p.id]?.stamps?.[0];
-          return <button key={p.id} type="button" className={`ccl-slab${open === p.id ? ' is-open' : ''}`} aria-expanded={open === p.id} onClick={() => { setOpen(open === p.id ? null : p.id); setAsking(false); }}>
-            <span className={`ccl-slab-label${g >= 4.5 ? ' is-gold' : g >= 4 ? ' is-blue' : ''}`}><b>{g != null ? g.toFixed(1) : '—'}</b><span><small>Club grade</small>{p.entry.title}</span></span>
-            <span className="ccl-slab-art"><Art entry={p.entry} /></span>
-            <span className="ccl-small">{(p.metAt || p.finishedAt) ? shortDate(p.metAt || p.finishedAt) : ''}{p.entry.type === 'comic' ? ' · comics' : ''}</span>
-            {st && <span className="ccl-sticker">{st}</span>}
-          </button>;
-        })}</div>
-        {sel && <div className="ccl-graded ccl-panel-ink">
-          <h3>{sel.entry.title} · everyone’s grade</h3>
-          <p className="ccl-small">Chosen by {METHOD[sel.chosenBy] || sel.chosenBy} · nominated by {sel.entry.mine ? 'you' : sel.entry.nominatedBy.name}{stamps?.[sel.id] ? ` · ${stamps[sel.id].finished} of ${stamps[sel.id].eligible} finished` : ''}</p>
-          {stamps?.[sel.id]?.stamps?.length > 0 && <p className="ccl-row">{stamps[sel.id].stamps.map(s => <span key={s} className="ccl-sticker is-inline">{s}</span>)}</p>}
-          {sel.rating.marks?.length > 0 && <ul className="ccl-marks">{sel.rating.marks.map((m, i) => <li key={i}><span>{m.name}</span>{m.dnr ? <i>Didn’t read it</i> : <><Stars value={m.stars} /> <b>{m.stars}</b></>}</li>)}</ul>}
-          {sel.rating.lines.length > 0 && <ul className="ccl-lines">{sel.rating.lines.map((l, i) => <li key={i}>“{l.line}” <small>— {l.name}</small></li>)}</ul>}
-          {member && <div className="ccl-rate"><RateRead read={sel} onAct={onAct} /></div>}
-          {sel.questions && <QuestionsComic questions={sel.questions} />}
-          {host && (asking ? <div className="ccl-confirm" role="alertdialog" aria-label="Remove this back issue">
-            <p>Remove <i>{sel.entry.title}</i>, with its ratings, questions and meetings? This can’t be undone.</p>
-            <p className="ccl-row"><button type="button" className="ccl-btn is-hot" onClick={() => onAct(() => getJson(`${API}/reads/${sel.id}`, { method: 'DELETE' }), 'Removed.').then(() => { setOpen(null); setAsking(false); })}>Remove it</button>
-              <button type="button" className="ccl-btn" onClick={() => setAsking(false)}>Cancel</button></p>
-          </div> : <p><button type="button" className="ccl-link" onClick={() => setAsking(true)}>Remove this back issue…</button></p>)}
-        </div>}
-      </>}
+      <h2 id="ccl-back" className="ccl-plank">
+        Back issues · graded by the club
+      </h2>
+      {!past.length ? (
+        <p className="ccl-small">No back issues yet. Each read lands here, slabbed and graded, when the host marks it finished.</p>
+      ) : (
+        <>
+          <div className="ccl-slabs">
+            {past.map(p => {
+              const g = p.rating.average,
+                st = stamps?.[p.id]?.stamps?.[0];
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`ccl-slab${open === p.id ? ' is-open' : ''}`}
+                  aria-expanded={open === p.id}
+                  onClick={() => {
+                    setOpen(open === p.id ? null : p.id);
+                    setAsking(false);
+                  }}
+                >
+                  <span className={`ccl-slab-label${g >= 4.5 ? ' is-gold' : g >= 4 ? ' is-blue' : ''}`}>
+                    <b>{g != null ? g.toFixed(1) : '—'}</b>
+                    <span>
+                      <small>Club grade</small>
+                      {p.entry.title}
+                    </span>
+                  </span>
+                  <span className="ccl-slab-art">
+                    <Art entry={p.entry} />
+                  </span>
+                  <span className="ccl-small">
+                    {p.metAt || p.finishedAt ? shortDate(p.metAt || p.finishedAt) : ''}
+                    {p.entry.type === 'comic' ? ' · comics' : ''}
+                  </span>
+                  {st && <span className="ccl-sticker">{st}</span>}
+                </button>
+              );
+            })}
+          </div>
+          {sel && (
+            <div className="ccl-graded ccl-panel-ink">
+              <h3>{sel.entry.title} · everyone’s grade</h3>
+              <p className="ccl-small">
+                Chosen by {METHOD[sel.chosenBy] || sel.chosenBy} · nominated by {sel.entry.mine ? 'you' : sel.entry.nominatedBy.name}
+                {stamps?.[sel.id] ? ` · ${stamps[sel.id].finished} of ${stamps[sel.id].eligible} finished` : ''}
+              </p>
+              {stamps?.[sel.id]?.stamps?.length > 0 && (
+                <p className="ccl-row">
+                  {stamps[sel.id].stamps.map(s => (
+                    <span key={s} className="ccl-sticker is-inline">
+                      {s}
+                    </span>
+                  ))}
+                </p>
+              )}
+              {sel.rating.marks?.length > 0 && (
+                <ul className="ccl-marks">
+                  {sel.rating.marks.map((m, i) => (
+                    <li key={i}>
+                      <span>{m.name}</span>
+                      {m.dnr ? (
+                        <i>Didn’t read it</i>
+                      ) : (
+                        <>
+                          <Stars value={m.stars} /> <b>{m.stars}</b>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {sel.rating.lines.length > 0 && (
+                <ul className="ccl-lines">
+                  {sel.rating.lines.map((l, i) => (
+                    <li key={i}>
+                      “{l.line}” <small>— {l.name}</small>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {member && (
+                <div className="ccl-rate">
+                  <RateRead read={sel} onAct={onAct} />
+                </div>
+              )}
+              {sel.questions && <QuestionsComic questions={sel.questions} />}
+              {host &&
+                (asking ? (
+                  <div className="ccl-confirm" role="alertdialog" aria-label="Remove this back issue">
+                    <p>
+                      Remove <i>{sel.entry.title}</i>, with its ratings, questions and meetings? This can’t be undone.
+                    </p>
+                    <p className="ccl-row">
+                      <button
+                        type="button"
+                        className="ccl-btn is-hot"
+                        onClick={() =>
+                          onAct(() => getJson(`${API}/reads/${sel.id}`, { method: 'DELETE' }), 'Removed.').then(() => {
+                            setOpen(null);
+                            setAsking(false);
+                          })
+                        }
+                      >
+                        Remove it
+                      </button>
+                      <button type="button" className="ccl-btn" onClick={() => setAsking(false)}>
+                        Cancel
+                      </button>
+                    </p>
+                  </div>
+                ) : (
+                  <p>
+                    <button type="button" className="ccl-link" onClick={() => setAsking(true)}>
+                      Remove this back issue…
+                    </button>
+                  </p>
+                ))}
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -376,12 +856,28 @@ function Heroes({ milestones }) {
   const list = [...milestones.filter(m => m.earned), ...milestones.filter(m => !m.earned)];
   return (
     <section className="ccl-section" aria-labelledby="ccl-heroes">
-      <h2 id="ccl-heroes" className="ccl-plank">Hall of heroes · {milestones.filter(m => m.earned).length} of {milestones.length}</h2>
-      <ul className="ccl-heroes">{list.map(m => <li key={m.key} className={m.earned ? 'is-earned' : ''}>
-        <span className="ccl-badge" aria-hidden="true">{GLYPH[m.key] || '★'}</span>
-        <span><b>{m.name}</b><span className="ccl-sr">{m.earned ? ' (earned)' : ' (not yet)'}</span><small>{m.how}</small>
-          {!m.earned && m.need > 1 && <span className="ccl-meter" role="img" aria-label={`${Math.round(m.have / m.need * 100)}%`}><i style={{ width: `${Math.round(m.have / m.need * 100)}%` }} /></span>}</span>
-      </li>)}</ul>
+      <h2 id="ccl-heroes" className="ccl-plank">
+        Hall of heroes · {milestones.filter(m => m.earned).length} of {milestones.length}
+      </h2>
+      <ul className="ccl-heroes">
+        {list.map(m => (
+          <li key={m.key} className={m.earned ? 'is-earned' : ''}>
+            <span className="ccl-badge" aria-hidden="true">
+              {GLYPH[m.key] || '★'}
+            </span>
+            <span>
+              <b>{m.name}</b>
+              <span className="ccl-sr">{m.earned ? ' (earned)' : ' (not yet)'}</span>
+              <small>{m.how}</small>
+              {!m.earned && m.need > 1 && (
+                <span className="ccl-meter" role="img" aria-label={`${Math.round((m.have / m.need) * 100)}%`}>
+                  <i style={{ width: `${Math.round((m.have / m.need) * 100)}%` }} />
+                </span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -391,27 +887,103 @@ function RollCall({ members, plates, progress, readTitle, me, host, onAct }) {
   const byId = new Map((plates || []).map(p => [p.id, p]));
   return (
     <section className="ccl-section" aria-labelledby="ccl-roll">
-      <h2 id="ccl-roll" className="ccl-plank">Roll call · {members.length}</h2>
-      <ul className="ccl-roll">{members.map(m => {
-        const p = byId.get(m.id), place = placeOf(progress, m.id);
-        return <li key={m.id} className={m.host ? 'is-host' : ''}>
-          {m.host && <span className="ccl-sticker is-host">Host</span>}
-          {host && !m.host && <button type="button" className="ccl-x" aria-label={`Remove ${m.name} from the club`} title="Remove from the club"
-            onClick={() => onAct(() => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }), `${m.name} is no longer in the club.`)}>×</button>}
-          <div className="ccl-tcard">
-            <p className="ccl-tcard-name">{m.name}{m.id === me.id ? ' (you)' : ''}</p>
-            <div className="ccl-tcard-art"><span className="ccl-head is-big" style={{ '--head': headOf(m.name) }} aria-hidden="true">{m.name[0]?.toUpperCase()}</span></div>
-            {place && <div className={`ccl-tcard-meter${place.pct == null ? ' is-status' : ''}`} title={`${m.name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`}>
-              <span className="ccl-tcard-bar" {...(place.pct != null ? { role: 'progressbar', 'aria-valuenow': place.pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuetext': place.label } : { role: 'img' })}
-                aria-label={`${m.name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`}><i style={{ width: `${place.pct ?? 0}%` }} /></span>
-              <small>{place.label}</small></div>}
-            <div className="ccl-tcard-stats"><span><b>{p?.reads || 0}</b><small>Reads</small></span><span><b>{p?.finished || 0}</b><small>Finished</small></span><span><b>{p?.chosen || 0}</b><small>Picks</small></span></div>
-            <p className="ccl-tcard-power">{p?.reads ? `Power: ${p.badge}` : p?.since ? `Joined ${new Date(p.since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : 'New to the club'}</p>
-          </div>
-        </li>;
-      })}</ul>
+      <h2 id="ccl-roll" className="ccl-plank">
+        Roll call · {members.length}
+      </h2>
+      <ul className="ccl-roll">
+        {members.map(m => {
+          const p = byId.get(m.id),
+            place = placeOf(progress, m.id);
+          return (
+            <li key={m.id} className={m.host ? 'is-host' : ''}>
+              {m.host && <span className="ccl-sticker is-host">Host</span>}
+              {host && !m.host && (
+                <button
+                  type="button"
+                  className="ccl-x"
+                  aria-label={`Remove ${m.name} from the club`}
+                  title="Remove from the club"
+                  onClick={() =>
+                    onAct(
+                      () => getJson(`${API}/members/${encodeURIComponent(m.id)}`, { method: 'DELETE' }),
+                      `${m.name} is no longer in the club.`
+                    )
+                  }
+                >
+                  ×
+                </button>
+              )}
+              <div className="ccl-tcard">
+                <p className="ccl-tcard-name">
+                  {m.name}
+                  {m.id === me.id ? ' (you)' : ''}
+                </p>
+                <div className="ccl-tcard-art">
+                  <span className="ccl-head is-big" style={{ '--head': headOf(m.name) }} aria-hidden="true">
+                    {m.name[0]?.toUpperCase()}
+                  </span>
+                </div>
+                {place && (
+                  <div
+                    className={`ccl-tcard-meter${place.pct == null ? ' is-status' : ''}`}
+                    title={`${m.name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`}
+                  >
+                    <span
+                      className="ccl-tcard-bar"
+                      {...(place.pct != null
+                        ? {
+                            role: 'progressbar',
+                            'aria-valuenow': place.pct,
+                            'aria-valuemin': 0,
+                            'aria-valuemax': 100,
+                            'aria-valuetext': place.label,
+                          }
+                        : { role: 'img' })}
+                      aria-label={`${m.name}${readTitle ? ` in ${readTitle}` : ''}: ${place.label}`}
+                    >
+                      <i style={{ width: `${place.pct ?? 0}%` }} />
+                    </span>
+                    <small>{place.label}</small>
+                  </div>
+                )}
+                <div className="ccl-tcard-stats">
+                  <span>
+                    <b>{p?.reads || 0}</b>
+                    <small>Reads</small>
+                  </span>
+                  <span>
+                    <b>{p?.finished || 0}</b>
+                    <small>Finished</small>
+                  </span>
+                  <span>
+                    <b>{p?.chosen || 0}</b>
+                    <small>Picks</small>
+                  </span>
+                </div>
+                <p className="ccl-tcard-power">
+                  {p?.reads
+                    ? `Power: ${p.badge}`
+                    : p?.since
+                      ? `Joined ${new Date(p.since).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`
+                      : 'New to the club'}
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
       {me.member && <Share mode={me.sharing} onAct={onAct} />}
-      {me.member && !host && <p><button type="button" className="ccl-link" onClick={() => onAct(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}>Leave the club</button></p>}
+      {me.member && !host && (
+        <p>
+          <button
+            type="button"
+            className="ccl-link"
+            onClick={() => onAct(() => clubSend(`${API}/membership`, { member: false }), 'You left the club.')}
+          >
+            Leave the club
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -441,8 +1013,19 @@ function FindComic({ pool, club, me, host, members, onClose, onDone }) {
       ]);
       if (n !== seq.current) return;
       setFound({
-        comics: (c.results || []).filter(r => KIND[r.type]).slice(0, 10).map(r => ({ key: `${r.type}:${r.id}`, comic: { kind: r.type, id: String(r.id) }, title: r.label, sub: r.type === 'list' ? r.sub : [KIND[r.type], r.sub].filter(Boolean).join(' · '), thumb: r.thumb })),
-        books: (b.results || []).filter(r => r.type === 'book').map(r => ({ key: r.id, bookId: r.id, title: r.label, sub: r.sub, thumb: r.thumb })),
+        comics: (c.results || [])
+          .filter(r => KIND[r.type])
+          .slice(0, 10)
+          .map(r => ({
+            key: `${r.type}:${r.id}`,
+            comic: { kind: r.type, id: String(r.id) },
+            title: r.label,
+            sub: r.type === 'list' ? r.sub : [KIND[r.type], r.sub].filter(Boolean).join(' · '),
+            thumb: r.thumb,
+          })),
+        books: (b.results || [])
+          .filter(r => r.type === 'book')
+          .map(r => ({ key: r.id, bookId: r.id, title: r.label, sub: r.sub, thumb: r.thumb })),
       });
     }, 250);
     return () => clearTimeout(t);
@@ -470,23 +1053,92 @@ function FindComic({ pool, club, me, host, members, onClose, onDone }) {
   return (
     <Modal title="Find a book or comic" onClose={onClose} width={640} closeOnBackdrop={false} className="ccl-find">
       <div className="ccl-find-body">
-        {pick ? <div className="ccl-find-pick">
-          <p><b>{pick.title}</b>{pick.sub ? <small> · {pick.sub}</small> : null}</p>
-          <label><span>Why this one? (optional)</span><textarea className="rl-input" rows={3} maxLength={400} value={pitch} onChange={e => setPitch(e.target.value)} placeholder="A line to make the case for it" /></label>
-          {host && <label><span>Nominated by</span><select value={forWhom} onChange={e => setFor(e.target.value)}><option value="">You</option>
-            {members.filter(m => m.id !== me.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
-          <p className="ccl-row"><button type="button" className="ccl-btn is-hot" onClick={nominate}>Nominate</button><button type="button" className="ccl-btn" onClick={() => setPick(null)}>Back</button></p>
-        </div> : <>
-          <input type="search" className="rl-input" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={booksToo ? 'A series, event, run, list or book' : 'A series, event, run or list'} aria-label="Search" />
-          <p className="ccl-small">{left <= 0 ? 'Your share of the long box is full. Withdraw one to nominate another.' : left === Infinity ? 'Nominate as many as you like.' : `You can nominate ${left} more.`}</p>
-        </>}
-        {msg && <p className="ccl-small" role="status">{msg}</p>}
-        {!pick && found && <>
-          <h3>In Comics</h3>
-          {found.comics.length ? <ul className="ccl-find-list">{found.comics.map(row)}</ul> : <p className="ccl-small">No series, event, run or list matches.</p>}
-          {booksToo && <><h3>Books in the library</h3>
-            {found.books.length ? <ul className="ccl-find-list">{found.books.map(row)}</ul> : <p className="ccl-small">No book matches.</p>}</>}
-        </>}
+        {pick ? (
+          <div className="ccl-find-pick">
+            <p>
+              <b>{pick.title}</b>
+              {pick.sub ? <small> · {pick.sub}</small> : null}
+            </p>
+            <label>
+              <span>Why this one? (optional)</span>
+              <textarea
+                className="rl-input"
+                rows={3}
+                maxLength={400}
+                value={pitch}
+                onChange={e => setPitch(e.target.value)}
+                placeholder="A line to make the case for it"
+              />
+            </label>
+            {host && (
+              <label>
+                <span>Nominated by</span>
+                <select value={forWhom} onChange={e => setFor(e.target.value)}>
+                  <option value="">You</option>
+                  {members
+                    .filter(m => m.id !== me.id)
+                    .map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+            <p className="ccl-row">
+              <button type="button" className="ccl-btn is-hot" onClick={nominate}>
+                Nominate
+              </button>
+              <button type="button" className="ccl-btn" onClick={() => setPick(null)}>
+                Back
+              </button>
+            </p>
+          </div>
+        ) : (
+          <>
+            <input
+              type="search"
+              className="rl-input"
+              autoFocus
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder={booksToo ? 'A series, event, run, list or book' : 'A series, event, run or list'}
+              aria-label="Search"
+            />
+            <p className="ccl-small">
+              {left <= 0
+                ? 'Your share of the long box is full. Withdraw one to nominate another.'
+                : left === Infinity
+                  ? 'Nominate as many as you like.'
+                  : `You can nominate ${left} more.`}
+            </p>
+          </>
+        )}
+        {msg && (
+          <p className="ccl-small" role="status">
+            {msg}
+          </p>
+        )}
+        {!pick && found && (
+          <>
+            <h3>In Comics</h3>
+            {found.comics.length ? (
+              <ul className="ccl-find-list">{found.comics.map(row)}</ul>
+            ) : (
+              <p className="ccl-small">No series, event, run or list matches.</p>
+            )}
+            {booksToo && (
+              <>
+                <h3>Books in the library</h3>
+                {found.books.length ? (
+                  <ul className="ccl-find-list">{found.books.map(row)}</ul>
+                ) : (
+                  <p className="ccl-small">No book matches.</p>
+                )}
+              </>
+            )}
+          </>
+        )}
       </div>
     </Modal>
   );
