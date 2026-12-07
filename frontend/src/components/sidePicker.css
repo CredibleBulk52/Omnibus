@@ -50,9 +50,27 @@
 .sp-foot { margin: 18px 0 0; color: #9A968E; font-size: 14px; text-align: center; }
 .sp-signout { background: none; border: 0; padding: 0 0 0 6px; color: #C9C4BB; font: inherit; text-decoration: underline; cursor: pointer; }
 
-/* Comics top bar: the switch to Books (2026-11-25). */
-.side-switch { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; margin-left: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14);
-  color: var(--om-text, #f0f0f0); text-decoration: none; font-weight: 700; font-size: 13px; white-space: nowrap; }
-.side-switch:hover { border-color: var(--td-yellow, #f5c518); color: var(--td-yellow, #f5c518); }
-.side-switch .om-nav-art { width: 20px; height: 20px; }
-@media (max-width: 700px) { .side-switch span { display: none; } .side-switch { padding: 0 8px; } }
+/* The Comics side's toggle (SideToggle.jsx, 2026-12-07): Comics lit, Books a link; in the sidebar's panel-tile style. */
+.side-toggle-rail { padding: 9px 8px 10px; border-bottom: 1px solid var(--border-subtle); display: flex; justify-content: center; flex-shrink: 0; }
+.side-toggle { display: flex; width: 64px; height: 34px; box-sizing: border-box; border: 2px solid #000; box-shadow: 3px 3px 0 #000; background: var(--bg-elevated); }
+.side-toggle > * { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--td-yellow, #f5c518); position: relative; text-decoration: none; }
+.side-toggle > * + * { border-left: 2px solid #000; }
+.side-toggle .om-nav-art { width: 20px; height: 20px; }
+.side-toggle-on { background: var(--td-yellow, #f5c518); background-image: radial-gradient(rgba(0,0,0,.12) 1px, transparent 1.5px); background-size: 6px 6px; color: #000; }
+.side-toggle-on .om-nav-art { --nav-outline: #000; }
+.side-toggle a:hover, .side-toggle a:focus-visible { background: color-mix(in srgb, var(--om-base, #14161b) 88%, white); }
+.side-toggle a:focus-visible { outline: 2px solid var(--td-yellow, #f5c518); outline-offset: 2px; }
+.side-toggle-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The label beside the sidebar on hover or focus. */
+.side-toggle-rail a[data-tip]::after { content: attr(data-tip); position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); white-space: nowrap;
+  background: #000; color: var(--td-yellow, #f5c518); font-family: 'Boogaloo', cursive; text-transform: uppercase; letter-spacing: .04em; font-size: .85rem;
+  padding: 4px 10px; border: 2px solid var(--td-yellow, #f5c518); box-shadow: 3px 3px 0 var(--td-red, #e0261b); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 300; }
+.side-toggle-rail a:hover::after, .side-toggle-rail a:focus-visible::after { opacity: 1; }
+/* In the top bar only where the sidebar is hidden; there it takes the top bar's rounded look. */
+.side-toggle-top { display: none; }
+@media (max-width: 767px) {
+  .side-toggle-top { display: flex; width: 68px; margin-left: 8px; flex: none; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; box-shadow: none; overflow: hidden; background: transparent; }
+  .side-toggle-top > * + * { border-left: 0; }
+  .side-toggle-top > a { color: var(--om-text, #f0f0f0); }
+  .side-toggle-top .side-toggle-on { background-image: none; }
+}

@@ -1,4 +1,4 @@
-import { HomeIcon, CollectionsIcon, MyBoxesIcon, PullBoxIcon, SeriesIcon, BooksIcon, CanonIcon, EssentialsIcon, EventsIcon, OfflineIcon, DownloadMgrIcon, CVAdminIcon, SettingsIcon, ClubIcon } from './components/NavigationIcons';
+import { HomeIcon, CollectionsIcon, MyBoxesIcon, PullBoxIcon, SeriesIcon, CanonIcon, EssentialsIcon, EventsIcon, OfflineIcon, DownloadMgrIcon, CVAdminIcon, SettingsIcon, ClubIcon } from './components/NavigationIcons';
 import PullBoxPage from './pages/PullBoxPage';
 import Modal from './components/Modal';
 import { prepareReaderSession, revokeSession } from './session.mjs';
@@ -51,6 +51,7 @@ import AchievementsPage from './pages/AchievementsPage';
 // Comics or Books (2026-11-25; claude/BOOKS_DESIGN.md "Shells"): the side picker, and the Books shell, loaded
 // only when Books is opened.
 import SidePicker from './components/SidePicker';
+import SideToggle from './components/SideToggle';
 import { BooksSplash } from './components/BooksLogo';
 import { chosenSide, chooseSide, accountSide, homeOf, refreshAccount } from './components/sideChoice';
 const BooksShell = React.lazy(() => import('./pages/books/BooksShell'));
@@ -494,6 +495,7 @@ function Sidebar({ libraryBadge }) {
         <OmnibusLogo size="sm" className="sidebar-logo-mark" />
         <span className="sidebar-logo-text">Omnibus</span>
       </Link>
+      {!accountSide() && <div className="side-toggle-rail"><SideToggle /></div>}
       <nav className="sidebar-nav">
         <NavGroup items={homeGroup} />
         <NavGroup items={browseGroup} title="Browse" />
@@ -556,7 +558,7 @@ function TopBar() {
       <button type="button" ref={searchToggle} className="search-toggle" aria-label="Open search" aria-expanded={searchOpen} onClick={() => { setOpen(false); setSearchOpen(true); }}><SearchIcon /><span>Search</span></button>
       <TopbarSearch query={query} setQuery={setQuery} inputRef={searchInput} libraryId={activeLibrary?.id || null}
         onClose={closeSearch} onDone={() => setSearchOpen(false)} icon={<SearchIcon />} />
-      {!accountSide() && <Link to="/books" className="side-switch" onClick={() => chooseSide('books')} title="Switch to Books"><BooksIcon /><span>Books</span></Link>}
+      {!accountSide() && <SideToggle className="side-toggle-top" />}
       <div className="toolbar-account"><UserBadge /></div>
     </div>
   );
