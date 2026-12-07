@@ -1066,19 +1066,24 @@ export function LibrariesPanel({ onChanged, onOpenFiling, onOpenFolder }) {
   );
 }
 
-// ── The classifier's answers (claude/BOOKS_METADATA_PLAN.md): a home genre or subject › shelf, at most one earned second,
-// and second copies in Regional Studies and the Young Adult and Children's views (backend/books/scheme.js). ──
+// ── The classifier's answers (claude/BOOKS_METADATA_PLAN.md): genres, or subjects and up to three shelves (version 7,
+// claude/BOOKS_TAGGING_V2.md), additional tags, and second copies in Regional Studies and the Young Adult and Children's
+// views (backend/books/scheme.js). ──
 const CONF_LABEL = { sure: 'Sure', likely: 'Likely', unsure: 'Unsure' };
 const spot = x => (x ? (x.genre || `${x.subject}${x.shelf ? ` › ${x.shelf}` : ''}`) : '');
 function Proposal({ p }) {
   const copies = (p.copies || []).map(c => (c.shelf ? `${c.view} › ${c.shelf}` : c.view));
   const places = [p.mainPlace, p.secondPlace].filter(Boolean);
   return <div className="bka-cls-labels">
-    {p.home && <span className="bka-cls-home">{spot(p.home)}</span>}
-    {p.second && <span className="bka-cls-also">Also here: {spot(p.second)}</span>}
+    {/* Every shelf, with no home among them (version 7, 2026-12-07); an earlier answer's home and second. */}
+    {p.shelves?.length > 0 ? <span className="bka-cls-home">{p.shelves.map(spot).join(' · ')}</span> : <>
+      {p.home && <span className="bka-cls-home">{spot(p.home)}</span>}
+      {p.second && <span className="bka-cls-also">Also here: {spot(p.second)}</span>}
+    </>}
     {copies.length > 0 && <span className="bka-cls-also">Second copy: {copies.join(' · ')}</span>}
     {p.topics?.length > 0 && <span><b>Topics</b> {p.topics.join(', ')}</span>}
-    {p.tags?.length > 0 && <span><b>Tags</b> {p.tags.join(', ')}</span>}
+    {p.tags?.length > 0 && <span><b>{p.kind === 'fiction' ? 'Sub-genres' : 'Tags'}</b> {p.tags.join(', ')}</span>}
+    {p.extra?.length > 0 && <span><b>Additional tags</b> {p.extra.map(t => `${t.term} (${t.weight})`).join(', ')}</span>}
     {p.period && <span><b>Period</b> {p.period}</span>}
     {places.length > 0 && <span><b>{places.length > 1 ? 'Places' : 'Place'}</b> {places.join(', ')}</span>}
     {p.form && <span><b>Form</b> {p.form}</span>}
@@ -1483,10 +1488,11 @@ export function CatalogPanel() {
     <div className="bka-classifier">
       <p className="bka-hint">
         The classifier reads each book's description, its Library of Congress call number when it has one, and the book sites' subjects (as
-        hints only), and answers from the Omnibus scheme: a novel gets <strong>a home genre</strong>, a second genre only when it earns its
-        place, and a few tags; a non-fiction book gets <strong>a subject and one of its shelves</strong>, a second subject only when it
-        earns its place, and its main place (Regional Studies). Young-adult and children's books get a second copy in their own view. A
-        series is decided once for all its books.
+        hints only), and answers from the Omnibus scheme: a novel gets <strong>a genre</strong>, a second genre only when it earns its
+        place, and up to three sub-genres; a non-fiction book gets <strong>a subject and up to three of its shelves</strong>, a second
+        subject only when it earns its place, and its main place (Regional Studies). Every book also gets <strong>additional
+        tags</strong> (themes, settings, kinds of story) for finding similar books; they never shelve it. Young-adult and children's
+        books get a second copy in their own view. A series is decided once for all its books.
       </p>
       <p className="bka-hint">
         <strong>Sure and likely answers are applied</strong> and become the books' genres and tags; unsure answers and conflicts (a call

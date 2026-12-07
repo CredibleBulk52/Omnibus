@@ -3,7 +3,8 @@
 // A book's descriptive terms, apart from the scheme: never used to shelve; for "More like this", search, filters and
 // Discover. Step 1 carries over what the scheme held that is not a shelf: a non-fiction book's topics (Cold War,
 // Human Rights …) and fiction's any-genre tags (Adventure, War, Coming of Age …; Science Fantasy stays in the scheme),
-// from the classifier's rows, as source 'scheme'. The classifier writes its own from step 3.
+// from the classifier's rows, as source 'scheme'. The classifier gives its own from version 7 (step 3, source
+// 'classifier').
 // Terms are kept as written and matched without case; an alias names the term another spelling stands for.
 const S = require('./scheme');
 
@@ -38,9 +39,30 @@ function carryOver(db, bookId, row) {
   for (const t of carriedFrom(row)) add.run(bookId, t);
 }
 
+// The classifier's own terms (version 7, kept on its row as book_class.extra) follow the row the same way, through the
+// aliases; a term an admin wrote (source 'edit') is never replaced.
+function fromRow(db, bookId, row) {
+  db.prepare("DELETE FROM book_extra_tags WHERE book_id = ? AND source = 'classifier'").run(bookId);
+  const alias = db.prepare('SELECT term FROM book_extra_tag_aliases WHERE alias = ?');
+  const add = db.prepare(`INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES (?, ?, ?, 'classifier')
+    ON CONFLICT (book_id, term) DO UPDATE SET weight = excluded.weight, source = 'classifier' WHERE source = 'scheme'`);
+  for (const x of parse(row?.extra, [])) {
+    const term = String(x?.term || '').trim();
+    if (!term) continue;
+    const w = Number(x.weight);
+    add.run(bookId, alias.get(term)?.term || term, w >= 1 && w <= 3 ? Math.round(w) : 2);
+  }
+}
+
+// The terms in use, the most used first, for the classifier to reuse: [{ term, books }].
+function inUse(db, limit = 150) {
+  return db.prepare(`SELECT e.term, COUNT(*) AS books FROM book_extra_tags e JOIN books b ON b.id = e.book_id
+    GROUP BY e.term COLLATE NOCASE ORDER BY books DESC, e.term LIMIT ?`).all(limit);
+}
+
 // A book's terms, strongest first.
 function termsOf(db, bookId) {
   return db.prepare('SELECT term, weight, source FROM book_extra_tags WHERE book_id = ? ORDER BY weight DESC, term').all(bookId);
 }
 
-module.exports = { ensure, carriedFrom, carryOver, termsOf };
+module.exports = { ensure, carriedFrom, carryOver, fromRow, inUse, termsOf };

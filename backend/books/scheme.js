@@ -139,20 +139,21 @@ const subject = name => SUBJECTS.find(s => s[0].toLowerCase() === String(name ||
 const named = (list, n) => list.find(x => x.toLowerCase() === String(n || '').trim().toLowerCase()) || null;
 const neverPair = (a, b) => NEVER_PAIR.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 
-// The scheme as the classifier reads it.
+// The scheme as the classifier reads it (version 7, 2026-12-07; claude/BOOKS_TAGGING_V2.md): genres and their
+// sub-genres, subjects and their shelves, periods and places. Topics and the any-genre fiction tags are additional
+// tags now (classifier.js lists the ones in use).
 function vocabulary() {
   const T = G.taxonomy(), note = n => T.tagOf.get(n.toLowerCase())?.note || SHELF_NOTES[n] || '';
   const withNote = n => (note(n) ? `${n} (${note(n)})` : n);
   const { regions, countries } = places();
-  const lines = ['FICTION genres (a home, and at most one second genre that earns its place; Science Fiction and Fantasy never together):'];
-  for (const [g, n, tags] of FICTION) lines.push(`- ${g} — ${n}${tags.length ? `\n    tags: ${tags.map(withNote).join('; ')}` : ''}`);
-  lines.push(`Fiction tags for any genre: ${FICTION_ANY.map(withNote).join('; ')}`);
+  const lines = ['FICTION genres (a genre, and at most one second genre that earns its place; Science Fiction and Fantasy never together):'];
+  for (const [g, n, subs] of FICTION) lines.push(`- ${g} — ${n}${subs.length ? `\n    sub-genres: ${subs.map(withNote).join('; ')}` : ''}`);
+  lines.push(`Sub-genre for Science Fiction or Fantasy: ${withNote('Science Fantasy')}`);
   lines.push(`Fiction periods (only for a story set in a real past): ${PERIODS.map(withNote).join('; ')}`);
-  lines.push('', 'NON-FICTION subjects (a home subject with one shelf, and at most one second subject that earns its place):');
-  for (const [s, n, shelves, filters] of SUBJECTS) {
+  lines.push('', 'NON-FICTION subjects (a subject with 1 to 3 of its shelves, and at most one second subject that earns its place):');
+  for (const [s, n, shelves] of SUBJECTS) {
     lines.push(`- ${s} — ${n}`);
     if (shelves.length) lines.push(`    shelves: ${shelves.map(withNote).join('; ')}`);
-    if (filters.length) lines.push(`    topics: ${filters.map(withNote).join('; ')}`);
   }
   lines.push('', `Places — regions: ${regions.join(', ')}`, `Countries (region in brackets): ${countries.map(c => `${c.name} [${c.region}]`).join(', ')}`);
   return lines.join('\n');

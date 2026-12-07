@@ -66,8 +66,13 @@ test('write: sidecar, inside the EPUB and PDF, old files deleted, read back by t
   db.prepare("INSERT OR REPLACE INTO book_series_entries (book_id, series_id, position, sort) VALUES (?, 's1', '3', 3)").run(com);
   db.prepare("UPDATE book_series_entries SET series_id = 's1' WHERE book_id = ?").run(com);
 
+  // Additional tags (2026-12-07, tagging v2): the classifier's are written; terms carried over from the scheme are not.
+  const ET = require('./extraTags');
+  ET.ensure(db);
+  db.prepare("INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES (?, 'Uplift', 3, 'classifier'), (?, 'Spiders', 2, 'classifier'), (?, 'Adventure', 2, 'scheme')").run(com, com, com);
   const W = createBookWriter({ db, getRoot: () => root });
   const plan = W.plan(com);
+  assert.match(plan.opf, /<meta name="omnibus:extra_tags" content="\[\{&quot;term&quot;:&quot;Uplift&quot;,&quot;weight&quot;:3\},\{&quot;term&quot;:&quot;Spiders&quot;,&quot;weight&quot;:2\}\]"\/>/);
   assert.equal(path.basename(plan.sidecar), 'metadata.opf'); assert.equal(plan.alone, true);
   assert.deepEqual(plan.delete.map(p => path.basename(p)), ['metadata.json']);   // metadata.opf is replaced, not deleted
   assert.match(plan.opf, /<meta name="omnibus:subtitle" content="A Novel of the Children of Time"\/>/);
@@ -77,6 +82,7 @@ test('write: sidecar, inside the EPUB and PDF, old files deleted, read back by t
   assert.ok(!fs.existsSync(path.join(cal, 'metadata.json')), 'Audiobookshelf file deleted');
   assert.ok(fs.existsSync(path.join(cal, 'cover.jpg')), 'cover kept');
   const side = await S.readSidecarOpf(path.join(cal, 'metadata.opf'));
+  assert.deepEqual(side.extraTags, [{ term: 'Uplift', weight: 3 }, { term: 'Spiders', weight: 2 }]);
   assert.equal(side.title, 'Children of Memory'); assert.equal(side.subtitle, 'A Novel of the Children of Time'); assert.equal(side.series, 'Children of Time'); assert.equal(side.seriesIndex, '3');
   // Inside the EPUB: new metadata, the unique identifier kept, mimetype first and stored, nothing lost.
   const ep = path.join(cal, 'Children of Memory - Adrian Tchaikovsky.epub');
@@ -108,9 +114,10 @@ test('write: sidecar, inside the EPUB and PDF, old files deleted, read back by t
   assert.equal(db.prepare('SELECT subtitle FROM books WHERE id = ?').get(as).subtitle, 'The History of the IRA');
   assert.ok(db.prepare("SELECT 1 FROM book_identifiers WHERE book_id = ? AND scheme = 'hardcover'").get(com));
   // A fresh catalogue built from the files alone gets the record too.
-  const db2 = new Database(':memory:'); initBooksSchema(db2);
+  const db2 = new Database(':memory:'); initBooksSchema(db2); ET.ensure(db2);
   applyCatalog(db2, await readLibrary(root), { root, runId: 1 });
   const fresh = db2.prepare("SELECT * FROM books WHERE title = 'Children of Memory'").get();
+  assert.deepEqual(ET.termsOf(db2, fresh.id).map(x => `${x.term}:${x.weight}:${x.source}`), ['Uplift:3:file', 'Spiders:2:file'], 'additional tags come back from the file');
   assert.equal(fresh.subtitle, 'A Novel of the Children of Time'); assert.equal(fresh.publisher, 'Tor');
   assert.deepEqual(db2.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ?').get(fresh.id), { name: 'Children of Time', position: '3' });
 });

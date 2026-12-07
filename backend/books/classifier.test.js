@@ -11,10 +11,18 @@ const S = require('./scheme');
 test('fiction: one genre and an earned second; science fiction and fantasy never pair; strict tags; a period only for a real past', () => {
   G.setTaxonomy(null);
   // Outlander: Historical Fiction and Romance (the user's example of an earned second genre).
+  // (Version 7, 2026-12-07: the any-genre tags of an earlier reply are additional tags.)
   let a = C.cleanAnswer({ kind: 'fiction', genre: 'Historical Fiction', secondGenre: 'Romance', tags: ['Time Travel', 'Love Story', 'War', 'Adventure'], period: 'Early modern', confidence: 'likely' });
-  assert.deepEqual([a.genre, a.second, a.tags], ['Historical Fiction', 'Romance', ['Time Travel', 'Love Story', 'War']], 'at most 3 tags');
+  assert.deepEqual([a.genre, a.second, a.tags, a.extra.map(t => t.term)], ['Historical Fiction', 'Romance', [], ['Time Travel', 'Love Story', 'War', 'Adventure']]);
   let p = C.proposalOf(a, { description: 'x'.repeat(100), firstYear: 1991 });
-  assert.deepEqual([p.home, p.second, p.tags, p.period], [{ genre: 'Historical Fiction' }, { genre: 'Romance' }, ['Time Travel', 'War'], 'Early modern'], 'Love Story is redundant with Romance');
+  assert.deepEqual([p.home, p.second, p.tags, p.extra.map(t => t.term), p.period], [{ genre: 'Historical Fiction' }, { genre: 'Romance' }, [], ['Time Travel', 'War', 'Adventure'], 'Early modern'], 'Love Story is redundant with Romance');
+  assert.deepEqual(p.shelves, [{ subject: 'Historical Fiction', shelf: null }, { subject: 'Romance', shelf: null }]);
+  // Version 7's own shape: sub-genres (at most 3) and weighted additional tags, without the scheme's names.
+  a = C.cleanAnswer({ kind: 'fiction', genre: 'Science Fiction', subgenres: ['Space Opera', 'Military SF', 'Hard SF', 'First Contact', 'Grimdark'], confidence: 'sure',
+    extraTags: [{ term: 'Generation Ship', weight: 3 }, { term: 'generation ship', weight: 1 }, { term: 'Uplift', weight: 7 }, 'Spiders', { term: 'Space Opera', weight: 2 }, { term: 'Europe', weight: 1 }] });
+  assert.deepEqual(a.tags, ['Space Opera', 'Military SF', 'Hard SF']);
+  assert.deepEqual(a.extra, [{ term: 'Generation Ship', weight: 3 }, { term: 'Uplift', weight: 2 }, { term: 'Spiders', weight: 2 }], 'once each, a weight of 1 to 3, no scheme names');
+  assert.ok(a.dropped.includes('Grimdark'), 'a sub-genre of another genre is left out');
   // Elder Race: Fantasy with a Science Fiction second is not allowed.
   a = C.cleanAnswer({ kind: 'fiction', genre: 'Fantasy', secondGenre: 'Science Fiction', tags: ['Epic Fantasy', 'Space Opera'], confidence: 'likely' });
   assert.deepEqual(a.tags, ['Epic Fantasy', 'Space Opera'], 'tags of either genre may be named…');
@@ -23,7 +31,7 @@ test('fiction: one genre and an earned second; science fiction and fantasy never
   assert.ok(p.tags.includes('Science Fantasy'));
   // Masters of Rome: Classics on books from 1990 comes off; the period stays (historical fiction).
   p = C.proposalOf(C.cleanAnswer({ kind: 'fiction', genre: 'Historical Fiction', tags: ['Classics', 'War'], period: 'Ancient', confidence: 'sure' }), { description: 'x'.repeat(100), firstYear: 1990 });
-  assert.deepEqual([p.tags, p.period], [['War'], 'Ancient']);
+  assert.deepEqual([p.extra.map(t => t.term), p.period], [['War'], 'Ancient']);
   assert.ok(p.flags.includes('Classics left off: first published 1990'));
   // The Sparrow: science fiction set in the future takes no period.
   p = C.proposalOf(C.cleanAnswer({ kind: 'fiction', genre: 'Science Fiction', tags: ['First Contact'], period: 'Contemporary', confidence: 'sure' }), { description: 'x'.repeat(100) });
@@ -34,7 +42,7 @@ test('fiction: one genre and an earned second; science fiction and fantasy never
   assert.equal(C.cleanAnswer({ kind: 'fiction', genre: 'History' }).genre, null, 'a non-fiction subject is no fiction genre');
   // Science Fantasy only on science fiction or fantasy (Outlander, second v3 trial).
   p = C.proposalOf(C.cleanAnswer({ kind: 'fiction', genre: 'Historical Fiction', secondGenre: 'Romance', tags: ['Science Fantasy', 'Time Travel'], confidence: 'sure' }), { description: 'x'.repeat(100) });
-  assert.deepEqual(p.tags, ['Time Travel']);
+  assert.deepEqual([p.tags, p.extra.map(t => t.term)], [[], ['Time Travel']]);
   assert.ok(p.flags.includes('Science Fantasy left off: neither Science Fiction nor Fantasy'));
 });
 
@@ -50,9 +58,11 @@ test('non-fiction: a subject and one of its shelves, an earned second subject, R
   // Impossible Exodus: Politics and Social Sciences › Society, mainly about Israel; Regional Studies › Middle East & North Africa.
   let a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'Society', topics: ['Migration & Diaspora', 'Race & Ethnicity', 'Human Rights'],
     second: { subject: 'History', shelf: '20th century' }, mainPlace: 'Israel & Palestine', secondPlace: null, confidence: 'sure' });
-  assert.deepEqual(a.topics, ['Migration & Diaspora', 'Race & Ethnicity'], 'at most 2 topics');
+  // (Version 7: an earlier reply's topics are additional tags.)
+  assert.deepEqual([a.topics, a.extra.map(t => t.term)], [[], ['Migration & Diaspora', 'Race & Ethnicity', 'Human Rights']]);
   let p = C.proposalOf(a, { description: 'Between 1949 and 1951, 123,000 Iraqi Jews immigrated to the newly established Israeli state.' });
   assert.deepEqual([p.home, p.second], [{ subject: 'Politics and Social Sciences', shelf: 'Society' }, { subject: 'History', shelf: '20th century' }]);
+  assert.deepEqual(p.shelves, [{ subject: 'Politics and Social Sciences', shelf: 'Society' }, { subject: 'History', shelf: '20th century' }]);
   assert.deepEqual(p.regions, ['Middle East & North Africa']);
   assert.deepEqual(p.copies, [{ view: 'Regional Studies', shelf: 'Middle East & North Africa' }]);
   // The Israel Lobby: about two places; both regions. LC files US foreign relations under US history (E183.8): no flag.
@@ -65,7 +75,7 @@ test('non-fiction: a subject and one of its shelves, an earned second subject, R
   assert.ok(p.flags.includes('Call number DS63.18 .I57 2009 says History'));
   // Topics of the second subject count (Impossible Exodus as History, with Society second); History › Surveys spans periods.
   a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelf: '20th century', topics: ['Migration & Diaspora'], second: { subject: 'Politics and Social Sciences', shelf: 'Society' } });
-  assert.deepEqual(a.topics, ['Migration & Diaspora']);
+  assert.deepEqual(a.extra.map(t => t.term), ['Migration & Diaspora']);
   assert.equal(C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelf: 'Surveys' }).shelf, 'Surveys');
   // A call number that agrees with the second subject is no conflict.
   p = C.proposalOf(C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelf: 'International Relations', second: { subject: 'History', shelf: 'Contemporary' }, confidence: 'sure' }),
@@ -73,9 +83,19 @@ test('non-fiction: a subject and one of its shelves, an earned second subject, R
   assert.ok(!p.flags.some(f => /Call number/.test(f)));
   // Names off the lists, a shelf of another subject, and a second subject equal to the home are left out.
   a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelf: 'International Relations', topics: ['Cold War', 'Islam'], second: { subject: 'History' }, mainPlace: 'Atlantis' });
-  assert.deepEqual([a.shelf, a.topics, a.second, a.mainPlace], [null, ['Cold War'], null, null]);
-  assert.deepEqual(a.dropped, ['International Relations', 'Islam', 'Atlantis']);
+  assert.deepEqual([a.shelf, a.extra.map(t => t.term), a.second, a.mainPlace], [null, ['Cold War'], null, null], 'a scheme name (Islam) is no additional tag');
+  assert.deepEqual(a.dropped, ['International Relations', 'Atlantis']);
   assert.ok(C.proposalOf(a, { description: '' }).flags.includes('No shelf in History'));
+  // Version 7's own shape: up to three shelves, no home among them; a shelf of another subject brings it as the second.
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Philosophy and Religion', confidence: 'sure',
+    shelves: [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }, { subject: 'Philosophy and Religion', shelf: 'Christianity' }, 'Ethics'], extraTags: [{ term: 'Moral Theology', weight: 3 }] });
+  assert.deepEqual([a.shelves, a.shelf, a.second], [[{ subject: 'Philosophy and Religion', shelf: 'Ethics' }, { subject: 'Philosophy and Religion', shelf: 'Christianity' }], 'Ethics', { subject: 'Philosophy and Religion', shelf: 'Christianity' }]);
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Philosophy and Religion', shelves: [{ subject: 'Philosophy and Religion', shelf: 'Comparative Religion' }, { subject: 'Philosophy and Religion', shelf: 'Islam' },
+    { subject: 'Philosophy and Religion', shelf: 'Christianity' }, { subject: 'Philosophy and Religion', shelf: 'Judaism' }] });
+  assert.equal(a.shelves.length, 3, 'at most three');
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Memoir', shelves: [{ subject: 'Politics and Social Sciences', shelf: 'International Relations' }] });
+  assert.deepEqual(a.shelves, [{ subject: 'Memoir', shelf: null }, { subject: 'Politics and Social Sciences', shelf: 'International Relations' }], 'a subject without shelves is one; the home subject first');
+  assert.deepEqual(a.second, { subject: 'Politics and Social Sciences', shelf: 'International Relations' });
   assert.equal(S.lccSubject({ cls: 'TX', num: 715 }), 'Food and Drink');
   assert.ok(C.vocabulary().includes('Politics and Social Sciences') && C.vocabulary().includes('bred dragons'), 'the scheme and its notes go to the classifier');
 });
@@ -147,7 +167,8 @@ test('the backlog: sure and likely answers applied per book with Undo; unsure an
   assert.equal(K.classOf('p1').home, 'Science Fiction');
   assert.deepEqual([K.classOf('p1').form, K.classOf('p2').form], [null, 'Novella'], 'each book of a series keeps its own form (100 pages)');
   const ie = K.classOf('ie');
-  assert.deepEqual([ie.home, ie.shelf, JSON.parse(ie.tags), JSON.parse(ie.regions)], ['History', '20th century', ['Migration & Diaspora'], ['Middle East & North Africa']], 'History carries a social topic');
+  // (Version 7: the social topic is an additional tag.)
+  assert.deepEqual([ie.home, ie.shelf, JSON.parse(ie.tags), JSON.parse(ie.extra).map(t => t.term), JSON.parse(ie.regions)], ['History', '20th century', [], ['Migration & Diaspora'], ['Middle East & North Africa']]);
   assert.equal(K.classOf('in'), null, 'unsure: waits for review');
   assert.equal(K.classOf('hl'), null);
   const s = K.summary();
@@ -188,13 +209,14 @@ test('the cutover (step 2): a row becomes the book\'s genres, tags and audience;
   K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
   const labels = id => { const b = db.prepare('SELECT genres, tags, audience, kind, field_sources FROM books WHERE id = ?').get(id); return { genres: JSON.parse(b.genres), tags: JSON.parse(b.tags), audience: b.audience, kind: b.kind, src: JSON.parse(b.field_sources) }; };
   let ie = labels('ie');
-  assert.deepEqual([ie.genres, ie.tags, ie.src.genres], [['History', 'Politics and Social Sciences'], ['20th century', 'Society', 'Migration & Diaspora', 'Israel & Palestine', 'Middle East & North Africa'], 'classifier']);
+  // The labels hold only the scheme's names (version 7); the topic is an additional tag.
+  assert.deepEqual([ie.genres, ie.tags, ie.src.genres], [['History', 'Politics and Social Sciences'], ['20th century', 'Society', 'Israel & Palestine', 'Middle East & North Africa'], 'classifier']);
   // Outlander is filed as non-fiction here: the classifier's "fiction" waits for an admin, and Apply settles it.
   const [rv] = K.reviewList();
   assert.ok(rv.proposal.flags.includes('The classifier says fiction; the book is filed as non-fiction'));
   K.applyReview(rv.id);
   const ou = labels('ou');
-  assert.deepEqual([ou.kind, ou.genres, ou.tags], ['fiction', ['Historical Fiction', 'Romance'], ['Time Travel', 'Early modern']]);
+  assert.deepEqual([ou.kind, ou.genres, ou.tags], ['fiction', ['Historical Fiction', 'Romance'], ['Early modern']]);
   // An admin's choice on the book page, then back to the classifier.
   assert.throws(() => K.setByAdmin('ou', { home: 'Science Fiction', second: 'Fantasy' }), /never paired/);
   assert.throws(() => K.setByAdmin('ie', { home: 'History', shelf: 'Society' }), /Choose a shelf in History/);
@@ -453,14 +475,14 @@ test('tagging v2 step 1 (2026-12-07): every row lists all its shelves with no ho
   K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(lists('ie').shelves, [{ subject: 'History', shelf: '20th century' }, { subject: 'Politics and Social Sciences', shelf: 'Society' }]);
   assert.deepEqual(lists('ie').subjects, ['History', 'Politics and Social Sciences']);
-  assert.deepEqual(terms('ie'), ['Iraqi Jews:edit', 'Migration & Diaspora:scheme']);
+  assert.deepEqual(terms('ie'), ['Iraqi Jews:edit', 'Migration & Diaspora:classifier'], 'the classifier\'s own terms (version 7)');
   // An admin's choice, and Undo, keep them in step too.
   K.setByAdmin('ce', { home: 'Philosophy and Religion', shelf: 'Christianity' });
   assert.deepEqual(lists('ce').shelves, [{ subject: 'Philosophy and Religion', shelf: 'Christianity' }]);
   const run = K.runs().find(r => r.applied > 0);
   K.undoRun(run.id);
   assert.equal(row('ie'), undefined);
-  assert.deepEqual(terms('ie'), ['Iraqi Jews:edit'], 'carried-over terms go with the row');
+  assert.deepEqual(terms('ie'), ['Iraqi Jews:edit'], 'carried-over and classifier terms go with the row');
   // Starting again fills in nothing twice.
   C.createClassifier({ db, ai: null });
   assert.deepEqual(terms('ol'), ['Love Story:scheme', 'Time Travel:scheme']);
@@ -498,4 +520,30 @@ test('tagging v2 step 2 (2026-12-07): an admin places a book on up to three shel
   assert.deepEqual(JSON.parse(K.classOf('aj').shelves), [pr('Ethics'), pr('Christianity')]);
   assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'aj'").get().tags), ['Ethics', 'Christianity', 'Interfaith']);
   assert.deepEqual(v.shelves, [pr('Ethics'), pr('Christianity')]);
+});
+
+test('version 7 (2026-12-07, tagging v2 step 3): up to three shelves and weighted additional tags from one answer; the terms in use go with the question; aliases merge spellings', async () => {
+  G.setTaxonomy(null);
+  const ET = require('./extraTags');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages) VALUES
+      ('ce', 'Christian Ethics', 'christian ethics', 'nonfiction', '[]', '[]', 'An introduction to Christian moral thought, from the Gospels and the Church Fathers to modern debates on war and life.', '2010', 150),
+      ('old', 'An Older Book', 'older book', 'nonfiction', '[]', '[]', 'x', '2000', 100);`);
+  const asked = [];
+  const reply = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelves":[{"subject":"Philosophy and Religion","shelf":"Ethics"},{"subject":"Philosophy and Religion","shelf":"Christianity"}],' +
+    '"extraTags":[{"term":"Moral Theology","weight":3},{"term":"Just War","weight":2},{"term":"Bioethics","weight":1},{"term":"Ethics","weight":3}],"confidence":"sure","reason":"x","propose":[]}';
+  const K = C.createClassifier({ db, ai: { complete: async ({ prompt }) => { asked.push(prompt); return { text: reply, model: 'stub-model' }; } }, aiReady: () => true, callCost: () => 0.01 });
+  db.exec(`INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES ('old', 'Just War Theory', 2, 'edit');
+    INSERT INTO book_extra_tag_aliases (alias, term) VALUES ('Just War', 'Just War Theory');`);
+  K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.match(asked[0], /Additional tags in use \(reuse one whenever it fits\): Just War Theory/);
+  assert.match(asked[0], /sub-genres: Space Opera/, 'the vocabulary names sub-genres');
+  assert.doesNotMatch(asked[0], /topics:/, 'topics are additional tags now');
+  assert.deepEqual(JSON.parse(K.classOf('ce').shelves), [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }, { subject: 'Philosophy and Religion', shelf: 'Christianity' }]);
+  assert.deepEqual(ET.termsOf(db, 'ce').map(t => [t.term, t.weight, t.source]), [['Moral Theology', 3, 'classifier'], ['Just War Theory', 2, 'classifier'], ['Bioethics', 1, 'classifier']],
+    'the alias gives the term in use; a scheme name (Ethics) is no additional tag');
+  const b = db.prepare("SELECT genres, tags FROM books WHERE id = 'ce'").get();
+  assert.deepEqual([JSON.parse(b.genres), JSON.parse(b.tags)], [['Philosophy and Religion'], ['Ethics', 'Christianity']], 'the labels hold only the scheme\'s names');
+  assert.deepEqual(K.viewOf('ce').shelves.map(s => s.shelf), ['Ethics', 'Christianity'], 'and shelve the book on both');
 });

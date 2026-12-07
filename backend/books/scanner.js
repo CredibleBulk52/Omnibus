@@ -175,7 +175,7 @@ async function readLibrary(root, { logger = null, only = null, libraryDirs = [] 
         identifiedBy: titleFrom, notes: [], pages: pick('pages') || pdf?.pages || null,
         // Written by Omnibus into metadata.opf (writer.js): kept when the catalogue is rebuilt from the files.
         line: pick('line'), lineIndex: pick('lineIndex'), firstPublished: pick('firstPublished'), kind: pick('kind'), audience: pick('audience'), tags: pick('tags') || [],
-        identifiers: pick('identifiers') || {},
+        identifiers: pick('identifiers') || {}, extraTags: pick('extraTags') || [],
         // A subtitle Omnibus wrote (its metadata.opf) was judged already (standard.js junkSubtitle, 2026-12-06).
         omnibus: !!sources.find(([, x]) => x.subtitle)?.[1].omnibus,
       };
@@ -300,6 +300,7 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
     series: db.prepare(`INSERT INTO book_series (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name`),
   };
   const rootPrefix = path.resolve(root) + path.sep;
+  const hasExtra = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'book_extra_tags'").get();
   db.transaction(() => {
     for (const b of books.values()) {
       const f = b.fields;
@@ -333,6 +334,10 @@ function applyCatalog(db, { stats, books, notes }, { root, runId, only = null })
           db.prepare('INSERT OR IGNORE INTO book_credits (book_id, person_id, role, position) VALUES (?, ?, ?, ?)').run(b.id, pid, a.role || 'author', i);
         });
       }
+      // Additional tags Omnibus wrote (omnibus:extra_tags, 2026-12-07): back when the catalogue is rebuilt from the files;
+      // a book that has its own keeps them.
+      if (f.extraTags?.length && hasExtra && !db.prepare('SELECT 1 FROM book_extra_tags WHERE book_id = ? LIMIT 1').get(b.id))
+        for (const t of f.extraTags.slice(0, 15)) db.prepare("INSERT OR IGNORE INTO book_extra_tags (book_id, term, weight, source) VALUES (?, ?, ?, 'file')").run(b.id, String(t.term).trim().slice(0, 40), [1, 2, 3].includes(Number(t.weight)) ? Number(t.weight) : 2);
       if (keep('series')) continue;
       db.prepare('DELETE FROM book_series_entries WHERE book_id = ?').run(b.id);
       if (f.series) {

@@ -41,7 +41,10 @@ function stmts(db) {
       series: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 1'),
       also: db.prepare('SELECT s.name, e.position FROM book_series_entries e JOIN book_series s ON s.id = e.series_id WHERE e.book_id = ? AND e.main = 0 ORDER BY s.name'),
       ids: db.prepare('SELECT scheme, value FROM book_identifiers WHERE book_id = ? ORDER BY scheme'),
-      copies: db.prepare("SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? AND kind <> 'audio' ORDER BY format") };   // metadata.opf beside the ebooks only
+      copies: db.prepare("SELECT id, format, path, cover_path FROM book_copies WHERE book_id = ? AND kind <> 'audio' ORDER BY format"),   // metadata.opf beside the ebooks only
+      // Additional tags (2026-12-07, tagging v2; extraTags.js): the classifier's, an admin's and those read from a file.
+      // Terms carried over from the scheme (source 'scheme') are already among the tags.
+      extra: (() => { try { return db.prepare("SELECT term, weight FROM book_extra_tags WHERE book_id = ? AND source <> 'scheme' ORDER BY weight DESC, term"); } catch { return null; } })() };
     STMTS.set(db, s);
   }
   return s;
@@ -56,9 +59,11 @@ function recordFor(db, bookId) {
   const also = q.also.all(bookId);
   const ids = q.ids.all(bookId);
   const copies = q.copies.all(bookId);
+  // Only when there are some, so the hash of a book without them is as before.
+  const extra = q.extra ? q.extra.all(bookId) : [];
   return { id: b.id, title: b.title, subtitle: b.subtitle, sortTitle: b.sort_title, people, series: series?.name || null, seriesIndex: series?.position || null, seriesAlso: also.length ? also : undefined,
     line: b.line, lineIndex: b.line_index, firstPublished: b.first_published, year: b.year, editionDate: b.edition_date, publisher: b.publisher, language: b.language,
-    pages: b.pages, description: b.description, genres: parse(b.genres, []), tags: parse(b.tags, []), kind: b.kind, audience: b.audience,
+    pages: b.pages, description: b.description, genres: parse(b.genres, []), tags: parse(b.tags, []), extraTags: extra.length ? extra : undefined, kind: b.kind, audience: b.audience,
     isbn: b.isbn, identifiers: ids, status: b.metadata_status, sources: parse(b.field_sources, {}), locked: parse(b.locked, []), copies };
 }
 // What the record says, as one hash: a book is written again when it changes.
@@ -94,7 +99,7 @@ function metadataElements(r, { epub3 = false, keepIds = [] } = {}) {
   }
   out.push(meta('omnibus:version', '1'), meta('omnibus:subtitle', r.subtitle), meta('omnibus:line', r.line), meta('omnibus:line_index', r.lineIndex),
     meta('omnibus:first_published', r.firstPublished), meta('omnibus:pages', r.pages), meta('omnibus:kind', r.kind), meta('omnibus:audience', r.audience),
-    meta('omnibus:tags', r.tags.length ? JSON.stringify(r.tags) : null), meta('omnibus:series_also', r.seriesAlso?.length ? JSON.stringify(r.seriesAlso) : null), meta('omnibus:status', r.status), meta('omnibus:sources', JSON.stringify(r.sources)),
+    meta('omnibus:tags', r.tags.length ? JSON.stringify(r.tags) : null), meta('omnibus:extra_tags', r.extraTags?.length ? JSON.stringify(r.extraTags) : null), meta('omnibus:series_also', r.seriesAlso?.length ? JSON.stringify(r.seriesAlso) : null), meta('omnibus:status', r.status), meta('omnibus:sources', JSON.stringify(r.sources)),
     meta('omnibus:locked', r.locked.length ? JSON.stringify(r.locked) : null));
   return { elements: out.filter(Boolean), uid };
 }

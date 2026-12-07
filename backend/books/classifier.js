@@ -21,14 +21,17 @@ const ET = require('./extraTags');
 const SH = require('./shelving');
 
 const TASK = 'book_classifier';       // its own model setting (Settings › AI, user 2026-12-02: Sonnet; the enricher stays on Haiku)
-const VERSION = 6;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
+const VERSION = 7;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
                      // 4 (2026-12-01, first v3 trial): History › Surveys; topics from the second subject too; places only for
                      // books about the place; a series' audience is its main one; fewer call-number flags; shorter reasons
                      // (2026-12-01, second trial: forgiving JSON, one retry, Science Fantasy only on SF or Fantasy: no new version,
                      // since the questions are unchanged)
                      // 5 (2026-12-02): History may carry Society's topics (scheme.js SOCIAL); answers are applied (book_class)
                      // 6 (2026-12-02): the second may be another shelf of the same subject; Comparative Religion
-const LIMITS = { fictionTags: 3, topics: 2, propose: 3 };
+                     // 7 (2026-12-07, tagging v2 step 3; claude/BOOKS_TAGGING_V2.md): up to three shelves with no home among
+                     // them; sub-genres; topics and any-genre tags leave the scheme for additional tags (extraTags), which
+                     // reuse the terms in use
+const LIMITS = { subgenres: 3, shelves: 3, extra: 15, propose: 3 };
 const S = require('./scheme');
 const parse = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -65,69 +68,99 @@ const vocabulary = () => S.vocabulary();
 const RULES = [
   'Decide first whether the book is fiction or non-fiction, and who it is for (audience).',
   'A second genre or subject must earn its place: give one only when a reader browsing it would expect to find this book there (Outlander: Historical Fiction and Romance; a biography of a political figure: Biography and Autobiography, and Politics and Social Sciences). Most books have none.',
-  'Fiction: genre, the section a good bookshop would shelve it in; secondGenre only as above, never Science Fiction with Fantasy (a book that mixes them keeps one and takes the tag Science Fantasy). tags: 1 to 3, only from its genres\' tags and the tags for any genre, following each note strictly (Classics only for a recognised classic more than 50 years old). period: only for a story set in a real past. form: Novella, Short Stories or Anthology for this book, else null; for a series always null.',
-  'Non-fiction: subject, the section a good bookshop would shelve it in, and shelf, one of that subject\'s shelves. History\'s shelf is the period the book is mainly about, by the years in the period notes (1949–51 is 20th century, whenever the book was written); Surveys when it spans several periods. topics: 0 to 2 topics of its subject or its second subject; second: {"subject", "shelf"} only as above: another subject, or another shelf of the same subject when the book is truly about both (a book on Islam and Christianity: Islam, and Christianity as the second; religion as a whole or several faiths side by side: Comparative Religion).',
+  'Fiction: genre, the section a good bookshop would shelve it in; secondGenre only as above, never Science Fiction with Fantasy (a book that mixes them keeps one and takes the sub-genre Science Fantasy). subgenres: 0 to 3, only from its genres\' sub-genres and Science Fantasy, following each note strictly. period: only for a story set in a real past. form: Novella, Short Stories or Anthology for this book, else null; for a series always null.',
+  'Non-fiction: subject, the section a good bookshop would shelve it in; secondSubject only as above. shelves: 1 to 3 shelves of those subjects, each {"subject", "shelf"}, every one a reader browsing that shelf would expect to find this book on (Christian Ethics: Ethics and Christianity; a book on Islam and Christianity side by side: Comparative Religion, Islam and Christianity); usually one. A subject without shelves takes {"subject", "shelf": null}. History\'s shelves are the periods the book is mainly about, by the years in the period notes (1949–51 is 20th century, whenever the book was written); Surveys when it spans three periods or more, or tells a country\'s, people\'s or theme\'s history across the centuries.',
   'History as a second subject only for a history of events; a history of ideas, of a field or of diplomacy as a practice stays with its own subject.',
   'mainPlace: only when the book is about a place itself (its history, politics, society, culture or art); a thinker\'s ideas or a technology are not about a place because of where they began (an introduction to Nietzsche has no place). Name the country when it is on the list, else its region (Tibet: East Asia); null for the whole world or no single place. secondPlace: only for a book about two places (relations between them). A place mentioned in passing is not the book\'s place.',
   'audience: for a series, the main audience of the series as a whole (adult when only some of its books are for younger readers).',
-  'Use only names from the lists. Leave a term out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong.',
+  'extraTags: 8 to 15 terms a reader might search or browse by to find this book, or books like it: its themes, setting, subjects, the kind of story or argument, notable people or events ("Generation Ship", "Unreliable Narrator", "Ottoman Collapse", "Oil Politics"). Not the names given above (genres, sub-genres, subjects, shelves, periods, places). Each with a weight: 3 what the book is about, 2 important in it, 1 present. Reuse a term from the additional tags in use whenever one fits; write a new one only when none does. Short (1 to 4 words), in Title Case. For a series, terms true of the series as a whole.',
+  'Use only names from the lists for genres, sub-genres, subjects, shelves, periods and places. Leave a name out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong, but a good source of extraTags.',
   'reason: one short sentence (at most 35 words) on what the book is about and why that genre or subject; never name shelves.',
   'confidence: "sure" only when the description makes the answer plain; "likely" when it is a judgement; "unsure" when you are guessing.',
-  'propose: up to 3 terms missing from the lists that readers would browse by, each with why; an empty list is normal.',
+  'propose: up to 3 genres, sub-genres, subjects or shelves missing from the lists that readers would browse by, each with why; an empty list is normal.',
 ].join('\n');
 const SHAPE = 'Reply with JSON only: {"kind": "fiction" | "nonfiction", "audience": "adult" | "young adult" | "children", ' +
-  '"genre": "…" | null, "secondGenre": "…" | null, "tags": ["…"], "period": "…" | null, "form": "…" | null, ' +
-  '"subject": "…" | null, "shelf": "…" | null, "topics": ["…"], "second": {"subject": "…", "shelf": "…"} | null, "mainPlace": "…" | null, "secondPlace": "…" | null, ' +
-  '"confidence": "sure" | "likely" | "unsure", "reason": "<one sentence>", "propose": [{"term": "…", "why": "…"}]}';
+  '"genre": "…" | null, "secondGenre": "…" | null, "subgenres": ["…"], "period": "…" | null, "form": "…" | null, ' +
+  '"subject": "…" | null, "secondSubject": "…" | null, "shelves": [{"subject": "…", "shelf": "…" | null}], "mainPlace": "…" | null, "secondPlace": "…" | null, ' +
+  '"extraTags": [{"term": "…", "weight": 3}], "confidence": "sure" | "likely" | "unsure", "reason": "<one sentence>", "propose": [{"term": "…", "why": "…"}]}';
 
-// ── An answer, held to the scheme and the limits; every name left out is listed ──
+// Every name of the scheme that a book's labels carry (genres, sub-genres, subjects, shelves, periods, places, forms):
+// none of them is an additional tag. Topics and the any-genre fiction tags are not among them (step 3: additional tags).
+function schemeNames() {
+  const { regions, countries } = S.places();
+  return new Set([...S.FICTION.flatMap(g => [g[0], ...g[2]]), 'Science Fantasy', ...S.SUBJECTS.flatMap(x => [x[0], ...x[2]]), ...S.PERIODS, ...S.FORMS,
+    ...regions, ...countries.map(c => c.name)].map(n => n.toLowerCase()));
+}
+// Additional tags from a reply: [{ term, weight }], at most LIMITS.extra; a term in plain words, 1 to 3 (2 when not said).
+function cleanExtra(list, taken = schemeNames()) {
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const term = clip(typeof x === 'string' ? x : x?.term, 40).replace(/^[#"'\s]+|["'\s.;,]+$/g, '');
+    const key = term.toLowerCase();
+    if (term.length < 2 || taken.has(key) || out.some(t => t.term.toLowerCase() === key)) continue;
+    const w = Math.round(Number(x && typeof x === 'object' ? x.weight : 2));
+    out.push({ term, weight: w >= 1 && w <= 3 ? w : 2 });
+    if (out.length >= LIMITS.extra) break;
+  }
+  return out;
+}
+
+// ── An answer, held to the scheme and the limits; every name left out is listed. Version 7's shape, and the earlier
+// one (tags, topics, a second {subject, shelf}) read the same way: topics and any-genre tags become additional tags. ──
 function cleanAnswer(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const dropped = [];
   const keep = (v, ok) => { if (v && ok) return ok; if (v) dropped.push(String(v)); return null; };
+  const arr = v => (Array.isArray(v) ? v : []);
   const kind = raw.kind === 'fiction' || raw.kind === 'nonfiction' ? raw.kind : null;
   const audience = ['adult', 'young adult', 'children'].includes(raw.audience) ? raw.audience : 'adult';
   const conf = ['sure', 'likely', 'unsure'].includes(raw.confidence) ? raw.confidence : 'unsure';
-  const propose = (Array.isArray(raw.propose) ? raw.propose : []).filter(p => p && p.term).slice(0, LIMITS.propose).map(p => ({ term: clip(p.term, 40), why: clip(p.why, 160) }));
+  const propose = arr(raw.propose).filter(p => p && p.term).slice(0, LIMITS.propose).map(p => ({ term: clip(p.term, 40), why: clip(p.why, 160) }));
   const base = { kind, audience, confidence: conf, reason: clip(raw.reason, 300), propose, dropped };
   const { regions, countries } = S.places();
   const place = n => keep(n, S.named([...regions, ...countries.map(c => c.name)], n));
+  const extra = arr(raw.extraTags);
   if (kind === 'fiction') {
     const genre = keep(raw.genre, S.fiction(raw.genre)?.[0]);
     let second = keep(raw.secondGenre, S.fiction(raw.secondGenre)?.[0]);
     if (second === genre) second = null;
-    const allowed = [...(S.fiction(genre)?.[2] || []), ...(S.fiction(second)?.[2] || []), ...S.FICTION_ANY];
-    const tags = [];
-    for (const t of Array.isArray(raw.tags) ? raw.tags : []) {
+    const allowed = [...(S.fiction(genre)?.[2] || []), ...(S.fiction(second)?.[2] || []), 'Science Fantasy'];
+    const tags = [], moved = [];
+    for (const t of [...arr(raw.subgenres), ...arr(raw.tags)]) {
       const n = S.named(allowed, t);
-      if (n && !tags.includes(n)) {
-        if (tags.length < LIMITS.fictionTags) tags.push(n);
-      } else if (!n) dropped.push(String(t));
+      if (n) { if (!tags.includes(n) && tags.length < LIMITS.subgenres) tags.push(n); }
+      else if (S.named(S.FICTION_ANY, t)) moved.push({ term: S.named(S.FICTION_ANY, t), weight: 2 });   // the earlier any-genre tags
+      else if (t) dropped.push(String(t));
     }
-    return { ...base, genre, second, tags, period: keep(raw.period, S.named(S.PERIODS, raw.period)), form: keep(raw.form, S.named(S.FORMS, raw.form)) };
+    return { ...base, genre, second, tags, period: keep(raw.period, S.named(S.PERIODS, raw.period)), form: keep(raw.form, S.named(S.FORMS, raw.form)),
+      extra: cleanExtra([...extra, ...moved]) };
   }
   if (kind === 'nonfiction') {
     const subj = S.subject(raw.subject);
-    const shelfOf = (sb, sh) => (sb && sb[2].length ? S.named(sb[2], sh) : null);
-    const shelf = subj && subj[2].length ? keep(raw.shelf, shelfOf(subj, raw.shelf)) : null;
-    let second = null, sb = null;
-    if (raw.second && typeof raw.second === 'object' && raw.second.subject) {
-      sb = S.subject(raw.second.subject);
-      // Another subject, or another shelf of the same subject (2026-12-02: Between Allah & Jesus, Islam and Christianity).
-      const sh2 = sb ? shelfOf(sb, raw.second.shelf) : null;
-      if (sb && sb[0] !== subj?.[0]) second = { subject: sb[0], shelf: sh2 };
-      else if (sb && sh2 && sh2 !== shelf) second = { subject: sb[0], shelf: sh2 };
-      else { if (!sb) dropped.push(String(raw.second.subject)); sb = null; }
+    const old = raw.second && typeof raw.second === 'object' ? raw.second : null;
+    let sb = S.subject(raw.secondSubject) || (old ? S.subject(old.subject) : null);
+    if (!sb && raw.secondSubject) dropped.push(String(raw.secondSubject));
+    if (sb && subj && sb[0] === subj[0]) sb = null;
+    // The shelves: version 7's list, else the earlier home shelf and second.
+    const asked = arr(raw.shelves).length ? arr(raw.shelves) : [{ subject: raw.subject, shelf: raw.shelf }, ...(old ? [old] : [])];
+    const shelves = [];
+    for (const x of asked) {
+      const want = typeof x === 'string' ? { shelf: x } : x || {};
+      let sx = S.subject(want.subject) || [subj, sb].find(y => y && S.named(y[2], want.shelf)) || null;
+      if (sx && !sb && subj && sx[0] !== subj[0]) sb = sx;   // a shelf of another subject brings it as the second
+      if (!sx || (sx[0] !== subj?.[0] && sx[0] !== sb?.[0])) { if (want.subject || want.shelf) dropped.push(String(want.shelf || want.subject)); continue; }
+      const sh = sx[2].length ? S.named(sx[2], want.shelf) : null;
+      if (sx[2].length && !sh) { if (want.shelf) dropped.push(String(want.shelf)); continue; }
+      if (!shelves.some(y => y.subject === sx[0] && y.shelf === sh) && shelves.length < LIMITS.shelves) shelves.push({ subject: sx[0], shelf: sh });
     }
-    // Topics of the home subject or of the second (Impossible Exodus: History, with Migration & Diaspora from Society).
-    const topics = [], allowed = [...(subj?.[3] || []), ...(sb?.[3] || [])];
-    for (const t of Array.isArray(raw.topics) ? raw.topics : []) {
-      const n = S.named(allowed, t);
-      if (n && !topics.includes(n)) {
-        if (topics.length < LIMITS.topics) topics.push(n);
-      } else if (!n) dropped.push(String(t));
-    }
-    return { ...base, subject: keep(raw.subject, subj?.[0]), shelf, topics, second, mainPlace: place(raw.mainPlace), secondPlace: place(raw.secondPlace) };
+    // A subject without shelves is one shelf; the home subject's shelves first.
+    for (const sx of [sb, subj]) if (sx && !sx[2].length && !shelves.some(y => y.subject === sx[0])) shelves.unshift({ subject: sx[0], shelf: null });
+    shelves.sort((a, b) => (a.subject === subj?.[0] ? 0 : 1) - (b.subject === subj?.[0] ? 0 : 1));
+    const kept = shelves.slice(0, LIMITS.shelves);
+    const own = kept.filter(y => y.subject === subj?.[0]), other = kept.filter(y => y.subject !== subj?.[0]);
+    const second = other.length ? { subject: other[0].subject, shelf: other[0].shelf } : own.length > 1 ? { subject: own[1].subject, shelf: own[1].shelf } : null;
+    return { ...base, subject: keep(raw.subject, subj?.[0]), shelf: own[0]?.shelf || null, second, shelves: kept, topics: [],
+      mainPlace: place(raw.mainPlace), secondPlace: place(raw.secondPlace), extra: cleanExtra([...extra, ...arr(raw.topics).map(t => ({ term: t, weight: 2 }))]) };
   }
   return { ...base };
 }
@@ -148,16 +181,21 @@ function proposalOf(answer, { callNumbers = [], description = '', firstYear = nu
     // Science fiction and fantasy never pair (user): the mix is said by the tag.
     if (second && S.neverPair(answer.genre, second)) { second = null; if (!tags.includes('Science Fantasy')) tags.push('Science Fantasy'); }
     const genres = [answer.genre, second].filter(Boolean);
-    if (genres.includes('Romance')) tags = tags.filter(t => t !== 'Love Story');
+    // (Love Story and Classics are additional tags since version 7; the rules hold for both places.)
+    let extra = [...(answer.extra || [])];
+    const drop = term => { tags = tags.filter(t => t !== term); extra = extra.filter(t => t.term !== term); };
+    const has = term => tags.includes(term) || extra.some(t => t.term === term);
+    if (genres.includes('Romance')) drop('Love Story');
     // Science Fantasy says a science fiction or fantasy book mixes the two; on any other genre it is a mistake (Outlander).
     if (tags.includes('Science Fantasy') && !genres.some(g => g === 'Science Fiction' || g === 'Fantasy')) { tags = tags.filter(t => t !== 'Science Fantasy'); flags.push('Science Fantasy left off: neither Science Fiction nor Fantasy'); }
     const year = Number(firstYear);
-    if (tags.includes('Classics') && Number.isFinite(year) && year > new Date().getFullYear() - 50) {
-      tags = tags.filter(t => t !== 'Classics');
+    if (has('Classics') && Number.isFinite(year) && year > new Date().getFullYear() - 50) {
+      drop('Classics');
       flags.push(`Classics left off: first published ${year}`);
     }
     const period = answer.period && (genres.some(g => S.PERIOD_GENRES.has(g)) || tags.includes('Alternate History')) ? answer.period : null;
-    return { kind: 'fiction', home: { genre: answer.genre }, second: second ? { genre: second } : null, tags: tags.slice(0, 4), period, form: forms ? null : answer.form, forms, copies, flags };
+    return { kind: 'fiction', home: { genre: answer.genre }, second: second ? { genre: second } : null, shelves: genres.map(g => ({ subject: g, shelf: null })),
+      tags: tags.slice(0, LIMITS.subgenres + 1), period, form: forms ? null : answer.form, forms, extra, copies, flags };
   }
   if (!answer.subject) return { kind: 'nonfiction', flags: [...flags, 'No subject from the list'] };
   const subj = S.subject(answer.subject);
@@ -169,9 +207,11 @@ function proposalOf(answer, { callNumbers = [], description = '', firstYear = nu
   const c = callNumbers.map(P.parseLcc).find(Boolean) || null, lcc = S.lccSubject(c);
   // LC files a country's politics and its statesmen's lives under its history (D, E, F): no disagreement there.
   const regional = lcc === 'History' && /^[DEF]/.test(c.cls) && LCC_REGIONAL.has(answer.subject);
-  if (lcc && !regional && lcc !== answer.subject && lcc !== answer.second?.subject) flags.push(`Call number ${c.text} says ${lcc}`);
-  return { kind: 'nonfiction', home: { subject: answer.subject, shelf: shelf || null }, second: answer.second, topics: answer.topics, mainPlace: answer.mainPlace, secondPlace: answer.secondPlace,
-    regions, copies, callNumber: c?.text || null, flags };
+  // Every shelf of the answer (version 7), else the home shelf and the second; the call number is checked against all.
+  const shelves = answer.shelves?.length ? answer.shelves : [{ subject: answer.subject, shelf: shelf || null }, ...(answer.second ? [answer.second] : [])];
+  if (lcc && !regional && !shelves.some(x => x.subject === lcc)) flags.push(`Call number ${c.text} says ${lcc}`);
+  return { kind: 'nonfiction', home: { subject: answer.subject, shelf: shelf || null }, second: answer.second, shelves, topics: answer.topics || [], mainPlace: answer.mainPlace, secondPlace: answer.secondPlace,
+    regions, copies, callNumber: c?.text || null, extra: answer.extra || [], flags };
 }
 
 function createClassifier({ db, ai = null, aiReady = () => false, callCost = () => 0, estimateCost = () => 0, modelFor = () => null, modelName = m => m, logger = null }) {
@@ -269,6 +309,14 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return `A fiction series to classify as a whole (every book in it gets this answer): ${it.name}, ${it.bookIds.length} books: ${clip(titles, 900)}\n\n` +
       picks.map((id, i) => `Book ${i + 1}:\n${blockOf(id, { short: i > 0 })}`).join('\n\n');
   }
+  // The additional tags in use, for the classifier to reuse (version 7): the most used first, then the scheme's former
+  // topics and any-genre fiction tags not in use yet (the vocabulary's first terms).
+  const termsInUse = () => {
+    const used = ET.inUse(db, 150).map(x => x.term), seen = new Set(used.map(t => t.toLowerCase()));
+    const seeds = [...S.SUBJECTS.flatMap(x => x[3]), ...S.FICTION_ANY.filter(t => t !== 'Science Fantasy')].filter(t => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+    const all = [...used, ...seeds];
+    return all.length ? `Additional tags in use (reuse one whenever it fits): ${all.join('; ')}` : '';
+  };
   const hashOf = it => crypto.createHash('sha1').update(`${VERSION}|${G.genreVersion()}|${promptOf(it)}`).digest('hex').slice(0, 16);
 
   async function classify(it, { runId, again = false, hint = null }) {
@@ -285,8 +333,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
           const r = await ai.complete({
             task: TASK,
             system: 'You are a careful librarian classifying books with a fixed vocabulary.',
-            prompt: [promptOf(it), hint, `The vocabulary:\n${vocabulary()}`, RULES, SHAPE].filter(Boolean).join('\n\n'),
-            maxTokens: 1200,
+            prompt: [promptOf(it), hint, `The vocabulary:\n${vocabulary()}`, termsInUse(), RULES, SHAPE].filter(Boolean).join('\n\n'),
+            maxTokens: 1800,
             thinking: 'off',
             source: 'books',
             jobId,
@@ -348,7 +396,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     CREATE TABLE IF NOT EXISTS book_class_undo (run_id TEXT NOT NULL, book_id TEXT NOT NULL, before TEXT, PRIMARY KEY (run_id, book_id));`);
   // Step 2: the book's own labels before a run wrote them, so Undo puts them back too.
   if (!db.prepare('PRAGMA table_info(book_class_undo)').all().some(c => c.name === 'book_before')) db.exec('ALTER TABLE book_class_undo ADD COLUMN book_before TEXT');
-  const COLS = ['book_id', 'kind', 'home', 'shelf', 'second', 'second_shelf', 'tags', 'period', 'form', 'audience', 'main_place', 'second_place', 'regions', 'source', 'answer_id', 'run_id', 'confidence'];
+  // The classifier's additional tags on the row (version 7, 2026-12-07): [{ term, weight }] (extraTags.js keeps them).
+  if (!db.prepare('PRAGMA table_info(book_class)').all().some(c => c.name === 'extra')) db.exec('ALTER TABLE book_class ADD COLUMN extra TEXT');
+  const COLS = ['book_id', 'kind', 'home', 'shelf', 'second', 'second_shelf', 'tags', 'period', 'form', 'audience', 'main_place', 'second_place', 'regions', 'source', 'answer_id', 'run_id', 'confidence', 'extra'];
   const classOf = id => db.prepare('SELECT * FROM book_class WHERE book_id = ?').get(id) || null;
   const putClass = db.prepare(`INSERT OR REPLACE INTO book_class (${COLS.join(', ')}, updated_at) VALUES (${COLS.map(() => '?').join(', ')}, datetime('now'))`);
   // ── Tagging v2, step 1 (2026-12-07; claude/BOOKS_TAGGING_V2.md): no home among a book's shelves. Each row also lists
@@ -375,9 +425,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       putLists.run(JSON.stringify([...new Set(list.map(x => x.subject))]), JSON.stringify(list), JSON.stringify(r.kind === 'fiction' ? l.periods : periods), id);
     }
     ET.carryOver(db, id, r);
+    ET.fromRow(db, id, r);
   }
   const putRow = (values, shelves = null) => { putClass.run(...values); syncRow(values[0], shelves); };
-  const dropRow = id => { db.prepare('DELETE FROM book_class WHERE book_id = ?').run(id); ET.carryOver(db, id, null); };
+  const dropRow = id => { db.prepare('DELETE FROM book_class WHERE book_id = ?').run(id); ET.carryOver(db, id, null); ET.fromRow(db, id, null); };
   // Once for a library classified before: every row's lists and its carried-over terms.
   db.transaction(() => { for (const r of db.prepare(`SELECT book_id FROM book_class${freshExtras ? '' : " WHERE shelves = '[]'"}`).all()) syncRow(r.book_id); })();
   const handLocked = id => { const l = parse(db.prepare('SELECT locked FROM books WHERE id = ?').get(id)?.locked, []); return Array.isArray(l) && (l.includes('genres') || l.includes('tags')); };
@@ -390,10 +441,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     if (p.kind === 'fiction') {
       const form = p.forms ? p.forms.find(f => f.id === id)?.form || null : p.form || null;
       return [id, 'fiction', p.home.genre, null, p.second?.genre || null, null, JSON.stringify(p.tags || []), p.period || null, form, answer.audience || 'adult',
-        null, null, '[]', 'classifier', answerId, runId, answer.confidence];
+        null, null, '[]', 'classifier', answerId, runId, answer.confidence, p.extra?.length ? JSON.stringify(p.extra) : null];
     }
     return [id, 'nonfiction', p.home.subject, p.home.shelf || null, p.second?.subject || null, p.second?.shelf || null, JSON.stringify(p.topics || []), null, null, answer.audience || 'adult',
-      p.mainPlace || null, p.secondPlace || null, JSON.stringify(p.regions || []), 'classifier', answerId, runId, answer.confidence];
+      p.mainPlace || null, p.secondPlace || null, JSON.stringify(p.regions || []), 'classifier', answerId, runId, answer.confidence, p.extra?.length ? JSON.stringify(p.extra) : null];
   }
   // Apply one answer to its books (those not locked by hand); the rows as they were are kept for Undo.
   function applyAnswer(answerId, runId, { setKind = false, override = null } = {}) {   // override: a Set of book ids whose admin choice gives way
@@ -407,7 +458,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
         // An admin's choice stays, unless the admin asked to classify the book again (override).
         if (handLocked(id) || (was?.source === 'admin' && !override?.has?.(id)) || !book(id)) { skipped++; continue; }
         db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before, book_before) VALUES (?, ?, ?, ?)').run(runId, id, was ? JSON.stringify(was) : null, JSON.stringify(labelsOf(id)));
-        putRow(rowOf(id, answer, proposal, { answerId, runId }));
+        putRow(rowOf(id, answer, proposal, { answerId, runId }), proposal.shelves || null);
         // An admin's Apply settles fiction or non-fiction; a book with no kind yet (a new import) takes the classifier's.
         const filed = book(id).kind, kindLocked = parse(db.prepare('SELECT locked FROM books WHERE id = ?').get(id)?.locked, []).includes('kind');
         if (!kindLocked && filed !== answer.kind && (setKind || !['fiction', 'nonfiction'].includes(filed))) db.prepare('UPDATE books SET kind = ? WHERE id = ?').run(answer.kind, id);
@@ -554,7 +605,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     if (!row || row.source !== 'admin') return viewOf(id);
     const a = row.answer_id ? db.prepare('SELECT * FROM book_classify_answers WHERE id = ?').get(row.answer_id) : null;
     const answer = parse(a?.answer, null), proposal = parse(a?.proposal, null);
-    if (answer && proposal?.home) { putRow(rowOf(id, answer, proposal, { answerId: a.id, runId: row.run_id })); projectBook(id); }
+    if (answer && proposal?.home) { putRow(rowOf(id, answer, proposal, { answerId: a.id, runId: row.run_id }), proposal.shelves || null); projectBook(id); }
     else dropRow(id);
     return viewOf(id);
   }
