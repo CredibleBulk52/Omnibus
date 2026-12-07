@@ -502,7 +502,7 @@ function Sidebar({ libraryBadge }) {
         {toolsGroup.length > 0 && <NavGroup items={toolsGroup} title="Tools" />}
       </nav>
       <div className="sidebar-footer">
-        <span className="sidebar-version">v2.0</span>
+        <span className="sidebar-version">v3.0</span>
       </div>
     </aside>
   );
