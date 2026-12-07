@@ -1,0 +1,99 @@
+/* books.css, part: Display shelves, their signs and name plates, and bookends. (split by area in the 2026-12 clean-up, in the original order). */
+/* ── Display shelves, name plates on scrolling shelves, and bookends (2026-12-02; user) ── */
+/* A scrolling shelf whose books stand over name plates, as on the bookcase. The rail's scrollbar is hidden so the
+   plates sit on the board: the arrows, the arrow keys, a trackpad or a finger scroll it. */
+.bks-woodcase-titled { --bks-board-height: 50px; }
+.bks-woodcase-titled .bks-shelf-row { position: relative; z-index: 1; gap: calc(var(--bks-book-gap) - 8px); scrollbar-width: none; }
+.bks-woodcase-titled .bks-shelf-row::-webkit-scrollbar { display: none; }
+.bks-woodcase-titled > .bks-board {
+  position: absolute; inset: auto 0 0; z-index: 0; margin: 0; height: var(--bks-board-height); pointer-events: none;
+  background-image: var(--bk-cherry-glaze), linear-gradient(to bottom, #dbac8e7a, #90523e7a 2px, #321711c9 3px, #421f1777 5px,
+    #361d1580 calc(100% - 5px), #25110dc9 calc(100% - 4px), #b7795e66 calc(100% - 2px), #2d1510), var(--bk-cherry-stain), var(--bk-wood);
+}
+.bks-shell .bks-woodcase-titled .bks-shelf-slot { width: calc(var(--bks-book-w) + 14px); display: grid; justify-items: center; }
+.bks-woodcase-titled .bks-shelf-slot:is(:hover, :focus-within) { transform: none; }
+.bks-woodcase-titled .bks-shelf-book { display: grid; justify-items: center; width: 100%; min-width: 0; transform: none; }
+.bks-woodcase-titled .bks-finished { right: calc(50% - var(--bks-book-w) / 2 + 6px); }
+.bks-woodcase-titled .bks-book-menu { right: calc(50% - var(--bks-book-w) / 2 + 6px); bottom: auto; top: calc(var(--bks-book-w) * 1.5 - 38px); }
+.bks-woodcase-titled .bks-missing { align-self: flex-start; }
+
+/* The sign above a display shelf: a wooden header board mounted on the case, the section's name on a brass-framed plate. */
+.bks-display-shelf { min-width: 0; display: flex; flex-direction: column; }
+.bks-banner-wrap { margin: 0; font: inherit; }
+.bks-shell .bks-banner {
+  position: relative; z-index: 2; display: grid; width: 100%; box-sizing: border-box;
+  grid-template-columns: fit-content(62%) minmax(0, 1fr) auto; align-items: center; gap: 5px 18px;
+  margin: 0 0 -1px; padding: 14px 18px; border: 0; border-radius: 5px 5px 0 0; cursor: pointer;
+  background: #422419 url('../enamel/fascia.png') repeat-x center / auto 100%;
+}
+.bks-shell .bks-banner.is-centered { grid-template-columns: minmax(6em, 1fr) auto minmax(6em, 1fr); }
+.bks-banner.is-centered .bks-banner-plaque { grid-column: 2; }
+.bks-banner-count { grid-column: 3; justify-self: end; }
+.bks-shell .bks-banner:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+.bks-banner-plaque {
+  --cap: 16px;
+  --left-end: url('../enamel/plain-left.png');
+  --right-end: url('../enamel/plain-right.png');
+  display: flex; align-items: center; justify-content: center; gap: clamp(6px, .8vw, 14px);
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: clamp(35px, 3.3vw, 46px);
+  padding: 6px calc(var(--cap) + 5px);
+  background: var(--left-end) left / var(--cap) 100% no-repeat, var(--right-end) right / var(--cap) 100% no-repeat,
+    url('../enamel/middle.png') center / auto 100% repeat-x;
+  box-shadow: 0 3px 5px #110905b8; color: #f6e8c3;
+  font: 600 clamp(17px, 1.5vw, 25px)/1.12 var(--bk-serif); letter-spacing: .055em;
+  text-align: center; text-transform: uppercase; overflow-wrap: anywhere; text-shadow: 0 1px 2px #080c08;
+}
+.bks-banner-plaque.is-illustrated {
+  --cap: clamp(48px, 6vw, 100px);
+  --left-end: url('../enamel/left.png');
+  --right-end: url('../enamel/right.png');
+}
+.bks-sign-symbols { display: inline-flex; align-items: center; gap: 5px; color: #e2c27e; filter: drop-shadow(0 1px 1px #0d0903); }
+.bks-banner-motif { width: clamp(17px, 1.55vw, 25px); height: auto; }
+.bks-banner-sub { color: #e5d5b9; text-align: left; font: 500 12.5px/1.4 var(--bk-sans); overflow-wrap: anywhere; }
+.bks-banner-count { display: inline-flex; align-items: center; gap: 8px; color: #e8c480; font: 600 12px/1 var(--bk-sans); letter-spacing: .09em; text-transform: uppercase; white-space: nowrap; }
+.bks-banner-arrow { font-size: 19px; line-height: .6; }
+.bks-banner:hover .bks-banner-plaque { filter: brightness(1.07); }
+@media (prefers-reduced-motion: no-preference) {
+  .bks-banner-arrow { transition: transform .16s ease; }
+  .bks-banner:hover .bks-banner-arrow, .bks-banner:focus-visible .bks-banner-arrow { transform: translateX(4px); }
+}
+@container (max-width: 580px) {
+  .bks-shell .bks-banner, .bks-shell .bks-banner.is-centered {
+    grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 4px; padding: 10px 8px;
+  }
+  .bks-banner.is-centered .bks-banner-plaque, .bks-banner-count { grid-column: 1; }
+  .bks-banner-count { justify-self: center; font-size: 11px; }
+  .bks-banner-sub { text-align: center; }
+  .bks-banner-plaque { --cap: 12px; }
+  .bks-banner-plaque.is-illustrated { --cap: clamp(31px, 10cqw, 50px); }
+}
+
+/* A bookend between author letters: a carved wooden block the width of a book, with a brass medallion, standing on
+   the shelf in a book's place (so the shelves keep their spacing). */
+.bks-bookend { width: var(--bks-book-w); max-width: 100%; box-sizing: border-box; justify-self: center; align-self: end; padding-bottom: var(--bks-board-height, 0px); scroll-margin: 140px; }
+.bks-bookend-body {
+  position: relative; display: grid; place-items: center; box-sizing: border-box; width: 100%; height: calc(var(--bks-book-w) * 1.36);
+  border: 1px solid #1f0f0b;
+  border-radius: calc(var(--bks-book-w) * .5) calc(var(--bks-book-w) * .5) 3px 3px / calc(var(--bks-book-w) * .36) calc(var(--bks-book-w) * .36) 3px 3px;
+  background: radial-gradient(ellipse 75% 50% at 50% 36%, #ffffff12, transparent 70%), linear-gradient(90deg, #0008, transparent 13%, transparent 87%, #0009),
+    var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) 30% 20% / 520px, #5a3027;
+  box-shadow: inset 0 1px 0 #f5d5a540, inset 0 -16px 20px #0006, 5px 8px 12px #000a;
+}
+.bks-bookend-body::before {   /* a recessed panel following the arch */
+  content: ''; position: absolute; inset: 9px 9px 18px; border-radius: inherit; border: 1px solid #f0cf9a3d;
+  box-shadow: inset 0 0 0 1px #0008, inset 0 8px 16px #0007;
+}
+.bks-bookend-body::after {    /* the plinth */
+  content: ''; position: absolute; left: -5px; right: -5px; bottom: -1px; height: 10px; border-radius: 2px 2px 0 0;
+  background: linear-gradient(to bottom, #a8755a, #5a2e23 35%, #2a1410); box-shadow: inset 0 1px 0 #f5d5a52a, 0 2px 3px #0008;
+}
+.bks-bookend-letter {
+  position: relative; z-index: 1; width: calc(var(--bks-book-w) * .46); aspect-ratio: 1; box-sizing: border-box; display: grid; place-items: center; margin-bottom: 8%;
+  border-radius: 50%; background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d;
+  box-shadow: inset 0 0 0 3px #f9ecc455, inset 0 0 0 4px #7a5c2e55, 0 3px 6px #000b; color: #3a2a12; font: 700 calc(var(--bks-book-w) * .25)/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88;
+}
+/* A brass rule and diamond under the medallion. */
+.bks-bookend-letter::before { content: ''; position: absolute; top: calc(100% + 15px); left: 50%; width: 92%; height: 1px; transform: translateX(-50%); background: linear-gradient(to right, #d7b67300, #d7b673, #d7b67300); }
+.bks-bookend-letter::after { content: ''; position: absolute; top: calc(100% + 12px); left: 50%; width: 7px; height: 7px; margin-left: -3.5px; background: #d7b673; transform: rotate(45deg); box-shadow: 0 1px 1px #000a; }
+

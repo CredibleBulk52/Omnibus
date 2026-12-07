@@ -1,0 +1,176 @@
+/* books.css, part: Buttons, titles and states; covers; a book on a shelf; shelf labels. (split by area in the 2026-12 clean-up, in the original order). */
+/* Buttons, titles, states */
+.bks-btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--bk-line-strong); background: transparent; color: var(--bk-text); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; }
+.bks-shell a.bks-btn { color: var(--bk-text); }
+.bks-btn:hover:not(:disabled) { border-color: var(--bk-muted); }
+.bks-btn:disabled { opacity: .55; cursor: default; }
+.bks-btn-primary, .bks-shell a.bks-btn-primary { background: var(--bk-accent); border-color: var(--bk-accent); color: var(--bk-on-accent); font-weight: 600; }
+.bks-btn-primary:hover:not(:disabled), .bks-shell a.bks-btn-primary:hover { background: var(--bk-accent-hi); color: var(--bk-on-accent); }
+.bks-titlebar {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 22px;
+  margin: 0 0 24px; padding: 0 clamp(18px, 2vw, 32px);
+  color: var(--bk-paper);
+}
+.bks-titlebar, .bks-catalog .bks-titlebar::before, .bks-band {
+  background: var(--bk-binding); border: 1px solid var(--bk-binding-edge); border-radius: 6px;
+  outline: 1px solid var(--bk-binding-rule); outline-offset: -5px;
+}
+.bks-title-copy { padding-block: 19px 21px; overflow-wrap: anywhere; }
+.bks-titlebar .bks-title { color: var(--bk-paper); font-weight: 500; letter-spacing: -.035em; }
+.bks-titlebar .bks-note, .bks-titlebar .bks-back { color: #dadccf; }
+.bks-titlebar .bks-back { margin-bottom: 6px; }
+.bks-titlebar .bks-back:hover { color: white; }
+.bks-foil {
+  grid-area: 1 / 2; display: grid; place-items: center; width: 62px; height: 62px; margin-inline: 8px;
+  color: #c7b583; border: 3px double #ac976888; border-radius: 50%;
+}
+.bks-foil svg { stroke-width: 1; }
+.bks-eyebrow { margin: 0 0 6px; color: var(--bk-accent); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; }
+.bks-title { margin: 0; font-family: var(--bk-serif); font-size: clamp(1.8rem, 3vw, 2.6rem); font-weight: 600; line-height: 1.08; color: var(--bk-head); }
+.bks-note { margin: 8px 0 0; color: var(--bk-soft); }
+.bks-shell .bks-back { display: inline-flex; gap: 6px; color: var(--bk-muted); text-decoration: none; font-size: 14px; margin-bottom: 16px; }
+.bks-shell .bks-back:hover { color: var(--bk-text); }
+.bks-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 16px; color: var(--bk-soft); text-align: center; }
+.bks-state strong { font-family: var(--bk-serif); font-size: 22px; color: var(--bk-head); font-weight: 600; }
+.bks-state-error { color: var(--bk-danger); }
+.bks-spinner { width: 44px; height: 44px; border-radius: 50%; background: url('../../../assets/logo/books-logo-160.png') center / contain no-repeat; animation: bks-spin 1.6s linear infinite; }
+@keyframes bks-spin { to { transform: rotate(360deg); } }
+@keyframes bks-pulse { 50% { opacity: .45; transform: scale(.92); } }
+.bks-h2 { font-family: var(--bk-serif); font-size: 24px; font-weight: 600; color: var(--bk-head); margin: 0; }
+.bks-shell .bks-h2 a { color: inherit; text-decoration: none; }
+.bks-shell .bks-h2 a:hover { color: var(--bk-accent-hi); }
+.bks-row-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; margin-bottom: 16px; }
+.bks-shell .bks-row-head > a { text-decoration: none; font-weight: 500; font-size: 14px; }
+.bks-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bks-find { width: 300px; max-width: 100%; }
+
+/* Covers. The cloth stand-in (no art) sizes its type to the cover with a container query. */
+.bks-cover { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px 4px 4px 2px; background: var(--bk-panel); }
+.bks-cover-none { container-type: inline-size; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8%; padding: 14% 12%; box-sizing: border-box;
+  background: linear-gradient(90deg, rgba(0,0,0,.35), rgba(255,255,255,.05) 7%, transparent 12%), linear-gradient(160deg, var(--cloth-a, #3D4650), var(--cloth-b, #1B1F24)); color: #F4E7CC; text-align: center; overflow: hidden; }
+.bks-cover-none::before { content: ''; position: absolute; inset: 6%; border: 1px solid rgba(232,196,128,.5); border-radius: 2px; pointer-events: none; }
+.bks-cn-title { font-family: var(--bk-serif); font-weight: 600; font-size: clamp(9px, 12cqw, 22px); line-height: 1.18; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.bks-cn-author { font-size: clamp(7px, 7.5cqw, 13px); letter-spacing: .08em; text-transform: uppercase; color: rgba(244,231,204,.75); }
+
+/* The transparent borders reserve the joinery outside the measured grid and scrolling rail. */
+.bks-shelf-frame {
+  --bks-stile: clamp(14px, 1.15vw, 21px);
+  --bks-crown: clamp(12px, 1vw, 18px);
+  --bks-fluting: linear-gradient(to right, #27120ecf, #a1705755 10%, #73453644 18%, #32171199 24%,
+    #8c5b4744 34%, #3b1b1599 41%, #925c4944 54%, #41201a99 62%, #774c3c44 74%, #311712cc 89%, #1e100d);
+  --bks-molding: linear-gradient(to bottom, #ac7e6355, #75453544 2px, #321914b0 3px, #925d4644 4px,
+    #512a2066 58%, #2e1612d9 74%, #a6715544 83%, #291713e8);
+  position: relative; isolation: isolate; box-sizing: border-box;
+  border-inline: var(--bks-stile) solid transparent; border-top: var(--bks-crown) solid transparent;
+  border-radius: 5px;
+}
+.bks-shelf-frame::before, .bks-shelf-frame::after {
+  content: ''; position: absolute; inset-inline: calc(-1 * var(--bks-stile)); pointer-events: none;
+}
+.bks-shelf-frame::before {
+  top: calc(-1 * var(--bks-crown)); height: var(--bks-crown); border-radius: 5px 5px 1px 1px;
+  background: var(--bk-cherry-glaze), var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) center 42% / 620px, #593027;
+  box-shadow: inset 0 1px #f5d5a51c, 0 3px 5px #110c0870; z-index: 1;
+}
+.bks-shelf-frame::after {
+  inset-block: 0; border-radius: 0 0 4px 4px;
+  background: var(--bk-cherry-glaze) left / var(--bks-stile) 100% no-repeat,
+    var(--bk-cherry-glaze) right / var(--bks-stile) 100% no-repeat,
+    var(--bks-fluting) left / var(--bks-stile) 100% no-repeat,
+    var(--bks-fluting) right / var(--bks-stile) 100% no-repeat,
+    var(--bk-cherry-stain) left / var(--bks-stile) 100% no-repeat,
+    var(--bk-cherry-stain) right / var(--bks-stile) 100% no-repeat,
+    var(--bk-wood) left top / var(--bks-stile) 260px repeat-y,
+    var(--bk-wood) right top / var(--bks-stile) 260px repeat-y;
+}
+.bks-woodcase, .bks-bookcase { background-image: linear-gradient(95deg, #181414ba, #211c18a6 50%, #171312b8), var(--bk-wood); background-color: #2A1E14; background-size: auto, 790px;
+  box-shadow: inset 0 18px 30px rgba(0,0,0,.55), inset 0 -6px 18px rgba(0,0,0,.4), 0 5px 12px rgba(0,0,0,.24); }
+.bks-woodcase, .bks-bookcase { padding-inline: var(--bks-interior-pad); }
+.bks-woodcase { --bks-interior-pad: max(4px, calc(var(--bks-case-pad) - var(--bks-stile))); padding-top: 12px; }
+.bks-bookcase { --bks-interior-pad: calc(var(--bks-case-pad) + 10px - var(--bks-stile)); }
+.bks-case-shelf { padding-top: 14px; }
+.bks-shelf-row, .bks-case-row { display: flex; gap: var(--bks-book-gap); align-items: flex-end; padding: 16px 8px 0; }
+.bks-case-row { display: grid; grid-template-columns: repeat(var(--bks-per-shelf), minmax(0, 1fr)); justify-items: center; }
+.bks-shelf-row { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #6B4C2E transparent; }
+.bks-board { height: 12px; margin: 0 calc(-1 * var(--bks-interior-pad)); background: var(--bk-cherry-glaze), var(--bks-molding), var(--bk-cherry-stain), var(--bk-wood) 0 -340px / 700px, #4b2920;
+  box-shadow: 0 5px 9px #140c0880; position: relative; z-index: 1; }
+
+/* A book on a shelf */
+.bks-shell .bks-shelf-book { position: relative; flex: none; width: var(--bks-book-w); display: block; color: var(--bk-text); text-decoration: none; transition: transform .16s ease; }
+.bks-shelf-book .bks-cover { box-shadow: 0 10px 18px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04); }
+.bks-shelf-book:hover, .bks-shelf-book:focus-visible { transform: translateY(-7px); }
+.bks-shell .bks-shelf-book:focus-visible { outline: none; }
+.bks-shelf-book:focus-visible .bks-cover { outline: 2px solid var(--bk-accent); outline-offset: 3px; }
+.bks-shelf-book.is-current { transform: translateY(-7px); }
+.bks-shelf-book.is-current .bks-cover { outline: 2px solid var(--bk-accent); outline-offset: 3px; }
+.bks-shelf-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 9px 9px; border-radius: 0 0 4px 2px; background: linear-gradient(transparent, rgba(8,8,10,.92) 45%);
+  display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .16s ease; pointer-events: none; }
+.bks-shelf-cap strong { font-size: 13px; line-height: 1.25; color: #FFF; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bks-shelf-cap span { font-size: 11.5px; color: #D6D0C4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-shelf-book:hover .bks-shelf-cap, .bks-shelf-book:focus-visible .bks-shelf-cap { opacity: 1; }
+.bks-shelf-book:has(.bks-cover-none) .bks-shelf-cap { display: none; }
+
+/* A stepped brass holder surrounds the warm paper insert. The jacket can lift independently. */
+.bks-bookcase-titled { --bks-board-height: 50px; }
+.bks-bookcase-titled .bks-case-shelf { position: relative; isolation: isolate; padding-top: 0; }
+.bks-bookcase-titled .bks-case-row { position: relative; z-index: 1; padding-top: 16px; }
+.bks-bookcase-titled .bks-board {
+  position: absolute; inset: auto 0 0; z-index: 0; height: var(--bks-board-height); pointer-events: none;
+  background-image: var(--bk-cherry-glaze), linear-gradient(to bottom, #dbac8e7a, #90523e7a 2px, #321711c9 3px, #421f1777 5px,
+    #361d1580 calc(100% - 5px), #25110dc9 calc(100% - 4px), #b7795e66 calc(100% - 2px), #2d1510), var(--bk-cherry-stain), var(--bk-wood);
+}
+.bks-bookcase-titled .bks-shelf-book { display: grid; justify-items: center; width: 100%; min-width: 0; transform: none; }
+.bks-shelf-jacket { position: relative; width: var(--bks-book-w); max-width: 100%; }
+.bks-board-title {
+  position: relative; isolation: isolate; display: grid; align-items: center; width: 100%; min-width: 0;
+  height: var(--bks-board-height); box-sizing: border-box; padding: 6px 12px;
+  color: var(--bk-paper-ink); font: 600 13px/1.16 var(--bk-serif); text-align: center;
+}
+.bks-board-title::before {
+  content: ''; position: absolute; inset: 4px 0; z-index: -1; pointer-events: none; border-radius: 4px;
+  border: 2px solid transparent;
+  background: linear-gradient(104deg, #bc9e76, #dfcba7 15%, #e1cfaf 52%, #d9c29d 87%, #b59a72) padding-box,
+    linear-gradient(155deg, #58412a, #c9a575 12%, #856843 44%, #49351f 70%, #ad895d) border-box;
+  box-shadow: inset 0 0 0 1px #75583880, inset 0 2px 3px #6e4c292b, 0 1px 2px #100a04bf;
+}
+.bks-board-title::after {
+  content: ''; position: absolute; inset: 5px 1px; pointer-events: none;
+  --bks-corner: #8e704b 18%, #c7a576 34%, #93734b 66%, #56402a 83%, transparent 100%;
+  border-radius: 3px;
+  background: radial-gradient(ellipse 8px 7px at 0 0, var(--bks-corner)),
+    radial-gradient(ellipse 8px 7px at 100% 0, var(--bks-corner)),
+    radial-gradient(ellipse 8px 7px at 0 100%, var(--bks-corner)),
+    radial-gradient(ellipse 8px 7px at 100% 100%, var(--bks-corner));
+}
+.bks-board-title > span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.bks-shelf-book:focus-visible .bks-board-title { text-decoration: underline; text-underline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .bks-shelf-jacket { transition: transform .16s ease; }
+  .bks-shelf-book:is(:hover, :focus-visible) .bks-shelf-jacket { transform: translateY(-5px); }
+}
+
+/* A shelf label reads like a catalogue entry above its ledge. */
+.bks-series-shelves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr)); gap: 30px 26px; }
+.bks-home .bks-series-shelves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bks-series-shelf { min-width: 0; display: flex; flex-direction: column; }
+.bks-series-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px 12px;
+  border-top: 1px solid #82705277;
+  padding: 13px 2px 12px;
+  margin-bottom: auto;
+}
+.bks-series-head h3 { margin: 0; font: inherit; }
+.bks-shell .bks-plate { color: var(--bk-head); font: 550 clamp(18px, 1.45vw, 25px)/1.22 var(--bk-serif); text-decoration: none; overflow-wrap: anywhere; }
+.bks-shell a.bks-plate:hover { color: var(--bk-accent-hi); text-decoration: underline; text-underline-offset: .16em; }
+.bks-volume-count, .bks-series-head > .bks-muted { font: 500 12px/1.4 var(--bk-sans); color: var(--bk-accent); white-space: nowrap; }
+.bks-series-byline { grid-column: 1 / -1; color: var(--bk-soft); font-size: 13px; }
+
+.bks-stack { display: flex; flex-direction: column; gap: 40px; }
+.bks-stack-head { margin-bottom: 14px; }
+

@@ -1,0 +1,114 @@
+/* books.css, part: The Books shell: fonts and colours, the sidebar, the library switcher, the top bar, search suggestions. (split by area in the 2026-12 clean-up, in the original order). */
+/* Fonts: added as a <link> by sideChoice.js loadBooksFonts (an @import in a lazily loaded stylesheet fails the
+   whole Books shell when Google Fonts cannot be reached, e.g. offline).
+   Books shell, "night reading room" (2026-11-25; claude/BOOKS_DESIGN.md). Every colour and font comes from the
+   tokens below, so other skins can be added later by redefining them (e.g. .bks-shell[data-skin="…"]).
+   Prefix bks- (bk- is the backups section). Nothing here reaches the comics side. */
+.bks-shell {
+  --bk-bg: #121417; --bk-band: #16191D; --bk-panel: #1A1D21; --bk-line: #262A30; --bk-line-strong: #3A3F46;
+  --bk-text: #E8E3D8; --bk-head: #F1ECE2; --bk-soft: #B3AC9F; --bk-muted: #9B958A;
+  --bk-accent: #E0B46A; --bk-accent-hi: #F2CD8E; --bk-on-accent: #121417; --bk-danger: #E58C80;
+  --bk-brass: linear-gradient(180deg, #D9B36E, #A57C3A 55%, #8A6430); --bk-on-brass: #22170A;
+  --bk-serif: 'Literata', Georgia, serif; --bk-sans: 'Inter', system-ui, sans-serif;
+  --bk-cloth: #263c2c; --bk-cloth-dark: #1a2b20; --bk-gilt: #ac9768;
+  --bk-paper: #eee5d1; --bk-paper-ink: #322d22;
+  --bk-binding: repeating-linear-gradient(0deg, transparent 0 2px, #fff1cf04 2px 3px),
+    linear-gradient(110deg, var(--bk-cloth) 4%, #304632 45%, var(--bk-cloth-dark));
+  --bk-wood: url('../assets/wood-dark-oak.jpg');
+  --bk-cherry-stain: linear-gradient(100deg, #792e2880, #67261f73 50%, #461a188c);
+  --bk-cherry-glaze: linear-gradient(95deg, #23161355, #21131088);
+  --bk-binding-edge: #77654b; --bk-binding-rule: #a68e626e;
+  --bks-sidebar-w: 248px;
+  /* Books on shelves: width and gap grow with the screen (see the media queries at the end). */
+  --bks-book-w: 128px; --bks-book-gap: 22px; --bks-case-pad: 26px;
+  display: grid; grid-template-columns: var(--bks-sidebar-w) minmax(0, 1fr);
+  min-height: 100vh; background: var(--bk-bg); color: var(--bk-text); font-family: var(--bk-sans); font-size: 15px; line-height: 1.5;
+}
+body[data-side="books"] { background: #121417; }
+.bks-shell a { color: var(--bk-accent); }
+.bks-shell a:hover { color: var(--bk-accent-hi); }
+.bks-shell :focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
+.bks-body { min-width: 0; display: flex; flex-direction: column; }
+.bks-main { flex: 1; min-width: 0; }
+.bks-wrap { max-width: 1800px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 52px) 64px; box-sizing: border-box; }
+.bks-muted { color: var(--bk-muted); font-size: 13px; }
+.bks-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bks-icon { flex: none; }
+
+/* Sidebar (same place and grouping as the comics sidebar, in the night-room look) */
+.bks-sidebar { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px; padding: 22px 16px 0; box-sizing: border-box;
+  background: radial-gradient(ellipse 140% 50% at 0% 0%, rgba(224,180,106,.10), transparent 70%), #15171B; border-right: 1px solid var(--bk-line); overflow-y: auto; z-index: 60; }
+.bks-sidebar-top { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
+.bks-shell .bks-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; line-height: 1; }
+.bks-brand-mark { width: 54px; height: 54px; flex: none; }
+.bks-brand-name { font: 600 24px/1 var(--bk-serif); color: var(--bk-head); }
+.bks-brand-name small { display: block; margin-top: 5px; color: var(--bk-accent); font: 600 10px/1 var(--bk-sans); letter-spacing: .24em; text-transform: uppercase; }
+.bks-side { display: flex; gap: 4px; background: var(--bk-panel); border: 1px solid var(--bk-line); border-radius: 9px; padding: 3px; }
+.bks-side a, .bks-side span { flex: 1; text-align: center; padding: 6px 12px; border-radius: 6px; font-weight: 500; font-size: 14px; text-decoration: none; }
+.bks-shell .bks-side a { color: var(--bk-muted); }
+.bks-shell .bks-side a:hover { color: var(--bk-text); background: rgba(255,255,255,.04); }
+.bks-side span { background: var(--bk-accent); color: var(--bk-on-accent); font-weight: 600; }
+.bks-sidenav { display: flex; flex-direction: column; gap: 18px; }
+/* Library switcher (2026-11-27). */
+.bks-libswitch { display: grid; gap: 4px; margin: 0 0 16px; }
+.bks-libswitch select { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--bk-line-strong); border-radius: 8px; background: var(--bk-panel); color: var(--bk-head); font: inherit; }
+.bks-libswitch select:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 1px; }
+.bks-sidegroup { display: flex; flex-direction: column; gap: 2px; }
+.bks-sidegroup-label, .bks-libswitch > span {
+  position: relative; box-sizing: border-box; width: 84%; margin: 0 0 4px;
+  padding: 4px 16px; border: 1px solid #5e4034; border-radius: 2px;
+  background: var(--bk-cherry-glaze), var(--bk-cherry-stain), var(--bk-wood) center 38% / 350px, #38231e;
+  box-shadow: inset 0 1px #f5d5a51c, 0 1px 2px #0006;
+  color: var(--bk-paper); font: 600 11px/1.3 var(--bk-sans); letter-spacing: .14em; text-transform: uppercase;
+}
+.bks-sidegroup-label::before, .bks-libswitch > span::before {
+  content: ''; position: absolute; inset: 0 5px; pointer-events: none;
+  background: radial-gradient(circle, #c6a46b 0 1px, #423421 1px 1.7px, transparent 2px) left center / 4px 4px no-repeat,
+    radial-gradient(circle, #c6a46b 0 1px, #423421 1px 1.7px, transparent 2px) right center / 4px 4px no-repeat;
+}
+.bks-shell .bks-sidenav a { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 8px; color: var(--bk-soft); text-decoration: none; font-weight: 500; }
+.bks-shell .bks-sidenav a:hover { background: rgba(255,255,255,.04); color: var(--bk-head); }
+.bks-shell .bks-sidenav a.on { background: var(--bk-binding); color: var(--bk-paper); }
+.bks-sidenav a.on::before { content: ''; position: absolute; left: 0; top: 5px; bottom: 5px; width: 3px; border-radius: 2px; background: var(--bk-accent); }
+.bks-sidenav a.on .bks-icon { color: var(--bk-accent); }
+/* A short lamp-lit shelf closes the sidebar. */
+.bks-sidebar-foot { margin: auto -16px 0; height: 54px; flex: none; background: linear-gradient(rgba(12,10,8,.55), rgba(12,10,8,.75)), var(--bk-cherry-stain), var(--bk-wood) 0 0 / 600px; border-top: 1px solid var(--bk-line);
+  box-shadow: inset 0 10px 16px rgba(0,0,0,.5); position: relative; }
+.bks-sidebar-foot::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: var(--bk-cherry-stain), var(--bk-wood) 0 -300px / 600px; box-shadow: inset 0 2px 0 rgba(255,235,200,.16); }
+.bks-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 8px; border: 1px solid var(--bk-line-strong); background: transparent; color: var(--bk-text); cursor: pointer; }
+.bks-iconbtn:hover { border-color: var(--bk-muted); }
+.bks-sidebar-close, .bks-menu-btn, .bks-scrim, .bks-shell .bks-brand-mobile { display: none; }
+
+/* Top bar */
+.bks-topbar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 16px; padding: 12px clamp(16px, 3vw, 52px); background: rgba(18,20,23,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--bk-line); }
+.bks-search { flex: 1; max-width: 620px; position: relative; display: flex; align-items: center; }
+.bks-search .bks-icon { position: absolute; left: 12px; color: var(--bk-muted); pointer-events: none; }
+.bks-search input, .bks-find, .bks-sort { background: var(--bk-panel); border: 1px solid var(--bk-line-strong); border-radius: 9px; color: var(--bk-text); font: inherit; padding: 9px 13px; box-sizing: border-box; }
+.bks-search input { width: 100%; padding-left: 38px; }
+/* Search suggestions (BooksSearch.jsx, 2026-12-01) */
+.bks-suggest { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: max(100%, 380px); max-width: calc(100vw - 24px); margin: 0; padding: 4px 0;
+  list-style: none; background: var(--bk-panel); border: 1px solid var(--bk-line-strong); border-radius: 10px; box-shadow: 0 14px 36px rgba(0,0,0,.5); max-height: 70vh; overflow-y: auto; }
+.bks-suggest li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; }
+.bks-suggest li.is-on { background: color-mix(in srgb, var(--bk-accent) 12%, transparent); }
+.bks-suggest-thumb { width: 28px; height: 42px; flex: none; border-radius: 3px; overflow: hidden; background: var(--bk-cloth); display: grid; place-items: center;
+  color: var(--bk-gilt); font-family: var(--bk-serif); font-size: 14px; }
+.bks-suggest-thumb.t-author { width: 34px; height: 34px; border-radius: 50%; }
+.bks-suggest-thumb.t-genre { background: var(--bk-line); color: var(--bk-soft); }
+.bks-suggest-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.bks-suggest-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bks-suggest-text b { font-weight: 600; font-size: .88rem; color: var(--bk-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-suggest-text small { font-size: .76rem; color: var(--bk-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-suggest-type { flex: none; font-size: .66rem; text-transform: uppercase; letter-spacing: .06em; color: var(--bk-muted); border: 1px solid var(--bk-line-strong); border-radius: 8px; padding: 1px 6px; }
+.bks-suggest-type.t-book { color: var(--bk-accent); border-color: color-mix(in srgb, var(--bk-accent) 45%, transparent); }
+.bks-suggest .bks-suggest-all { justify-content: flex-end; font-size: .8rem; color: var(--bk-muted); border-top: 1px solid var(--bk-line); margin-top: 2px; }
+.bks-search input::placeholder, .bks-find::placeholder { color: var(--bk-muted); }
+.bks-account { position: relative; margin-left: auto; }
+.bks-avatar { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--bk-accent); color: var(--bk-on-accent); font-weight: 700; cursor: pointer; font-family: var(--bk-sans); }
+.bks-menu { position: absolute; right: 0; top: 44px; min-width: 210px; background: var(--bk-panel); border: 1px solid var(--bk-line-strong); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.55); overflow: hidden; display: flex; flex-direction: column; }
+.bks-menu-who { padding: 10px 14px; border-bottom: 1px solid var(--bk-line); display: flex; flex-direction: column; }
+.bks-menu-who span { color: var(--bk-muted); font-size: 12px; }
+.bks-menu a, .bks-menu button { padding: 10px 14px; text-align: left; background: none; border: 0; font: inherit; cursor: pointer; text-decoration: none; }
+.bks-shell .bks-menu a { color: var(--bk-text); }
+.bks-menu a:hover, .bks-menu button:hover { background: rgba(255,255,255,.04); }
+.bks-menu .bks-menu-out { color: var(--bk-danger); }
+

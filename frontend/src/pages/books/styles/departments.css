@@ -1,0 +1,72 @@
+/* books.css, part: The Fiction and Non-fiction Libraries: sections, shelves, second copies. (split by area in the 2026-12 clean-up, in the original order). */
+/* ── The Fiction Library (2026-12-01): genre sections, subgenres, author letters ── */
+.bks-genre-bar { position: relative; }
+.bks-more-genres { position: relative; }
+.bks-more-genres > summary {
+  list-style: none; display: inline-flex; align-items: baseline; gap: 6px; min-height: 44px; box-sizing: border-box; padding: 12px 0 9px;
+  border-bottom: 2px solid transparent; color: #d2dccc; font: 550 .94rem var(--bk-sans); cursor: pointer; }
+.bks-more-genres > summary::-webkit-details-marker { display: none; }
+.bks-more-genres > summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-3px) rotate(45deg); }
+.bks-more-genres > summary.is-on { color: var(--bk-paper); border-bottom-color: var(--bk-accent); }
+.bks-more-genres > summary:hover { color: white; }
+.bks-more-genres [role="menu"] {
+  position: absolute; z-index: 30; top: 100%; left: 0; min-width: 14rem; display: flex; flex-direction: column; padding: 6px;
+  background: var(--bk-panel); border: 1px solid var(--bk-line-strong); border-radius: 8px; box-shadow: 0 14px 36px rgba(0,0,0,.5); }
+.bks-shelf-switch .bks-more-genres [role="menu"] button {
+  justify-content: space-between; min-height: 38px; padding: 8px 10px; border-bottom: 0; border-radius: 5px; color: var(--bk-text); }
+.bks-shelf-switch .bks-more-genres [role="menu"] button:hover { background: #ffffff10; }
+.bks-shelf-switch .bks-more-genres [role="menu"] button[aria-pressed="true"] { color: var(--bk-accent-hi); }
+.bks-dept-note { margin: 0 0 12px; color: var(--bk-soft); font-size: .9rem; }
+.bks-letter-tab {
+  position: absolute; z-index: 2; top: -10px; left: calc(50% - var(--bks-book-w) / 2 - 9px); width: 26px; height: 26px; display: grid; place-items: center; box-sizing: border-box;
+  border-radius: 50%; background: radial-gradient(circle at 35% 28%, #f6e6b8, #d2ac66 52%, #8f6d37); border: 1px solid #4d3a1d; color: #3a2a12;
+  font: 700 13px/1 var(--bk-serif); text-shadow: 0 1px 0 #fff3cf88; box-shadow: inset 0 0 0 2px #f9ecc455, 0 2px 5px rgba(0,0,0,.6); pointer-events: none; scroll-margin: 120px; }
+@container (max-width: 580px) { .bks-more-genres > summary { font-size: .875rem; } }
+/* A department's header: the genre sections get their own row, then search, filters and sort. */
+.bks-catalog-dept .bks-genre-bar { grid-area: 2 / 2 / 3 / -2; padding-right: 0; margin-bottom: 0; }
+.bks-catalog-dept .bks-toolbar { grid-area: 4 / 2 / 5 / -2; justify-content: flex-start; }
+.bks-catalog-dept .bks-toolbar .bks-sort-label { margin-left: auto; }
+@container (max-width: 1000px) { .bks-catalog-dept .bks-toolbar { grid-area: 4 / 1 / 5 / -1; } }
+@container (max-width: 580px) {
+  .bks-catalog-dept .bks-genre-bar { flex-wrap: nowrap; justify-content: flex-start; gap: 0 18px; overflow-x: auto; scrollbar-width: none; margin-inline: -4px; padding-inline: 4px; }
+  .bks-catalog-dept .bks-genre-bar::-webkit-scrollbar { display: none; }
+  .bks-catalog-dept .bks-genre-bar button { flex: none; white-space: nowrap; }
+  .bks-catalog-dept .bks-genre-bar .bks-tab-count { display: inline; }
+  .bks-genre-bar .bks-more-genres { display: none; }
+  .bks-catalog-dept .bks-toolbar .bks-sort { width: 8.5rem; }
+}
+/* The department toolbar (user, 2026-12-01: spacing): search, Filters and Select together on the left, Sort on the right. */
+.bks-catalog-dept .bks-toolbar { gap: 10px; padding: 14px 0 4px; }
+.bks-catalog-dept .bks-toolbar .bks-search-field { flex: 0 1 26rem; }
+.bks-catalog-dept .bks-toolbar .bks-find { width: 100%; }
+.bks-catalog-dept .bks-toolbar .bks-sort { width: 10rem; }
+/* A non-fiction book's section and shelf on its Details tab (2026-12-01) */
+.bks-placement { display: flex; flex-direction: column; gap: 2px; }
+.bks-placement small { color: var(--bk-muted); font-size: 12.5px; }
+.bks-placement-actions { display: flex; gap: 14px; }
+.bks-placement-actions .bks-linkbtn { padding: 2px 0; font-size: 13px; }
+.bks-placement-error { color: var(--bk-danger) !important; }
+/* The Non-fiction Library (2026-12-01): section and shelf rows; a shelf's crumb */
+.bks-shell button.bks-plate { padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.bks-shell button.bks-plate:hover { color: var(--bk-accent-hi); text-decoration: underline; text-underline-offset: .16em; }
+.bks-nf-rows .bks-series-byline { flex-basis: 100%; }
+.bks-nf-crumb { margin: 0 0 12px; color: var(--bk-soft); font-size: .95rem; }
+.bks-nf-crumb .bks-linkbtn { font-size: .95rem; padding: 0; }
+.bks-nf-crumb strong { color: var(--bk-head); }
+/* Sections and shelves run the full width, like an aisle: more books in view on each row. */
+.bks-series-shelves.bks-nf-rows { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+/* Second copies and the young readers' views (2026-12-02, the scheme cutover) */
+.bks-also { position: absolute; z-index: 3; left: 6px; bottom: 8px; padding: 3px 7px; border-radius: 4px; pointer-events: none;
+  background: color-mix(in srgb, var(--bk-bg) 85%, transparent); border: 1px solid var(--bk-gilt); color: var(--bk-accent-hi);
+  font: 600 10.5px/1.1 var(--bk-sans); letter-spacing: .04em; text-transform: uppercase; box-shadow: 0 2px 6px #0008; }
+.bks-bar-sep { flex: none; align-self: stretch; width: 1px; margin: 4px 2px; background: var(--bk-line-strong); }
+.bks-genre-bar .bks-audience-chip { font-style: italic; }
+.bks-shelving { display: grid; gap: 4px; }
+.bks-shelving .bks-also-line { color: var(--bk-soft); }
+.bks-shelving-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 6px; }
+.bks-shelving-form label { display: grid; gap: 3px; font-size: .85rem; color: var(--bk-soft); }
+.bks-shelving-form select { min-height: 34px; }
+/* On a phone the cover is narrow: the short label keeps clear of the book's menu button. */
+.bks-also-short { display: none; }
+@container (max-width: 580px) { .bks-also-long { display: none; } .bks-also-short { display: inline; } }
+

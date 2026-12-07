@@ -1,0 +1,75 @@
+/* books.css, part: Tablets and phones (the sidebar as a drawer); the AI feed and the sidebar badge. (split by area in the 2026-12 clean-up, in the original order). */
+/* Tablets and phones: the sidebar becomes a drawer. */
+@media (max-width: 1000px) {
+  .bks-shell { grid-template-columns: minmax(0, 1fr); }
+  .bks-sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: min(300px, 86vw); transform: translateX(-102%); transition: transform .2s ease; box-shadow: 12px 0 40px rgba(0,0,0,.6); }
+  .is-nav-open .bks-sidebar { transform: none; }
+  .bks-sidebar-close, .bks-menu-btn { display: inline-flex; }
+  .bks-shell .bks-brand-mobile { display: inline-flex; }
+  .bks-brand-mobile .bks-brand-mark { width: 40px; height: 40px; }
+  .bks-brand-mobile .bks-brand-name { font-size: 18px; }
+  .bks-brand-mobile small { margin-top: 3px; font-size: 9px; }
+  .bks-scrim { display: block; position: fixed; inset: 0; z-index: 55; border: 0; background: rgba(0,0,0,.55); }
+
+
+}
+@media (max-width: 760px) {
+  .bks-shell { --bks-book-w: 96px; --bks-book-gap: 14px; --bks-case-pad: 14px; }
+  .bks-topbar { flex-wrap: wrap; gap: 10px 12px; padding: 10px 16px; }
+  .bks-search { order: 5; flex-basis: 100%; max-width: none; }
+  .bks-wrap { padding: 20px 16px 44px; }
+  .bks-band { grid-template-columns: minmax(0, 1fr); }
+  .bks-band-text { padding: 21px 16px; }
+  .bks-shell .bks-feature { padding: 15px 20px; justify-content: flex-start; gap: 22px; }
+  .bks-feature .bks-cover { width: 52px; }
+  .bks-feature-copy { max-width: none; gap: 4px; }
+  .bks-feature-copy strong { font-size: 20px; }
+  .bks-library-counts { margin: 10px 0 16px; }
+  .bks-band-actions .bks-btn { padding-inline: 10px; }
+  .bks-home .bks-series-shelves { grid-template-columns: minmax(0, 1fr); }
+  .bks-titlebar { padding-inline: 14px; gap: 0 10px; }
+  .bks-title-copy { padding-block: 15px; }
+  .bks-foil { width: 38px; height: 38px; margin: 0; }
+  .bks-foil svg { width: 25px; height: 25px; }
+  .bks-letter-section { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .bks-letter-section h2 { scroll-margin-top: 125px; font-size: 27px; }
+  .bks-wrap.bks-home { gap: 32px; }
+  .bks-shelf-frame { --bks-stile: 10px; --bks-crown: 10px; }
+  .bks-bookcase { --bks-interior-pad: calc(var(--bks-case-pad) + 6px - var(--bks-stile)); }
+  .bks-bookcase-titled .bks-case-row { padding-top: 12px; }
+  .bks-case-shelf, .bks-woodcase { padding-top: 6px; }
+  .bks-detail { grid-template-columns: clamp(75px, 22vw, 135px) minmax(0, 1fr); gap: 0 16px; align-items: center; }
+  .bks-detail-art { grid-row: auto; align-self: center; }
+  .bks-detail-meta { grid-column: 1 / -1; }
+  #book-synopsis { scroll-margin-top: 125px; }
+  .bks-detail-title { font-size: clamp(1.5rem, 5.6vw, 2rem); }
+  .bks-slips { grid-template-columns: minmax(0, 1fr); }
+  .bks-plan-link { grid-column: 2; }
+  .bks-notes li { grid-template-columns: 1fr; gap: 2px; }
+  .bks-find { width: 100%; }
+  .bks-shell .bks-discover-card { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; padding: 16px; }
+  .bks-discover-card .bks-discover-icon { grid-row: 1 / span 2; }
+  .bks-discover-card strong { margin-top: 0; font-size: 18px; }
+}
+@media (max-width: 420px) {
+  .bks-title-copy { padding-inline-start: 2px; }
+  .bks-shell .bks-view-switch a { gap: 4px; padding-inline: 1px; font-size: 14px; }
+  .bks-sort-label > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bks-spinner { animation: bks-pulse 1.6s ease-in-out infinite; }
+  .bks-shelf-book, .bks-sidebar, .bks-discover-card { transition: none; }
+}
+
+/* The AI activity feed and the cost ⓘ (components/AiInfo.jsx, shared with comics; 2026-11-26) in the Books look.
+   The popover is drawn on <body>, outside .bks-shell, so it is reached through body[data-side="books"]. */
+.bks-topbar .aii-activity-btn { margin-left: auto; height: 32px; padding: 0 12px; border-radius: 16px; font: 600 11px/1 var(--bk-sans); letter-spacing: .08em;
+  color: var(--bk-soft); background: transparent; border: 1px solid var(--bk-line-strong); }
+.bks-topbar .aii-activity-btn:hover, .bks-topbar .aii-activity-btn[aria-expanded="true"] { color: var(--bk-on-accent); background: var(--bk-accent); border-color: var(--bk-accent); }
+.bks-topbar .aii-activity-btn + .bks-account { margin-left: 0; }
+body[data-side="books"] .aii-pop { --om-base: #1A1D21; --om-text: #E8E3D8; --td-yellow: #E0B46A;
+  border: 1px solid #3A3F46; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.5); font-family: 'Inter', system-ui, sans-serif; }
+body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-yellow: #E0B46A; }
+/* Sidebar badge (Manage library: what waits on Metadata review), 2026-11-26 */
+.bks-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bk-accent); color: var(--bk-on-accent);
+  font: 700 11px/20px var(--bk-sans); text-align: center; }

@@ -1,0 +1,90 @@
+/* books.css, part: Read and Listen on a book's page, the next in a series, Continue reading, On this device. (split by area in the 2026-12 clean-up, in the original order). */
+/* Read / Continue reading on a book's page (2026-12-01, the reader) */
+.bks-read-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 22px; }
+/* The Read button, large (user, 2026-12-02: "much larger"), and Listen beside it (audiobooks, 2026-12-05). The Nightstand
+   and Nominate for book club are secondary (user, 2026-12-05): a smaller row under them. */
+.bks-read-btn { min-height: 56px; padding: 14px 40px; border-radius: 10px; font-size: 19px; letter-spacing: .01em; box-shadow: 0 6px 18px #0006; }
+.bks-read-secondary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex-basis: 100%; }
+.bks-read-secondary:empty { display: none; }
+.bks-btn.bks-nightstand-btn { min-height: 42px; padding: 8px 16px; border-radius: 9px; border-color: var(--bk-gilt, var(--bk-line-strong)); background: #0000002e; font-size: 14px; font-weight: 600; }
+.bks-btn.bks-nightstand-btn.is-on { border-color: var(--bk-accent); color: var(--bk-accent); background: #00000038; }
+.bks-shell a.bks-nightstand-btn.is-on { color: var(--bk-accent); }
+.bks-shell a.bks-nightstand-btn { text-decoration: none; }
+.bks-nightstand-series { font-size: 13px; }
+.bks-nightstand-note { flex-basis: 100%; color: var(--bk-soft); font-size: 13px; }
+@media (max-width: 640px) {
+  .bks-read-btn { flex: 1 1 100%; justify-content: center; min-height: 52px; font-size: 18px; }
+  .bks-btn.bks-nightstand-btn { min-height: 42px; font-size: 14px; }
+}
+/* The reader's own shelves this book is on (2026-12-02), under the authors. */
+.bks-on-shelves { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; font-size: 13px; }
+.bks-on-shelves > span { color: var(--bk-soft); letter-spacing: .08em; text-transform: uppercase; font-size: 11px; font-weight: 600; }
+.bks-shell .bks-on-shelves a { padding: 2px 10px; border: 1px solid var(--bk-line-strong); border-radius: 999px; color: var(--bk-text); text-decoration: none; }
+.bks-shell .bks-on-shelves a.is-nightstand { border-color: var(--bk-accent); color: var(--bk-accent); }
+.bks-shell .bks-on-shelves a:hover { border-color: var(--bk-accent); }
+/* The next book in the series, when the library does not have it (2026-12-02). */
+.bks-want-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -8px 0 8px; padding: 10px 14px; border-left: 3px solid var(--bk-accent); background: #ffffff08; color: var(--bk-soft); font-size: 14px; }
+.bks-want-next .bks-btn { padding: 6px 14px; font-size: 13px; }
+.bks-want-next-error { flex-basis: 100%; color: var(--bk-danger, #e08a7a); }
+.bks-read-where { color: var(--bk-soft); font-size: 13px; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-read-device { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); }
+/* Continue reading on Books home (2026-12-01) */
+.bks-continue {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px;
+  padding: 12px; border-bottom: 3px ridge #57412b;
+  background: repeating-linear-gradient(90deg, transparent 0 3px, #dddbc604 3px 4px), var(--bk-binding);
+  box-shadow: inset 0 7px 14px #0a1a145c;
+}
+.bks-continue-card { display: flex; gap: 14px; align-items: center; padding: 10px; border-radius: 12px; border: 1px solid var(--bk-line); background: rgba(0,0,0,.18); color: var(--bk-text); text-decoration: none; min-width: 0; }
+.bks-continue-card:hover, .bks-continue-card:focus-visible { border-color: var(--bk-accent); }
+.bks-continue-card .bks-cover { width: 56px; height: 84px; flex: none; border-radius: 4px; object-fit: cover; font-size: 8px; }
+.bks-continue-jacket { position: relative; flex: none; }
+.bks-continue-ribbon {
+  position: absolute; top: -2px; right: 3px; padding: 2px 3px 5px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 3px), 0 100%);
+  background: var(--bk-accent); color: var(--bk-on-brass); font: 700 10px/1.35 var(--bk-sans); font-variant-numeric: tabular-nums;
+}
+.bks-continue-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.bks-continue-copy strong { color: var(--bk-head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-continue-copy > span { font-size: 13px; color: var(--bk-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bks-continue-listening { font-style: normal; color: var(--bk-accent); }   /* an audiobook (2026-12-06) */
+.bks-continue-bar { display: block; height: 4px; border-radius: 2px; background: var(--bk-line); margin-top: 4px; overflow: hidden; }
+.bks-continue-bar i { display: block; height: 100%; background: var(--bk-accent); }
+
+/* On this device (OfflineBooks.jsx, 2026-12-01): books saved in this browser for offline reading. */
+.bks-linkbtn { border: 0; background: none; padding: 4px 2px; color: var(--bk-accent); font: inherit; font-size: 14px; cursor: pointer; text-decoration: none; }
+.bks-shell a.bks-linkbtn { color: var(--bk-accent); }
+.bks-linkbtn:hover, .bks-linkbtn:focus-visible { color: var(--bk-accent-hi); text-decoration: underline; }
+.bks-dev-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 16px; padding: 12px 16px; border-radius: 10px;
+  background: color-mix(in srgb, var(--bk-accent) 10%, var(--bk-panel)); border: 1px solid color-mix(in srgb, var(--bk-accent) 35%, transparent); max-width: 60rem; }
+.bks-dev-note .bks-btn { padding: 6px 14px; }
+.bks-dev-empty { max-width: 40rem; padding: 22px 24px; border-radius: 12px; background: var(--bk-panel); border: 1px solid var(--bk-line); }
+.bks-dev-empty p { margin: 0 0 10px; }
+.bks-dev-bar .bks-linkbtn { white-space: nowrap; }
+.bks-dev-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 60rem; margin: 0 0 10px; color: var(--bk-soft); font-size: 14px; }
+.bks-dev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-width: 60rem; }
+.bks-dev-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 12px 14px; border-radius: 12px;
+  background: var(--bk-panel); border: 1px solid var(--bk-line); }
+.bks-dev-open { display: block; line-height: 0; }
+.bks-dev-cover { display: grid; place-items: center; width: 64px; height: 96px; border-radius: 3px; overflow: hidden; box-shadow: 0 4px 12px #0006; }
+.bks-dev-cover img { width: 100%; height: 100%; object-fit: cover; }
+.bks-dev-cover span { padding: 6px; font: 600 10px/1.25 var(--bk-serif); color: var(--bk-gilt); text-align: center; overflow: hidden; max-height: 100%; }
+.bks-dev-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bks-shell a.bks-dev-title { font: 600 17px/1.3 var(--bk-serif); color: var(--bk-head); text-decoration: none; }
+.bks-shell a.bks-dev-title:hover { color: var(--bk-accent-hi); }
+.bks-dev-meta { font-size: 12px; color: var(--bk-muted); }
+.bks-dev-progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--bk-soft); margin-top: 4px; min-width: 0; }
+.bks-dev-progress > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-dev-track { flex: 0 0 120px; height: 4px; border-radius: 2px; background: var(--bk-line-strong); overflow: hidden; }
+.bks-dev-track span { display: block; height: 100%; background: var(--bk-accent); }
+.bks-dev-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.bks-dev-actions .bks-btn { padding: 7px 16px; }
+@media (max-width: 620px) {
+  .bks-dev-item { grid-template-columns: auto minmax(0, 1fr); }
+  .bks-dev-actions { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
+  .bks-dev-track { flex-basis: 70px; }
+}
+.bks-offline-banner { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 7px 16px; font-size: 13px;
+  background: color-mix(in srgb, var(--bk-accent) 14%, var(--bk-band)); border-bottom: 1px solid var(--bk-line); color: var(--bk-text); }
+.bks-shell .bks-offline-banner a { color: var(--bk-accent); }
+

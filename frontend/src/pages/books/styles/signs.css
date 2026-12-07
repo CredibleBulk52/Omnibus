@@ -1,0 +1,49 @@
+/* books.css, part: The sign over every shelf; smaller shelves; later additions. (split by area in the 2026-12 clean-up, in the original order). */
+/* The Libraries' sign over every shelf (2026-12-02; user: everywhere we use shelves). On other pages the sign is not
+   one button: the name on the plate is the link, and the page's own links and small buttons stand at its right. */
+.bks-shell .bks-sign { cursor: default; }
+.bks-sign > .bks-banner-wrap { min-width: 0; }
+.bks-shell a.bks-banner-plaque { color: #f6e8c3; text-decoration: none; }
+.bks-shell a.bks-banner-plaque:hover { filter: brightness(1.1); }
+.bks-shell a.bks-banner-plaque:focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 3px; }
+.bks-banner-aside {
+  grid-column: 3; justify-self: end; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 16px; min-width: 0;
+  color: #e8c480; font: 600 12px/1.3 var(--bk-sans); letter-spacing: .07em; text-transform: uppercase;
+}
+.bks-shell .bks-banner-aside :is(a, .bks-linkbtn, .bks-volume-count, .bks-follow-note, .bks-muted) { color: inherit; font: inherit; letter-spacing: inherit; text-decoration: none; }
+.bks-shell .bks-banner-aside :is(a, .bks-linkbtn):hover { color: #fbe3ac; text-decoration: underline; text-underline-offset: .2em; }
+.bks-shell .bks-banner-aside .bks-iconbtn { color: #e8c480; border-color: #e8c48066; background: #0000002e; }
+.bks-banner-aside .bks-home-order { margin-right: 0; }
+.bks-banner-aside .bks-series-nav { font-size: inherit; justify-content: flex-end; }
+.bks-banner-aside .bks-series-nav a { max-width: 34ch; }
+/* On a shelf with name plates the book being shown lifts its jacket, not its plate; a match label sits on the jacket. */
+.bks-woodcase-titled .bks-shelf-slot.is-current { transform: none; }
+.bks-woodcase-titled .bks-shelf-book.is-current .bks-shelf-jacket { transform: translateY(-5px); }
+.bks-woodcase-titled .bks-match-label { inset: auto calc(50% - var(--bks-book-w) / 2 + 4px) calc(var(--bks-board-height) + 4px); }
+/* Smaller: shelves two across, and the shelves inside a book's page. */
+.bks-shell .is-small > .bks-banner { padding: 9px 13px; gap: 4px 14px; }
+.is-small .bks-banner-plaque { --cap: 12px; min-height: 31px; padding-block: 4px; font-size: clamp(14px, 1.08vw, 17px); letter-spacing: .045em; }
+.is-small .bks-banner-sub { font-size: 12px; }
+.is-small .bks-banner-aside { font-size: 11px; }
+/* The sign and its shelf are one piece: the old gaps under a heading go. */
+.bks-home > .bks-display-shelf, .bks-book-body > .bks-display-shelf { min-width: 0; }
+.bks-enamel-case > .bks-continue { border-radius: 0 0 6px 6px; }
+@container (max-width: 580px) {
+  .bks-banner-aside { grid-column: 1; justify-self: center; justify-content: center; font-size: 11px; }
+  .bks-sign > .bks-banner-wrap { justify-self: center; max-width: 100%; }
+}
+
+/* A book's audiobook, for an admin: attach it to another book or detach it (AudioFacts.jsx, 2026-12-05). */
+.bks-audio-fix { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.bks-audio-find { display: grid; gap: 6px; min-width: min(320px, 100%); }
+.bks-audio-find input { min-height: 36px; }
+.bks-audio-find ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bks-audio-err { color: var(--bk-danger); }
+
+/* Download or Request in place of Read or Listen (2026-12-06; reader/GetFormat.jsx). */
+.bks-get-state { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px dashed var(--bk-line-strong); border-radius: 6px; color: var(--bk-soft); font-size: .92rem; }
+.bks-get-error { color: var(--bk-danger, #e07a6a); font-size: .85rem; }
+/* A Manage menu among the title buttons lines up with them (2026-12 clean-up). */
+.bks-title-actions { align-items: center; }
+.bks-title-actions .bks-manage.manage-menu { margin-bottom: 0; }
+.bks-title-actions .bks-manage.manage-menu > .manage-menu-toggle.btn { padding: 8px 14px; box-shadow: none; }
