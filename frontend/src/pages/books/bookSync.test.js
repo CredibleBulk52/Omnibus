@@ -1,4 +1,4 @@
-import { numberOf, matchChapter, onlyParts, storySpan, placeIn, audioToEbook, ebookToAudio } from './bookSync';
+import { numberOf, matchChapter, onlyParts, storySpan, placeIn, audioToEbook, ebookToAudio, storyItems, partsSpan } from './bookSync';
 
 // An ebook's contents as book fractions, and an audiobook's chapters in seconds.
 const ebook = [
@@ -42,12 +42,33 @@ test('listening to halfway through Chapter 2 opens the ebook halfway through Cha
   expect(back.how).toBe('chapter'); expect(back.label).toBe('Chapter 2'); expect(back.position).toBeCloseTo(1500);
 });
 
-test('an audiobook in file parts goes by the share of the story', () => {
-  const parts = { duration: 1000, chapters: [0, 1, 2, 3].map(i => ({ title: `Part ${i + 1}`, start: i * 250, end: (i + 1) * 250 })) };
-  const r = audioToEbook({ ...parts, position: 500 }, ebook);
+test('numbered files are chapters in order, the first and last set aside as the intro and outro', () => {
+  // The ebook: maps, a prologue and three chapters, an appendix with its own entries. The audiobook: five files.
+  const book = [{ label: 'Maps', start: 0 }, { label: 'Prologue', start: 0.05 }, { label: 'Bran', start: 0.25 }, { label: 'Catelyn', start: 0.5 },
+    { label: 'Daenerys', start: 0.7 }, { label: 'Appendix', start: 0.9 }, { label: 'House Stark', start: 0.92 }];
+  expect(storyItems(book)).toEqual([1, 2, 3, 4]);
+  expect(partsSpan(5, 4)).toEqual({ first: 1, last: 4 });   // one file too many: the first is the intro
+  expect(partsSpan(6, 4)).toEqual({ first: 1, last: 4 });
+  expect(partsSpan(40, 4)).toBe(null);
+  const six = { duration: 600, chapters: [0, 1, 2, 3, 4, 5].map(i => ({ title: `Part ${i + 1}`, start: i * 100, end: (i + 1) * 100 })) };
+  // Halfway through Part 3 (the second story file) → halfway through Bran.
+  let r = audioToEbook({ ...six, position: 250 }, book);
+  expect(r).toMatchObject({ how: 'chapter', label: 'Bran' }); expect(r.fraction).toBeCloseTo(0.375);
+  // The intro → the prologue's start; the outro → the end of the last chapter.
+  expect(audioToEbook({ ...six, position: 20 }, book)).toMatchObject({ label: 'Prologue', fraction: 0.05 });
+  expect(audioToEbook({ ...six, position: 580 }, book).label).toBe('Daenerys');
+  // Back: a quarter into Catelyn (story chapter 3 of 4) → a quarter into Part 4.
+  const back = ebookToAudio({ chapter: 'Catelyn', fraction: 0.55, sync: { label: 'Catelyn', index: 3, count: 7, within: 0.25, story: 0.5, storyIndex: 2, storyCount: 4 } }, six);
+  expect(back).toMatchObject({ how: 'chapter', label: 'Part 4' }); expect(back.position).toBeCloseTo(325);
+});
+
+test('an audiobook in file parts goes by the share of the story when the counts are far apart', () => {
+  // 40 files against 3 chapters: not one file a chapter.
+  const parts = { duration: 4000, chapters: Array.from({ length: 40 }, (_, i) => ({ title: `Part ${i + 1}`, start: i * 100, end: (i + 1) * 100 })) };
+  const r = audioToEbook({ ...parts, position: 2000 }, ebook);
   expect(r.how).toBe('story'); expect(r.fraction).toBeCloseTo(0.02 + 0.93 * 0.5);
-  const back = ebookToAudio({ chapter: 'Chapter Two', fraction: 0.5, sync: { index: 3, count: 6, within: 0.5, story: 0.5 } }, parts);
-  expect(back.how).toBe('story'); expect(back.position).toBeCloseTo(500);
+  const back = ebookToAudio({ chapter: 'Chapter Two', fraction: 0.5, sync: { index: 3, count: 6, within: 0.5, story: 0.5, storyIndex: 1, storyCount: 3 } }, parts);
+  expect(back.how).toBe('story'); expect(back.position).toBeCloseTo(2000);
 });
 
 test('a contents entry that shares its start with the next (a part and its first chapter) ends at the next later start', () => {

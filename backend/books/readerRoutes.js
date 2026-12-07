@@ -46,7 +46,8 @@ const frac = v => (Number.isFinite(Number(v)) ? Math.min(1, Math.max(0, Number(v
 const whole = v => (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) < 100000 ? Number(v) : null);
 function syncOf(v) {
   if (!v || typeof v !== 'object') return null;
-  const out = { label: v.label == null ? null : String(v.label).slice(0, 300), within: frac(v.within), index: whole(v.index), count: whole(v.count), story: frac(v.story) };
+  const out = { label: v.label == null ? null : String(v.label).slice(0, 300), within: frac(v.within), index: whole(v.index), count: whole(v.count), story: frac(v.story),
+    storyIndex: whole(v.storyIndex), storyCount: whole(v.storyCount) };
   return Object.values(out).some(x => x != null) ? JSON.stringify(out) : null;
 }
 const parseSync = s => { try { return s ? JSON.parse(s) : null; } catch { return null; } };

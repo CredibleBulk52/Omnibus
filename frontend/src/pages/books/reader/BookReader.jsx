@@ -9,7 +9,7 @@ import AddToShelf from '../shelf/AddToShelf';
 import WantNext from '../shelf/WantNext';
 import BooksAssistant, { useBooksellerStatus, Face } from '../assistant/BooksAssistant';
 import { getJson } from '../booksApi';
-import { placeIn, audioToEbook } from '../bookSync';
+import { placeIn, audioToEbook, storyItems } from '../bookSync';
 import '../books.css';   // the Add to a shelf dialog's look (2026-12-01)
 import './bookReader.css';
 
@@ -144,7 +144,13 @@ function Reader({ id }) {
     const from = Number.isInteger(section) ? sectionStarts.current[section] : null;
     const pos = Math.max(from ?? 0, next ? Math.min(f, next.start - 1e-6) : f);
     const at = placeIn(list, pos, 1);
-    return at.index == null ? { story: at.story } : { label: at.label, index: at.index, count: list.length, within: at.within, story: at.story };
+    if (at.index == null) return { story: at.story };
+    // Which story chapter (front and back matter out), for audiobooks in numbered files (bookSync.js partsSpan).
+    const items = storyItems(list);
+    let k = -1;
+    items.forEach((i, n) => { if (i <= at.index) k = n; });
+    return { label: at.label, index: at.index, count: list.length, within: at.within, story: at.story,
+      ...(k >= 0 ? { storyIndex: k, storyCount: items.length } : {}) };
   };
 
   // ── Open the book ──

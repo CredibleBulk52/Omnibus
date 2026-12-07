@@ -72,9 +72,9 @@ test('the player: the book and its parts, each listener\'s place, streaming, and
   cont = (await call('ann', '/reading')).body.books;
   assert.deepEqual(cont.map(b => [b.fraction, b.listening, b.chapter]), [[0.5, true, 'Chapter 1']], 'listened last: the player');
   // The reader's place in its chapters (sync) is kept and given to the player with the reading place.
-  await call('ann', '/books/b1/reading', 'PUT', { fraction: 0.5, chapter: 'Seven', sync: { label: 'Seven', index: 9, count: 30, within: 0.25, story: 0.52, junk: 'x' } });
+  await call('ann', '/books/b1/reading', 'PUT', { fraction: 0.5, chapter: 'Seven', sync: { label: 'Seven', index: 9, count: 30, within: 0.25, story: 0.52, storyIndex: 7, storyCount: 26, junk: 'x' } });
   r = await call('ann', '/books/b1/listening');
-  assert.deepEqual(r.body.reading.sync, { label: 'Seven', index: 9, count: 30, within: 0.25, story: 0.52 });
+  assert.deepEqual(r.body.reading.sync, { label: 'Seven', index: 9, count: 30, within: 0.25, story: 0.52, storyIndex: 7, storyCount: 26 });
   assert.equal(r.body.reading.chapter, 'Seven');
   // And the reader gets the listening place with the audiobook's chapters.
   r = await call('ann', '/books/b1/reading');

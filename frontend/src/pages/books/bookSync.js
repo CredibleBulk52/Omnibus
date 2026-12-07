@@ -5,7 +5,10 @@
 //    name, the one at the nearest point in the book), then by order when both sides have about as many chapters.
 // 2. Inside a matched chapter: the same share of it (time ↔ text).
 // 3. Otherwise the whole book: the same share of the story, with the front and back matter left out on both sides.
-// Audiobook chapters that are only file parts ("Part 3", "Track 12", "07") are not chapters: they are not matched.
+// Audiobooks in numbered files ("Part 3", "Track 12", "07"; user, 2026-12-07: "they are different chapters with part 1
+// and part 75 being the audio books intro and outro"): each file is a chapter in order, the first and last set aside as the
+// intro and outro when that makes the counts agree with the ebook's story chapters (A Game of Thrones: 75 files, 73
+// chapters with the prologue). When the counts are far apart, the share of the story is used.
 // The functions are pure (tested in bookSync.test.js); the reader and the player supply the chapters.
 
 // "Chapter 12", "12", "12: The Ford", "Chapter Twelve", "XII" → 12; anything else → null (as backend/books/bookStory.js).
@@ -89,6 +92,31 @@ export function placeIn(chapters, pos, total) {
   return { index, label: chapters[index].label, within: end > chapters[index].start ? clamp01((pos - chapters[index].start) / (end - chapters[index].start)) : 0, story };
 }
 
+// The story's entries in a contents list: from the first that is not front matter up to the back matter; of entries that
+// start together (a part and its first chapter), the last. Indices into the list.
+export function storyItems(list) {
+  if (!list?.length) return [];
+  let a = list.findIndex(c => !isFront(c.label));
+  if (a < 0) a = 0;
+  let b = list.findIndex((c, i) => i > a && isBack(c.label));
+  if (b < 0) b = list.length;
+  const out = [];
+  for (let i = a; i < b; i++) {
+    if (out.length && list[out[out.length - 1]].start === list[i].start) out[out.length - 1] = i; else out.push(i);
+  }
+  return out;
+}
+// Which numbered files are the story: { first, last } (indices), the intro and outro set aside when that makes the count
+// equal to the ebook's; else the nearest within 10% (or 2); else null.
+export function partsSpan(partCount, storyCount) {
+  if (!partCount || !storyCount) return null;
+  const ways = [[1, 1], [1, 0], [0, 1], [0, 0]].filter(([a, b]) => partCount - a - b >= 1)
+    .map(([a, b]) => ({ first: a, last: partCount - 1 - b, diff: Math.abs(partCount - a - b - storyCount) }));
+  const best = ways.reduce((x, w) => (x == null || w.diff < x.diff ? w : x), null);
+  return best && best.diff <= Math.max(2, Math.round(storyCount * 0.1)) ? { first: best.first, last: best.last } : null;
+}
+const scaled = (k, from, to) => (from > 1 ? Math.max(0, Math.min(to - 1, Math.round(k * (to - 1) / (from - 1)))) : 0);
+
 // The listening place → a fraction of the ebook. audio: { position, duration, chapters: [{ title, start, end }] };
 // ebook: [{ label, start, end }] as book fractions. Returns { fraction, how: 'chapter' | 'story', label }.
 export function audioToEbook(audio, ebook) {
@@ -103,12 +131,24 @@ export function audioToEbook(audio, ebook) {
       if (Math.abs(placeIn(ebook, fraction, 1).story - at.story) <= FAR) return { fraction, how: 'chapter', label: ebook[j].label };
     }
   }
+  // Numbered files: each a chapter, in order.
+  if (onlyParts(ach.map(c => c.label)) && at.index != null && ebook?.length) {
+    const items = storyItems(ebook), ps = partsSpan(ach.length, items.length);
+    if (ps) {
+      if (at.index < ps.first) return { fraction: ebook[items[0]].start, how: 'chapter', label: ebook[items[0]].label };
+      if (at.index > ps.last) { const lastItem = items[items.length - 1]; return { fraction: clamp01(endOf(ebook, lastItem, 1) - 1e-6), how: 'chapter', label: ebook[lastItem].label }; }
+      const j = items[scaled(at.index - ps.first, ps.last - ps.first + 1, items.length)];
+      const s = ebook[j].start, e = endOf(ebook, j, 1);
+      return { fraction: clamp01(s + (e - s) * Math.min(at.within, 0.98)), how: 'chapter', label: ebook[j].label };
+    }
+  }
   const span = storySpan(ebook || [], 1);
   const story = onlyParts(ach.map(c => c.label)) || !ach.length ? (total ? clamp01(audio.position / total) : 0) : at.story;
   return { fraction: clamp01(span.start + (span.end - span.start) * story), how: 'story', label: null };
 }
 
-// The reading place → seconds in the audiobook. reading: { chapter, fraction, sync: { label, within, index, count, story } };
+// The reading place → seconds in the audiobook. reading: { chapter, fraction, sync: { label, within, index, count, story,
+// storyIndex, storyCount } };
 // audio: { duration, chapters }. Returns { position, how, label }.
 export function ebookToAudio(reading, audio) {
   const total = audio.duration || 0;
@@ -122,7 +162,14 @@ export function ebookToAudio(reading, audio) {
       if (sync.story == null || Math.abs(placeIn(ach, position, total).story - sync.story) <= FAR) return { position, how: 'chapter', label: ach[j].label };
     }
   }
+  // Numbered files: the reader's story chapter is the file at the same place in order (storyIndex of storyCount).
+  const parts = onlyParts(ach.map(c => c.label)), ps = parts ? partsSpan(ach.length, sync.storyCount) : null;
+  if (ps && sync.storyIndex != null) {
+    const j = ps.first + scaled(sync.storyIndex, sync.storyCount, ps.last - ps.first + 1);
+    const s = ach[j].start, e = endOf(ach, j, total);
+    return { position: Math.max(0, s + (e - s) * Math.min(sync.within ?? 0, 0.98)), how: 'chapter', label: ach[j].label };
+  }
   const story = sync.story ?? reading?.fraction ?? 0;
-  const span = onlyParts(ach.map(c => c.label)) ? { start: 0, end: total } : storySpan(ach, total);
+  const span = ps ? { start: ach[ps.first].start, end: endOf(ach, ps.last, total) } : parts ? { start: 0, end: total } : storySpan(ach, total);
   return { position: Math.max(0, span.start + (span.end - span.start) * clamp01(story)), how: 'story', label: null };
 }
