@@ -27,7 +27,6 @@ const N = require('./names');
 const L = require('./libScope');
 const { minutesFor } = require('./wordCount');
 const { createClubComics } = require('./clubComics');
-const { seedClubHistory } = require('./clubSeed');
 const UA = require('../userAccess');
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -135,7 +134,7 @@ function icsOf({ id, startsAt, title, place, notes, clubName, host = 'omnibus' }
   return `${lines.map(fold).join('\r\n')}\r\n`;
 }
 
-function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, canDownload = () => false, logger = null, now = () => Date.now(), random = n => crypto.randomInt(n), seedPast = true }) {
+function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, canDownload = () => false, logger = null, now = () => Date.now(), random = n => crypto.randomInt(n) }) {
   initClubSchema(db);
   const userOf = req => { const u = String(req.user?.sub || req.user?.id || ''); if (!u) throw fail('Sign in again.', 401); return u; };
   const cols = () => { try { return new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name)); } catch { return new Set(); } };
@@ -147,8 +146,6 @@ function registerClub({ app, db, requireAuth, cardsFor, getSetting, setSetting, 
   };
   const id = p => `${p}_${crypto.randomBytes(6).toString('hex')}`;
   const C = createClubComics(db);
-  // The club's history from before the page (clubSeed.js): once, when its book and accounts exist.
-  if (seedPast !== false) seedClubHistory({ db, getSetting, setSetting, logger, ...(Array.isArray(seedPast) ? { past: seedPast } : {}) });
 
   // ── Settings ──
   const settings = () => ({

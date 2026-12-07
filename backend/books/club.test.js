@@ -28,7 +28,7 @@ function setup(t, opts = {}) {
   const roles = { ann: 'user', bob: 'user', cy: 'user', root: 'admin' };
   let clock = Date.parse('2026-12-05T12:00:00Z');
   const queue = [...draws];
-  registerClub({ app, db, getSetting, setSetting, seedPast: opts.seedPast ?? false, cardsFor: ids => ids.map(id => ({ id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title, authors: [] })).filter(c => c.title),
+  registerClub({ app, db, getSetting, setSetting, cardsFor: ids => ids.map(id => ({ id, title: db.prepare('SELECT title FROM books WHERE id = ?').get(id)?.title, authors: [] })).filter(c => c.title),
     now: () => clock, random: n => (queue.length ? queue.shift() : 0) % n,
     requireAuth: (req, res, next) => { const u = req.headers['x-user']; if (!u) return res.status(401).end(); req.user = { sub: u, role: roles[u] }; next(); } });
   const server = app.listen(0); t.after(() => server.close());
@@ -398,24 +398,3 @@ test('half stars and did not read; finishing counts a rating; hosts nominate for
   assert.equal((await call('ann', '/history/clear', 'POST')).body.cleared, 0);
 });
 
-test('history from before the page: added once when its book and accounts exist; the shelf copy becomes the read', async t => {
-  const { db, call } = setup(t);
-  const past = [{ key: 'seed_test', title: 'hyperion', metAt: '2026-11-23T00:00:00.000Z', nominatedBy: 'Cy', seconds: ['bob'],
-    ratings: [['ann', 2], ['bob', 4], ['cy', 3.5], ['nobody', 5], ['dee', null]] }];
-  await call('cy', '');   // nothing yet
-  db.prepare("UPDATE users SET side = 'both' WHERE id = 'cy'").run();
-  await call('ann', '/pool', 'POST', { bookId: 'h', pitch: 'Pilgrims.' });
-  const { registerClub } = require('./club');
-  const express = require('express');
-  const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
-  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
-  for (let i = 0; i < 2; i++) registerClub({ app: express(), db, getSetting, setSetting, seedPast: past, cardsFor: () => [], requireAuth: (q, s, n) => n() });
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_club_reads WHERE status = 'done'").get().n, 1, 'once');
-  const r = await call('ann', '');
-  assert.equal(r.body.pool.length, 0, 'the shelf copy became the read');
-  const read = r.body.past[0];
-  assert.deepEqual([read.entry.nominatedBy.name, read.entry.seconds.names, read.metAt], ['cy', ['bob'], '2026-11-23T00:00:00.000Z']);
-  assert.deepEqual([read.rating.average, read.rating.count, read.rating.dnr], [3.2, 3, ['dee']]);
-  assert.ok(r.body.members.some(m => m.name === 'dee') && r.body.members.some(m => m.name === 'cy'), 'the raters are members');
-  assert.equal(r.body.room.founded, '2026-10-24T00:00:00.000Z');
-});
