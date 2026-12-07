@@ -39,6 +39,17 @@ function cleanPrefs(input) {
   return out;
 }
 const text = (v, max) => (v == null ? null : String(v).slice(0, max));
+// Where the reader is inside the book's chapters (2026-12-07, ebook ↔ audiobook places; claude/BOOKS_AUDIOBOOKS_PLAN.md):
+// the contents entry on screen (index of count, its label), how far through it, and how far through the story with the
+// front and back matter left out. The audiobook player turns it into a time (frontend pages/books/bookSync.js).
+const frac = v => (Number.isFinite(Number(v)) ? Math.min(1, Math.max(0, Number(v))) : null);
+const whole = v => (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) < 100000 ? Number(v) : null);
+function syncOf(v) {
+  if (!v || typeof v !== 'object') return null;
+  const out = { label: v.label == null ? null : String(v.label).slice(0, 300), within: frac(v.within), index: whole(v.index), count: whole(v.count), story: frac(v.story) };
+  return Object.values(out).some(x => x != null) ? JSON.stringify(out) : null;
+}
+const parseSync = s => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 // Wiktionary's definitions carry HTML: plain text for the reader.
 const plain = html => String(html || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, ' ').trim();
@@ -60,6 +71,7 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     CREATE TABLE IF NOT EXISTS book_reader_prefs (user_id TEXT PRIMARY KEY, prefs TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS book_define_cache (word TEXT PRIMARY KEY, body TEXT NOT NULL, fetched_at INTEGER NOT NULL);
   `);
+  if (!db.prepare('PRAGMA table_info(book_reading)').all().some(c => c.name === 'sync')) db.exec('ALTER TABLE book_reading ADD COLUMN sync TEXT');
   const userOf = req => String(req.user?.sub || req.user?.id || '');
   const mine = req => { const u = userOf(req); if (!u) throw Object.assign(Error('Sign in again.'), { status: 401 }); return u; };
   const send = fn => (req, res) => {
@@ -76,8 +88,18 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
   const annotationsOf = (user, book) => db.prepare(`SELECT id, format, kind, cfi, text, note, color, chapter, fraction, created_at AS createdAt, updated_at AS updatedAt
     FROM book_annotations WHERE user_id = ? AND book_id = ? ORDER BY fraction IS NULL, fraction, created_at`).all(user, book);
   const placeOf = (user, book) => {
-    const r = db.prepare('SELECT format, cfi, fraction, chapter, finished, updated_at AS updatedAt FROM book_reading WHERE user_id = ? AND book_id = ?').get(user, book);
-    return r ? { ...r, finished: !!r.finished } : null;
+    const r = db.prepare('SELECT format, cfi, fraction, chapter, finished, sync, updated_at AS updatedAt FROM book_reading WHERE user_id = ? AND book_id = ?').get(user, book);
+    return r ? { ...r, finished: !!r.finished, sync: parseSync(r.sync) } : null;
+  };
+  // The listener's place and the audiobook's chapters, so the reader can open at the listening place (2026-12-07).
+  const listeningOf = (user, book) => {
+    const l = db.prepare(`SELECT l.position, l.duration, l.fraction, l.chapter, l.finished, l.updated_at AS updatedAt, a.chapters, a.duration AS length
+      FROM book_listening l LEFT JOIN book_audio a ON a.copy_id = l.copy_id WHERE l.user_id = ? AND l.book_id = ?`).get(user, book);
+    if (!l) return null;
+    let chapters = [];
+    try { chapters = JSON.parse(l.chapters || '[]'); } catch { chapters = []; }
+    return { position: l.position, duration: l.duration || l.length || null, fraction: l.fraction, chapter: l.chapter, finished: !!l.finished, updatedAt: l.updatedAt,
+      chapters: Array.isArray(chapters) ? chapters.map(c => ({ title: String(c.title || ''), start: Number(c.start) || 0, end: c.end == null ? null : Number(c.end) })) : [] };
   };
 
   // The next book in the book's main series, for the reader's end card (2026-12-01, like the comics' next issue).
@@ -106,6 +128,8 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
       copy: { id: copy.id, format: copy.format.toLowerCase(), size: copy.size },
       copies: copies.map(c => ({ id: c.id, format: c.format.toLowerCase(), size: c.size })),
       place, annotations: annotationsOf(user, b.id), prefs: prefsOf(user),
+      hasAudio: db.prepare("SELECT 1 FROM book_copies WHERE book_id = ? AND kind = 'audio' LIMIT 1").get(b.id) != null,
+      listening: listeningOf(user, b.id),
     };
   }));
 
@@ -134,11 +158,11 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
     const body = req.body || {};
     const fraction = Math.min(1, Math.max(0, Number(body.fraction) || 0));
     const finished = body.finished === true ? 1 : body.finished === false ? 0 : null;
-    db.prepare(`INSERT INTO book_reading (user_id, book_id, format, cfi, fraction, chapter, finished, finished_at) VALUES (@user, @book, @format, @cfi, @fraction, @chapter, COALESCE(@finished, 0), CASE WHEN @finished = 1 THEN datetime('now') END)
+    db.prepare(`INSERT INTO book_reading (user_id, book_id, format, cfi, fraction, chapter, sync, finished, finished_at) VALUES (@user, @book, @format, @cfi, @fraction, @chapter, @sync, COALESCE(@finished, 0), CASE WHEN @finished = 1 THEN datetime('now') END)
       ON CONFLICT(user_id, book_id) DO UPDATE SET format = COALESCE(excluded.format, format), cfi = COALESCE(excluded.cfi, cfi), fraction = excluded.fraction,
-        chapter = excluded.chapter, updated_at = datetime('now'),
+        chapter = excluded.chapter, sync = CASE WHEN @finished IS NULL THEN excluded.sync ELSE sync END, updated_at = datetime('now'),
         finished = COALESCE(@finished, finished), finished_at = CASE WHEN @finished = 1 THEN COALESCE(finished_at, datetime('now')) WHEN @finished = 0 THEN NULL ELSE finished_at END`)
-      .run({ user, book: req.params.id, format: text(body.format, 8), cfi: text(body.cfi, 2000), fraction, chapter: text(body.chapter, 300), finished });
+      .run({ user, book: req.params.id, format: text(body.format, 8), cfi: text(body.cfi, 2000), fraction, chapter: text(body.chapter, 300), sync: syncOf(body.sync), finished });
     return { ok: true, place: placeOf(user, req.params.id) };
   }));
 
@@ -217,14 +241,17 @@ function registerReaderRoutes({ app, db, requireAuth, getRoot, http = null, logg
   app.get('/api/bookshelf/reading', requireAuth, send(req => {
     const user = mine(req);
     const rows = db.prepare(`SELECT p.book_id AS id, p.updated_at AS updatedAt, b.title, b.cover_copy_id, b.cover_file,
-        r.fraction AS rf, r.chapter AS rc, l.fraction AS lf, l.chapter AS lc, l.position AS lp, l.duration AS ld
+        r.fraction AS rf, r.chapter AS rc, r.updated_at AS ru, l.fraction AS lf, l.chapter AS lc, l.position AS lp, l.duration AS ld, l.updated_at AS lu
       FROM book_progress p JOIN books b ON b.id = p.book_id
       LEFT JOIN book_reading r ON r.user_id = p.user_id AND r.book_id = p.book_id
       LEFT JOIN book_listening l ON l.user_id = p.user_id AND l.book_id = p.book_id
       WHERE p.user_id = ? AND p.finished = 0 AND p.fraction > 0 ORDER BY p.updated_at DESC LIMIT 24`).all(user);
     return { books: rows.map(r => {
-      const listening = r.lf != null && r.lf >= (r.rf ?? 0);
-      return { id: r.id, title: r.title, authors: authorsOf.all(r.id).map(a => a.name), fraction: listening ? r.lf : r.rf, chapter: listening ? r.lc : r.rc,
+      // Opens the format used last (2026-12-07, user); the further of the two is still the progress shown.
+      // Same second: the further of the two.
+      const lu = String(r.lu || ''), ru = String(r.ru || '');
+      const listening = r.lf != null && (r.rf == null || lu > ru || (lu === ru && r.lf >= r.rf));
+      return { id: r.id, title: r.title, authors: authorsOf.all(r.id).map(a => a.name), fraction: Math.max(r.lf ?? 0, r.rf ?? 0), chapter: listening ? r.lc : r.rc,
         listening, minutesLeft: listening && r.ld ? Math.max(1, Math.round((r.ld - (r.lp || 0)) / 60)) : null,
         updatedAt: r.updatedAt, hasCover: !!(r.cover_copy_id || r.cover_file) };
     }) };

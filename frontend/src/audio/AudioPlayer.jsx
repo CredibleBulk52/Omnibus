@@ -100,10 +100,12 @@ export function AudioPlayerProvider({ children }) {
     if (!s || !a) return;
     live.current.part = index;
     live.current.wantPlay = play;
+    live.current.loadOffset = offset;
     setLoading(true); setError('');
     const go = () => {
       a.removeEventListener('loadedmetadata', go);
-      try { a.currentTime = offset; } catch { /* not seekable yet */ }
+      // The offset asked for last: a seek while the part loads (Listen from here, 2026-12-07) wins over the opening place.
+      try { a.currentTime = live.current.loadOffset ?? offset; } catch { /* not seekable yet */ }
       a.playbackRate = live.current.speed;
       if (live.current.wantPlay) a.play().catch(e => { setPlaying(false); if (e?.name !== 'AbortError') setError('Press play to start.'); });
       setLoading(false);
@@ -129,6 +131,7 @@ export function AudioPlayerProvider({ children }) {
     const { index, offset } = partAt(s.copy.parts, pos);
     live.current.position = pos; setPosition(pos);
     if (index !== live.current.part || !a.src) loadPart(index, offset, want);
+    else if (a.readyState < 1) { live.current.loadOffset = offset; live.current.wantPlay = want; }   // still loading: where to start
     else { try { a.currentTime = offset; } catch { /* ignore */ } if (want && a.paused) a.play().catch(() => {}); }
     save();
   }, [loadPart, save]);

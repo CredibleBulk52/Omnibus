@@ -26,7 +26,11 @@ import GetFormat from './reader/GetFormat';
 import { useAudioPlayer } from '../../audio/AudioPlayer';
 
 // Listen, or Continue listening with how far (the listener's place, readerRoutes.js /mine, 2026-12-06).
-const listenLabel = mine => (mine?.listening && !mine.listening.finished && mine.listening.fraction > 0 ? `Continue listening · ${Math.round(mine.listening.fraction * 100)}%` : 'Listen');
+const listenLabel = mine => (readingAhead(mine) ? `${mine.listening?.fraction > 0 ? 'Continue listening' : 'Listen from your page'} · ${Math.round(mine.place.fraction * 100)}%`
+  : mine?.listening && !mine.listening.finished && mine.listening.fraction > 0 ? `Continue listening · ${Math.round(mine.listening.fraction * 100)}%` : 'Listen');
+// Reading further than listening (2026-12-07, user): Listen starts at the reading place (ListenButton fromReading).
+const readingAhead = mine => !!mine?.place && !mine.place.finished && mine.place.fraction > 0
+  && (mine.place.fraction > (mine.listening?.finished ? 1 : mine.listening?.fraction || 0) + 0.005);
 
 export default function BookDetail({ toolsOpen = false }) {
   const { id } = useParams();
@@ -212,8 +216,8 @@ function BookPage({ id, toolsOpen }) {
               {/* Read and Listen first; the Nightstand and the book club second (user, 2026-12-05). */}
               <div className="bks-read-row">
                 {/* A missing format: Download or Request where Read or Listen would be (2026-12-06). */}
-                {readable ? <ReadButton book={book} revision={revision}>{canListenBook(book) ? <ListenButton book={book} label={listenLabel(mine)} /> : <GetFormat book={book} format="audio" />}</ReadButton>
-                  : <>{canListenBook(book) && <ListenButton book={book} label={listenLabel(mine)} />}<GetFormat book={book} format="ebook" /></>}
+                {readable ? <ReadButton book={book} revision={revision}>{canListenBook(book) ? <ListenButton book={book} label={listenLabel(mine)} fromReading={readingAhead(mine)} /> : <GetFormat book={book} format="audio" />}</ReadButton>
+                  : <>{canListenBook(book) && <ListenButton book={book} label={listenLabel(mine)} fromReading={readingAhead(mine)} />}<GetFormat book={book} format="ebook" /></>}
                 <div className="bks-read-secondary">
                   <NightstandButton bookId={book.id} info={onShelves} onChanged={loadShelves} />
                   <NominateButton bookId={book.id} title={book.title} />

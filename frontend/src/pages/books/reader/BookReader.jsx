@@ -9,6 +9,7 @@ import AddToShelf from '../shelf/AddToShelf';
 import WantNext from '../shelf/WantNext';
 import BooksAssistant, { useBooksellerStatus, Face } from '../assistant/BooksAssistant';
 import { getJson } from '../booksApi';
+import { placeIn, audioToEbook } from '../bookSync';
 import '../books.css';   // the Add to a shelf dialog's look (2026-12-01)
 import './bookReader.css';
 
@@ -105,10 +106,13 @@ function Reader({ id }) {
   const [asst] = useBooksellerStatus();
   const [askOpen, setAskOpen] = useState(false), [askQuote, setAskQuote] = useState('');   // Add to a shelf (2026-12-01)   // { fraction, x }: the position slider's tooltip
   const chapters = useRef([]);                 // [{ index, label }] in book order, for the slider's tooltip
+  const syncList = useRef([]);                 // [{ label, index, start }]: the contents as book fractions (bookSync.js)
+  const sectionStarts = useRef([]);            // each section's start as a book fraction
   const prefsRef = useRef(prefs), notesRef = useRef(notes), locRef = useRef(loc), savedRef = useRef(saved), turnsRef = useRef(turns);
   prefsRef.current = prefs; notesRef.current = notes; locRef.current = loc; savedRef.current = saved; turnsRef.current = turns;
 
   const say = useCallback(text => { setMessage(text); setTimeout(() => setMessage(m => (m === text ? '' : m)), 3500); }, []);
+  const sayRef = useRef(say); sayRef.current = say;
 
   // ── Saving: online to the server, else queued; a saved book's own copy kept up to date as well ──
   const remember = useCallback(change => { if (savedRef.current) store.updateSnapshot(id, change).catch(() => {}); }, [id]);
@@ -123,12 +127,25 @@ function Reader({ id }) {
     const run = () => {
       const l = locRef.current;
       if (!l && !extra.finished) return;
-      const body = { cfi: l?.cfi, fraction: extra.fraction ?? l?.fraction ?? 0, format: dataRef.current?.copy.format, chapter: l?.chapter || null, ...extra };
+      const body = { cfi: l?.cfi, fraction: extra.fraction ?? l?.fraction ?? 0, format: dataRef.current?.copy.format, chapter: l?.chapter || null, sync: syncAt(l?.top ?? l?.fraction, l?.section), ...extra };
       remember(s => ({ ...s, place: { ...(s.place || {}), ...body, updatedAt: new Date().toISOString() } }));
       sendOrQueue({ kind: 'place', body }, () => api.putPlace(id, body)).catch(() => {});
     };
     if (extra.now || extra.finished !== undefined) run(); else placeTimer.current = setTimeout(run, 1500);
   }, [id, remember, sendOrQueue]);
+
+  // Where a fraction is in the contents, for the audiobook (2026-12-07; bookSync.js): the entry, how far through it, and
+  // how far through the story without the front and back matter.
+  // The section on screen bounds it: at the end of a short section the fraction can already be the next one's start.
+  const syncAt = (f, section = locRef.current?.section) => {
+    const list = syncList.current;
+    if (!list.length || !Number.isFinite(f)) return null;
+    const next = Number.isInteger(section) ? list.find(c => c.index > section) : null;
+    const from = Number.isInteger(section) ? sectionStarts.current[section] : null;
+    const pos = Math.max(from ?? 0, next ? Math.min(f, next.start - 1e-6) : f);
+    const at = placeIn(list, pos, 1);
+    return at.index == null ? { story: at.story } : { label: at.label, index: at.index, count: list.length, within: at.within, story: at.story };
+  };
 
   // ── Open the book ──
   useEffect(() => {
@@ -169,8 +186,12 @@ function Reader({ id }) {
       await view.open(new File([blob], `book.${d.copy.format}`, { type: blob.type || 'application/octet-stream' }));
       if (cancelled) return;
       view.addEventListener('relocate', e => {
-        const { fraction, tocItem, pageItem, cfi } = e.detail;
-        setLoc({ fraction: fraction || 0, chapter: tocItem?.label?.trim() || '', page: pageItem?.label || null, cfi });
+        const { fraction, tocItem, pageItem, cfi, section, location } = e.detail;
+        // fraction is the end of the page on screen; top: about its start (in the engine's ~1,500-character steps), for the
+        // audiobook to start at the top of the page (2026-12-07).
+        const top = location?.total > 0 ? location.current / location.total : null;
+        setLoc({ fraction: fraction || 0, chapter: tocItem?.label?.trim() || '', page: pageItem?.label || null, cfi, section: section?.current,
+          top: top != null && top <= (fraction || 0) ? top : null });
         setSelection(null);
         savePlace();
       });
@@ -190,6 +211,7 @@ function Reader({ id }) {
       setToc(view.book.toc || []);
       chapters.current = flatToc(view.book.toc || []).map(t => { try { return { index: view.resolveNavigation(t.href)?.index, label: t.label?.trim() }; } catch { return null; } })
         .filter(t => Number.isInteger(t?.index) && t.label).sort((a, b) => a.index - b.index);
+      { const starts = view.getSectionFractions?.() || []; sectionStarts.current = starts; syncList.current = chapters.current.map(c => ({ label: c.label, index: c.index, start: starts[c.index] ?? 0 })); }
       // Swipe and the wheel over the page's edges (outside the book's frame).
       view.addEventListener('touchmove', blockSwipe, { capture: true, passive: false });
       view.addEventListener('wheel', onWheel, { passive: false });
@@ -199,6 +221,16 @@ function Reader({ id }) {
       if (place?.cfi && (!place.format || place.format === d.copy.format)) await view.init({ lastLocation: place.cfi });
       else if (place?.fraction > 0) { await view.init({ showTextStart: true }); await view.goToFraction(place.fraction); }
       else await view.init({ showTextStart: true });
+      // Read from here on the player (2026-12-07): the listening place, matched into the text (bookSync.js).
+      const q = new URLSearchParams(window.location.search);
+      if (q.get('from') === 'listen' && d.listening) {
+        // The player sends its position as it is now (the saved place can be a few seconds behind).
+        const at = Number(q.get('at'));
+        const to = audioToEbook(Number.isFinite(at) && q.get('at') != null ? { ...d.listening, position: at } : d.listening, syncList.current);
+        await view.goToFraction(to.fraction);
+        sayRef.current?.(to.how === 'chapter' ? `Opened where you stopped listening: ${to.label}.` : `Opened at about where you stopped listening (${Math.round(to.fraction * 100)}%).`);
+        window.history.replaceState(window.history.state, '', window.location.pathname);
+      }
       if (!cancelled) setStatus('ready');
     })().catch(e => { if (!cancelled) { setError(e.offline ? 'You are offline and this book is not saved on this device.' : e.message || 'The book could not be opened.'); setStatus('error'); } });
     return () => {
@@ -417,6 +449,13 @@ function Reader({ id }) {
   const isPdf = data?.copy.format === 'pdf';
   const style = { '--bkr-bg': theme.bg, '--bkr-fg': theme.fg, '--bkr-soft': theme.soft, '--bkr-link': theme.link };
   const exit = () => navigate(`/books/book/${encodeURIComponent(id)}`);
+  // Listen from here (2026-12-07): the place is saved first, then the player starts at it (BookListen.jsx ?from=read).
+  async function listenHere() {
+    clearTimeout(placeTimer.current);
+    const l = locRef.current;
+    if (l) await api.putPlace(id, { cfi: l.cfi, fraction: l.fraction || 0, format: dataRef.current?.copy.format, chapter: l.chapter || null, sync: syncAt(l.top ?? l.fraction, l.section) }).catch(() => {});
+    navigate(`/books/listen/${encodeURIComponent(id)}?from=read`);
+  }
   exitRef.current = exit;
   // The end card marks the book finished (the reader turned past its last page); it can be undone there.
   useEffect(() => { if (endCard && !finished) markFinished(true); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [endCard]);
@@ -457,6 +496,9 @@ function Reader({ id }) {
         <button type="button" className="bkr-icon" onClick={exit} aria-label="Back to the book">‹</button>
         <div className="bkr-title"><strong>{data?.book.title || 'Opening…'}</strong>{data?.book.authors?.length > 0 && <span>{data.book.authors.join(', ')}</span>}</div>
         <div className="bkr-tools">
+          {data?.hasAudio && <button type="button" className="bkr-listen" onClick={listenHere} disabled={status !== 'ready'} title="Start the audiobook at this page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6" /><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z" /></svg>
+            <span className="bkr-listen-word">Listen from here</span></button>}
           {asst?.enabled && <button type="button" className="bkr-ask" onClick={() => setAskOpen(o => !o)} aria-pressed={askOpen} aria-label={`Ask ${askName}`} title={`Ask ${askName} about this book`}>
             <Face status={asst} /><span className="bkr-ask-word">Ask</span><span className="bkr-ask-name"> {askName}</span></button>}
           <button type="button" className="bkr-icon" onClick={() => setPanel(p => (p === 'toc' ? null : 'toc'))} aria-label="Contents" title="Contents" disabled={status !== 'ready'}>☰</button>

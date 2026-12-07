@@ -103,3 +103,6 @@
   .bkl-hint { margin-inline: auto; }
   .bkl-notes { text-align: left; }
 }
+/* Two rows (2026-12-07, user): how it plays (speed, sleep, volume), then the book (start over, finished, the ebook). */
+.bkl-options.bkl-actions { margin-top: 12px; }
+.bkl-note.is-info { color: var(--bk-soft); }

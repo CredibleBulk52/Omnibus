@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAudioPlayer, SPEEDS, SLEEP_MINUTES, clock, span } from '../../audio/AudioPlayer';
 import { icons, speedLabel, sleepNote } from '../../audio/MiniPlayer';
-import { coverUrl } from './booksApi';
+import { coverUrl, getJson } from './booksApi';
+import { ebookToAudio } from './bookSync';
 import './listen.css';
 
 // ─── The full player, /books/listen/:id (2026-12-06; mockup "A · Listening room", chosen by the user) ───
@@ -34,6 +35,28 @@ export default function BookListen() {
     return d && chs.length > 1 ? chs.slice(1).map(c => (c.start / d) * 100) : [];
   }, [here, p?.session, p?.duration]); // eslint-disable-line react-hooks/exhaustive-deps
   const [asking, setAsking] = useState(false);
+  // The reader's place, fresh (it may have moved since the player opened), and Listen from here / Continue listening from
+  // the reading place (?from=read, 2026-12-07): the player starts at the matching time (bookSync.js).
+  const [readingNow, setReadingNow] = useState(null);
+  const [jumpNote, setJumpNote] = useState('');
+  const fromRead = useRef(new URLSearchParams(window.location.search).get('from') === 'read');
+  useEffect(() => {
+    if (!here) return undefined;
+    let live = true;
+    getJson(`/api/bookshelf/books/${encodeURIComponent(id)}/listening`).then(d => {
+      if (!live) return;
+      setReadingNow(d.reading || null);
+      if (!fromRead.current) return;
+      fromRead.current = false;
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+      if (!d.reading) return;
+      const c = p.session.copy, to = ebookToAudio(d.reading, { duration: c.duration, chapters: c.chapters || [] });
+      p.seek(to.position, true);
+      setJumpNote(to.how === 'chapter' ? `Started where you stopped reading: ${to.label}.`
+        : `Started at about where you stopped reading (${Math.round((d.reading.fraction || 0) * 100)}% of the ebook).`);
+    }, () => {});
+    return () => { live = false; };
+  }, [here, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!p) return null;
   if (!here) return <div className="bks-wrap"><p className="bks-muted" role="status">{p.error || 'Opening the audiobook…'}</p>
@@ -47,7 +70,12 @@ export default function BookListen() {
   const chapterEnd = chapter ? (chapter.end ?? chapters[chapterIndex + 1]?.start ?? duration) : duration;
   const inChapter = Math.max(0, position - chapterStart), chapterLen = Math.max(1, chapterEnd - chapterStart);
   const listened = duration ? position / duration : 0;
-  const reading = session.reading?.fraction;
+  const reading = (readingNow || session.reading)?.fraction;
+  // Listening further than reading: Read opens the ebook at the listening place (2026-12-07, user).
+  const readFromHere = (reading || 0) + 0.005 < listened;
+  // Times at the chosen speed (2026-12-07, user): the chapter bar's two times, what is left of the chapter and of the book.
+  const rate = Number(speed) > 0 ? Number(speed) : 1;
+  const atSpeed = s => Math.max(0, s) / rate;
   const finished = !!session.place?.finished && position >= duration - 1;
   const sleepText = sleepNote(sleep, sleepChoice, playing);
 
@@ -80,16 +108,16 @@ export default function BookListen() {
                   onChange={e => p.seek(chapterStart + Number(e.target.value))} />
               </div>
               <div className="bkl-times">
-                <span>{clock(inChapter)}</span>
-                <span className="bkl-left">{chapter ? `${span(chapterEnd - position)} left in chapter` : ''}</span>
-                <span>−{clock(chapterEnd - position)}</span>
+                <span>{clock(atSpeed(inChapter))}</span>
+                <span className="bkl-left">{chapter ? `${span(atSpeed(chapterEnd - position))} left in chapter` : ''}</span>
+                <span>−{clock(atSpeed(chapterEnd - position))}</span>
               </div>
               {chapter && <div className="bkl-book" title="The whole book">
                 <div className="bkl-book-line" aria-hidden="true">
                   <i style={{ width: `${listened * 100}%` }} />
                   {ticks.map((t, k) => <b key={k} style={{ left: `${t}%` }} />)}
                 </div>
-                <span>Book {Math.round(listened * 100)}% · {span(duration - position)} left</span>
+                <span>Book {Math.round(listened * 100)}% · {span(atSpeed(duration - position))} left{rate !== 1 ? ` at ${speedLabel(rate)}` : ''}</span>
               </div>}
             </div>
 
@@ -101,8 +129,10 @@ export default function BookListen() {
               <button type="button" className="bkl-round" onClick={p.nextChapter} aria-label="Next chapter" title="Next chapter">{icons.next}</button>
             </div>
             {(error || (loading && playing)) && <p className="bkl-note" role="status">{error || 'Loading…'}</p>}
+            {jumpNote && !error && <p className="bkl-note is-info" role="status">{jumpNote}</p>}
 
-            <div className="bkl-options">
+            {/* Two rows (2026-12-07, user): how it plays, then what to do with the book. */}
+            <div className="bkl-options" role="group" aria-label="Playback">
               <label className="bkl-pill">Speed
                 <select value={speed} onChange={e => p.setSpeed(e.target.value)}>{SPEEDS.map(v => <option key={v} value={v}>{speedLabel(v)}</option>)}</select>
               </label>
@@ -119,19 +149,25 @@ export default function BookListen() {
                 <input type="range" min={0} max={1} step={0.05} value={volume} aria-label="Volume" aria-valuetext={`${Math.round(volume * 100)}%`}
                   onChange={e => p.setVolume(e.target.value)} />
               </label>
-              <button type="button" className="bkl-pill" onClick={p.finish} disabled={finished}>{finished ? 'Finished' : 'Mark finished'}</button>
-              {session.readable && <button type="button" className="bkl-pill" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>
-                Read the ebook{reading ? ` · ${Math.round(reading * 100)}%` : ''}</button>}
+            </div>
+            <div className="bkl-options bkl-actions" role="group" aria-label="This book">
               {asking
                 ? <span className="bkl-pill bkl-ask" role="group" aria-label="Start over">Start from the beginning?
                     <button type="button" onClick={() => { setAsking(false); p.startOver(); }}>Yes</button>
                     <button type="button" onClick={() => setAsking(false)}>No</button></span>
                 : <button type="button" className="bkl-pill" onClick={() => setAsking(true)} disabled={position < 1 && !session.place}>Start over</button>}
+              <button type="button" className="bkl-pill" onClick={p.finish} disabled={finished}>{finished ? 'Finished' : 'Mark finished'}</button>
+              {session.readable && (readFromHere
+                ? <button type="button" className="bkl-pill is-on" title="Opens the ebook at the place you have listened to"
+                    onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}?from=listen&at=${Math.floor(position)}`)}>Read from here</button>
+                : <button type="button" className="bkl-pill" onClick={() => navigate(`/books/read/${encodeURIComponent(book.id)}`)}>
+                    Read the ebook{reading ? ` · ${Math.round(reading * 100)}%` : ''}</button>)}
               {/* On this device (2026-12-06; saved from Manage book on the book's page). */}
               {session.offline && <span className="bkl-pill" role="status">Playing from this device</span>}
             </div>
-            <p className="bkl-hint">Your place is saved as you listen. Continue, the Nightstand and the club show whichever is further:
-              listening {Math.round(listened * 100)}%{reading != null ? ` or reading ${Math.round(reading * 100)}%` : ''}.</p>
+            <p className="bkl-hint">Your place is saved as you listen. The Nightstand and the club show whichever is further:
+              listening {Math.round(listened * 100)}%{reading != null ? ` or reading ${Math.round(reading * 100)}%` : ''}.
+              {session.readable ? ' Read from here and the reader\'s Listen from here carry your place across, matched by chapter where the two line up.' : ''}</p>
             <Notes key={book.id} text={session.notes?.text || ''} save={p.saveNotes} />
           </div>
         </section>
@@ -143,7 +179,7 @@ export default function BookListen() {
             const now = k === chapterIndex, done = k < chapterIndex;
             return <li key={k} className={now ? 'is-now' : done ? 'is-done' : ''}>
               <button type="button" onClick={() => p.seek(c.start, true)} aria-current={now ? 'true' : undefined}>
-                <span>{k + 1} · {c.title}</span><span>{now ? `${clock(chapterEnd - position)} left` : clock(len)}</span>
+                <span>{k + 1} · {c.title}</span><span>{now ? `${clock(atSpeed(chapterEnd - position))} left` : clock(len)}</span>
               </button>
             </li>;
           })}</ol>

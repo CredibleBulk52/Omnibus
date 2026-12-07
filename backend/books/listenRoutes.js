@@ -60,12 +60,15 @@ function registerListenRoutes({ app, db, requireAuth, getAudioRoot, logger = nul
     if (!copies.length) throw fail('This book has no audiobook.', 404);
     const place = placeOf(user, b.id);
     const copy = copies.find(c => c.id === place?.copyId) || copies[0];
-    const r = db.prepare('SELECT fraction, finished FROM book_reading WHERE user_id = ? AND book_id = ?').get(user, b.id);
+    // The reader's place too, with where it is in the chapters (sync, readerRoutes.js), for Listen from your page (2026-12-07).
+    const r = db.prepare('SELECT * FROM book_reading WHERE user_id = ? AND book_id = ?').get(user, b.id);
+    let sync = null;
+    try { sync = r?.sync ? JSON.parse(r.sync) : null; } catch { sync = null; }
     const readable = db.prepare('SELECT lower(format) AS f FROM book_copies WHERE book_id = ?').all(b.id).some(x => READABLE.has(x.f));
     return {
       book: { id: b.id, title: b.title, subtitle: b.subtitle, authors: authorsOf.all(b.id).map(a => a.name), hasCover: !!(b.cover_copy_id || b.cover_file), series: seriesOf(b.id) },
       copy: copyView(copy), copies: copies.map(c => ({ id: c.id, format: String(c.format || '').toLowerCase() })),
-      place, reading: r ? { fraction: r.fraction, finished: !!r.finished } : null, readable, speed: speedOf(user),
+      place, reading: r ? { fraction: r.fraction, finished: !!r.finished, chapter: r.chapter || null, sync, updatedAt: r.updated_at } : null, readable, speed: speedOf(user),
       sleep: typeof prefsOf(user).listenSleep === 'string' ? prefsOf(user).listenSleep : '', notes: notesOf(user, b.id),
     };
   }));

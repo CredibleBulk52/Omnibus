@@ -49,7 +49,8 @@ export default function MiniPlayer({ side = 'books' }) {
   const from = chapter ? chapter.start : 0, to = chapter ? (chapter.end ?? chs[chapterIndex + 1]?.start ?? duration) : duration;
   const pct = to > from ? Math.min(100, Math.max(0, ((position - from) / (to - from)) * 100)) : 0;
   const sleepText = sleepNote(sleep, sleepChoice, playing);
-  const chapterLeft = chapter ? Math.max(0, (chapter.end ?? duration) - position) : Math.max(0, duration - position);
+  // At the chosen speed (2026-12-07), as on the full player.
+  const chapterLeft = (chapter ? Math.max(0, (chapter.end ?? duration) - position) : Math.max(0, duration - position)) / (Number(speed) > 0 ? Number(speed) : 1);
   const openPlayer = () => navigate(`/books/listen/${encodeURIComponent(book.id)}`);
   return (
     <div className={`mini-player mini-player--${side}`} role="region" aria-label={`Now playing: ${book.title}`}>

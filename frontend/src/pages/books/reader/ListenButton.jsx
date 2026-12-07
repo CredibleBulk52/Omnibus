@@ -13,10 +13,16 @@ export function canListenBook(book) {
 
 // The player (stage 2, 2026-12-06; AudioPlayer.jsx, BookListen.jsx): Listen opens it and starts playing.
 export const PLAYER_READY = true;
-export default function ListenButton({ book, label = 'Listen', className = 'bks-btn bks-btn-primary bks-read-btn bks-listen-btn', onGo = null }) {
+// fromReading (2026-12-07): start at the reader's place instead (BookListen.jsx ?from=read finds the matching time and plays).
+export default function ListenButton({ book, label = 'Listen', className = 'bks-btn bks-btn-primary bks-read-btn bks-listen-btn', onGo = null, fromReading = false }) {
   const navigate = useNavigate();
   const player = useAudioPlayer();
   if (!PLAYER_READY || !canListenBook(book)) return null;
-  return <button type="button" className={className} onClick={() => { onGo?.(); player?.open(book.id, { autoplay: true }); navigate(`/books/listen/${encodeURIComponent(book.id)}`); }}>
+  const go = () => {
+    onGo?.();
+    if (fromReading) { player?.open(book.id); navigate(`/books/listen/${encodeURIComponent(book.id)}?from=read`); return; }
+    player?.open(book.id, { autoplay: true }); navigate(`/books/listen/${encodeURIComponent(book.id)}`);
+  };
+  return <button type="button" className={className} onClick={go}>
     {label}</button>;
 }
