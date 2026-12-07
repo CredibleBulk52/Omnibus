@@ -83,3 +83,11 @@ test('a chapter match far from the same point in the story is not used', () => {
   const r = ebookToAudio({ chapter: 'Chapter 1', fraction: 0.5, sync: { label: 'Chapter 1', index: 0, count: 1, within: 0.5, story: 0.5 } }, audio);
   expect(r.how).toBe('story'); expect(r.position).toBeCloseTo(60 + 2880 * 0.5);
 });
+
+test('back-matter entries before the title page do not end the story (Other Books by This Author first)', () => {
+  const labels = ['Cover', 'Other Books by This Author', 'Title Page', 'Copyright', 'Contents', 'Maps', 'Prologue', 'Bran', 'Catelyn', 'Jon', 'Appendix', 'About the Author'];
+  const list = labels.map((label, i) => ({ label, index: i, start: i / labels.length }));
+  expect(storyItems(list).map(i => list[i].label)).toEqual(['Prologue', 'Bran', 'Catelyn', 'Jon']);
+  const files = { duration: 600, chapters: Array.from({ length: 6 }, (_, i) => ({ title: `Part ${i + 1}`, start: i * 100, end: (i + 1) * 100 })) };
+  expect(audioToEbook({ ...files, position: 350 }, list)).toMatchObject({ how: 'chapter', label: 'Catelyn' });
+});

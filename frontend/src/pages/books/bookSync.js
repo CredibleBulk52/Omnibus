@@ -34,6 +34,9 @@ const BACK = /^(?:appendix|appendices|acknowledg|about the (?:author|authors|nar
 const GENERIC = /^(?:(?:part|track|disc|disk|cd|file|side|section)\s*[-_.#]?\s*\d+(?:\s*of\s*\d+)?|\d+)$/i;
 export const isFront = l => FRONT.test(String(l || '').trim());
 export const isBack = l => BACK.test(String(l || '').trim());
+// Where the story begins: the first entry that is neither front nor back matter ("Other Books by This Author" can come
+// before the title page, 2026-12-07: A Game of Thrones).
+const storyStart = list => { const a = list.findIndex(c => !isFront(c.label) && !isBack(c.label)); return a < 0 ? 0 : a; };
 // File parts rather than chapters: most labels are "Part 3", "Track 12", "07".
 export const onlyParts = labels => labels.length > 0 && labels.filter(l => GENERIC.test(String(l || '').trim())).length >= labels.length * 0.8;
 
@@ -62,11 +65,10 @@ export function matchChapter(src, dst) {
 }
 
 // The story's span on a list of chapters [{ label, start, end }] (start/end in one unit: seconds or book fraction): from
-// the first chapter that is not front matter to the start of the back matter after it.
+// the first chapter that is neither front nor back matter to the start of the back matter after it.
 export function storySpan(chapters, total) {
   if (!chapters?.length) return { start: 0, end: total };
-  let a = chapters.findIndex(c => !isFront(c.label));
-  if (a < 0) a = 0;
+  const a = storyStart(chapters);
   let b = chapters.findIndex((c, i) => i > a && isBack(c.label));
   const start = chapters[a].start, end = b > a ? chapters[b].start : total;
   return end > start ? { start, end } : { start: 0, end: total };
@@ -92,12 +94,11 @@ export function placeIn(chapters, pos, total) {
   return { index, label: chapters[index].label, within: end > chapters[index].start ? clamp01((pos - chapters[index].start) / (end - chapters[index].start)) : 0, story };
 }
 
-// The story's entries in a contents list: from the first that is not front matter up to the back matter; of entries that
+// The story's entries in a contents list: from the first that is neither front nor back matter up to the back matter; of entries that
 // start together (a part and its first chapter), the last. Indices into the list.
 export function storyItems(list) {
   if (!list?.length) return [];
-  let a = list.findIndex(c => !isFront(c.label));
-  if (a < 0) a = 0;
+  const a = storyStart(list);
   let b = list.findIndex((c, i) => i > a && isBack(c.label));
   if (b < 0) b = list.length;
   const out = [];
