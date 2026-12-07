@@ -96,6 +96,27 @@ function listsContents(label, book) {
   return items.length >= 2 && items.every(item => known.includes(' ' + item + ' '));
 }
 
+// British and US spellings read as one (2026-12-07, user: Masters of Rome did not see Fortune's Favourites, which the
+// catalog spells Fortune's Favorites). Applied to both sides of a title comparison; the authors must still match.
+const SPELLING_WORDS = { grey:'gray', greys:'grays', plough:'plow', defence:'defense', offence:'offense', licence:'license',
+  pretence:'pretense', catalogue:'catalog', jewellery:'jewelry', mould:'mold', smoulder:'smolder', sceptic:'skeptic',
+  sceptics:'skeptics', sceptical:'skeptical', aeroplane:'airplane', aeroplanes:'airplanes', programme:'program',
+  programmes:'programs', ageing:'aging', artefact:'artifact', artefacts:'artifacts', manoeuvre:'maneuver',
+  manoeuvres:'maneuvers', encyclopaedia:'encyclopedia', mediaeval:'medieval', anaesthesia:'anesthesia', paediatric:'pediatric' };
+const RE_WORDS = new Set(['centre', 'theatre', 'metre', 'litre', 'fibre', 'sombre', 'spectre', 'meagre', 'sabre', 'calibre',
+  'lustre', 'mitre', 'sceptre', 'ochre', 'saltpetre', 'reconnoitre']);
+function usSpelling(text) {
+  return String(text || '').split(' ').map(word => {
+    if (SPELLING_WORDS[word]) return SPELLING_WORDS[word];
+    const re = word.match(/^(.+)re(s|d)?$/);
+    if (re && RE_WORDS.has(re[1] + 're')) return re[1] + 'er' + (re[2] || '');
+    return word
+      .replace(/^(\w{2,})our(s|ed|ing|ite|ites|itism|able|ably|less|er|ers|ful|ism)?$/, '$1or$2')   // favour, colour, honourable
+      .replace(/^(\w{3,})is(e|es|ed|ing|ation|ations|er|ers)$/, '$1iz$2')                           // realise, civilisation
+      .replace(/^(\w{3,}[aeiou])ll(ed|ing|er|ers|ous)$/, '$1l$2');                                   // travelled, marvellous
+  }).join(' ');
+}
+
 function titleEvidence(title, book, series) {
   const subtitle = norm(book.subtitle);
   const numbers = [];
@@ -119,7 +140,7 @@ function titleEvidence(title, book, series) {
     }
     value = value.slice(0,tail.index).trim();
   }
-  return {title:norm(value.replace(/,\s*(the|a|an)$/i,'')).replace(/^(?:the|a|an) /,''), numbers};
+  return {title:usSpelling(norm(value.replace(/,\s*(the|a|an)$/i,'')).replace(/^(?:the|a|an) /,'')), numbers};
 }
 
 // A series label before the title, as Calibre and many releases write it (2026-12-02; user: "Chronicles of Nick 05 -
@@ -180,7 +201,7 @@ function sameBook(book, embedded) {
     const main = colon > 0 ? titleEvidence(book.title.slice(0, colon), { ...book, subtitle:null }, series).title : null;
     const second = colon > 0 ? norm(book.title.slice(colon + 1)).split(' ').filter(Boolean).length : 0;
     const plain = name => name.replace(/^(?:the|a|an) /,'');
-    if (main && main === file.title && second >= 4 && ![...series].some(name => plain(name) === main)) file = { ...file, title:wanted.title };
+    if (main && main === file.title && second >= 4 && ![...series].some(name => usSpelling(plain(name)) === main)) file = { ...file, title:wanted.title };
   }
   if (!wanted.title || wanted.title !== file.title) return false;
 
@@ -199,7 +220,7 @@ function sameBook(book, embedded) {
   if (series.size === 1 && !agrees([...series][0],book.position)) return false;
   for (const item of wanted.numbers) if (!agrees(item.name,item.position)) return false;
   // A series name alone cannot distinguish its volumes.
-  const seriesOnly = [...series].find(name => name.replace(/^(?:the|a|an) /,'') === wanted.title);
+  const seriesOnly = [...series].find(name => usSpelling(name.replace(/^(?:the|a|an) /,'')) === wanted.title);
   if (seriesOnly && !positions.has(seriesOnly) && (file.numbers.length || embedded.seriesIndex != null)) return false;
   for (const item of file.numbers) if (!agrees(item.name,item.position)) return false;
   return agrees(norm(embedded.series),embedded.seriesIndex);
@@ -417,5 +438,5 @@ async function importBook({ book, completed, getRoot, db, scanner, evidence, rev
   if (!copy) throw Error('The scanner did not catalogue the verified ebook.');
   return copy.book_id;
 }
-module.exports = { importBook, completedPath, candidates, sameBook, reviewDirectory };
+module.exports = { importBook, completedPath, candidates, sameBook, reviewDirectory, usSpelling };
 

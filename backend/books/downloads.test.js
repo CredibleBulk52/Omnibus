@@ -8,7 +8,7 @@ const Database = require('better-sqlite3');
 const express = require('express');
 const { rankReleases, createClients } = require('./downloadClients');
 const { parseResults } = require('./downloadDirect');
-const { completedPath, sameBook } = require('./downloadImport');
+const { completedPath, sameBook, usSpelling } = require('./downloadImport');
 const { registerBookDownloads } = require('./downloadRoutes');
 const { createBookScanner } = require('./scanner');
 const { initBooksSchema } = require('./schema');
@@ -32,6 +32,15 @@ test('wanted matches catalog initials and numbered anniversary editions without 
   assert.equal(ranked('The Silmarillion', 'J.R.R. Tolkien', 'J R T Tolkien - The Silmarillion epub'), false);
   assert.equal(ranked('Silence of the Lambs', 'Thomas Harris', 'Thomas Harris - [Hannibal 02] - The Silence of the Lambs 25th Anniversary Edition (retail) (epub)'), true);
   assert.equal(ranked('Silence of the Lambs', 'Thomas Harris', 'Thomas Harris - Silence of the Lambs Companion 25th Anniversary Edition epub'), false);
+});
+
+test('British and US spellings of a title are one book; the authors and the series number still decide', () => {
+  // (2026-12-07, user: Masters of Rome did not see Fortune's Favourites in the library.)
+  const work = { title: "Fortune's Favorites", authors: ['Colleen McCullough'], isbns: ['9780380710836'], series: ['Masters of Rome'], position: 3 };
+  assert.ok(sameBook(work, { title: "Fortune's Favourites", authors: ['Colleen McCullough'], series: 'Masters of Rome', seriesIndex: '3', isbn: '9780099462521' }));
+  assert.equal(sameBook(work, { title: "Fortune's Favourites", authors: ['Someone Else'] }), false);
+  assert.equal(sameBook(work, { title: "Fortune's Favourites", authors: ['Colleen McCullough'], series: 'Masters of Rome', seriesIndex: 4 }), false);
+  assert.equal(usSpelling('the grey centre of civilisation travelled your four hours colours'), 'the gray center of civilization traveled your four hours colors');
 });
 
 test('direct search reads visible edition titles and exact catalog subtitles, including inverted author credits', () => {
