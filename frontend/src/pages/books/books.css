@@ -1362,3 +1362,7 @@ body[data-side="books"] .aii-btn { --om-text: #E8E3D8; --om-base: #121417; --td-
 /* Download or Request in place of Read or Listen (2026-12-06; reader/GetFormat.jsx). */
 .bks-get-state { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px dashed var(--bk-line-strong); border-radius: 6px; color: var(--bk-soft); font-size: .92rem; }
 .bks-get-error { color: var(--bk-danger, #e07a6a); font-size: .85rem; }
+/* A Manage menu among the title buttons lines up with them (2026-12 clean-up). */
+.bks-title-actions { align-items: center; }
+.bks-title-actions .bks-manage.manage-menu { margin-bottom: 0; }
+.bks-title-actions .bks-manage.manage-menu > .manage-menu-toggle.btn { padding: 8px 14px; box-shadow: none; }

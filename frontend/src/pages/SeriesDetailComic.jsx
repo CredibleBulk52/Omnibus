@@ -927,7 +927,7 @@ export default function SeriesDetailComic() {
           Specials{((specials?.books?.length || 0) + (grouping.members?.length || 0)) > 0 ? ` (${(specials?.books?.length || 0) + (grouping.members?.length || 0)})` : ''}
         </button>
         <button className={`series-tab ${tab==='metadata'?'active':''}`} onClick={() => setTab('metadata')}>
-          Details <InfoTip text="Series details: publisher, era, genres, characters, creators and the full description." position="bottom" />
+          Details <InfoTip text="Series details: publisher, era, genres, characters, creators and the full description." position="bottom" inButton />
         </button>
         {['tools', 'json'].includes(tab) && <button className="series-tab active" onClick={() => setTab(tab)}>{tab === 'json' ? 'Edit JSON' : 'Metadata tools'}</button>}
       </div>

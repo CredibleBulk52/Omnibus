@@ -302,3 +302,5 @@
 .cbg-box-more { margin: -4px 0 0; padding: 0; align-self: flex-start; font-size: 0.8rem; }
 /* Follow-up questions under his latest answer (2026-12-06). */
 .cbg-follow { margin-top: 8px; }
+/* Room under the last thing on the page, so the button never sits on it once you scroll to the end (2026-12 clean-up). */
+body:has(.cbg-fab) .app-body::after { content: ''; display: block; height: 84px; }

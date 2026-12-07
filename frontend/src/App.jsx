@@ -84,7 +84,9 @@ export function useViewAsUser() {
 export function authHeader()  { const t = getToken(); return t ? { Authorization: `Bearer ${t}` } : {}; }
 
 // ─── Reusable info tooltip ────────────────────────────────────────
-export function InfoTip({ text, position = 'top', width = 240 }) {
+// inButton (2026-12 clean-up): inside a tab or other button the ⓘ is a plain span, shown on hover and read out as the
+// button's description, since a button inside a button is invalid and traps the keyboard.
+export function InfoTip({ text, position = 'top', width = 240, inButton = false }) {
   const [visible, setVisible] = React.useState(false);
   const posStyles = {
     top:    { bottom: '100%', left: '50%', transform: 'translateX(-50%)', marginBottom: 6 },
@@ -94,14 +96,13 @@ export function InfoTip({ text, position = 'top', width = 240 }) {
   };
   return (
     <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', verticalAlign: 'middle' }}>
-      <button
-        onMouseEnter={() => setVisible(true)}
-        onMouseLeave={() => setVisible(false)}
-        onClick={e => { e.stopPropagation(); setVisible(v => !v); }}
-        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 3px',
-          color: 'color-mix(in srgb, var(--om-text) 30%, var(--om-base))', fontSize: 12, lineHeight: 1, display: 'inline-flex', alignItems: 'center' }}
-        title={text}
-      >ⓘ</button>
+      {React.createElement(inButton ? 'span' : 'button', {
+        onMouseEnter: () => setVisible(true),
+        onMouseLeave: () => setVisible(false),
+        ...(inButton ? { role: 'img', 'aria-label': text } : { type: 'button', title: text, onClick: e => { e.stopPropagation(); setVisible(v => !v); } }),
+        style: { background: 'none', border: 'none', cursor: inButton ? 'help' : 'pointer', padding: '0 3px',
+          color: 'color-mix(in srgb, var(--om-text) 30%, var(--om-base))', fontSize: 12, lineHeight: 1, display: 'inline-flex', alignItems: 'center' },
+      }, 'ⓘ')}
       {visible && (
         <div style={{
           position: 'absolute', zIndex: 9999, width,

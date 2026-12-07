@@ -12,7 +12,7 @@ test('a request\'s state as a pill: gold needs you, grey on it, blue downloading
 });
 
 test('releases sorted by best match (as found), size, seeders or newest', () => {
-  const rows = [{ id: 'a', size: 5, availability: 1, ageDays: 9 }, { id: 'b', size: 9, availability: 40, ageDays: null }, { id: 'c', size: 1, availability: 3, ageDays: 2 }];
+  const rows = [{ id: 'a', size: 5, seeders: 1, ageDays: 9 }, { id: 'b', size: 9, seeders: 40, ageDays: null }, { id: 'c', size: 1, seeders: 3, ageDays: 2 }];
   expect(sortReleases(rows, 'best').map(r => r.id)).toEqual(['a', 'b', 'c']);
   expect(sortReleases(rows, 'size').map(r => r.id)).toEqual(['b', 'a', 'c']);
   expect(sortReleases(rows, 'seeders').map(r => r.id)).toEqual(['b', 'c', 'a']);

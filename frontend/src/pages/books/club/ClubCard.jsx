@@ -26,8 +26,8 @@ export default function ClubCard() {
   const by = current ? (current.book ? authorLine(current.book.authors) : current.comic ? `${current.comic.label} · comics` : (current.wanted?.authors || []).join(', ')) : '';
   return (
     <section className="bkc-home" aria-labelledby="bkc-home-title">
-      {current && (current.book ? <Link className="bkc-home-cover" to={`/books/book/${encodeURIComponent(current.book.id)}`}><BookCover book={current.book} /></Link>
-        : current.comic ? <Link className="bkc-home-cover" to={current.comic.link}>{current.comic.cover ? <img src={current.comic.cover} alt="" loading="lazy" /> : <Jacket item={{ title: current.title }} />}</Link>
+      {current && (current.book ? <Link className="bkc-home-cover" to={`/books/book/${encodeURIComponent(current.book.id)}`} aria-label={`Open ${current.book.title || current.title}`}><BookCover book={current.book} /></Link>
+        : current.comic ? <Link className="bkc-home-cover" to={current.comic.link} aria-label={`Open ${current.title} in Comics`}>{current.comic.cover ? <img src={current.comic.cover} alt="" loading="lazy" /> : <Jacket item={{ title: current.title }} />}</Link>
         : current.wanted ? <span className="bkc-home-cover"><Jacket item={current.wanted} /></span> : null)}
       <div className="bkc-home-copy">
         <p className="bks-kicker" id="bkc-home-title"><Link to="/books/club">{club.name}</Link></p>

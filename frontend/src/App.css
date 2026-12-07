@@ -227,7 +227,9 @@ input,select,textarea { font-family:inherit; }
 .sidebar-divider { height:1px; background:var(--border-subtle); margin:4px 8px; }
 
 .sidebar-footer { padding:8px 10px 10px; border-top:1px solid var(--border-subtle); flex-shrink:0; }
-.sidebar-version { font-family:'DM Sans', system-ui, sans-serif; font-size:0.62rem; color:var(--text-muted); display:block; text-align:center; }
+.sidebar-version { font-family:'DM Sans', system-ui, sans-serif; font-size:0.62rem; color:color-mix(in srgb, var(--om-text) 62%, transparent); display:block; text-align:center; }
+/* A link inside a sentence is underlined, not told apart by colour alone (WCAG 1.4.1; 2026-12 clean-up). */
+p a:not([class]) { text-decoration: underline; text-underline-offset: 2px; }
 
 /* ─── Topbar ─────────────────────────────────────────────────────── */
 .topbar { height:var(--topbar-h); background:var(--bg-surface); border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; gap:12px; padding:0 20px; position:sticky; top:0; z-index:300; }
@@ -343,8 +345,14 @@ input,select,textarea { font-family:inherit; }
   display: flex;
   gap: 8px;
   align-items: center;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
+/* When the title and actions don't fit on one line, the actions move below
+   the title instead of squeezing it to one letter per line (2026-12). */
+.page-header-content { flex-wrap: wrap; }
+.page-header-content > .page-title { flex: 0 1 auto; }
 
 /* ─── Toolbar ────────────────────────────────────────────────────── */
 .toolbar { display:flex; align-items:center; gap:10px; padding:12px 32px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap; }
@@ -2038,6 +2046,7 @@ input,select,textarea { font-family:inherit; }
   /* Page padding tight */
   .page-header-content { padding: 10px 12px; }
   .page-title { font-size: 1.7rem; -webkit-text-stroke-width: 1.5px; text-shadow: 2px 2px 0 #000; }
+  .page-header-actions { margin-left: 0; }
   .toolbar { padding: 6px 12px; }
   .alpha-bar { padding: 5px 12px; }
   .page-tabs { padding: 0 10px; }

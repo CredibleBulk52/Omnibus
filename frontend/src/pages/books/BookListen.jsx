@@ -20,8 +20,15 @@ export default function BookListen() {
   const [noCover, setNoCover] = useState(false);
   const here = p?.session?.book?.id === id;
   useEffect(() => { if (p && !here) p.open(id); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Keep the chapter playing in view in the list.
-  useEffect(() => { listRef.current?.querySelector('.is-now')?.scrollIntoView({ block: 'nearest' }); }, [p?.chapterIndex, here]);
+  // Keep the chapter playing in view in the list. Only the list scrolls: on a phone the list is part of the page, and
+  // scrollIntoView would move the whole page down to it (2026-12 clean-up).
+  useEffect(() => {
+    const list = listRef.current, now = list?.querySelector('.is-now');
+    if (!now || list.scrollHeight <= list.clientHeight) return;
+    const top = now.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop, bottom = top + now.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }, [p?.chapterIndex, here]);
   const ticks = useMemo(() => {
     const chs = here ? p.session.copy.chapters : [], d = here ? p.duration : 0;
     return d && chs.length > 1 ? chs.slice(1).map(c => (c.start / d) * 100) : [];

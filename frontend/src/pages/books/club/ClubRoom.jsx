@@ -36,7 +36,7 @@ export function EntryCover({ entry, onOpen, link = true }) {
     if (entry.unavailable || !link) return <span className={`bkc-cover is-comic${entry.unavailable ? ' is-unavailable' : ''}`}>{art}</span>;
     return <Link className="bkc-cover is-comic" to={entry.comic.link} aria-label={`Open ${entry.title} in Comics`}>{art}</Link>;
   }
-  if (entry.type === 'book' && !entry.unavailable && link) return <Link className="bkc-cover" to={`/books/book/${encodeURIComponent(entry.book.id)}`}><BookCover book={entry.book} /></Link>;
+  if (entry.type === 'book' && !entry.unavailable && link) return <Link className="bkc-cover" to={`/books/book/${encodeURIComponent(entry.book.id)}`} aria-label={`Open ${entry.book.title || entry.title}`}><BookCover book={entry.book} /></Link>;
   if (entry.type === 'book') return <span className={`bkc-cover${entry.unavailable ? ' is-unavailable' : ''}`} title={entry.unavailable ? 'Not in your libraries' : undefined}><BookCover book={entry.book} /></span>;
   if (entry.type === 'wanted') return <div className="bkc-cover bkc-cover-wanted"><BookTile item={entry.wanted} onOpen={onOpen} /></div>;
   return <span className="bkc-cover" />;

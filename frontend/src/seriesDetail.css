@@ -39,6 +39,9 @@
   .series-detail-page .series-secondary-actions { padding: 0 8px; }
   .series-detail-page .series-tabs { padding: 0 6px; }
   .series-detail-page .series-tab { padding: 12px 10px; }
+  /* The tabs scroll sideways on a phone; fade the right edge so the hidden ones read as "more" (2026-12 clean-up). */
+  .series-detail-page .series-tabs-list { scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .series-detail-page .series-tabs-list::-webkit-scrollbar { display: none; }
 }
 
 .series-mobile-details { display: none; }

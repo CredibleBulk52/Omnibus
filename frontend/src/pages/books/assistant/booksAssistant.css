@@ -155,3 +155,5 @@
 .bks-so-done { color: #8fc79b; font-size: 13px; }
 /* Follow-up questions under his latest answer (2026-12-06). */
 .bks-as-follow { margin: 2px 0 6px 2px; }
+/* Room under the last thing on the page, so the button never sits on it once you scroll to the end (2026-12 clean-up). */
+body:has(.bks-as-fab) .bks-body::after { content: ''; flex: none; height: 84px; }

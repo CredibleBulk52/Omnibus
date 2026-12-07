@@ -320,6 +320,7 @@
 @media (max-width: 600px) { .bka-libpick { grid-template-columns: 1fr; } .bka-libpick .bka-hint { margin-top: 6px; } }
 /* What a series is (series page, 2026-11-27) */
 .bka-series-settings { margin: 0 0 24px; }
+* + .bka-series-settings { margin-top: 28px; }
 .bka-series-settings.is-attention { border-color: var(--bk-accent); }
 .bka-series-flag { padding: 2px 10px; border-radius: 999px; background: rgba(224,180,106,.15); color: var(--bk-accent); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
 .bka-series-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; }

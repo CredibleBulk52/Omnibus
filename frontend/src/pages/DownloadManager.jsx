@@ -319,7 +319,7 @@ export default function DownloadManager() {
         </button>
         <button className={`dm-tab ${tab === 'wanted' ? 'dm-tab-active' : ''}`} onClick={() => setTab('wanted')}>
           Wanted {wantedCount > 0 && <span className="dm-tab-count a-warn" style={{ background: '#7a3a1e' }}>{wantedCount}</span>}
-          <InfoTip text="All monitored issues that haven't been downloaded yet. Use Scan & Grab to search for and download them automatically." position="bottom" />
+          <InfoTip text="All monitored issues that haven't been downloaded yet. Use Scan & Grab to search for and download them automatically." position="bottom" inButton />
         </button>
         <button className={`dm-tab ${tab === 'queue' ? 'dm-tab-active' : ''}`} onClick={() => setTab('queue')}>
           Queue
@@ -329,10 +329,10 @@ export default function DownloadManager() {
             </span>
           )}
           {queueData?.limiter?.cooldownUntil && <span className="dm-tab-count a-err" style={{ background: '#3a1e1e' }} title="Paused by a download-host rate limit">paused</span>}
-          <InfoTip text="What is downloading now, what is waiting for a slot, issues waiting to retry, and failed issues. Also shows the download limits." position="bottom" />
+          <InfoTip text="What is downloading now, what is waiting for a slot, issues waiting to retry, and failed issues. Also shows the download limits." position="bottom" inButton />
         </button>
         <button className={`dm-tab ${tab === 'weekly' ? 'dm-tab-active' : ''}`} onClick={() => setTab('weekly')}>
-          Weekly Releases <InfoTip text="Browse releases by week and add series to your monitored list." position="bottom" />
+          Weekly Releases <InfoTip text="Browse releases by week and add series to your monitored list." position="bottom" inButton />
         </button>
         <button className={`dm-tab ${tab === 'import' ? 'dm-tab-active' : ''}`} onClick={() => setTab('import')}
           hidden={!isAdmin()}>

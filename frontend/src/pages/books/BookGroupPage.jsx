@@ -67,9 +67,13 @@ export default function BookGroupPage({ kind }) {
       </div>
     );
   }
+  const settings_ = kind === 'series' && isAdmin() ? <SeriesSettings series={data} onChanged={() => setRev(r => r + 1)} /> : null;
+  const settingsFirst = data.by === 'auto' && !data.sure;
   return (
     <div className="bks-wrap">
       <BkTitle icon={kind === 'author' ? 'authors' : kind === 'series' ? 'series' : 'shelves'} eyebrow={kind === 'genre' ? 'Genre' : kind === 'tag' ? 'Tag' : data.kind === 'world' ? 'World' : undefined} back={back} title={data.name} note={note}>
+        {/* One row of actions under the title (2026-12 clean-up: loose children each took a grid cell). */}
+        <div className="bks-title-actions">
         {['series','author'].includes(kind) && (isAdmin() || settings.download_manager_admin_only !== 'true') &&
           <Link className="bks-btn" to={'/books/downloads?tab='+(kind==='author' ? 'authors' : 'series')+'&follow='+encodeURIComponent(data.name)}>Follow {kind}</Link>}
         {kind === 'series' && data.books.length > 0 && <button type="button" className="bks-btn" onClick={() => setAdding(true)}>＋ Add series to a shelf</button>}
@@ -78,10 +82,13 @@ export default function BookGroupPage({ kind }) {
           <div className="manage-menu-label">On this device</div>
           <SaveBooksButton books={data.books} what="this series" className="" />
         </ManageMenu>}
+        </div>
       </BkTitle>
       {adding && <AddToShelf seriesId={id} title={data.name} onClose={() => setAdding(false)} />}
-      {kind === 'series' && isAdmin() && <SeriesSettings series={data} onChanged={() => setRev(r => r + 1)} />}
+      {/* The admin's "What this is" panel goes under the shelf, unless Omnibus flagged the series to check (2026-12 clean-up). */}
+      {settingsFirst && settings_}
       {body}
+      {!settingsFirst && settings_}
     </div>
   );
 }
