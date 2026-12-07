@@ -7,9 +7,9 @@ const crypto = require('crypto');
 const { removeInside } = require('../metadata/removeInside');
 const { deletableDownload } = require('./heldDownloads');
 module.exports.createPacks = function createPacks(deps) {
-  const missing = ['app', 'asArrival', 'axios', 'coverThumb', 'CV_WAIT_REASON', 'db', 'DB_PATH', 'execFileAsync', 'filenameYear', 'filterImages', 'fs', 'getSetting', 'IN', 'issueYearsOf', 'listArchiveFiles', 'logger', 'metadataRuntime', 'path', 'qbtLogin', 'readArchiveMember', 'requireAdmin', 'requireDownloadAccess', 'resolveQbtHash', 'SABNZBD_API_KEY', 'SABNZBD_URL', 'schedulePostProcessScan', 'sniffDownload', 'sqlTime'].filter(k => deps[k] === undefined);
+  const missing = ['app', 'asArrival', 'axios', 'coverThumb', 'CV_WAIT_REASON', 'db', 'DB_PATH', 'execFileAsync', 'filenameYear', 'filterImages', 'fs', 'getSetting', 'IN', 'issueYearsOf', 'listArchiveFiles', 'logger', 'metadataRuntime', 'path', 'qbtLogin', 'readArchiveMember', 'requireAdmin', 'requireDownloadAccess', 'resolveQbtHash', 'schedulePostProcessScan', 'sniffDownload', 'sqlTime'].filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`createPacks: missing ${missing.join(', ')}`);
-  const { app, asArrival, axios, coverThumb, CV_WAIT_REASON, db, DB_PATH, execFileAsync, filenameYear, filterImages, fs, getSetting, IN, issueYearsOf, listArchiveFiles, logger, metadataRuntime, path, qbtLogin, readArchiveMember, requireAdmin, requireDownloadAccess, resolveQbtHash, SABNZBD_API_KEY, SABNZBD_URL, schedulePostProcessScan, sniffDownload, sqlTime } = deps;
+  const { app, asArrival, axios, coverThumb, CV_WAIT_REASON, db, DB_PATH, execFileAsync, filenameYear, filterImages, fs, getSetting, IN, issueYearsOf, listArchiveFiles, logger, metadataRuntime, path, qbtLogin, readArchiveMember, requireAdmin, requireDownloadAccess, resolveQbtHash, schedulePostProcessScan, sniffDownload, sqlTime } = deps;
   const extractIssueNumber = IN.extractIssueNumber;
 
 // ─── Series pack grab endpoint ────────────────────────────────────
@@ -77,8 +77,8 @@ app.post('/api/monitor/series/:id/grab-pack', requireDownloadAccess, async (req,
   }
 
   // NZB path — original SAB logic
-  const sabUrl = getSetting('sabnzbd_url')     || SABNZBD_URL;
-  const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+  const sabUrl = getSetting('sabnzbd_url')     || '';
+  const sabKey = getSetting('sabnzbd_api_key') || '';
   const sabCat = require('./clientCategories').sabCategory(getSetting, db.prepare('SELECT series_type FROM monitored_series WHERE id = ?').get(id)?.series_type);
 
   try {

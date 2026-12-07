@@ -82,7 +82,7 @@ module.exports.registerSettingsRoutes = function registerSettingsRoutes(deps) {
         anthropic: getAnthropicKey(),
         openai: getOpenAIKey(),
         // Metron first for series facts and issue dates (enricher.py MetronClient, 2026-11-13).
-        metron: getSetting('metron_api_token') || process.env.METRON_API_TOKEN || '',
+        metron: getSetting('metron_api_token') || '',
       },
       anthropic: {
         model: aiRouting.pick('enricher'),   // trial split applies per enricher run
@@ -301,8 +301,9 @@ module.exports.registerSettingsRoutes = function registerSettingsRoutes(deps) {
   // Test Prowlarr connection
   app.get('/api/settings/test/prowlarr', requireAdmin, async (req, res) => {
     try {
-      const url = getSetting('prowlarr_url') || process.env.PROWLARR_URL;
-      const key = getSetting('prowlarr_api_key') || process.env.PROWLARR_API_KEY;
+      const url = getSetting('prowlarr_url');
+      const key = getSetting('prowlarr_api_key');
+      if (!url) return res.json({ ok: false, error: 'No Prowlarr address set' });
       const r = await axios.get(`${url}/api/v1/indexer`, {
         headers: { 'X-Api-Key': key },
         timeout: 5000,
@@ -316,8 +317,9 @@ module.exports.registerSettingsRoutes = function registerSettingsRoutes(deps) {
   // Test SABnzbd connection
   app.get('/api/settings/test/sabnzbd', requireAdmin, async (req, res) => {
     try {
-      const url = getSetting('sabnzbd_url') || process.env.SABNZBD_URL;
-      const key = getSetting('sabnzbd_api_key') || process.env.SABNZBD_API_KEY;
+      const url = getSetting('sabnzbd_url');
+      const key = getSetting('sabnzbd_api_key');
+      if (!url) return res.json({ ok: false, error: 'No SABnzbd address set' });
       const r = await axios.get(`${url}/api`, {
         params: { apikey: key, mode: 'version', output: 'json' },
         timeout: 5000,
@@ -362,7 +364,7 @@ module.exports.registerSettingsRoutes = function registerSettingsRoutes(deps) {
 
   app.get('/api/settings/test/metron', requireAdmin, async (req, res) => {
     try {
-      if (!(getSetting('metron_api_token') || process.env.METRON_API_TOKEN)) return res.json({ ok: false, error: 'No API token set' });
+      if (!(getSetting('metron_api_token'))) return res.json({ ok: false, error: 'No API token set' });
       const r = await metron.test();
       res.json({ ok: true, version: 'Metron API' + (r.lists != null ? ` (reading lists reachable)` : '') });
     } catch (e) { res.json({ ok: false, error: e.message }); }
@@ -441,21 +443,18 @@ module.exports.registerSettingsRoutes = function registerSettingsRoutes(deps) {
             id: 'anthropic',
             label: 'Anthropic (Claude)',
             keySet: !!getAnthropicKey(),
-            fromEnv: !getSetting('anthropic_api_key') && !!process.env.ANTHROPIC_API_KEY,
             features: aiModels.PROVIDER_FEATURES.anthropic,
           },
           {
             id: 'openai',
             label: 'OpenAI (GPT)',
             keySet: !!getOpenAIKey(),
-            fromEnv: !getSetting('openai_api_key') && !!process.env.OPENAI_API_KEY,
             features: aiModels.PROVIDER_FEATURES.openai,
           },
           {
             id: 'gemini',
             label: 'Google (Gemini)',
             keySet: !!getGeminiKey(),
-            fromEnv: !getSetting('gemini_api_key') && !!process.env.GEMINI_API_KEY,
             features: aiModels.PROVIDER_FEATURES.gemini,
             lookupOnly: true,
           },

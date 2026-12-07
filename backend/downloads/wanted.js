@@ -5,9 +5,9 @@
 // schedules (scan every 6 hours; failed issues back to wanted every 2 days) are set up
 // when server.js creates this; server.js passes in what it shares.
 module.exports.createWanted = function createWanted(deps) {
-  const missing = ['activeDownloads', 'activePackFor', 'annotateWaiting', 'app', 'cron', 'db', 'finalizeCancellation', 'getSetting', 'isCancelled', 'logger', 'PROWLARR_API_KEY', 'PROWLARR_URL', 'pushDownloadUpdate', 'requireDownloadAccess', 'retryPolicy', 'runDdlDownload', 'runFillAutoRemove', 'SABNZBD_API_KEY', 'SABNZBD_URL', 'sourceSearch'].filter(k => deps[k] === undefined);
+  const missing = ['activeDownloads', 'activePackFor', 'annotateWaiting', 'app', 'cron', 'db', 'finalizeCancellation', 'getSetting', 'isCancelled', 'logger', 'pushDownloadUpdate', 'requireDownloadAccess', 'retryPolicy', 'runDdlDownload', 'runFillAutoRemove', 'sourceSearch'].filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`createWanted: missing ${missing.join(', ')}`);
-  const { activeDownloads, activePackFor, annotateWaiting, app, cron, db, finalizeCancellation, getSetting, isCancelled, logger, PROWLARR_API_KEY, PROWLARR_URL, pushDownloadUpdate, requireDownloadAccess, retryPolicy, runDdlDownload, runFillAutoRemove, SABNZBD_API_KEY, SABNZBD_URL, sourceSearch } = deps;
+  const { activeDownloads, activePackFor, annotateWaiting, app, cron, db, finalizeCancellation, getSetting, isCancelled, logger, pushDownloadUpdate, requireDownloadAccess, retryPolicy, runDdlDownload, runFillAutoRemove, sourceSearch } = deps;
 
 // ─── Auto-grab endpoint ───────────────────────────────────────────
 // Searches Prowlarr for every wanted issue in a series and grabs the
@@ -36,10 +36,10 @@ function startAutoGrab(id) {
   const started = { async: true, total: wantedIssues.length, message: `Auto-grab started for ${wantedIssues.length} issue(s)` };
 
   setImmediate(async () => {
-    const prowlarrUrl = getSetting('prowlarr_url') || PROWLARR_URL;
-    const prowlarrKey = getSetting('prowlarr_api_key') || PROWLARR_API_KEY;
-    const sabUrl      = getSetting('sabnzbd_url')     || SABNZBD_URL;
-    const sabKey      = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+    const prowlarrUrl = getSetting('prowlarr_url') || '';
+    const prowlarrKey = getSetting('prowlarr_api_key') || '';
+    const sabUrl      = getSetting('sabnzbd_url')     || '';
+    const sabKey      = getSetting('sabnzbd_api_key') || '';
 
     if (!prowlarrUrl || !prowlarrKey) {
       logger.error('auto-grab', `Series ${id} aborted — Prowlarr not configured`, { prowlarrUrl: !!prowlarrUrl, prowlarrKey: !!prowlarrKey });

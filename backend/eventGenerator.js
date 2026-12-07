@@ -462,7 +462,7 @@ Use real URLs only; if you relied on your own knowledge, "source" is "AI knowled
       return res.status(400).json({ error: 'The guide page could not be read', detail: e.message });
     }
   }
-  if (getSetting('metron_api_token') || process.env.METRON_API_TOKEN) {
+  if (getSetting('metron_api_token')) {
     try {
       metronFound = await metron.findEventList(name, year);
       if (metronFound.list) logger.info('events', `Generate: Metron list "${metronFound.list.name}" (${metronFound.list.id}, ${metronFound.list.attribution_source || metronFound.list.owner}), ${metronFound.items.length} issues`, { tried: metronFound.tried });

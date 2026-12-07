@@ -13,9 +13,9 @@
 //     them in page order).
 // What to do with the result (mark failed, leave wanted, try again) stays with each caller.
 module.exports.createSourceSearch = function createSourceSearch(deps) {
-  const missing = ['PROWLARR_API_KEY', 'PROWLARR_TIMEOUT_MS', 'PROWLARR_URL', 'SABNZBD_API_KEY', 'SABNZBD_URL', 'axios', 'buildIssueSearchQuery', 'dropWrongYear', 'fetchViaFlareSolverr', 'getSetting', 'logger', 'resolveDldsLink', 'retryPolicy', 'scoreResult', 'scrapeGcLinks', 'scrapeGcResults'].filter(k => deps[k] === undefined);
+  const missing = ['PROWLARR_TIMEOUT_MS', 'axios', 'buildIssueSearchQuery', 'dropWrongYear', 'fetchViaFlareSolverr', 'getSetting', 'logger', 'resolveDldsLink', 'retryPolicy', 'scoreResult', 'scrapeGcLinks', 'scrapeGcResults'].filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`createSourceSearch: missing ${missing.join(', ')}`);
-  const { PROWLARR_API_KEY, PROWLARR_TIMEOUT_MS, PROWLARR_URL, SABNZBD_API_KEY, SABNZBD_URL, axios, buildIssueSearchQuery, dropWrongYear, fetchViaFlareSolverr, getSetting, logger, resolveDldsLink, retryPolicy, scoreResult, scrapeGcLinks, scrapeGcResults } = deps;
+  const { PROWLARR_TIMEOUT_MS, axios, buildIssueSearchQuery, dropWrongYear, fetchViaFlareSolverr, getSetting, logger, resolveDldsLink, retryPolicy, scoreResult, scrapeGcLinks, scrapeGcResults } = deps;
 
   const THIRD_PARTY = /pixeldrain\.com|mediafire\.com|mega\.nz/i;
 
@@ -25,8 +25,8 @@ module.exports.createSourceSearch = function createSourceSearch(deps) {
     const blocked = retryPolicy.blocked(issue.id);
     const q   = buildIssueSearchQuery(issue, seriesName, seriesYear);
     const qGc = buildIssueSearchQuery(issue, seriesName, seriesYear, { gcStyle: true });
-    const prowlarrUrl = getSetting('prowlarr_url') || PROWLARR_URL;
-    const prowlarrKey = getSetting('prowlarr_api_key') || PROWLARR_API_KEY;
+    const prowlarrUrl = getSetting('prowlarr_url') || '';
+    const prowlarrKey = getSetting('prowlarr_api_key') || '';
     const [nzbResult, gcResult] = await Promise.allSettled([
       axios.get(`${prowlarrUrl}/api/v1/search`, {
         params: { query: q, type: 'search', limit: 50, categories: '7030' },
@@ -75,8 +75,8 @@ module.exports.createSourceSearch = function createSourceSearch(deps) {
 
   // Send an NZB to SABnzbd: { ok, nzo_id, error }. seriesType 'manga' uses the manga category (clientCategories.js).
   async function sendToSab(cand, seriesType = null) {
-    const sabUrl = getSetting('sabnzbd_url') || SABNZBD_URL;
-    const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+    const sabUrl = getSetting('sabnzbd_url') || '';
+    const sabKey = getSetting('sabnzbd_api_key') || '';
     const sabCat = require('./clientCategories').sabCategory(getSetting, seriesType);
     const r = await axios.get(`${sabUrl}/api`, {
       params: { apikey: sabKey, mode: 'addurl', name: cand.downloadUrl, nzbname: cand.title, cat: sabCat, output: 'json' },

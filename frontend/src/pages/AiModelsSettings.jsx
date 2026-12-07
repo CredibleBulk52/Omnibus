@@ -157,7 +157,6 @@ export default function AiModelsSettings({ compact = false, children }) {
                 <input className="form-input" type="password" autoComplete="off"
                   placeholder={p.keySet ? `${p.label.split(' ')[0]} key saved — type a new ${p.label.split(' ')[0]} key to change it` : KEY_HINT[p.id]}
                   value={draft.keys[p.id] ?? ''} onChange={e => change({ keys: { ...draft.keys, [p.id]: e.target.value } })} />
-                {p.fromEnv && <p className="form-hint">Using the key from the server environment until one is saved here.</p>}
                 {p.id === 'gemini' && <p className="form-hint">Gemini is used only for web lookups with Google Search: used by default for Web Search and Recap – Page Reader once its key is saved, and can be chosen for Recap – Summary Writer, Top Shelf – Category Check and Shelf Sorter. Its prices double on January 1, 2027. Searches are free up to 5,000 a month; turn on billing so Google does not use your content.</p>}
                 {p.id === 'openai' && <p className="form-hint">OpenAI models can run every task, including web search (Timeline) and Comic Book Guy's library tools. Compare them with Claude in Usage &amp; results below.</p>}
               </div>
@@ -177,7 +176,7 @@ export default function AiModelsSettings({ compact = false, children }) {
     <div className="ai-settings-refined">
       {error && <p role="alert" className="ai-error">{error}</p>}
       {notice && <p role="status" className="ai-warning">{notice}</p>}
-      <div className="ai-heading"><div><h3>Providers &amp; API keys</h3><p className="form-hint">{data.providers.map(p => `${p.label}: ${p.keySet || p.fromEnv ? 'key configured' : 'key missing'}`).join(' · ')}</p></div></div>
+      <div className="ai-heading"><div><h3>Providers &amp; API keys</h3><p className="form-hint">{data.providers.map(p => `${p.label}: ${p.keySet ? 'key configured' : 'key missing'}`).join(' · ')}</p></div></div>
       {providers}
       <div className="ai-save"><span role="status">{status('keys')}</span><button className="adm-btn adm-btn-primary" disabled={!!saving || !Object.values(draft.keys).some(v => v?.trim())} onClick={() => save('keys')}>{saving === 'keys' ? 'Saving…' : 'Save API keys'}</button></div>
       <details className="ai-disclosure"><summary><strong>Task models</strong><span>{pinnedCount} overrides · {Object.values(draft.trials).filter(t => t?.model).length} active trials</span></summary>

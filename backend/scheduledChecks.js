@@ -33,7 +33,7 @@ module.exports.createScheduledChecks = function createScheduledChecks(deps) {
     ORDER BY last_cv_check IS NOT NULL, last_cv_check ASC`).all();
     logger.info('cvpoller', `Checking ${activeSeries.length} active non-ended series`);
     // Metron is the second opinion on each series' status (seriesStatus.js); off without a token or after it refuses.
-    let metronOn = !!(getSetting('metron_api_token') || process.env.METRON_API_TOKEN);
+    let metronOn = !!(getSetting('metron_api_token'));
 
     for (let pi = 0; pi < activeSeries.length; pi++) {
       const series = activeSeries[pi];
@@ -219,7 +219,7 @@ module.exports.createScheduledChecks = function createScheduledChecks(deps) {
   let libraryMetronOn = true;
   async function libraryStatusLookup(comicid, { name, year } = {}) {
     let m = null;
-    if (libraryMetronOn && (getSetting('metron_api_token') || process.env.METRON_API_TOKEN)) {
+    if (libraryMetronOn && (getSetting('metron_api_token'))) {
       try { m = await metron.seriesStatus(comicid, { name, year }); }
       catch (e) {
         if (e.code === 'METRON_AUTH' || e.code === 'METRON_TOKEN_MISSING') libraryMetronOn = false;
@@ -328,7 +328,7 @@ module.exports.createScheduledChecks = function createScheduledChecks(deps) {
   let linkMetronOn = true;
   const metronSeriesCv = new Map();   // Metron series id → { id, name } (Comic Vine volume)
   async function metronVolumeOfIssue(cvIssueId) {
-    if (!linkMetronOn || !(getSetting('metron_api_token') || process.env.METRON_API_TOKEN)) return null;
+    if (!linkMetronOn || !(getSetting('metron_api_token'))) return null;
     try {
       const r = await metron.get('issue/', { cv_id: cvIssueId });
       const hit = (r && r.results || [])[0];
@@ -401,7 +401,7 @@ module.exports.createScheduledChecks = function createScheduledChecks(deps) {
     res.json({ ok: seriesLinkCheck.dismiss(req.params.id) });
   });
   // Either source is enough: Comic Vine, Metron, or both (an install may have only one key).
-  const metronToken = () => getSetting('metron_api_token') || process.env.METRON_API_TOKEN || '';
+  const metronToken = () => getSetting('metron_api_token') || '';
   const anyProvider = () => !!(getCVKey() || metronToken());
   cron.schedule('23 * * * *', () => {
     if (!anyProvider()) return;

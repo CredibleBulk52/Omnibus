@@ -164,7 +164,7 @@ test('GetComics routes are registered', () => {
 function search({ nzb = [], gc = [], links = [], resolve = {}, blocked = [], sab = { status: true, nzo_ids: ['nzo1'] } } = {}) {
   const calls = { sab: [] };
   const deps = {
-    logger, getSetting: () => null, PROWLARR_URL: 'http://prowlarr', PROWLARR_API_KEY: 'k', PROWLARR_TIMEOUT_MS: 1000, SABNZBD_URL: 'http://sab', SABNZBD_API_KEY: 'k',
+    logger, getSetting: k => ({ prowlarr_url: 'http://prowlarr', prowlarr_api_key: 'k', sabnzbd_url: 'http://sab', sabnzbd_api_key: 'k' })[k] ?? null, PROWLARR_TIMEOUT_MS: 1000,
     retryPolicy: { blocked: () => new Set(blocked) },
     buildIssueSearchQuery: (i, n, y, o) => (o?.gcStyle ? `${n} #${i.issue_number}` : `${n} ${i.issue_number} ${y}`),
     scoreResult: (title, name, num) => (title.includes(`#${num}`) || title.includes(` ${num} `) ? 30 : title.includes(name) ? 10 : 0),

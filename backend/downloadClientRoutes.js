@@ -4,13 +4,13 @@
 // SABnzbd history routes were removed: nothing called them, and /history/all was shadowed by /history/:nzo_id.
 const axios = require('axios');
 
-const NEEDS = ['app', 'db', 'FLARESOLVERR_URL', 'getSetting', 'logger', 'PROWLARR_API_KEY', 'PROWLARR_TIMEOUT_MS', 'PROWLARR_URL', 'qbtLogin', 'requireDownloadAccess', 'resolveQbtHash', 'SABNZBD_API_KEY', 'SABNZBD_URL'];
+const NEEDS = ['app', 'db', 'FLARESOLVERR_URL', 'getSetting', 'logger', 'PROWLARR_TIMEOUT_MS', 'qbtLogin', 'requireDownloadAccess', 'resolveQbtHash'];
 module.exports.NEEDS = NEEDS;
 
 module.exports.registerDownloadClientRoutes = function registerDownloadClientRoutes(deps) {
   const missing = NEEDS.filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`registerDownloadClientRoutes: missing ${missing.join(', ')}`);
-  const { app, db, FLARESOLVERR_URL, getSetting, logger, PROWLARR_API_KEY, PROWLARR_TIMEOUT_MS, PROWLARR_URL, qbtLogin, requireDownloadAccess, resolveQbtHash, SABNZBD_API_KEY, SABNZBD_URL } = deps;
+  const { app, db, FLARESOLVERR_URL, getSetting, logger, PROWLARR_TIMEOUT_MS, qbtLogin, requireDownloadAccess, resolveQbtHash } = deps;
   // ─── Prowlarr ─────────────────────────────────────────────────────
   // Search Prowlarr indexers — returns releases with protocol, title, size, indexer, downloadUrl, guid
   app.get('/api/prowlarr/search', requireDownloadAccess, async (req, res) => {
@@ -22,8 +22,8 @@ module.exports.registerDownloadClientRoutes = function registerDownloadClientRou
       // comics is patchy and our auto-grab heuristics aren't tuned for torrent
       // release naming. Pass ?protocol=any (or omit) to see everything.
       const protocolFilter = (req.query.protocol || 'any').toLowerCase();
-      const prowlarrUrl = getSetting('prowlarr_url') || PROWLARR_URL;
-      const prowlarrKey = getSetting('prowlarr_api_key') || PROWLARR_API_KEY;
+      const prowlarrUrl = getSetting('prowlarr_url') || '';
+      const prowlarrKey = getSetting('prowlarr_api_key') || '';
       const r = await axios.get(`${prowlarrUrl}/api/v1/search`, {
         params: { query: q, type: 'search', limit: 100, categories: '7030' },
         headers: { 'X-Api-Key': prowlarrKey },
@@ -54,8 +54,8 @@ module.exports.registerDownloadClientRoutes = function registerDownloadClientRou
   app.post('/api/sabnzbd/add', requireDownloadAccess, async (req, res) => {
     try {
       const { url, name, issueId } = req.body;
-      const sabUrl  = getSetting('sabnzbd_url')  || SABNZBD_URL;
-      const sabKey  = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+      const sabUrl  = getSetting('sabnzbd_url')  || '';
+      const sabKey  = getSetting('sabnzbd_api_key') || '';
       let seriesType = null;
       try { if (issueId != null) seriesType = db.prepare('SELECT s.series_type FROM monitored_issues i JOIN monitored_series s ON s.id = i.series_id WHERE i.id = ?').get(String(issueId))?.series_type || null; } catch { /* the comics category */ }
       const sabCat  = require('./downloads/clientCategories').sabCategory(getSetting, seriesType);

@@ -328,19 +328,14 @@ function log(level, category, message, data) {
 const COMICS_PATH = process.env.COMICS_PATH || '/comics';
 const PORT = process.env.PORT || 9810;
 const DB_PATH = process.env.DB_PATH || '/appdata/omnibus.db';
-const PROWLARR_URL = process.env.PROWLARR_URL || '';
-const PROWLARR_API_KEY = process.env.PROWLARR_API_KEY || '';
 // Prowlarr answers only after its slowest indexer; 15 s timed out on a working Prowlarr (2026-11-03).
 const PROWLARR_TIMEOUT_MS = 45000;
-const SABNZBD_URL = process.env.SABNZBD_URL || '';
-const SABNZBD_API_KEY = process.env.SABNZBD_API_KEY || '';
 // FlareSolverr's address (Settings › Connections, 2026-12-05; claude/NO_ENV_PLAN.md): read at each use, so a change needs
 // no restart. The modules take it as a string; this object becomes the current address wherever it is used as one
 // (`${FLARESOLVERR_URL}/v1`, FLARESOLVERR_URL + '/v1').
-const flareSolverrUrl = () => String(getSetting('flaresolverr_url') || process.env.FLARESOLVERR_URL || 'http://flaresolverr:8191').trim().replace(/\/+$/, '');
+const flareSolverrUrl = () => String(getSetting('flaresolverr_url') || 'http://flaresolverr:8191').trim().replace(/\/+$/, '');
 const FLARESOLVERR_URL = { toString: flareSolverrUrl, valueOf: flareSolverrUrl, [Symbol.toPrimitive]: flareSolverrUrl };
 const LOCG_BASE = 'https://leagueofcomicgeeks.com';   // League of Comic Geeks (moved up from the weekly release code, 2026-11-19)
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 
 // ─── Auth / OIDC constants ────────────────────────────────────────
 // Generic OIDC — works with Authentik, Keycloak, Authelia, Google, etc.
@@ -868,6 +863,16 @@ try {
     if (copied.length) logger.info('settings', `Copied ${copied.join(', ')} from .env into Settings`);
   }
 } catch (e) { logger.error('settings', 'Could not copy the .env keys into Settings', e.message); }
+// Since 2026-12 (claude/CLEANUP_2026_12.md) keys and service addresses are read from Settings only, not from .env: say so
+// when .env still has one that Settings does not use, so a key added to .env after the copy is not silently ignored.
+try {
+  const LEFT = { CV_API_KEY: 'cv_api_key', METRON_API_TOKEN: 'metron_api_token', ANTHROPIC_API_KEY: 'anthropic_api_key', OPENAI_API_KEY: 'openai_api_key',
+    GEMINI_API_KEY: 'gemini_api_key', PROWLARR_URL: 'prowlarr_url', PROWLARR_API_KEY: 'prowlarr_api_key', SABNZBD_URL: 'sabnzbd_url',
+    SABNZBD_API_KEY: 'sabnzbd_api_key', FLARESOLVERR_URL: 'flaresolverr_url' };
+  const unused = Object.entries(LEFT).filter(([envKey, key]) => String(process.env[envKey] || '').trim()
+    && !String(db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || '').trim()).map(([envKey]) => envKey);
+  if (unused.length) logger.warn('settings', `${unused.join(', ')} ${unused.length > 1 ? 'are' : 'is'} set in .env but not in Settings. Omnibus reads keys and service addresses from Settings only: enter ${unused.length > 1 ? 'them' : 'it'} in Settings › Connections or Settings › AI.`);
+} catch (e) { logger.error('settings', 'Could not check .env for unused keys', e.message); }
 // API keys and passwords are stored encrypted when OMNIBUS_SECRET is set (secrets.js, 2026-11-02).
 const secrets = require('./secrets').create({ logger });
 try { const n = secrets.sealStored(db); if (n) logger.info('secrets', `Encrypted ${n} stored API key(s)`); }
@@ -881,7 +886,7 @@ function getSetting(key) {
 }
 
 // ─── Runtime key/model helpers (DB value takes priority over env) ──
-function getCVKey()         { return getSetting('cv_api_key')                 || process.env.CV_API_KEY         || ''; }
+function getCVKey()         { return getSetting('cv_api_key')                 || ''; }
 
 // ─── Comic Vine gateway: cvGateway.js (shared core, step 0b, 2026-11-25) ───
 const { cvApiGet, cvCtx, cvCache, cvCacheKey, cvWindow, sleepMs, CV_CAP_BACKGROUND, CV_CAP_INTERACTIVE } = require('./cvGateway').createCvGateway({ app, axios, cron, db, logger, requireAdmin });
@@ -912,9 +917,9 @@ async function fetchCvIssue(issueId, { timeout = 15000 } = {}) {
   if (!results || Array.isArray(results)) return null; // CV returns [] for unknown ids
   return results;
 }
-function getAnthropicKey()  { return getSetting('anthropic_api_key')          || process.env.ANTHROPIC_API_KEY  || ''; }
-function getOpenAIKey()     { return getSetting('openai_api_key')             || process.env.OPENAI_API_KEY     || ''; }
-function getGeminiKey()     { return getSetting('gemini_api_key')             || process.env.GEMINI_API_KEY     || ''; }
+function getAnthropicKey()  { return getSetting('anthropic_api_key')          || ''; }
+function getOpenAIKey()     { return getSetting('openai_api_key')             || ''; }
+function getGeminiKey()     { return getSetting('gemini_api_key')             || ''; }
 // AI models: each task has its own recommended model, or the one chosen for it
 // (backend/ai/aiModels.js). All requests use the shared client.
 const aiModels = require('./ai/aiModels');
@@ -3969,7 +3974,6 @@ app.get('/api/folders/list', requireAdmin, (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 const SCRIPTS_PATH = path.join(__dirname, '../scripts');
 
 // ─── Comic Vine proxy ─────────────────────────────────────────────
@@ -4002,7 +4006,7 @@ app.get('/api/comicvine/search', async (req, res) => {
       notice: why === 'no-key' ? 'Results from Metron (no Comic Vine key set). Only series Metron has linked to Comic Vine are shown.'
         : "Comic Vine's search is at its limit, so these results come from Metron. Only series Metron has linked to Comic Vine are shown." });
   };
-  const metronOk = () => !!(getSetting('metron_api_token') || process.env.METRON_API_TOKEN);
+  const metronOk = () => !!(getSetting('metron_api_token'));
   if (!getCVKey()) {
     if (!metronOk()) return res.status(400).json({ error: 'Set a Comic Vine API key or a Metron token first (Settings → Connections)' });
     try { return await metronAnswer('no-key'); } catch (e) { return res.status(502).json({ error: `Metron search failed: ${e.message}` }); }
@@ -4695,7 +4699,7 @@ app.post('/api/series/:id/create-json', requireAdmin, async (req, res) => {
     if (!volumeId) return res.status(400).json({ error: 'volumeId required' });
     // With a Metron token the enricher answers from Metron when Comic Vine is at its limit, so only
     // a Comic Vine-only install is told to wait.
-    const busy = (getSetting('metron_api_token') || process.env.METRON_API_TOKEN) ? null : cvBusyUntil();
+    const busy = (getSetting('metron_api_token')) ? null : cvBusyUntil();
     if (busy) {
       const at = new Date(busy).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: process.env.TZ || 'UTC' });
       return res.status(429).json({ error: `Comic Vine's hourly limit is used up. Try again after ${at}.`, retryAt: busy });
@@ -5027,8 +5031,8 @@ const { detectSeriesType, invalidateDirectoryExistsCache, invalidateSeriesJsonCa
 
 
 // ─── Prowlarr, SABnzbd, qBittorrent and Nyaa: downloadClientRoutes.js (server.js split step 7A, 2026-11-19) ───
-require('./downloadClientRoutes').registerDownloadClientRoutes({ app, db, FLARESOLVERR_URL, getSetting, logger, PROWLARR_API_KEY, PROWLARR_TIMEOUT_MS, PROWLARR_URL,
-  qbtLogin, requireDownloadAccess, resolveQbtHash, SABNZBD_API_KEY, SABNZBD_URL });
+require('./downloadClientRoutes').registerDownloadClientRoutes({ app, db, FLARESOLVERR_URL, getSetting, logger, PROWLARR_TIMEOUT_MS,
+  qbtLogin, requireDownloadAccess, resolveQbtHash });
 
 
 // Manga torrent post-processor and its routes: postProcessing.js (2026-11-19).
@@ -5143,8 +5147,6 @@ const downloadWatcher = require('./downloadWatcher').createDownloadWatcher({
   pushDownloadUpdate,
   qbtLogin,
   runLibraryScan: (...a) => runLibraryScan(...a),
-  SABNZBD_API_KEY,
-  SABNZBD_URL,
   scanner,
 });
 const { ddlPostProcessing, runCompletionWatcher } = downloadWatcher;
@@ -5201,7 +5203,7 @@ const guidePages = require('./guidePages');
 const metronLib = require('./metron');
 const seriesStatusLib = require('./seriesStatus');
 // Metron reading lists (2026-10-21): the event generator's starting list when Metron has the event.
-const metron = metronLib.createMetron({ axios, getToken: () => getSetting('metron_api_token') || process.env.METRON_API_TOKEN || '', db, logger });
+const metron = metronLib.createMetron({ axios, getToken: () => getSetting('metron_api_token') || '', db, logger });
 // Timeline event generation: eventGenerator.js (moved 2026-11-10, server.js split).
 require('./eventGenerator').registerEventGenerator({
   ai,
@@ -5669,8 +5671,8 @@ app.get('/api/prowlarr/search-classified', requireDownloadAccess, async (req, re
   try {
     const { q } = req.query;
     const protocolFilter = (req.query.protocol || 'any').toLowerCase();
-    const prowlarrUrl = getSetting('prowlarr_url') || PROWLARR_URL;
-    const prowlarrKey = getSetting('prowlarr_api_key') || PROWLARR_API_KEY;
+    const prowlarrUrl = getSetting('prowlarr_url') || '';
+    const prowlarrKey = getSetting('prowlarr_api_key') || '';
 
     const r = await axios.get(`${prowlarrUrl}/api/v1/search`, {
       params: { query: q, type: 'search', limit: 100, categories: '7030' },
@@ -5732,7 +5734,7 @@ const { pixeldrainBehind, downloadPixeldrain, downloadMediaFire, downloadMega, s
 const metadataRuntimeCalls = { status: (...a) => metadataRuntime.status(...a), arrive: (...a) => metadataRuntime.arrive(...a) };
 let { postProcessPack } = require('./downloads/packs').createPacks({
   app, requireDownloadAccess, db, logger, axios, fs, path, getSetting, IN, DB_PATH,
-  SABNZBD_URL, SABNZBD_API_KEY, qbtLogin, resolveQbtHash, sniffDownload, execFileAsync,
+  qbtLogin, resolveQbtHash, sniffDownload, execFileAsync,
   metadataRuntime: metadataRuntimeCalls, filenameYear, issueYearsOf, sqlTime, CV_WAIT_REASON, schedulePostProcessScan,
   // Pack files not filed (2026-11-10): View and File as issue in Download Manager › Queue.
   requireAdmin, asArrival, coverThumb, filterImages, readArchiveMember, listArchiveFiles: (...a) => listArchiveFiles(...a),
@@ -5740,7 +5742,7 @@ let { postProcessPack } = require('./downloads/packs').createPacks({
 // One search for a single issue's next source, shared by the next-source retry,
 // auto-grab and the wanted scanner (2026-11-05).
 const sourceSearch = require('./downloads/sourceSearch').createSourceSearch({
-  axios, logger, getSetting, retryPolicy, PROWLARR_URL, PROWLARR_API_KEY, PROWLARR_TIMEOUT_MS, SABNZBD_URL, SABNZBD_API_KEY,
+  axios, logger, getSetting, retryPolicy, PROWLARR_TIMEOUT_MS,
   buildIssueSearchQuery, scoreResult, dropWrongYear, fetchViaFlareSolverr, scrapeGcResults, scrapeGcLinks, resolveDldsLink,
 });
 const issueDownloads = require('./downloads/issueDownloads').createIssueDownloads({
@@ -5760,7 +5762,6 @@ require('./downloads/getcomicsRoutes').registerGetComicsRoutes({
 });
 const { startAutoGrab, wantedScanState, FAILED_RETRY_MAX_WEEKS } = require('./downloads/wanted').createWanted({
   app, requireDownloadAccess, db, logger, cron, getSetting, retryPolicy, sourceSearch, runDdlDownload,
-  PROWLARR_URL, PROWLARR_API_KEY, SABNZBD_URL, SABNZBD_API_KEY,
   activeDownloads, pushDownloadUpdate, isCancelled, finalizeCancellation,
   activePackFor, annotateWaiting, runFillAutoRemove,
 });
@@ -6246,7 +6247,7 @@ const recaps = require('./recaps')({
 // Metron refuses the token; null when no token is set.
 let storeDateMetronOn = true;
 async function metronStoreDate(cvIssueId) {
-  if (!storeDateMetronOn || !(getSetting('metron_api_token') || process.env.METRON_API_TOKEN)) return null;
+  if (!storeDateMetronOn || !(getSetting('metron_api_token'))) return null;
   try { return await metron.storeDateOfCvIssue(cvIssueId); }
   catch (e) {
     if (e.code === 'METRON_AUTH' || e.code === 'METRON_TOKEN_MISSING') storeDateMetronOn = false;

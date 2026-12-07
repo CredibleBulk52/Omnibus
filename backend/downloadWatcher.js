@@ -5,13 +5,13 @@
 // series.json, and the library scan schedule. Moved unchanged, timers included.
 const axios = require('axios');
 
-const NEEDS = ['activeDownloads', 'asArrival', 'blacklistAndRetry', 'db', 'deriveStatusFromSeriesJson', 'getSetting', 'logger', 'metadataRuntime', 'postProcess', 'postProcessPack', 'pushDownloadUpdate', 'qbtLogin', 'runLibraryScan', 'SABNZBD_API_KEY', 'SABNZBD_URL', 'scanner'];
+const NEEDS = ['activeDownloads', 'asArrival', 'blacklistAndRetry', 'db', 'deriveStatusFromSeriesJson', 'getSetting', 'logger', 'metadataRuntime', 'postProcess', 'postProcessPack', 'pushDownloadUpdate', 'qbtLogin', 'runLibraryScan', 'scanner'];
 module.exports.NEEDS = NEEDS;
 
 module.exports.createDownloadWatcher = function createDownloadWatcher(deps) {
   const missing = NEEDS.filter(k => deps[k] === undefined);
   if (missing.length) throw new Error(`createDownloadWatcher: missing ${missing.join(', ')}`);
-  const { activeDownloads, asArrival, blacklistAndRetry, db, deriveStatusFromSeriesJson, getSetting, logger, metadataRuntime, postProcess, postProcessPack, pushDownloadUpdate, qbtLogin, runLibraryScan, SABNZBD_API_KEY, SABNZBD_URL, scanner } = deps;
+  const { activeDownloads, asArrival, blacklistAndRetry, db, deriveStatusFromSeriesJson, getSetting, logger, metadataRuntime, postProcess, postProcessPack, pushDownloadUpdate, qbtLogin, runLibraryScan, scanner } = deps;
   // ─── SABnzbd completion watcher ───────────────────────────────────
   // Two-phase loop every 60s:
   //   Phase 1 — check 'snatched' items against SABnzbd history
@@ -105,8 +105,8 @@ module.exports.createDownloadWatcher = function createDownloadWatcher(deps) {
 
         // ── SAB completion check ──
         if (sabSnatched.length) {
-          const sabUrl = getSetting('sabnzbd_url')     || SABNZBD_URL;
-          const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+          const sabUrl = getSetting('sabnzbd_url')     || '';
+          const sabKey = getSetting('sabnzbd_api_key') || '';
 
           const r = await axios.get(`${sabUrl}/api`, {
             params: { apikey: sabKey, mode: 'history', output: 'json', limit: 200 },
@@ -233,8 +233,8 @@ module.exports.createDownloadWatcher = function createDownloadWatcher(deps) {
           // Reuse already-fetched history if available, else fetch
           let packHistory = historySlots;
           if (!packHistory) {
-            const sabUrl = getSetting('sabnzbd_url')     || SABNZBD_URL;
-            const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+            const sabUrl = getSetting('sabnzbd_url')     || '';
+            const sabKey = getSetting('sabnzbd_api_key') || '';
             const pr = await axios.get(`${sabUrl}/api`, {
               params: { apikey: sabKey, mode: 'history', output: 'json', limit: 200 },
               timeout: 10000,
@@ -370,8 +370,8 @@ module.exports.createDownloadWatcher = function createDownloadWatcher(deps) {
     // ── SABnzbd queue polling ──────────────────────────────────────
     if (sabIssues.length) {
       try {
-        const sabUrl = getSetting('sabnzbd_url') || SABNZBD_URL;
-        const sabKey = getSetting('sabnzbd_api_key') || SABNZBD_API_KEY;
+        const sabUrl = getSetting('sabnzbd_url') || '';
+        const sabKey = getSetting('sabnzbd_api_key') || '';
         const r = await axios.get(`${sabUrl}/api`, {
           params: { apikey: sabKey, mode: 'queue', output: 'json' },
           timeout: 5000,
