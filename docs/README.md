@@ -4,7 +4,9 @@ Start with the [project README](../README.md). This index separates maintained g
 
 | Document | Purpose and status |
 | --- | --- |
+| [Configuration](CONFIGURATION.md) | Folders, the server secrets, single sign-on, reverse proxy and environment variables. |
 | [Development and checks](DEVELOPMENT.md) | Install commands, test suites, CI publishing gate and remaining release checks. |
+| [Specials shelves](SPECIALS_SHELVES.md) | How comic tie-ins and one-shots are shelved under their home series, reviewed and undone. |
 | [Backup and recovery](BACKUP.md) | Database backups, restore, deploys, logs and health checks for any install. |
 | [AI models](AI_MODELS.md) | Task routing and provider integration. Dated model comparisons, prices and results are historical observations; source code defines current behavior. |
 | [Metadata service](../backend/metadata/README.md) | Module boundaries, preservation rules, recovery constraints and verification limits. |

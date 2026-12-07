@@ -28,6 +28,10 @@ npm run build --prefix frontend
 - Archive tests need 7-Zip; set `OMNIBUS_TEST_7Z` to its executable when it is not named `7z` on PATH. CI installs p7zip, libarchive tools and unrar-free. Some format-specific checks may skip when a required tool is unavailable; inspect skips rather than treating them as full coverage.
 - The native production container includes its own archive tools. Linux container behavior, live providers, SSO/proxy cookies and existing user data still need appropriate smoke checks before deployment.
 
+## Books test checkout on Windows
+
+From the Books checkout, run `.\deploy-test.ps1` once to create `.env.test` and generate test-only secrets. Fill in the comics and audiobooks host folders, prepare the writable ebook copy in `.\_test-data\books-library`, then run `.\deploy-test.ps1` again. The first test database is seeded from a live backup. For downloader tests, set the completed-file host mounts in `.env.test` and configure the matching client paths, categories and shared credentials in **Settings › Connections**. Direct ebook sources are under **Ebook downloads**.
+
 ## CI and image publishing
 
 [checks.yml](../.github/workflows/checks.yml) runs on pull requests, manual dispatch and calls from other workflows. It installs locked dependencies, runs all three test commands and builds the frontend on Node 22/Linux.
