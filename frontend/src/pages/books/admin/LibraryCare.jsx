@@ -1127,6 +1127,30 @@ const VIEW_LINE = v =>
   ]
     .filter(Boolean)
     .join(' · ');
+// Shelves by labels (2026-12-07, tagging v2 step 2; backend/books/shelving.js): the library places each book on the
+// shelves its own genres and tags name; this lists the books where that differs from the classifier's answer (a label
+// changed since, by hand or by a lookup, or a book labelled but never classified).
+const shelfLine = list => (list || []).map(x => x.subject + (x.shelf ? ` › ${x.shelf}` : '')).join(' · ') || '—';
+function ShelvingCheck() {
+  const [d, setD] = useState(null), [error, setError] = useState('');
+  useEffect(() => { getJson('/api/admin/bookshelf/classify/shelving').then(setD, e => setError(e.message)); }, []);
+  if (error) return <p className="bka-error">{error}</p>;
+  if (!d) return <BkLoading />;
+  return <>
+    <p className="bka-hint">
+      Books stand on the shelves their own genres and tags name. {plural(d.same, 'book')} {d.same === 1 ? 'stands' : 'stand'} where the
+      classifier put {d.same === 1 ? 'it' : 'them'}{d.differ.length ? `; ${plural(d.differ.length, 'book')} ${d.differ.length === 1 ? 'differs' : 'differ'}:` : '.'}
+    </p>
+    {d.differ.length > 0 && <table className="bka-cls-table">
+      <thead><tr><th scope="col">Book</th><th scope="col">Classifier</th><th scope="col">By its labels (where it stands)</th></tr></thead>
+      <tbody>{d.differ.map(b => <tr key={b.id}>
+        <th scope="row"><Link to={`/books/book/${encodeURIComponent(b.id)}?tab=details`}>{b.title}</Link>{b.edited && <span className="bka-cls-conf">Changed by hand</span>}</th>
+        <td>{b.classifier ? shelfLine(b.classifier) : 'Not classified'}</td>
+        <td>{shelfLine(b.labels)}</td>
+      </tr>)}</tbody>
+    </table>}
+  </>;
+}
 // The books under one home (and those with it as their second), to check before the pages switch over.
 function HomeBooks({ home }) {
   const [rows, setRows] = useState(null), [error, setError] = useState('');
@@ -1579,6 +1603,8 @@ export function CatalogPanel() {
           )}
           {VIEW_LINE(s.views) && <p className="bka-hint">Second copies: {VIEW_LINE(s.views)}.</p>}
           {home && <HomeBooks home={home} />}
+          <h3 className="bka-sub">Shelves by labels</h3>
+          <ShelvingCheck />
         </>
       )}
 

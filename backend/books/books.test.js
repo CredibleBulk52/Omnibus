@@ -197,7 +197,9 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.ok(shelf.taxonomy.genres.some(g => g.name === 'Science Fiction' && g.kind === 'fiction'));
   assert.ok(shelf.taxonomy.tags.some(t => t.name === 'Space Opera' && t.genre === 'Science Fiction'));
   assert.ok(shelf.taxonomy.scheme.subjects.some(s => s.name === 'History' && s.shelves.includes('20th century')), 'the Omnibus scheme comes with the lists (2026-12-02)');
-  assert.ok(shelf.books.every(b => !b.cls), 'no book is classified yet: no places');
+  // No book is classified yet, but books labelled with the scheme's genres are shelved by them (2026-12-07, tagging v2 step 2).
+  const placed = shelf.books.filter(b => b.cls);
+  assert.ok(placed.length > 0 && placed.every(b => b.cls.shelves.length > 0 && b.cls.shelves.every(x => b.genres.some(g => g.toLowerCase() === x.subject.toLowerCase()))), 'shelved by their genres');
   // ?kind= scopes Authors and Series to a department: only Children of Memory and Project Hail Mary are fiction here.
   assert.deepEqual((await get('/api/bookshelf/authors?kind=fiction')).body.authors.map(a => [a.name, a.books]), [['Adrian Tchaikovsky', 1], ['Andy Weir', 1]]);
   assert.deepEqual((await get('/api/bookshelf/series?kind=fiction')).body.series.map(s => [s.name, s.books]), [['Children of Time', 1]], 'Outlander has no fiction books here');

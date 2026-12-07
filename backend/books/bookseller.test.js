@@ -187,12 +187,11 @@ test('in the reader: the page line with the place and a selected passage; the st
 test('the library by kind: genre, period, place and words; books like a library book; first answers get a catchphrase', () => {
   const { B, db } = setup();
   db.exec(`CREATE TABLE IF NOT EXISTS book_class (book_id TEXT PRIMARY KEY, kind TEXT, home TEXT, shelf TEXT, second TEXT, second_shelf TEXT, tags TEXT DEFAULT '[]', period TEXT, form TEXT, audience TEXT,
-      main_place TEXT, second_place TEXT, regions TEXT DEFAULT '[]', source TEXT, answer_id INTEGER, run_id TEXT, confidence TEXT, updated_at TEXT, shelves TEXT DEFAULT '[]');
+      main_place TEXT, second_place TEXT, regions TEXT DEFAULT '[]', source TEXT, answer_id INTEGER, run_id TEXT, confidence TEXT, updated_at TEXT);
     INSERT INTO books (id, title, sort_title, first_published, description, genres) VALUES ('ic', 'I, Claudius', 'i claudius', 1934, 'Claudius survives the intrigues of Augustus and Tiberius in imperial Rome.', '["Historical Fiction"]'),
       ('fm', 'The First Man in Rome', 'first man in rome', 1990, 'Marius and Sulla in Republican Rome.', '["Historical Fiction"]'), ('wh', 'Wolf Hall', 'wolf hall', 2009, 'Thomas Cromwell.', '["Historical Fiction"]');
     INSERT INTO book_class (book_id, kind, home, tags, period, source) VALUES ('ic', 'fiction', 'Historical Fiction', '["Classics"]', 'Ancient', 'classifier'), ('fm', 'fiction', 'Historical Fiction', '["War"]', 'Ancient', 'classifier'),
-      ('wh', 'fiction', 'Historical Fiction', '[]', 'Early modern', 'classifier'), ('d1', 'fiction', 'Science Fiction', '[]', NULL, 'classifier');
-    UPDATE book_class SET shelves = json_array(json_object('subject', home, 'shelf', NULL));`);
+      ('wh', 'fiction', 'Historical Fiction', '[]', 'Early modern', 'classifier'), ('d1', 'fiction', 'Science Fiction', '[]', NULL, 'classifier');`);
   const { createBookseller } = require('./bookseller');
   const B2 = createBookseller({ db, getSetting: () => null, logger: null, ai: {}, modelFor: () => 'm', dataDir: os.tmpdir() });
   const st = { userId: 'ann', picks: new Map() };

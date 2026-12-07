@@ -63,4 +63,5 @@
 .bks-shelving-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 6px; }
 .bks-shelving-form label { display: grid; gap: 3px; font-size: .85rem; color: var(--bk-soft); }
 .bks-shelving-form select { min-height: 34px; }
+.bks-shelving-pick { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; flex-basis: 100%; }
 

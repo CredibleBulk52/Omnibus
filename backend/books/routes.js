@@ -17,6 +17,7 @@ const G = require('./genres');
 const SER = require('./series');
 const { createDetailShelves } = require('./detailShelves');
 const R = require('./shelfRules');
+const { shelve } = require('./shelving');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -199,14 +200,14 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     // meta=1: the genre and tag lists, so a department shows its own genres and a genre its subgenres.
     const meta = req.query.meta ? (() => { const T = G.taxonomy(); return {
       genres: T.genres.map(g => ({ name: g.name, kind: g.kind })), tags: T.tags.map(t => ({ name: t.name, genre: t.genre || null, kind: t.kind || null })) }; })() : undefined;
-    // Each book's places (book_class): every shelf it stands on, with no home among them (2026-12-07, tagging v2 step 1;
-    // claude/BOOKS_TAGGING_V2.md), Regional Studies and its audience, for the Fiction and Non-fiction Libraries; and
-    // the scheme, so the pages keep its order.
+    // Each book's places: every shelf it stands on, with no home among them, by code from its own genres and tags
+    // (2026-12-07, tagging v2 step 2; shelving.js, claude/BOOKS_TAGGING_V2.md), Regional Studies and its audience, for
+    // the Fiction and Non-fiction Libraries; and the scheme, so the pages keep its order.
     if (meta) {
-      const rows = new Map(db.prepare('SELECT book_id, subjects, shelves, periods, regions, audience FROM book_class').all().map(r => [r.book_id, r]));
+      const byId = new Map(rows.map(r => [r.id, r]));
       for (const c of out) {
-        const r = rows.get(c.id);
-        if (r) c.cls = { subjects: json(r.subjects), shelves: json(r.shelves), periods: json(r.periods), regions: json(r.regions), audience: r.audience || null };
+        const r = byId.get(c.id), placed = r ? shelve({ kind: shelfKind(r), genres: r.genres, tags: r.tags }) : null;
+        if (placed?.shelves.length) c.cls = { ...placed, audience: r.audience || null };
       }
       meta.scheme = classifier.schemeFor();
     }

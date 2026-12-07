@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const G = require('./genres');
 const P = require('./callNumbers');
 const ET = require('./extraTags');
+const SH = require('./shelving');
 
 const TASK = 'book_classifier';       // its own model setting (Settings › AI, user 2026-12-02: Sonnet; the enricher stays on Haiku)
 const VERSION = 6;   // 3 (2026-12-01): the revised scheme (scheme.js): standard subjects, an earned second subject or genre, Regional Studies
@@ -193,7 +194,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   const addedList = () => G.readAdded(settingOf);
   const dismissedSet = () => { try { return new Set(JSON.parse(settingOf(DISMISSED) || '[]').map(t => String(t).toLowerCase())); } catch { return new Set(); } };
   S.setAdded(addedList());
-  const book = id => db.prepare('SELECT id, title, subtitle, kind, genres, tags, description, first_published, year, publisher, line, isbn, pages, locked, field_sources FROM books WHERE id = ?').get(id);
+  const book = id => db.prepare('SELECT id, title, subtitle, kind, genres, tags, audience, description, first_published, year, publisher, line, isbn, pages, locked, field_sources FROM books WHERE id = ?').get(id);
   // Fiction or non-fiction decided by an admin (an edit, a lock, or a placement on the book page): the classifier keeps it
   // (2026-12-05; user: Three Early Modern Utopias is non-fiction, the AI kept answering Literary Fiction).
   const kindDecided = b => !!b && (b.kind === 'fiction' || b.kind === 'nonfiction') && (parse(b.locked, []).includes('kind') || parse(b.field_sources, {}).kind === 'edit');
@@ -365,12 +366,17 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return { subjects: [...new Set(shelves.map(x => x.subject))], shelves, periods };
   }
   const putLists = db.prepare('UPDATE book_class SET subjects = ?, shelves = ?, periods = ? WHERE book_id = ?');
-  function syncRow(id) {
+  // shelves: the row's own list when it has more than home and second can hold (an admin's choice of three, step 2).
+  function syncRow(id, shelves = null) {
     const r = classOf(id);
-    if (r) { const l = listsOf(r); putLists.run(JSON.stringify(l.subjects), JSON.stringify(l.shelves), JSON.stringify(l.periods), id); }
+    if (r) {
+      const l = listsOf(r), own = Array.isArray(shelves) && shelves.length ? shelves : null;
+      const list = own || l.shelves, periods = own ? own.filter(x => x.subject === 'History' && S.PERIODS.includes(x.shelf)).map(x => x.shelf) : l.periods;
+      putLists.run(JSON.stringify([...new Set(list.map(x => x.subject))]), JSON.stringify(list), JSON.stringify(r.kind === 'fiction' ? l.periods : periods), id);
+    }
     ET.carryOver(db, id, r);
   }
-  const putRow = (...values) => { putClass.run(...values); syncRow(values[0]); };
+  const putRow = (values, shelves = null) => { putClass.run(...values); syncRow(values[0], shelves); };
   const dropRow = id => { db.prepare('DELETE FROM book_class WHERE book_id = ?').run(id); ET.carryOver(db, id, null); };
   // Once for a library classified before: every row's lists and its carried-over terms.
   db.transaction(() => { for (const r of db.prepare(`SELECT book_id FROM book_class${freshExtras ? '' : " WHERE shelves = '[]'"}`).all()) syncRow(r.book_id); })();
@@ -401,7 +407,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
         // An admin's choice stays, unless the admin asked to classify the book again (override).
         if (handLocked(id) || (was?.source === 'admin' && !override?.has?.(id)) || !book(id)) { skipped++; continue; }
         db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before, book_before) VALUES (?, ?, ?, ?)').run(runId, id, was ? JSON.stringify(was) : null, JSON.stringify(labelsOf(id)));
-        putRow(...rowOf(id, answer, proposal, { answerId, runId }));
+        putRow(rowOf(id, answer, proposal, { answerId, runId }));
         // An admin's Apply settles fiction or non-fiction; a book with no kind yet (a new import) takes the classifier's.
         const filed = book(id).kind, kindLocked = parse(db.prepare('SELECT locked FROM books WHERE id = ?').get(id)?.locked, []).includes('kind');
         if (!kindLocked && filed !== answer.kind && (setKind || !['fiction', 'nonfiction'].includes(filed))) db.prepare('UPDATE books SET kind = ? WHERE id = ?').run(answer.kind, id);
@@ -421,9 +427,12 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   function labelsFrom(c) {
     const T = G.taxonomy(), onList = n => T.tagOf.get(String(n).toLowerCase())?.name;
     const placeTags = p => { if (!p) return []; const r = S.regionOf(p); return r && r !== p ? [p, r] : [p]; };
+    // Every shelf of the row (step 2: up to three), else home and second.
+    const shelves = parse(c.shelves, []).filter(x => x?.subject);
+    const all = shelves.length ? shelves : [{ subject: c.home, shelf: c.shelf }, { subject: c.second, shelf: c.second_shelf }].filter(x => x.subject);
     const raw = c.kind === 'fiction' ? [...parse(c.tags, []), c.form, c.period]
-      : [c.shelf, c.second_shelf, ...parse(c.tags, []), ...placeTags(c.main_place), ...placeTags(c.second_place)];
-    return { genres: [...new Set([c.home, c.second].filter(Boolean))], tags: [...new Set(raw.filter(Boolean).map(onList).filter(Boolean))] };
+      : [...all.map(x => x.shelf), ...parse(c.tags, []), ...placeTags(c.main_place), ...placeTags(c.second_place)];
+    return { genres: [...new Set(all.map(x => x.subject))], tags: [...new Set(raw.filter(Boolean).map(onList).filter(Boolean))] };
   }
   function projectBook(id) {
     const c = classOf(id), b = db.prepare('SELECT locked, field_sources FROM books WHERE id = ?').get(id);
@@ -465,40 +474,45 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     logger?.info?.('books-classifier', 'Cutover: classified books take their labels', { books: n });
     return n;
   }
-  // ── An admin's choice on the book page: home, shelf, second; kept until sent back to the classifier ──
+  // ── An admin's choice on the book page: up to three shelves (2026-12-07, tagging v2 step 2; before, home and second);
+  // kept until sent back to the classifier ──
   function schemeFor() {
-    return { fiction: S.FICTION.map(g => g[0]), subjects: S.SUBJECTS.map(([name, , shelves]) => ({ name, shelves })), regions: S.places().regions };
+    return { fiction: S.FICTION.map(g => g[0]), subjects: S.SUBJECTS.map(([name, , shelves]) => ({ name, shelves })), regions: S.places().regions, maxShelves: SH.MAX_SHELVES };
   }
   // kind (2026-12-05; user: Three Utopias belongs in Philosophy, the classifier keeps making it Literary Fiction): an
   // admin may move a book between fiction and non-fiction here; the book's kind follows and is kept as an edit.
-  function setByAdmin(id, { home, shelf = null, second = null, secondShelf = null, kind: asked = null } = {}) {
+  // shelves: [{ subject, shelf }] (a genre's shelf is null); home, shelf, second and secondShelf are still read.
+  function setByAdmin(id, { shelves: asked = null, home = null, shelf = null, second = null, secondShelf = null, kind: askedKind = null } = {}) {
     const b = book(id);
     if (!b) throw Object.assign(new Error('Book not found'), { status: 404 });
-    const kind = asked === 'fiction' || asked === 'nonfiction' ? asked : b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : null;
+    const kind = askedKind === 'fiction' || askedKind === 'nonfiction' ? askedKind : b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : null;
     if (!kind) throw Object.assign(new Error('Say first whether the book is fiction or non-fiction'), { status: 400 });
     const fail = m => Object.assign(new Error(m), { status: 400 });
+    const wanted = Array.isArray(asked) ? asked : [{ subject: home, shelf }, ...(second ? [{ subject: second, shelf: secondShelf }] : [])];
+    if (wanted.length > SH.MAX_SHELVES) throw fail(`At most ${SH.MAX_SHELVES} shelves`);
+    const shelves = [];
+    for (const w of wanted) {
+      if (kind === 'fiction') {
+        const g = S.fiction(w?.subject)?.[0];
+        if (!g) throw fail('Choose a fiction genre');
+        if (!shelves.some(x => x.subject === g)) shelves.push({ subject: g, shelf: null });
+        continue;
+      }
+      const sb = S.subject(w?.subject);
+      if (!sb) throw fail('Choose a subject');
+      const sh = sb[2].length ? S.named(sb[2], w.shelf) : null;
+      if (sb[2].length && !sh) throw fail(`Choose a shelf in ${sb[0]}`);
+      if (shelves.some(x => x.subject === sb[0] && x.shelf === sh)) throw fail(`Each shelf once: choose another shelf of ${sb[0]}, or another subject`);
+      shelves.push({ subject: sb[0], shelf: sh });
+    }
+    if (!shelves.length) throw fail(kind === 'fiction' ? 'Choose a fiction genre' : 'Choose a subject');
+    if (kind === 'fiction' && shelves.some(x => shelves.some(y => S.neverPair(x.subject, y.subject)))) throw fail('Science Fiction and Fantasy are never paired: tag the book Science Fantasy instead');
     let row = classOf(id);
     // A row of the other kind (the book was moved between fiction and non-fiction) keeps none of its descriptors.
     if (row && row.kind !== kind) row = { ...row, tags: '[]', regions: '[]', main_place: null, second_place: null, period: null, form: null };
-    if (kind === 'fiction') {
-      const h = S.fiction(home)?.[0], s2 = second ? S.fiction(second)?.[0] : null;
-      if (!h) throw fail('Choose a fiction genre');
-      if (second && !s2) throw fail('Choose a fiction genre for the second');
-      if (s2 && S.neverPair(h, s2)) throw fail('Science Fiction and Fantasy are never paired: tag the book Science Fantasy instead');
-      row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: h, shelf: null, second: s2 && s2 !== h ? s2 : null, second_shelf: null };
-    } else {
-      const sb = S.subject(home), sb2 = second ? S.subject(second) : null;
-      if (!sb) throw fail('Choose a subject');
-      if (second && !sb2) throw fail('Choose a subject for the second');
-      const shelfIn = (x, v) => (x[2].length ? S.named(x[2], v) : null);
-      if (sb[2].length && !shelfIn(sb, shelf)) throw fail(`Choose a shelf in ${sb[0]}`);
-      // The second: another subject, or another shelf of the same subject (2026-12-02).
-      const sh = shelfIn(sb, shelf), sh2 = sb2 ? shelfIn(sb2, secondShelf) : null;
-      const other = sb2 && (sb2[0] !== sb[0] || (sh2 && sh2 !== sh));
-      if (sb2 && sb2[0] === sb[0] && !other) throw fail(`Choose another shelf of ${sb[0]} for the second, or another subject`);
-      row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: sb[0], shelf: sh, second: other ? sb2[0] : null, second_shelf: other ? sh2 : null };
-    }
-    putRow(...COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'admin' : row[c] ?? null)));
+    row = { ...(row || { tags: '[]', regions: '[]', audience: b.audience || 'adult' }), kind, home: shelves[0].subject, shelf: shelves[0].shelf,
+      second: shelves[1]?.subject || null, second_shelf: shelves[1]?.shelf || null };
+    putRow(COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'admin' : row[c] ?? null)), shelves);
     // The admin's placement settles fiction or non-fiction too, so classifying again keeps it.
     const src = parse(db.prepare('SELECT field_sources FROM books WHERE id = ?').get(id)?.field_sources, {});
     if (kind !== b.kind || src.kind !== 'edit') {
@@ -506,7 +520,33 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       db.prepare("UPDATE books SET kind = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?").run(kind, JSON.stringify(src), id);
     }
     projectBook(id);
+    // Labels changed by hand stay locked, but the shelves are the admin's choice now: in them the scheme's subjects
+    // (or genres) and shelves give way to the chosen ones; every other label stays.
+    const locked = new Set(parse(b.locked, []));
+    if (locked.has('genres') || locked.has('tags')) {
+      const inScheme = g => (kind === 'fiction' ? S.fiction(g) : S.subject(g)), shelfName = t => S.SUBJECTS.some(x => S.named(x[2], t));
+      const now = db.prepare('SELECT genres, tags FROM books WHERE id = ?').get(id), set = {};
+      if (locked.has('genres')) set.genres = JSON.stringify([...new Set([...shelves.map(x => x.subject), ...parse(now.genres, []).filter(g => !inScheme(g))])]);
+      if (locked.has('tags') && kind === 'nonfiction') set.tags = JSON.stringify([...new Set([...shelves.map(x => x.shelf).filter(Boolean), ...parse(now.tags, []).filter(t => !shelfName(t))])]);
+      const cols = Object.keys(set);
+      if (cols.length) db.prepare(`UPDATE books SET ${cols.map(c => `${c} = @${c}`).join(', ')}, updated_at = datetime('now') WHERE id = @id`).run({ ...set, id });
+    }
     return viewOf(id);
+  }
+  // ── Step 2's check (2026-12-07): each book's shelves by code from its labels against the classifier's lists. A
+  // difference is a label changed since (by hand or by a lookup), or a book labelled from the scheme but not classified. ──
+  function shelvingCheck() {
+    const rows = db.prepare(`SELECT b.id, b.title, b.kind, b.genres, b.tags, b.locked, c.shelves AS cls FROM books b
+      LEFT JOIN book_class c ON c.book_id = b.id ORDER BY b.sort_title`).all();
+    let same = 0;
+    const differ = [];
+    for (const r of rows) {
+      const code = SH.shelve(r).shelves, cls = parse(r.cls, []);
+      if (!r.cls && !code.length) continue;
+      if (r.cls && SH.sameShelves(code, cls)) { same++; continue; }
+      differ.push({ id: r.id, title: r.title, kind: r.kind, classifier: r.cls ? cls : null, labels: code, edited: parse(r.locked, []).some(f => f === 'genres' || f === 'tags') });
+    }
+    return { books: rows.length, same, differ };
   }
   // Back to the classifier's last answer (or unclassified when there was none).
   function clearAdmin(id) {
@@ -514,16 +554,22 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     if (!row || row.source !== 'admin') return viewOf(id);
     const a = row.answer_id ? db.prepare('SELECT * FROM book_classify_answers WHERE id = ?').get(row.answer_id) : null;
     const answer = parse(a?.answer, null), proposal = parse(a?.proposal, null);
-    if (answer && proposal?.home) { putRow(...rowOf(id, answer, proposal, { answerId: a.id, runId: row.run_id })); projectBook(id); }
+    if (answer && proposal?.home) { putRow(rowOf(id, answer, proposal, { answerId: a.id, runId: row.run_id })); projectBook(id); }
     else dropRow(id);
     return viewOf(id);
   }
   // How the book page shows a book's place.
+  // Its shelves come from the book's own genres and tags by code (step 2, shelving.js), as the library pages place it;
+  // a book never classified but labelled from the scheme is shelved too (source 'tags').
   function viewOf(id) {
-    const c = classOf(id);
-    if (!c) return null;
-    return { kind: c.kind, home: c.home, shelf: c.shelf, second: c.second, secondShelf: c.second_shelf, shelves: parse(c.shelves, []), subjects: parse(c.subjects, []),
-      regions: parse(c.regions, []), places: [c.main_place, c.second_place].filter(Boolean),
+    const c = classOf(id), b = book(id);
+    const placed = b ? SH.shelve({ kind: b.kind || c?.kind, genres: b.genres, tags: b.tags }) : null;
+    if (!c && !placed?.shelves.length) return null;
+    if (!c) return { kind: b.kind, shelves: placed.shelves, subjects: placed.subjects, regions: placed.regions, places: [], audience: b.audience || null, source: 'tags',
+      view: S.AUDIENCE_VIEWS[b.audience] || null };
+    return { kind: c.kind, home: c.home, shelf: c.shelf, second: c.second, secondShelf: c.second_shelf, shelves: placed?.shelves.length ? placed.shelves : parse(c.shelves, []),
+      subjects: placed?.shelves.length ? placed.subjects : parse(c.subjects, []), classified: parse(c.shelves, []),
+      regions: placed?.shelves.length ? placed.regions : parse(c.regions, []), places: [c.main_place, c.second_place].filter(Boolean),
       audience: c.audience, period: c.period, form: c.form, source: c.source, confidence: c.confidence, view: S.AUDIENCE_VIEWS[c.audience] || null };
   }
   function undoRun(runId) {
@@ -536,7 +582,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       for (const u of db.prepare('SELECT * FROM book_class_undo WHERE run_id = ?').all(runId)) {
         const now = classOf(u.book_id);
         if (now && now.run_id !== runId) { kept++; continue; }   // changed again since: left as it is
-        if (u.before) { const b = parse(u.before, {}); putRow(...COLS.map(c => b[c] ?? null)); projectBook(u.book_id); }
+        if (u.before) { const b = parse(u.before, {}); putRow(COLS.map(c => b[c] ?? null), parse(b.shelves, null)); projectBook(u.book_id); }
         else {
           dropRow(u.book_id);
           const was = parse(u.book_before, null);   // the book's labels as they were before the run
@@ -712,7 +758,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     db.transaction(() => {
       db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before, book_before) VALUES (?, ?, NULL, ?)').run(runId, id, JSON.stringify(labelsOf(id)));
       if (!['fiction', 'nonfiction'].includes(b.kind)) db.prepare("UPDATE books SET kind = 'fiction' WHERE id = ?").run(id);
-      putRow(...COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'classifier' : c === 'run_id' ? runId : c === 'form' ? formOf(id) : mate[c] ?? null)));
+      putRow(COLS.map(c => (c === 'book_id' ? id : c === 'source' ? 'classifier' : c === 'run_id' ? runId : c === 'form' ? formOf(id) : mate[c] ?? null)), parse(mate.shelves, null));
       projectBook(id);
     })();
     return true;
@@ -870,6 +916,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     classifyItemsAgain,
     clearAdmin,
     viewOf,
+    shelvingCheck,
     schemeFor,
     cutoverOnce,
     runImports,
@@ -900,6 +947,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
       auto: (() => { try { return db.prepare("SELECT value FROM settings WHERE key = 'books_auto_classify'").get()?.value !== '0'; } catch { return true; } })() };
   }));
   app.get('/api/admin/bookshelf/classify/home', requireAdmin, send(req => ({ books: C.booksUnder(String(req.query.home || '')) })));
+  app.get('/api/admin/bookshelf/classify/shelving', requireAdmin, send(() => C.shelvingCheck()));
   app.post('/api/admin/bookshelf/classify/backlog', requireAdmin, send(req => ({ job: C.runBacklog({ userId: user(req) }) })));
   app.post('/api/admin/bookshelf/classify/stop', requireAdmin, send(() => ({ job: C.stop() })));
   app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));

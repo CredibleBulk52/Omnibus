@@ -208,7 +208,8 @@ test('the cutover (step 2): a row becomes the book\'s genres, tags and audience;
   K.undoRun(run.id);
   ie = labels('ie');
   assert.deepEqual([ie.genres, ie.tags, ie.src.genres], [['History', 'Society & Culture'], ['Judaism'], 'openlibrary']);
-  assert.equal(K.viewOf('ie'), null);
+  // Not classified, but its labels name a subject of the scheme: shelved by them (tagging v2 step 2).
+  assert.deepEqual([K.viewOf('ie').source, K.viewOf('ie').shelves], ['tags', [{ subject: 'History', shelf: null }]]);
   // The cutover writes every row's labels once.
   db.prepare("UPDATE books SET genres = '[]' WHERE id = 'ou'").run();
   assert.equal(K.cutoverOnce(), null, 'done when the classifier started');
@@ -463,4 +464,38 @@ test('tagging v2 step 1 (2026-12-07): every row lists all its shelves with no ho
   // Starting again fills in nothing twice.
   C.createClassifier({ db, ai: null });
   assert.deepEqual(terms('ol'), ['Love Story:scheme', 'Time Travel:scheme']);
+});
+
+test('tagging v2 step 2 (2026-12-07): an admin places a book on up to three shelves; the labels carry them and code shelves by the labels; the check lists books whose labels differ', () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, locked, description, first_published, pages) VALUES
+      ('aj', 'Between Allah & Jesus', 'between allah', 'nonfiction', '[]', '[]', '[]', 'Jesus in the Qur''an and the Gospels.', '2010', 200),
+      ('ct', 'Children of Time', 'children of time', 'fiction', '["Science Fiction"]', '[]', '[]', 'Spiders.', '2015', 600);`);
+  const K = C.createClassifier({ db, ai: null });
+  const pr = shelf => ({ subject: 'Philosophy and Religion', shelf });
+  assert.throws(() => K.setByAdmin('aj', { kind: 'nonfiction', shelves: [pr('Islam'), pr('Christianity'), pr('Judaism'), pr('Ethics')] }), /At most 3/);
+  assert.throws(() => K.setByAdmin('aj', { kind: 'nonfiction', shelves: [pr('Islam'), pr('Islam')] }), /another shelf/);
+  let v = K.setByAdmin('aj', { kind: 'nonfiction', shelves: [pr('Comparative Religion'), pr('Islam'), pr('Christianity')] });
+  assert.deepEqual(v.shelves, [pr('Comparative Religion'), pr('Islam'), pr('Christianity')]);
+  assert.deepEqual([v.home, v.shelf, v.secondShelf, v.source], ['Philosophy and Religion', 'Comparative Religion', 'Islam', 'admin']);
+  const b = db.prepare("SELECT genres, tags FROM books WHERE id = 'aj'").get();
+  assert.deepEqual([JSON.parse(b.genres), JSON.parse(b.tags)], [['Philosophy and Religion'], ['Comparative Religion', 'Islam', 'Christianity']], 'all three shelves are labels');
+  assert.deepEqual(JSON.parse(K.classOf('aj').shelves).length, 3);
+  // A book never classified, labelled with a genre of the scheme, is shelved by its labels.
+  assert.deepEqual([K.viewOf('ct').source, K.viewOf('ct').shelves], ['tags', [{ subject: 'Science Fiction', shelf: null }]]);
+  // The check: the same for aj; ct is labelled but not classified; a label changed by hand differs.
+  let check = K.shelvingCheck();
+  assert.deepEqual([check.same, check.differ.map(d => [d.id, d.classifier])], [1, [['ct', null]]]);
+  db.prepare(`UPDATE books SET tags = '["Islam"]', locked = '["tags"]' WHERE id = 'aj'`).run();
+  check = K.shelvingCheck();
+  assert.deepEqual(check.differ.find(d => d.id === 'aj'), { id: 'aj', title: 'Between Allah & Jesus', kind: 'nonfiction', classifier: [pr('Comparative Religion'), pr('Islam'), pr('Christianity')], labels: [pr('Islam')], edited: true });
+  assert.deepEqual(K.viewOf('aj').shelves, [pr('Islam')], 'the book page follows the labels');
+  // The old form (home and second) still works; labels locked by hand take the admin's shelves and keep the rest.
+  db.prepare(`UPDATE books SET tags = '["Islam","Interfaith"]' WHERE id = 'aj'`).run();
+  v = K.setByAdmin('aj', { home: 'Philosophy and Religion', shelf: 'Ethics', second: 'Philosophy and Religion', secondShelf: 'Christianity' });
+  assert.deepEqual(JSON.parse(K.classOf('aj').shelves), [pr('Ethics'), pr('Christianity')]);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'aj'").get().tags), ['Ethics', 'Christianity', 'Interfaith']);
+  assert.deepEqual(v.shelves, [pr('Ethics'), pr('Christianity')]);
 });

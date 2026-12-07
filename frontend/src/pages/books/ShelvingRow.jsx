@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson } from './booksApi';
 
-// Where a book stands (2026-12-02; backend/books/classifier.js, book_class): every genre, or subject and shelf, it is
-// placed on, with no home among them (2026-12-07, claude/BOOKS_TAGGING_V2.md); Regional Studies; the young readers'
-// views. Admins change its two shelves here; their choice stays until they send the book back to the classifier.
+// Where a book stands (2026-12-02; backend/books/classifier.js): every genre, or subject and shelf, its own labels
+// name, with no home among them (2026-12-07, tagging v2; backend/books/shelving.js); Regional Studies; the young
+// readers' views. Admins choose up to three shelves here; their choice stays until they send the book back to the
+// classifier.
 const send = (url, method, body) => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-const WHY = { classifier: 'by the classifier', admin: 'chosen by an admin' };
+const WHY = { classifier: 'by the classifier', admin: 'chosen by an admin', tags: 'by its labels (not classified)' };
 const dept = kind => (kind === 'fiction' ? { path: '/books/fiction', name: 'Fiction', key: 'genre' } : { path: '/books/nonfiction', name: 'Non-fiction', key: 'section' });
 function SpotLink({ kind, home, shelf }) {
   const d = dept(kind), q = new URLSearchParams({ [d.key]: home, ...(shelf ? { shelf } : {}) });
@@ -28,12 +29,14 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
     try {
       const s = scheme || await getJson('/api/admin/bookshelf/classify/scheme'); setScheme(s);
       const k = home?.kind || kind || 'nonfiction', first = k === 'fiction' ? s.fiction[0] : s.subjects[0].name;
-      setDraft({ kind: k, home: home?.home || first, shelf: home?.shelf || '', second: home?.second || '', secondShelf: home?.secondShelf || '' });
+      const mine = (home?.kind === k ? home.shelves || [] : []).map(x => ({ subject: x.subject, shelf: x.shelf || '' }));
+      setDraft({ kind: k, shelves: mine.length ? mine : [{ subject: first, shelf: k === 'fiction' ? '' : (s.subjects[0].shelves[0] || '') }] });
     } catch (e) { setError(e.message); }
   }
   async function save(e) {
     e.preventDefault(); setError('');
-    try { setHome((await send(`/api/admin/bookshelf/books/${encodeURIComponent(bookId)}/class`, 'PUT', draft)).shelving); setDraft(null); }
+    const body = { kind: draft.kind, shelves: draft.shelves.map(x => ({ subject: x.subject, shelf: x.shelf || null })) };
+    try { setHome((await send(`/api/admin/bookshelf/books/${encodeURIComponent(bookId)}/class`, 'PUT', body)).shelving); setDraft(null); }
     catch (err) { setError(err.message); }
   }
   async function reset() {
@@ -53,16 +56,24 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
     } catch (err) { setAgain(null); setError(err.message); }
   }
   const homes = scheme ? (fiction ? scheme.fiction : scheme.subjects.map(s => s.name)) : [];
-  // The second may be another shelf of the same subject (Islam and Christianity), when it has more than one shelf.
-  const seconds = homes.filter(n => n !== draft?.home || (!fiction && shelvesOf(n).length > 1));
-  const secondShelves = draft ? shelvesOf(draft.second).filter(n => draft.second !== draft.home || n !== draft.shelf) : [];
+  const max = scheme?.maxShelves || 3;
+  // The first shelf of a subject not chosen yet for it (each shelf once).
+  const freeShelf = (subject, list, skip = -1) => shelvesOf(subject).find(n => !list.some((x, i) => i !== skip && x.subject === subject && x.shelf === n)) || '';
   const pick = (k, v) => setDraft(d => {
-    if (k === 'kind') { const h = v === 'fiction' ? scheme.fiction[0] : scheme.subjects[0].name; return { kind: v, home: h, shelf: v === 'fiction' ? '' : shelvesOf(h)[0] || '', second: '', secondShelf: '' }; }
-    const next = { ...d, [k]: v };
-    if (k === 'home') next.shelf = shelvesOf(v)[0] || '';
-    if (k === 'second') next.secondShelf = shelvesOf(v).find(n => v !== next.home || n !== next.shelf) || '';
-    return next;
+    if (k === 'kind') { const h = v === 'fiction' ? scheme.fiction[0] : scheme.subjects[0].name; return { kind: v, shelves: [{ subject: h, shelf: v === 'fiction' ? '' : shelvesOf(h)[0] || '' }] }; }
+    return d;
   });
+  const setShelf = (i, key, v) => setDraft(d => {
+    const list = d.shelves.map((x, j) => (j === i ? { ...x, [key]: v } : x));
+    if (key === 'subject') list[i].shelf = fiction ? '' : freeShelf(v, list, i);
+    return { ...d, shelves: list };
+  });
+  const addShelf = () => setDraft(d => {
+    const subject = d.shelves[d.shelves.length - 1]?.subject || homes[0];
+    const shelf = fiction ? '' : freeShelf(subject, d.shelves);
+    return { ...d, shelves: [...d.shelves, fiction ? { subject: homes.find(n => !d.shelves.some(x => x.subject === n)) || subject, shelf: '' } : { subject, shelf }] };
+  });
+  const dropShelf = i => setDraft(d => ({ ...d, shelves: d.shelves.filter((_, j) => j !== i) }));
   return <span className="bks-shelving">
     {home ? <>
       {(home.shelves?.length ? home.shelves : [{ subject: home.home, shelf: home.shelf }]).map(s => (
@@ -81,14 +92,14 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
     {draft && <form className="bks-shelving-form" onSubmit={save}>
       <label><span>Fiction or non-fiction</span><select value={draft.kind} onChange={e => pick('kind', e.target.value)}>
         <option value="fiction">Fiction</option><option value="nonfiction">Non-fiction</option></select></label>
-      <label><span>{fiction ? 'Genre' : 'Subject'}</span><select value={draft.home} onChange={e => pick('home', e.target.value)}>
-        {homes.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-      {!fiction && shelvesOf(draft.home).length > 0 && <label><span>Shelf</span><select value={draft.shelf} onChange={e => pick('shelf', e.target.value)}>
-        {shelvesOf(draft.home).map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
-      <label><span>Also on</span><select value={draft.second} onChange={e => pick('second', e.target.value)}>
-        <option value="">None</option>{seconds.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-      {!fiction && draft.second && secondShelves.length > 0 && <label><span>Its shelf</span><select value={draft.secondShelf} onChange={e => pick('secondShelf', e.target.value)}>
-        {secondShelves.map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
+      {draft.shelves.map((x, i) => <span key={i} className="bks-shelving-pick">
+        <label><span>{fiction ? 'Genre' : 'Subject'}{draft.shelves.length > 1 ? ` ${i + 1}` : ''}</span><select value={x.subject} onChange={e => setShelf(i, 'subject', e.target.value)}>
+          {homes.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+        {!fiction && shelvesOf(x.subject).length > 0 && <label><span>Shelf</span><select value={x.shelf} onChange={e => setShelf(i, 'shelf', e.target.value)}>
+          {shelvesOf(x.subject).map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
+        {draft.shelves.length > 1 && <button type="button" className="bks-linkbtn" onClick={() => dropShelf(i)} aria-label={`Remove ${x.subject}${x.shelf ? ` › ${x.shelf}` : ''}`}>Remove</button>}
+      </span>)}
+      {draft.shelves.length < max && <button type="button" className="bks-linkbtn" onClick={addShelf}>Add a shelf</button>}
       <button type="submit" className="bks-btn bks-btn-primary">Save</button>
       <button type="button" className="bks-btn" onClick={() => setDraft(null)}>Cancel</button>
     </form>}
