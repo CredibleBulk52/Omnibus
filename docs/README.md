@@ -14,7 +14,6 @@ Start with the [project README](../README.md). This index separates maintained g
 | [Frontend presentation](../frontend/SKINS.md) | Current Comic presentation, shared components and palette behavior. |
 | [Summary-writing instructions](ASTRA_SUMMARY_INSTRUCTIONS.md) | Standing instructions for external page-reading runs; retains the owner's host/output paths. |
 | [Summary pipeline](SUMMARY_PIPELINE_BRIEF.md) | Implemented JSONL import and recap integration. |
-| [Synopsis controls](synopsis-control/README.md) | Preserved issue-specific evaluation material; not general coding instructions or runtime prompts. |
 
 ## Historical notes
 

@@ -4,6 +4,8 @@ A focused review of Omnibus 2.0.0, done on 2026-11-12 with an AI coding assistan
 
 Fixes ship in version 2.0.1.
 
+Scope: this review covers Omnibus 2.0.0, the Comics side. The Books side, audiobooks, the book club, offline saving of groups and keys kept in Settings came in 3.0 and were not part of it.
+
 ## What was checked
 
 | Area | What was looked at | Result |

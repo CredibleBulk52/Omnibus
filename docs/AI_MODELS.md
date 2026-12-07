@@ -2,7 +2,7 @@
 
 Documentation status: this guide combines implementation notes with dated comparison results. Model availability, pricing and benchmark figures below are historical observations, not current provider guarantees. For configured task defaults and supported capabilities, inspect [aiModels.js](../backend/ai/aiModels.js), [modelCatalog.js](../backend/modelCatalog.js) and the current Settings UI.
 
-Settings → **AI Models** (admin). Implemented October 12, 2026.
+Settings › **AI & Comic Book Guy** (admin; called AI Models until the 2026-12 settings groups). Implemented October 12, 2026.
 
 ## Structure
 - **Each task has its own recommended model** (2026-10-23; the two top-level models `ai_model_quick` / `ai_model_generation` were retired). The recommendation is a preference list: the first model whose provider key is saved is used. A task uses it unless set to a specific model (`ai_task_<id>`, empty = recommended). Quick / Generation remain only as the two groups on the settings page and in Usage.
@@ -15,7 +15,12 @@ Settings → **AI Models** (admin). Implemented October 12, 2026.
 | annual_validator | Annual Validator | Quick | Haiku → Luna | checked 2026-10-21, no failures | askClaudeForAnnualMatch (annual volume linking) |
 | annual_match | Annual Match Picker | Quick | Haiku → Luna | <0.06¢ | metadata discoverAnnual askClaude (Phase 6.5) |
 | topshelf_categories | Top Shelf – Category Check | Quick | Haiku → Luna | ~1.5¢ a batch vs ~24¢ on Sonnet (2026-10-22) | canonCategories.js |
+| shelf_sorter | Shelf Sorter | Quick | Sonnet → Sol → Gemini 3.8 Flash | not compared | shelfSorter (Library › Specials shelves; only on an admin's click) |
 | event_notes | Event Tier Notes | Quick | Haiku → Luna | ~0.6¢ | /api/events/:id/reannotate (no web search) |
+| crossover_check | Crossover Check | Quick | Haiku → Luna | not compared | crossovers.js (reads Web Search's notes about a new issue) |
+| book_enricher | Book Enricher | Quick | Haiku → Luna | not compared | books/enricher.js (once per new book; backlog on an admin's click) |
+| book_classifier | Book Classifier | Quick | Sonnet → Sol | not compared | books/classifier.js (once per new book; a known series reuses its answer) |
+| book_notes | Book Notes | Quick | Haiku → Luna | not compared | books/bookStory.js (the bookseller's story-so-far notes, written once per book) |
 | quick_answer | Quick Answers | Quick | Luna → Haiku | in use, median 0.1¢ (not compared with Haiku) | assistant.js quickModel |
 | topshelf | Top Shelf – Run Generator | Generation | Opus → Sol | twice Sonnet's runs at ~71¢ (2026-10-22) | /api/canon/generate |
 | timeline | Timeline – Crossover Event Generator | Generation | Sonnet → Sol | tuned and validated on Sonnet, 19–26¢ an event | /api/events/generate |
@@ -25,6 +30,7 @@ Settings → **AI Models** (admin). Implemented October 12, 2026.
 | recap_web | Recap – Summary Writer | Quick (Lookups) | Haiku → Luna | honest confidence ratings (2026-10-20) | recaps/synopses.js |
 | recap_reader | Recap – Page Reader | Quick (Lookups) | Gemini 3.8 Flash → Sol → Sonnet | as accurate as Sol at about half the cost; recheck at Google's January 2027 price rise | recaps/synopses.js |
 
+- Books (2026-11 and 12): the bookseller, Mortimer Vellum (`books/bookseller.js`), answers with the Quick Answers and Long Answers models; book club discussion questions on both sides use Long Answers; the Book Enricher's web checks use Web Search.
 - Code: `backend/ai/aiModels.js` (task registry, routing, migration, settings validation), `backend/ai/aiClient.js` (shared request builder), tests `backend/ai/ai.test.js`.
 - Migration (first start): Quick ← `anthropic_validation_model`, Generation ← `anthropic_event_model`; old `assistant_model` / `assistant_list_model` become pins only if they differed. Old keys are left in the table but unused.
 - API: `GET/POST /api/ai/settings` (admin). Model menu: `GET /api/settings/anthropic-models` returns `modelCatalog.currentModels`: Haiku/Sonnet/Opus/Fable (Mythos hidden), Claude 4+, one id per version, minus anything in `modelCatalog.RETIREMENT` that is retired or retires within 90 days. Each family's newest is flagged; newest Haiku = recommended Quick, newest Sonnet = recommended Generation. The page shows newest-per-family unless "Show older models" is ticked; menus are grouped by family with short labels and the chosen model's note/retirement date beneath. A saved model outside the list is flagged "retired or unavailable" and keeps working until changed.

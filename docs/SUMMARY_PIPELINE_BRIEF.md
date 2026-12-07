@@ -33,6 +33,5 @@ Use [importSummaries.test.js](../backend/recaps/importSummaries.test.js) and the
 - [arcs.js](../backend/recaps/arcs.js): story-arc and stretch summaries.
 - [assistant.js](../backend/assistant.js): reader-facing story and recap tools.
 - [AI_MODELS.md](AI_MODELS.md): task routing and provider integration.
-- [synopsis-control](synopsis-control/README.md): preserved issue-specific quality references, not runtime prompts.
 
 Preserve provenance, incomplete/unreadable status and the spoiler boundary when changing this pipeline. Benchmark costs and library counts from old notes are historical observations, not current guarantees.
