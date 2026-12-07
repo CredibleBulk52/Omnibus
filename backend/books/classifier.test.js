@@ -415,3 +415,52 @@ test('an admin moves a book between fiction and non-fiction (Three Utopias to Ph
     assert.equal(out.applied + out.review, 1, 'answered (applied, or waiting for review)');
   } finally { S.setAdded([]); }
 });
+
+test('tagging v2 step 1 (2026-12-07): every row lists all its shelves with no home; topics and any-genre tags become additional tags; an older library is filled in once', async () => {
+  G.setTaxonomy(null);
+  const ET = require('./extraTags');
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, description, first_published, pages) VALUES
+      ('ce', 'Christian Ethics', 'christian ethics', 'nonfiction', '[]', '[]', 'An introduction to Christian moral thought, from the Gospels to modern debates.', '2010', 150),
+      ('ol', 'Outlander', 'outlander', 'fiction', '[]', '[]', 'A nurse from 1945 falls through time to eighteenth-century Scotland.', '1991', 600),
+      ('ie', 'Impossible Exodus', 'impossible exodus', 'nonfiction', '[]', '[]', 'Between 1949 and 1951, 123,000 Iraqi Jews left their country for the newly established Israeli state.', '2017', 320);
+    -- A library classified before step 1: rows with home and second only.
+    CREATE TABLE book_class (book_id TEXT PRIMARY KEY, kind TEXT NOT NULL, home TEXT NOT NULL, shelf TEXT, second TEXT, second_shelf TEXT, tags TEXT NOT NULL DEFAULT '[]',
+      period TEXT, form TEXT, audience TEXT, main_place TEXT, second_place TEXT, regions TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL, answer_id INTEGER, run_id TEXT, confidence TEXT, updated_at TEXT);
+    INSERT INTO book_class (book_id, kind, home, shelf, second, second_shelf, tags, period, source) VALUES
+      ('ce', 'nonfiction', 'Philosophy and Religion', 'Ethics', 'Philosophy and Religion', 'Christianity', '[]', NULL, 'classifier'),
+      ('ol', 'fiction', 'Historical Fiction', NULL, 'Romance', NULL, '["Love Story","Science Fantasy","Time Travel"]', 'Early modern', 'classifier'),
+      ('ie', 'nonfiction', 'History', '20th century', NULL, NULL, '["Migration & Diaspora"]', NULL, 'classifier');`);
+  const answer = '{"kind":"nonfiction","subject":"History","shelf":"20th century","topics":["Migration & Diaspora"],"second":{"subject":"Politics and Social Sciences","shelf":"Society"},"confidence":"sure","reason":"x","propose":[]}';
+  const K = C.createClassifier({ db, ai: { complete: async () => ({ text: answer, model: 'stub-model' }) }, aiReady: () => true, callCost: () => 0.01 });
+  const row = id => db.prepare('SELECT subjects, shelves, periods FROM book_class WHERE book_id = ?').get(id);
+  const lists = id => { const r = row(id); return { subjects: JSON.parse(r.subjects), shelves: JSON.parse(r.shelves), periods: JSON.parse(r.periods) }; };
+  const terms = id => ET.termsOf(db, id).map(t => `${t.term}:${t.source}`);
+  // Filled in once: Christian Ethics stands on Ethics and Christianity alike.
+  assert.deepEqual(lists('ce'), { subjects: ['Philosophy and Religion'], shelves: [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }, { subject: 'Philosophy and Religion', shelf: 'Christianity' }], periods: [] });
+  assert.deepEqual(lists('ol'), { subjects: ['Historical Fiction', 'Romance'], shelves: [{ subject: 'Historical Fiction', shelf: null }, { subject: 'Romance', shelf: null }], periods: ['Early modern'] });
+  assert.deepEqual(lists('ie').periods, ['20th century'], 'a History period shelf is a period');
+  // Fiction's any-genre tags and non-fiction's topics are additional tags; Science Fantasy stays in the scheme.
+  assert.deepEqual(terms('ol'), ['Love Story:scheme', 'Time Travel:scheme']);
+  assert.deepEqual(terms('ie'), ['Migration & Diaspora:scheme']);
+  assert.deepEqual(K.viewOf('ce').shelves.map(s => s.shelf), ['Ethics', 'Christianity']);
+  // A term from another source is left alone when the row changes.
+  db.prepare("INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES ('ie', 'Iraqi Jews', 3, 'edit')").run();
+  // A new answer keeps the lists in step (applied by the backlog, with its second subject).
+  db.prepare("DELETE FROM book_class WHERE book_id = 'ie'").run();
+  K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(lists('ie').shelves, [{ subject: 'History', shelf: '20th century' }, { subject: 'Politics and Social Sciences', shelf: 'Society' }]);
+  assert.deepEqual(lists('ie').subjects, ['History', 'Politics and Social Sciences']);
+  assert.deepEqual(terms('ie'), ['Iraqi Jews:edit', 'Migration & Diaspora:scheme']);
+  // An admin's choice, and Undo, keep them in step too.
+  K.setByAdmin('ce', { home: 'Philosophy and Religion', shelf: 'Christianity' });
+  assert.deepEqual(lists('ce').shelves, [{ subject: 'Philosophy and Religion', shelf: 'Christianity' }]);
+  const run = K.runs().find(r => r.applied > 0);
+  K.undoRun(run.id);
+  assert.equal(row('ie'), undefined);
+  assert.deepEqual(terms('ie'), ['Iraqi Jews:edit'], 'carried-over terms go with the row');
+  // Starting again fills in nothing twice.
+  C.createClassifier({ db, ai: null });
+  assert.deepEqual(terms('ol'), ['Love Story:scheme', 'Time Travel:scheme']);
+});

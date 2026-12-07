@@ -9,7 +9,7 @@ vi.mock('../../App', () => ({ isAdmin: () => false, useAppSettings: () => settin
 const author = (id, name) => ({ id, name });
 const book = (id, title, extra = {}) => ({ id, title, kind: 'fiction', year: 2000, authors: [author('a-smith', 'Alex Smith')], series: null, hasCover: true, genres: [], ...extra });
 const moon = n => book('moon' + n, 'Moon ' + n, { year: 2020 + n, series: { id: 's-moon', name: 'Moon Cycle', position: String(n) } });
-const nonfiction = (id, n, home, shelf) => book(id + n, `${shelf} ${n}`, { kind: 'nonfiction', year: 1990 + n, authors: [author(`a-${id}${n}`, `Writer ${id}${n}`)], cls: { home, shelf } });
+const nonfiction = (id, n, home, shelf) => book(id + n, `${shelf} ${n}`, { kind: 'nonfiction', year: 1990 + n, authors: [author(`a-${id}${n}`, `Writer ${id}${n}`)], cls: { shelves: [{ subject: home, shelf }] } });
 const five = [1, 2, 3, 4, 5];
 const books = [moon(3), moon(2), moon(1), book('solo1', 'Solo One'), book('solo2', 'Solo Two'), book('jones', 'By Jones', { year: 2026, authors: [author('a-jones', 'Jo Jones')] }), ...five.map(n => nonfiction('h', n, 'History', 'Surveys')), ...five.map(n => nonfiction('c', n, 'History', 'Cold War')),
   ...five.map(n => nonfiction('p', n, 'Politics and Social Sciences', 'Society')), nonfiction('x', 1, 'Essays', 'Essays')];

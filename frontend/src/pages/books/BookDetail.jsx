@@ -67,7 +67,7 @@ function BookPage({ id, toolsOpen }) {
       const r = await getJson(`/api/admin/bookshelf/books/${encodeURIComponent(id)}/classify-again`, { method: 'POST' });
       setNotice(r.failed ? `The classifier could not answer${r.error ? `: ${r.error.replace(/^[^:]+: /, '')}` : ''}.`
         : r.review ? 'The new answer waits for you in Manage library › Catalog (Waiting for you).'
-        : r.shelving ? `Classified again: ${r.shelving.home}${r.shelving.shelf ? ` › ${r.shelving.shelf}` : ''}${r.books > 1 ? `, with its series (${r.books} books)` : ''}.` : 'Classified again.');
+        : r.shelving ? `Classified again: ${(r.shelving.shelves || []).map(s => s.subject + (s.shelf ? ` › ${s.shelf}` : '')).join(' · ') || r.shelving.home}${r.books > 1 ? `, with its series (${r.books} books)` : ''}.` : 'Classified again.');
       refresh();
     } catch (e) { setNotice(e.message); }
     setClassifying(false);

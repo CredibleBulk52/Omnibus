@@ -409,10 +409,12 @@ function createBookseller(deps) {
   const hasClass = (() => { try { db.prepare('SELECT 1 FROM book_class LIMIT 1').get(); return true; } catch { return false; } })();
   // A user limited to some Books libraries (2026-12-05; libScope.js): his tools see only theirs.
   const kindRows = () => { const w = L.where(L.scoped(null), 'b.library_id', ' WHERE '); return db.prepare(`SELECT b.id, b.title, b.subtitle, b.genres, b.tags, b.description, b.first_published, b.year, b.kind${hasClass
-    ? ', k.home, k.shelf, k.second, k.tags AS ktags, k.period, k.main_place, k.second_place, k.regions FROM books b LEFT JOIN book_class k ON k.book_id = b.id' : ' FROM books b'}${w.sql}`).all(...w.args); };
+    ? ', k.shelves, k.tags AS ktags, k.period, k.main_place, k.second_place, k.regions FROM books b LEFT JOIN book_class k ON k.book_id = b.id' : ' FROM books b'}${w.sql}`).all(...w.args); };
   const arr = v => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x.map(String) : []; } catch { return []; } };
   const low = v => String(v || '').toLowerCase();
-  const kindOf = r => ({ genres: [...new Set([r.home, r.shelf, r.second, ...arr(r.genres)].filter(Boolean))], period: r.period || null,
+  // Every shelf the book stands on (2026-12-07, tagging v2): its subjects or genres and their shelves.
+  const shelvesOf = r => { try { const x = JSON.parse(r.shelves || '[]'); return Array.isArray(x) ? x.flatMap(s => [s?.subject, s?.shelf]).filter(v => typeof v === 'string') : []; } catch { return []; } };
+  const kindOf = r => ({ genres: [...new Set([...shelvesOf(r), ...arr(r.genres)].filter(Boolean))], period: r.period || null,
     places: [...new Set([r.main_place, r.second_place, ...arr(r.regions)].filter(Boolean))], tags: [...new Set([...arr(r.ktags), ...arr(r.tags)])] });
   const shown = (r, st, extra = {}) => { const k = kindOf(r); return { book_id: r.id, title: r.title, authors: byLine(r.id) || undefined, year: year(r) || undefined,
     genre: k.genres.slice(0, 2).join(', ') || undefined, period: k.period || undefined, place: k.places[0] || undefined, reader: stateOf(st.userId, r.id) || 'unread', ...extra }; };

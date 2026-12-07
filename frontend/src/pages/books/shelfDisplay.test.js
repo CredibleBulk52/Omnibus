@@ -3,20 +3,20 @@ import { displayMix, dayKey, dailyOrder } from './shelfDisplay';
 const book = (id, extra = {}) => ({ id, title: id, ...extra });
 const outlander = n => book(`out${n}`, { series: { id: 's-out', name: 'Outlander', position: String(n) } });
 
-test('a display shelf shows every book, its own before second copies, in a mix that is new each day and differs by shelf', () => {
+test('a display shelf shows every book, a book on two shelves alike on both, in a mix that is new each day and differs by shelf', () => {
   const singles = Array.from({ length: 30 }, (_, i) => book(`b${String(i).padStart(2, '0')}`));
   const histfic = [...[3, 1, 2].map(outlander), ...singles];
-  const romance = [...[1, 2, 3].map(n => ({ ...outlander(n), also: 'Historical Fiction' })), ...singles.slice(0, 8)];
+  const romance = [...[1, 2, 3].map(outlander), ...singles.slice(0, 8)];
 
   const h = displayMix(histfic, 'Historical Fiction', { day: '2026-12-02' });
   expect(h.length).toBe(33);
   expect(h.filter(b => b.series).map(b => b.id).sort()).toEqual(['out1', 'out2', 'out3']);   // the whole series, each book on its own
   expect(h.map(b => b.id)).not.toEqual(histfic.map(b => b.id));
+  // No home among a book's shelves (2026-12-07, tagging v2): Outlander mixes in with Romance's other books.
   const r = displayMix(romance, 'Romance', { day: '2026-12-02' });
-  expect(r.slice(0, 8).every(b => !b.also)).toBe(true);                                         // second copies stand after the shelf's own books
-  expect(r.slice(8).map(b => b.id).sort()).toEqual(['out1', 'out2', 'out3']);
-  // So a book on two shelves leads only its own: Outlander is not in the first eight of Romance.
-  expect(r.slice(0, 8).some(b => b.series)).toBe(false);
+  expect(r.length).toBe(11);
+  expect(r.filter(b => b.series).map(b => b.id).sort()).toEqual(['out1', 'out2', 'out3']);
+  expect(r.slice(8).every(b => b.series)).toBe(false);
 
   // Steady within the day, whatever order the books arrive in; new the next day; each shelf has its own mix.
   expect(displayMix([...histfic].reverse(), 'Historical Fiction', { day: '2026-12-02' }).map(b => b.id)).toEqual(h.map(b => b.id));

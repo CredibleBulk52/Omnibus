@@ -114,11 +114,16 @@ export default function BooksHomePage() {
   const featured = dailyOrder(withArt, 'home-feature')[0] || data.series.find(s => s.entries?.some(b => b.hasCover));
   const jacket = featured ? seriesJacket(featured) : books.find(book => book.hasCover);
   // Two shelves from the Non-fiction Library, new each day: shelves of five books or more, from two subjects where
-  // there are two; a whole subject stands in while the library has too few such shelves.
-  const nonfiction = books.filter(b => b.kind === 'nonfiction' && b.cls?.home);
-  const gather = keyOf => { const m = new Map(); for (const b of nonfiction) { const k = keyOf(b); if (k) (m.get(k) || m.set(k, []).get(k)).push(b); } return [...m].filter(([, list]) => list.length >= 5); };
-  const shelfPool = dailyOrder(gather(b => b.cls.shelf && `${b.cls.home}\u203a${b.cls.shelf}`).map(([k, list]) => ({ id: k, subject: list[0].cls.home, shelf: list[0].cls.shelf, books: list })), 'home-nf-shelves');
-  const subjectPool = dailyOrder(gather(b => b.cls.home).map(([k, list]) => ({ id: k, subject: k, shelf: null, books: list })), 'home-nf-subjects');
+  // there are two; a whole subject stands in while the library has too few such shelves. A book counts on every one
+  // of its shelves (2026-12-07, tagging v2: no home among them).
+  const nonfiction = books.filter(b => b.kind === 'nonfiction' && b.cls?.shelves?.length);
+  const gather = keysOf => {
+    const m = new Map();
+    for (const b of nonfiction) for (const [k, subject, shelf] of keysOf(b)) { const e = m.get(k) || m.set(k, { id: k, subject, shelf, books: [] }).get(k); if (!e.books.includes(b)) e.books.push(b); }
+    return [...m.values()].filter(e => e.books.length >= 5);
+  };
+  const shelfPool = dailyOrder(gather(b => b.cls.shelves.filter(s => s.shelf).map(s => [`${s.subject}\u203a${s.shelf}`, s.subject, s.shelf])), 'home-nf-shelves');
+  const subjectPool = dailyOrder(gather(b => b.cls.shelves.map(s => [s.subject, s.subject, null])), 'home-nf-subjects');
   const subjects = [];
   const take = (pool, ok) => { for (const s of pool) if (subjects.length < 2 && !subjects.includes(s) && ok(s)) subjects.push(s); };
   const newSubject = s => !subjects.some(x => x.subject === s.subject);

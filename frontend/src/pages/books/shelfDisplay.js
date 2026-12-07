@@ -2,9 +2,8 @@
 // Outlander led both Historical Fiction and Romance). Each shelf gets its own mix of its books, new every day and
 // steady within the day:
 //   - every book takes part, series books too (user, later that day: one book a series did not work; the rotation
-//     is what keeps two shelves from showing the same books);
-//   - the shelf's own books come before second copies (a book whose home is another genre or subject: book.also),
-//     so a book on two shelves leads only its own.
+//     is what keeps two shelves from showing the same books). A book on two shelves stands on both alike (2026-12-07,
+//     tagging v2: no home among its shelves).
 // The full bookcase behind a sign keeps its order (author A–Z with bookends).
 
 export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -23,7 +22,7 @@ export function displayMix(books, shelf, { day = dayKey(), limit = 40 } = {}) {
   const pool = [...books].sort((a, b) => String(a.id).localeCompare(String(b.id)));
   const next = random(seedOf(`${day}|${shelf}`));
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  return [...pool.filter(b => !b.also), ...pool.filter(b => b.also)].slice(0, limit);
+  return pool.slice(0, limit);
 }
 
 // The same things in a different order each day (the home page: today's series, today's subject, the feature panels'

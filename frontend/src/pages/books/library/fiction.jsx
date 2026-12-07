@@ -47,8 +47,8 @@ export function DeptNotes({ dept, counts }) {
 
 // ── The Fiction Library's display shelves (2026-12-02; user) ──
 // One scrolling shelf for each genre the library has, the largest first, and one for all fiction at the end. A sign
-// opens the full bookcase of its genre (no shelves inside a genre); a book with a second genre stands on both, marked
-// "Also here" on the second. Search and Filters narrow every shelf.
+// opens the full bookcase of its genre (no shelves inside a genre); a book with two genres stands on both alike
+// (2026-12-07, claude/BOOKS_TAGGING_V2.md: no home among them). Search and Filters narrow every shelf.
 export function FictionShelves({ books, taxonomy, mix, params, replaceParams }) {
   const open = (genre, all) => {
     const next = new URLSearchParams(params);
@@ -60,7 +60,7 @@ export function FictionShelves({ books, taxonomy, mix, params, replaceParams }) 
   const groups = new Map();
   for (const b of books) for (const g of new Set(b.genres || [])) {
     if (kindOf.has(g.toLowerCase()) && kindOf.get(g.toLowerCase()) !== 'fiction') continue;
-    (groups.get(g) || groups.set(g, []).get(g)).push(b.cls?.home && b.cls.home !== g ? { ...b, also: b.cls.home } : b);
+    (groups.get(g) || groups.set(g, []).get(g)).push(b);
   }
   const order = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   const shown = (list, name) => (mix ? displayMix(list, name, { limit: SECTION_ROW }) : list.slice(0, SECTION_ROW));

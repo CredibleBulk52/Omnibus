@@ -106,16 +106,14 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
       (sort === 'count' ? b.books - a.books : 0) || authorSortName(a).localeCompare(authorSortName(b)));
     return list;
   }, [bookBrowse, data, tab, q, sort]);
-  // The Non-fiction Library (2026-12-02: the classifier's places, book_class): each book on its home subject and shelf,
-  // a second copy on its second subject and in Regional Studies; small subjects on Other subjects.
+  // The Non-fiction Library (the classifier's places, book_class): each book on every one of its shelves, with no home
+  // among them (2026-12-07, tagging v2), and in Regional Studies; small subjects on Other subjects.
   const nonfiction = dept === 'nonfiction' && tab === 'books';
   const placeOf = useMemo(() => (nonfiction ? homesFor((data?.books || []).filter(b => shelfOf(b) === 'nonfiction'), data?.taxonomy?.scheme) : null), [nonfiction, data]);
   const sectionSel = nonfiction ? params.get('section') || '' : '', shelfSel = nonfiction && sectionSel ? params.get('shelf') || '' : '';
   const visible = useMemo(() => (placeOf ? rows.filter(b => placeOf.at(b, sectionSel, shelfSel)) : rows),
     [placeOf, rows, sectionSel, shelfSel]);
-  // The Fiction Library: a book on its second genre is a second copy, marked "Also here" (2026-12-02).
   const genreSel = (params.get('genre') || '').toLowerCase();
-  const fictionRows = useMemo(() => (dept === 'fiction' && genreSel ? rows.map(b => (b.cls?.home && b.cls.home.toLowerCase() !== genreSel ? { ...b, also: b.cls.home } : b)) : rows), [dept, genreSel, rows]);
   // The Fiction Library opens on a display shelf for each genre, and one for all fiction (user, 2026-12-02); a genre, or
   // ?all=1 (all fiction, A–Z), is the full bookcase.
   const allFiction = dept === 'fiction' && tab === 'books' && !genreSel && params.get('all') === '1';
@@ -227,7 +225,7 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
         <NonfictionShelves books={visible} places={placeOf} section={sectionSel} shelf={shelfSel} markers={sort === 'shelf'} mix={mixing} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
       {fictionOverview && rows.length > 0 && <SelectContext.Provider value={selection}>
         <FictionShelves books={rows} taxonomy={data?.taxonomy} mix={mixing} params={params} replaceParams={next => setParams(next, { replace: true })} /></SelectContext.Provider>}
-      {!nonfiction && !fictionOverview && rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={fictionRows} label={D ? D.title : 'Library'} showTitles
+      {!nonfiction && !fictionOverview && rows.length > 0 && tab === 'books' && <SelectContext.Provider value={selection}><Bookcase books={rows} label={D ? D.title : 'Library'} showTitles
         tags={dept && sort === 'shelf'} markers={dept && sort === 'shelf'} /></SelectContext.Provider>}
       {adding && chosen && <AddManyToShelf bookIds={[...chosen]} onClose={() => setAdding(false)} />}
       {rows.length > 0 && tab === 'series' && <SeriesCatalog series={rows} filtered={Boolean(q.trim())} />}

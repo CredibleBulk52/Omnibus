@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson } from './booksApi';
 
-// Where a book stands (2026-12-02; backend/books/classifier.js, book_class): its home genre, or subject and shelf; a
-// second that earned its place; Regional Studies; the young readers' views. Admins change the home, shelf and second
-// here; their choice stays until they send the book back to the classifier.
+// Where a book stands (2026-12-02; backend/books/classifier.js, book_class): every genre, or subject and shelf, it is
+// placed on, with no home among them (2026-12-07, claude/BOOKS_TAGGING_V2.md); Regional Studies; the young readers'
+// views. Admins change its two shelves here; their choice stays until they send the book back to the classifier.
 const send = (url, method, body) => getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
 const WHY = { classifier: 'by the classifier', admin: 'chosen by an admin' };
 const dept = kind => (kind === 'fiction' ? { path: '/books/fiction', name: 'Fiction', key: 'genre' } : { path: '/books/nonfiction', name: 'Non-fiction', key: 'section' });
@@ -65,8 +65,8 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
   });
   return <span className="bks-shelving">
     {home ? <>
-      <span><strong><SpotLink kind={home.kind} home={home.home} shelf={home.shelf} /></strong></span>
-      {home.second && <span className="bks-also-line">Also here: <SpotLink kind={home.kind} home={home.second} shelf={home.secondShelf} /></span>}
+      {(home.shelves?.length ? home.shelves : [{ subject: home.home, shelf: home.shelf }]).map(s => (
+        <span key={`${s.subject}|${s.shelf || ''}`}><strong><SpotLink kind={home.kind} home={s.subject} shelf={s.shelf} /></strong></span>))}
       {home.regions?.length > 0 && <span className="bks-also-line">Regional Studies: {home.regions.map((r, i) => <React.Fragment key={r}>{i > 0 && ' · '}<Link to={`/books/nonfiction?section=${encodeURIComponent('Regional Studies')}&shelf=${encodeURIComponent(r)}`}>{r}</Link></React.Fragment>)}</span>}
       {home.view && <span className="bks-also-line">Also in <Link to={`${dept(home.kind).path}?audience=${encodeURIComponent(home.audience)}`}>{home.view}</Link></span>}
       <small>{WHY[home.source] || ''}{home.source === 'classifier' && home.confidence ? ` (${home.confidence})` : ''}</small>
@@ -85,7 +85,7 @@ export default function ShelvingRow({ bookId, kind, shelving, admin }) {
         {homes.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
       {!fiction && shelvesOf(draft.home).length > 0 && <label><span>Shelf</span><select value={draft.shelf} onChange={e => pick('shelf', e.target.value)}>
         {shelvesOf(draft.home).map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
-      <label><span>Also here</span><select value={draft.second} onChange={e => pick('second', e.target.value)}>
+      <label><span>Also on</span><select value={draft.second} onChange={e => pick('second', e.target.value)}>
         <option value="">None</option>{seconds.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
       {!fiction && draft.second && secondShelves.length > 0 && <label><span>Its shelf</span><select value={draft.secondShelf} onChange={e => pick('secondShelf', e.target.value)}>
         {secondShelves.map(n => <option key={n} value={n}>{n}</option>)}</select></label>}

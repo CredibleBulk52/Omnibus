@@ -55,8 +55,6 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
     <>
       <BookCover book={book} />
       {/* The series number is spoken (aria-label), not shown: user, 2026-12-02, no numbers on the covers. */}
-      {/* A second copy (2026-12-02): the book's home is another genre or subject. */}
-      {book.also && <span className="bks-also" title={`Also here · home: ${book.also}`} aria-hidden="true"><span className="bks-also-long">Also here</span><span className="bks-also-short">Also</span></span>}
       <span className="bks-shelf-cap" aria-hidden="true"><strong>{title}</strong>{by && <span>{by}</span>}{book.matchReason && <span>{caption.join(' · ') || book.matchReason}</span>}</span>
     </>
   );
@@ -74,7 +72,7 @@ export function ShelfBook({ book, tag = null, current = false, showTitle = false
   return (
     <div className={`bks-shelf-slot${current ? ' is-current' : ''}${select ? ' is-selecting' : ''}${picked ? ' is-picked' : ''}`} {...peek.slot}>
       <Link to={`/books/book/${book.id}`} state={{ librarySearch, libraryPath }} className={`bks-shelf-book${current ? ' is-current' : ''}`} title={reason || undefined}
-        aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, finished && 'finished', book.also && `also here; its home is ${book.also}`, reason].filter(Boolean).join(', ')}
+        aria-label={[`${title}${by ? ` by ${by}` : ''}`, tag != null && tag !== '' && `book ${tag}`, finished && 'finished', reason].filter(Boolean).join(', ')}
         aria-current={current ? 'page' : undefined} aria-pressed={select ? picked : undefined}
         onClick={select ? e => { e.preventDefault(); select.toggle(book.id); } : e => { if (peek.wasPress()) e.preventDefault(); }}>
         {showTitle ? <div className="bks-shelf-jacket">{jacket}</div> : jacket}
