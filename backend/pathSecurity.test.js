@@ -6,6 +6,8 @@ const source=fs.readFileSync(require.resolve('./server'),'utf8');
 const monitorSource=fs.readFileSync(require.resolve('./monitorRoutes'),'utf8').replace(/^  /gm,'');
 // Library import routes: libraryImport.js (server.js split step 7B, 2026-11-23), read the same way.
 const importSource=fs.readFileSync(require.resolve('./libraryImport'),'utf8').replace(/^  /gm,'');
+// The filesystem browser: settingsRoutes.js (server.js split step 10, 2026-12 clean-up), read the same way.
+const settingsSource=fs.readFileSync(require.resolve('./settingsRoutes'),'utf8').replace(/^  /gm,'');
 const response=()=>({code:200,status(n){this.code=n;return this},json(body){this.body=body;return this}});
 function fixture(mapping={}) {
   let listings=0;
@@ -31,7 +33,7 @@ test('root containment rejects sibling prefixes, traversal and symlink escapes',
   assert.equal(alias.resolve('/library','/library/DC'),'/mnt/comics/DC');
 });
 test('filesystem browser denies escaped paths before listing',()=>{
-  const f=fixture({'/comics/link':'/private'}),browse=handler("app.get('/api/filesystem/browse'",f);
+  const f=fixture({'/comics/link':'/private'}),browse=handler("app.get('/api/filesystem/browse'",f,settingsSource);
   for(const target of ['/comics-backup','/comics/link']){const res=response();browse({query:{path:target}},res);assert.equal(res.code,403);}
   assert.equal(f.listings,0);
 });
