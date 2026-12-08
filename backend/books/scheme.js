@@ -128,6 +128,12 @@ function setAdded(list) {
     else if (a.as === 'topic' && into(SUBJECTS)) into(SUBJECTS)[3].push(a.term);
     else if (a.as === 'tag' && into(FICTION)) into(FICTION)[2].push(a.term);
     else if (a.as === 'any') FICTION_ANY.push(a.term);
+    // A former topic or any-genre tag made a shelf or sub-genre (2026-12-08, Grow the scheme) leaves those lists.
+    if (a.as === 'shelf' || a.as === 'tag') {
+      const k = a.term.toLowerCase();
+      for (const x of SUBJECTS) x[3] = x[3].filter(t => t.toLowerCase() !== k);
+      FICTION_ANY.splice(0, FICTION_ANY.length, ...FICTION_ANY.filter(t => t.toLowerCase() !== k));
+    }
     if (a.note && a.as !== 'subject') SHELF_NOTES[a.term] = String(a.note).slice(0, 160);
   }
   G.setAdded(add);

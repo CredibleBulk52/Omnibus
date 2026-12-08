@@ -245,7 +245,9 @@ function setAdded(list) {
   const add = (Array.isArray(list) ? list : []).filter(a => a && a.term);
   const note = a => (a.note ? { note: String(a.note).slice(0, 160) } : {});
   DEFAULT_GENRES.splice(0, DEFAULT_GENRES.length, ...BASE_GENRES, ...add.filter(a => a.as === 'subject').map(a => [a.term, 'nonfiction', null, String(a.note || '')]));
-  DEFAULT_TAGS.splice(0, DEFAULT_TAGS.length, ...BASE_TAGS, ...add.filter(a => a.as !== 'subject').map(a => (
+  // A former topic or any-genre tag added again as a shelf or sub-genre (2026-12-08): the added entry replaces it.
+  const again = new Set(add.filter(a => a.as !== 'subject').map(a => String(a.term).toLowerCase()));
+  DEFAULT_TAGS.splice(0, DEFAULT_TAGS.length, ...BASE_TAGS.filter(t => !again.has(String(t[0]).toLowerCase())), ...add.filter(a => a.as !== 'subject').map(a => (
     a.as === 'shelf' ? [a.term, a.parent, null, { ...SHELF, ...note(a) }]
       : a.as === 'topic' ? [a.term, a.parent, null, { ...NF, ...note(a) }]
         : a.as === 'tag' ? [a.term, a.parent, null, { ...FIC, ...note(a) }]

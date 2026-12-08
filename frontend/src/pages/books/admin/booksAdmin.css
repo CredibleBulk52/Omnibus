@@ -417,9 +417,38 @@
   .bka-cls-table thead { display: none; }
   .bka-cls-table tr { display: block; border-top: 1px solid var(--bk-line); padding: 8px 0; }
   .bka-cls-table th, .bka-cls-table td { display: block; width: auto !important; border: 0; padding: 4px 0; }
-  .bka-cls-table td::before { display: block; font: 600 11px var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
-  .bka-cls-table td:nth-of-type(1)::before { content: 'Today'; }
-  .bka-cls-table td:nth-of-type(2)::before { content: 'The classifier'; }
+  /* Each cell names its column on a phone (2026-12-08: data-label on every table's cells). */
+  .bka-cls-table td[data-label]::before { content: attr(data-label); display: block; font: 600 11px var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
+}
+/* The Catalog's tables (2026-12-08): long lists in a scroll window, the header row kept in view, numbers right-aligned,
+   the actions of a row together. */
+.bka-table-scroll { max-height: 28rem; overflow: auto; margin-top: 10px; border: 1px solid var(--bk-line); border-radius: 10px; padding: 0 12px; }
+.bka-table-scroll.is-tall { max-height: 40rem; }
+.bka-table-scroll > .bka-cls-table { margin-top: 0; }
+.bka-table-scroll .bka-cls-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bk-panel, #1b1e22); padding-top: 10px; box-shadow: 0 1px 0 var(--bk-line); }
+.bka-cls-table .is-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bka-cls-table td.bka-cell-actions { white-space: nowrap; text-align: right; width: 1%; }
+.bka-cell-actions > * + * { margin-left: 6px; }
+.bka-run-answers-row > td { padding: 4px 0 16px; }
+.bka-sub4 { margin: 16px 0 4px; font: 600 12px/1.3 var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
+.bka-cls-count { margin: 10px 0; font-size: 15px; }
+.bka-where { display: inline-block; margin: 0 10px 2px 0; white-space: nowrap; color: var(--bk-soft); }
+.bka-where strong { color: var(--bk-text); font-weight: 600; }
+.bka-where.is-eligible strong { color: var(--bk-accent); }
+.bka-grow-why { display: block; color: var(--bk-muted); font-size: 12px; }
+.bka-grow-done { padding: 8px 0; font-size: 13.5px; }
+.bka-grow-added { margin-top: 12px; }
+.bka-grow-added summary { cursor: pointer; color: var(--bk-soft); font-size: 13.5px; }
+.bka-moves td:nth-of-type(3) { color: var(--bk-text); }
+/* Before and after: a shelf the run added, and one it took away. */
+.bka-shelf-diff { display: inline; }
+.bka-shelf-diff .is-added { color: var(--bk-accent); font-weight: 600; }
+.bka-shelf-diff .is-removed { color: var(--bk-muted); text-decoration: line-through; }
+.bka-grow-similar { display: block; color: var(--bk-muted); font-size: 12px; }
+@media (max-width: 760px) {
+  .bka-cls-table td.bka-cell-actions { text-align: left; width: auto; white-space: normal; }
+  .bka-cls-table .is-num { text-align: left; }
+  .bka-table-scroll, .bka-table-scroll.is-tall { max-height: none; }
 }
 .bka-cls-also { margin: 4px 0 0; font-size: 12.5px; color: var(--bk-accent-hi); }
 /* The classifier, step 1 (2026-12-02): homes as chips, the books under one, the trial folded away */

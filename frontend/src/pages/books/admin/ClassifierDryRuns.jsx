@@ -56,7 +56,7 @@ function Report({ id }) {
       {' '}{t.cache_write.toLocaleString()} written to it, {t.output_tokens.toLocaleString()} out · {r.model || ''}{r.version ? `, classifier version ${r.version}` : ''}
       {r.file && <> · file: <code>{r.file}</code> in the logs folder</>}
     </p>
-    <table className="bka-cls-table">
+    <div className="bka-table-scroll is-tall"><table className="bka-cls-table">
       <thead><tr><th scope="col">Book</th><th scope="col">Now</th><th scope="col">Dry run</th><th scope="col">Changes</th></tr></thead>
       <tbody>{r.report.items.map(x => <tr key={x.item}>
         <th scope="row">
@@ -64,12 +64,12 @@ function Report({ id }) {
           {x.books.length > 1 && <small> ({x.books.length} books)</small>}
           {x.dry?.confidence && <span className={`bka-cls-conf is-${x.dry.confidence}`}>{x.dry.confidence}</span>}
         </th>
-        <td><div className="bka-cls-labels">
+        <td data-label="Now"><div className="bka-cls-labels">
           <span className="bka-cls-home">{x.now.shelves.map(spot).join(' · ') || '—'}</span>
           {x.now.places.length > 0 && <span><b>Places</b> {x.now.places.join(', ')}</span>}
           {x.now.extra.length > 0 && <span><b>Additional tags</b> {x.now.extra.join(', ')}</span>}
         </div></td>
-        <td>{x.error ? <p className="bka-error">{x.error}</p> : <div className="bka-cls-labels">
+        <td data-label="Dry run">{x.error ? <p className="bka-error">{x.error}</p> : <div className="bka-cls-labels">
           <span className="bka-cls-home">{x.dry.shelves.map(spot).join(' · ')}</span>
           {x.dry.subgenres.length > 0 && <span><b>Sub-genres</b> {x.dry.subgenres.join(', ')}</span>}
           {x.dry.period && <span><b>Period</b> {x.dry.period}</span>}
@@ -79,13 +79,13 @@ function Report({ id }) {
           {x.dry.flags.length > 0 && <p className="bka-cls-flags">{x.dry.flags.join(' · ')}</p>}
           {x.dry.dropped.length > 0 && <p className="bka-cls-dropped">Left out: {x.dry.dropped.join(', ')}</p>}
         </div>}</td>
-        <td>
+        <td data-label="Changes">
           <Changes c={x.vsNow} label="Against now" />
           {x.vsPrev && <Changes c={x.vsPrev} label="Against the last dry run" />}
           <small className="bka-dry-cost">{fmtCost(x.cost)}</small>
         </td>
       </tr>)}</tbody>
-    </table>
+    </table></div>
   </div>;
 }
 

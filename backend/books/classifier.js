@@ -74,7 +74,7 @@ const RULES = [
   'mainPlace: only when the book is about a place itself (its history, politics, society, culture or art); a thinker\'s ideas or a technology are not about a place because of where they began (an introduction to Nietzsche has no place). Name the country when it is on the list, else its region (Tibet: East Asia); null for the whole world or no single place. secondPlace: only for a book about two places: relations between them, or one country\'s dealings with another (a history of American diplomacy in the 1973 Arab-Israeli war: United States and Israel & Palestine). A place mentioned in passing is not the book\'s place.',
   'audience: for a series, the main audience of the series as a whole (adult when only some of its books are for younger readers).',
   'extraTags: 8 to 12 terms a reader might search or browse by to find this book, or books like it: its themes, setting, subjects, the kind of story or argument, real people or events it is about ("Generation Ship", "Unreliable Narrator", "Ottoman Collapse", "Oil Politics", "Shostakovich"). Not the names given above (genres, sub-genres, subjects, shelves, periods, places); not the author or the book\'s own title; no fictional characters; no institutions (the author\'s university, the publisher); no awards, prizes, bestseller lists, film or TV adaptations, or words for the book\'s form ("Short Introduction", "Textbook", "Dialogue Format"). Love Story only when a love story matters to the plot. Each with a weight: 3 what the book is about, 2 important in it, 1 present. Reuse a term from the additional tags in use whenever one fits; write a new one only when none does. Short (1 to 4 words), in Title Case ("Clash of Cultures"). For a series, terms true of the series as a whole.',
-  'When the book\'s shelves now are given, keep them (genres and sub-genres, or subjects and shelves, and places) unless the description shows one is wrong or a needed one is missing; a different answer that would be as fair is not a reason to change. extraTags are always written fresh.',
+  'When the book\'s shelves now are given, keep them (genres and sub-genres, or subjects and shelves, and places). Remove one only when the description shows it is wrong; add one only when the book is mainly about that too, as much as about the ones it has. A different answer that would be as fair is not a reason to change. extraTags are always written fresh.',
   'Use only names from the lists for genres, sub-genres, subjects, shelves, periods and places. Leave a name out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong, but a good source of extraTags.',
   'reason: one short sentence (at most 35 words) on what the book is about and why that genre or subject; never name shelves.',
   'confidence: "sure" only when the description makes the answer plain; "likely" when it is a judgement; "unsure" when you are guessing.',
@@ -85,13 +85,8 @@ const SHAPE = 'Reply with JSON only: {"kind": "fiction" | "nonfiction", "audienc
   '"subject": "…" | null, "secondSubject": "…" | null, "shelves": [{"subject": "…", "shelf": "…" | null}], "mainPlace": "…" | null, "secondPlace": "…" | null, ' +
   '"extraTags": [{"term": "…", "weight": 3}], "confidence": "sure" | "likely" | "unsure", "reason": "<one sentence>", "propose": [{"term": "…", "why": "…"}]}';
 
-// Every name of the scheme that a book's labels carry (genres, sub-genres, subjects, shelves, periods, places, forms):
-// none of them is an additional tag. Topics and the any-genre fiction tags are not among them (step 3: additional tags).
-function schemeNames() {
-  const { regions, countries } = S.places();
-  return new Set([...S.FICTION.flatMap(g => [g[0], ...g[2]]), 'Science Fantasy', ...S.SUBJECTS.flatMap(x => [x[0], ...x[2]]), ...S.PERIODS, ...S.FORMS,
-    ...regions, ...countries.map(c => c.name)].map(n => n.toLowerCase()));
-}
+// Every name of the scheme that a book's labels carry: none of them is an additional tag (extraTags.js).
+const schemeNames = () => ET.schemeNames();
 // Title Case with the short words small (the trial, 2026-12-07: "Clash Of Cultures" beside "Prayer and Worship");
 // acronyms and names as written.
 const SMALL = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'of', 'on', 'or', 'the', 'to', 'versus', 'vs', 'with']);
@@ -345,7 +340,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const used = ET.inUse(db, 150).map(x => x.term), seen = new Set(used.map(t => t.toLowerCase()));
     const seeds = [...S.SUBJECTS.flatMap(x => x[3]), ...S.FICTION_ANY.filter(t => t !== 'Science Fantasy')].filter(t => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
     const all = [...used, ...seeds];
-    return all.length ? `Additional tags in use (reuse one whenever it fits): ${all.join('; ')}` : '';
+    const hidden = ET.hiddenList(db);
+    return [all.length ? `Additional tags in use (reuse one whenever it fits): ${all.join('; ')}` : '',
+      hidden.length ? `Never use these as additional tags (the librarian hid them): ${hidden.join('; ')}` : ''].filter(Boolean).join('\n');
   };
   const hashOf = it => crypto.createHash('sha1').update(`${VERSION}|${G.genreVersion()}|${promptOf(it)}`).digest('hex').slice(0, 16);
 
@@ -396,6 +393,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const forms = it.seriesId ? it.bookIds.map(id => ({ id, title: book(id)?.title, form: formOf(id) })).filter(x => x.form) : null;
     const names = [...it.bookIds.map(id => book(id)?.title), it.seriesId ? it.name : null, ...new Set(it.bookIds.flatMap(id => authorsOf(id)))];
     const proposal = proposalOf(answer, { callNumbers: cn, description: first.description, firstYear: years.length ? Math.min(...years) : null, forms, names });
+    // Hidden tags never come back (2026-12-08).
+    const hidden = ET.hiddenSet(db);
+    if (proposal?.extra?.length && hidden.size) proposal.extra = proposal.extra.filter(t => !hidden.has(String(t.term).toLowerCase()));
     // Fiction or non-fiction decides the library folder: a disagreement waits for an admin (2026-12-02).
     const kindName = k => (k === 'fiction' ? 'fiction' : 'non-fiction');
     if (proposal && answer.kind && ['fiction', 'nonfiction'].includes(first.kind) && answer.kind !== first.kind)
@@ -802,7 +802,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       try { db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(RETAG, since); } catch { /* no settings table (tests) */ }
     }
     const { left } = retagItems(since);
-    return startJob(left, { kind: 'retag', again: true, userId, label: `Book classifier: retag the library (${left.length} books and series)` });
+    return startJob(left, { kind: 'retag', again: true, userId, label: `Book classifier: the whole library again (${left.length} books and series)` });
   }
   // ── Classify again (2026-12-02), on an admin's click: one book from its page (its series with it), or the books that
   // suggested a term. The AI is asked afresh; the answer is applied or waits for review as in any run, and Undo covers it.
@@ -951,6 +951,60 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       return { ...v, status, now: { ...labels, home: null, shelves: before, extra }, shelvesChanged: !!after && !SH.sameShelves(before, after) };
     });
   }
+  // ── Shelves changed by a run (2026-12-08, after the retag; user: "Keep or Put back"): each book whose shelves differ
+  // from before the run, by code from its labels then and now, until an admin keeps it or puts it back. ──
+  db.exec(`CREATE TABLE IF NOT EXISTS book_class_move_reviews (run_id TEXT NOT NULL, book_id TEXT NOT NULL, status TEXT NOT NULL,
+    at TEXT DEFAULT (datetime('now')), PRIMARY KEY (run_id, book_id))`);
+  const latestWholeRun = () => db.prepare("SELECT id FROM book_class_runs WHERE kind = 'retag' AND undone_at IS NULL ORDER BY started_at DESC LIMIT 1").get()?.id || null;
+  function moves(runId = latestWholeRun()) {
+    const run = runId ? db.prepare('SELECT id, kind, started_at, finished_at, undone_at FROM book_class_runs WHERE id = ?').get(runId) : null;
+    if (!run) return { run: null, rows: [], kept: 0, putBack: 0 };
+    const reviewed = new Map(db.prepare('SELECT book_id, status FROM book_class_move_reviews WHERE run_id = ?').all(runId).map(r => [r.book_id, r.status]));
+    const answerOf = new Map();
+    for (const a of db.prepare('SELECT book_ids, answer, confidence FROM book_classify_answers WHERE run_id = ?').all(runId)) for (const id of parse(a.book_ids, [])) answerOf.set(id, a);
+    const rows = [];
+    for (const u of db.prepare('SELECT u.book_id, u.book_before, b.title, b.kind, b.genres, b.tags FROM book_class_undo u JOIN books b ON b.id = u.book_id WHERE u.run_id = ? ORDER BY b.sort_title').all(runId)) {
+      if (reviewed.has(u.book_id)) continue;
+      const was = parse(u.book_before, null);
+      if (!was) continue;
+      const kindNow = u.kind || classOf(u.book_id)?.kind;
+      const before = SH.shelve({ kind: was.kind || kindNow, genres: was.genres, tags: was.tags }).shelves, now = SH.shelve({ kind: kindNow, genres: u.genres, tags: u.tags }).shelves;
+      if (SH.sameShelves(before, now)) continue;
+      const a = answerOf.get(u.book_id), c = classOf(u.book_id);
+      rows.push({ bookId: u.book_id, title: u.title, kind: kindNow, before, now, confidence: a?.confidence || null, reason: parse(a?.answer, {})?.reason || null,
+        changedSince: !!c && c.run_id !== runId });
+    }
+    const n = st => [...reviewed.values()].filter(x => x === st).length;
+    return { run, rows, kept: n('kept'), putBack: n('put_back') };
+  }
+  function keepMoves(runId, bookIds) {
+    const ins = db.prepare("INSERT OR REPLACE INTO book_class_move_reviews (run_id, book_id, status) VALUES (?, ?, 'kept')");
+    db.transaction(() => { for (const id of bookIds) ins.run(runId, String(id)); })();
+    return { kept: bookIds.length };
+  }
+  // One book back as it was before the run: its row and labels (its new additional tags stay); not when the book was
+  // changed again since.
+  function putBack(runId, bookId) {
+    const u = db.prepare('SELECT * FROM book_class_undo WHERE run_id = ? AND book_id = ?').get(runId, bookId);
+    if (!u) throw Object.assign(new Error('That book was not changed by this run'), { status: 404 });
+    if (job?.running) throw Object.assign(new Error('Wait for the classifier to finish'), { status: 409 });
+    const now = classOf(bookId);
+    if (now && now.run_id !== runId) throw Object.assign(new Error('The book was changed again since this run: change it on its page'), { status: 409 });
+    db.transaction(() => {
+      if (u.before) {
+        const b = parse(u.before, {});
+        b.extra = now?.extra ?? b.extra;
+        putRow(COLS.map(c => b[c] ?? null), parse(b.shelves, null));
+        projectBook(bookId);
+      } else {
+        const was = parse(u.book_before, null);
+        if (was) db.prepare("UPDATE books SET genres = ?, tags = ?, audience = ?, kind = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(was.genres, was.tags, was.audience, was.kind, was.field_sources, bookId);
+      }
+      db.prepare("INSERT OR REPLACE INTO book_class_move_reviews (run_id, book_id, status) VALUES (?, ?, 'put_back')").run(runId, bookId);
+    })();
+    return { ok: true, shelving: viewOf(bookId) };
+  }
   const reviewList = () => db.prepare("SELECT * FROM book_classify_answers WHERE status = 'review' ORDER BY id").all().map(rowView);
   function applyReview(answerId, userId = null) {
     const a = db.prepare("SELECT * FROM book_classify_answers WHERE id = ? AND status = 'review'").get(answerId);
@@ -967,7 +1021,13 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     if (!r.changes) throw Object.assign(new Error('That answer is not waiting for review'), { status: 404 });
     return { ok: true };
   }
-  const runs = () => db.prepare("SELECT * FROM book_class_runs ORDER BY started_at DESC, rowid DESC LIMIT 12").all().map(r => ({ ...r, model: r.model ? modelName(r.model) : null }));
+  // The last 12 runs, and the latest whole-library run however old (2026-12-08).
+  const runs = () => {
+    const list = db.prepare('SELECT * FROM book_class_runs ORDER BY started_at DESC, rowid DESC LIMIT 12').all();
+    const whole = db.prepare("SELECT * FROM book_class_runs WHERE kind = 'retag' ORDER BY started_at DESC LIMIT 1").get();
+    if (whole && !list.some(r => r.id === whole.id)) list.push(whole);
+    return list.map(r => ({ ...r, model: r.model ? modelName(r.model) : null }));
+  };
   // Where the books stand (2026-12-08, the Catalog after tagging v2; replaces "By home"): every fiction genre and
   // non-fiction subject of the scheme with the books on it and on each of its shelves or sub-genres, by code from the
   // books' own labels (shelving.js); a book stands on up to 3 shelves, so the counts add up to more than the books.
@@ -1003,7 +1063,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const views = { regional: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE regions != '[]'").get().n,
       youngAdult: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'young adult'").get().n, children: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'children'").get().n };
     const locked = db.prepare('SELECT id FROM books').all().filter(b => handLocked(b.id)).length;
-    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class').get().n, locked, views, standing: standing() };
+    // Only books still in the library (2026-12-08: the screen said "439 books of 438").
+    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class c JOIN books b ON b.id = c.book_id').get().n, locked, views, standing: standing() };
   }
   // The books on one genre or subject (part: one of its shelves or sub-genres), with all their shelves.
   function booksOn(name, part = null) {
@@ -1056,7 +1117,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     // shelf or a fiction sub-genre.
     if (!['subject', 'shelf', 'tag'].includes(as)) throw fail('Add it as a subject, a shelf in a subject, or a sub-genre in a fiction genre.');
     const T = G.taxonomy();
-    if (T.tagOf.has(k) || T.genreOf.has(k) || S.subject(name) || S.fiction(name)) throw fail(`"${name}" is already on the lists.`);
+    // A former topic or any-genre tag (Cold War, Time Travel) may become a shelf or sub-genre (2026-12-08, Grow the
+    // scheme); a name that already shelves books may not.
+    if (schemeNames().has(k) || T.genreOf.has(k) || S.subject(name) || S.fiction(name)) throw fail(`"${name}" is already on the lists.`);
+    if (as === 'subject' && T.tagOf.has(k)) throw fail(`"${name}" is already on the lists.`);
     let p = null;
     if (as === 'shelf' || as === 'topic') { p = S.subject(parent)?.[0]; if (!p) throw fail('Which subject does it belong to?'); }
     if (as === 'tag') { p = S.fiction(parent)?.[0]; if (!p) throw fail('Which fiction genre does it belong to?'); }
@@ -1066,6 +1130,44 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     S.setAdded(list);
     logger?.info?.('books-classifier', 'A suggested term was added to the scheme', { term: name, as, parent: p });
     return { added: entry, terms: suggestedTerms(), scheme: schemeFor() };
+  }
+  // ── A tag made part of the scheme (2026-12-08, Grow the scheme; tagging v2 promotion): the books with it as an
+  // additional tag and on that subject or genre take it as a label, by code with no AI call; a run with Undo. Books
+  // changed by hand are left; a non-fiction book already on three shelves is listed instead. ──
+  function labelWith(term, as, parent) {
+    const name = String(term || '').trim(), k = name.toLowerCase();
+    if (!['shelf', 'tag'].includes(as)) throw Object.assign(new Error('A tag becomes a shelf or a sub-genre'), { status: 400 });
+    const runId = crypto.randomUUID();
+    const out = { runId, labelled: [], atCap: [], locked: [] };
+    const ids = db.prepare('SELECT DISTINCT book_id FROM book_extra_tags WHERE term = ?').all(name).map(r => r.book_id);
+    db.transaction(() => {
+      db.prepare("INSERT INTO book_class_runs (id, kind, model, started_at, finished_at, items) VALUES (?, 'promote', NULL, datetime('now'), datetime('now'), ?)").run(runId, ids.length);
+      for (const id of ids) {
+        const b = book(id); if (!b) continue;
+        const kind = b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : classOf(id)?.kind;
+        const placed = SH.shelve({ kind, genres: b.genres, tags: b.tags });
+        if (!placed.subjects.includes(parent) || (as === 'tag') !== (kind === 'fiction')) continue;
+        if (handLocked(id)) { out.locked.push({ id, title: b.title }); continue; }
+        const tags = parse(b.tags, []);
+        if (tags.some(t => String(t).toLowerCase() === k)) continue;
+        if (as === 'shelf' && placed.shelves.length >= SH.MAX_SHELVES && !placed.shelves.some(x => x.subject === parent && !x.shelf)) { out.atCap.push({ id, title: b.title }); continue; }
+        const c = classOf(id);
+        db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before, book_before) VALUES (?, ?, ?, ?)').run(runId, id, c ? JSON.stringify(c) : null, JSON.stringify(labelsOf(id)));
+        const src = parse(b.field_sources, {}); src.tags = 'promotion';
+        const next = [...tags, name];
+        db.prepare("UPDATE books SET tags = ?, field_sources = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(next), JSON.stringify(src), id);
+        if (c) {
+          if (kind === 'fiction') db.prepare('UPDATE book_class SET tags = ?, run_id = ? WHERE book_id = ?').run(JSON.stringify([...parse(c.tags, []), name]), runId, id);
+          else db.prepare('UPDATE book_class SET run_id = ? WHERE book_id = ?').run(runId, id);
+          syncRow(id, kind === 'nonfiction' ? SH.shelve({ kind, genres: b.genres, tags: next }).shelves : null);
+        }
+        db.prepare('DELETE FROM book_extra_tags WHERE book_id = ? AND term = ?').run(id, name);
+        out.labelled.push({ id, title: b.title });
+      }
+      db.prepare('UPDATE book_class_runs SET items = ?, applied = ?, skipped = ? WHERE id = ?').run(out.labelled.length, out.labelled.length, out.atCap.length + out.locked.length, runId);
+    })();
+    logger?.info?.('books-classifier', 'A tag became part of the scheme', { term: name, as, parent, labelled: out.labelled.length, atCap: out.atCap.length });
+    return out;
   }
   function dismissTerm(term) {
     const k = String(term || '').trim().toLowerCase();
@@ -1112,6 +1214,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     retagItems,
     retagStatus,
     runRetag,
+    moves,
+    keepMoves,
+    putBack,
+    labelWith,
     holdWhile: fn => { busyElsewhere = fn; },
     schemeFor,
     cutoverOnce,
@@ -1146,6 +1252,23 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.get('/api/admin/bookshelf/classify/on', requireAdmin, send(req => ({ books: C.booksOn(String(req.query.name || ''), req.query.part ? String(req.query.part) : null) })));
   app.get('/api/admin/bookshelf/classify/shelving', requireAdmin, send(() => C.shelvingCheck()));
   app.post('/api/admin/bookshelf/classify/backlog', requireAdmin, send(req => ({ job: C.runBacklog({ userId: user(req) }) })));
+  // Grow the scheme (2026-12-08; schemeGrowth.js): one row per term, the classifier's requests and the tags on 5+ books
+  // or series in one subject or genre; Add to the scheme (a tag's books labelled by code), Hide, Unhide, Merge.
+  const SG = require('./schemeGrowth');
+  app.get('/api/admin/bookshelf/classify/grow', requireAdmin, send(() => ({ ...SG.growList(db, { suggested: C.suggestedTerms() }), added: C.added() })));
+  app.post('/api/admin/bookshelf/classify/grow/add', requireAdmin, send(req => {
+    const { term, as, parent = null, note = '' } = req.body || {};
+    const { added } = C.addTerm({ term, as, parent, note });
+    const labelled = as === 'shelf' || as === 'tag' ? C.labelWith(added.term, as, added.parent) : null;
+    return { added, labelled };
+  }));
+  app.post('/api/admin/bookshelf/classify/grow/hide', requireAdmin, send(req => ({ removed: ET.hide(db, req.body?.term) })));
+  app.post('/api/admin/bookshelf/classify/grow/unhide', requireAdmin, send(req => ET.unhide(db, req.body?.term)));
+  app.post('/api/admin/bookshelf/classify/grow/merge', requireAdmin, send(req => ET.merge(db, req.body?.from, req.body?.into)));
+  // Shelves changed by the latest whole-library run (or ?run=): Keep, or Put back one book (2026-12-08).
+  app.get('/api/admin/bookshelf/classify/moves', requireAdmin, send(req => C.moves(req.query.run ? String(req.query.run) : undefined)));
+  app.post('/api/admin/bookshelf/classify/moves/keep', requireAdmin, send(req => C.keepMoves(String(req.body?.run || ''), (Array.isArray(req.body?.books) ? req.body.books : []).slice(0, 2000))));
+  app.post('/api/admin/bookshelf/classify/moves/put-back', requireAdmin, send(req => C.putBack(String(req.body?.run || ''), String(req.body?.book || ''))));
   app.post('/api/admin/bookshelf/classify/retag', requireAdmin, send(req => ({ job: C.runRetag({ userId: user(req), fresh: !!req.body?.fresh }) })));
   app.post('/api/admin/bookshelf/classify/stop', requireAdmin, send(() => ({ job: C.stop() })));
   app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));
