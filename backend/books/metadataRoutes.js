@@ -638,6 +638,24 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     } catch (e) { fail(res, e, 400); }
   });
 
+  // Genres and tags for every book of a series at once (2026-12-08, user: hand edit a whole series): each book takes the
+  // same labels as an edit, so they are locked (changed by hand) as one book's edit would be. Its books in this series
+  // as their main one, unless all: true.
+  app.put('/api/admin/bookshelf/series/:id/labels', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body || {}, clean = v => (Array.isArray(v) ? [...new Set(v.map(x => String(x || '').trim()).filter(Boolean))] : null);
+      const genres = clean(b.genres), tags = clean(b.tags);
+      if (!genres || !genres.length) return res.status(400).json({ error: 'At least one genre' });
+      if (!tags) return res.status(400).json({ error: 'tags is a list' });
+      const ids = db.prepare(`SELECT DISTINCT book_id FROM book_series_entries WHERE series_id = ?${b.all ? '' : ' AND main = 1'}`).all(req.params.id).map(r => r.book_id);
+      if (!ids.length) return res.status(404).json({ error: 'No books in that series' });
+      const record = { genres, tags, ...(['fiction', 'nonfiction'].includes(b.kind) ? { kind: b.kind } : {}) };
+      for (const id of ids) await L.apply(id, record, {}, { by: 'edit' });
+      logger?.info?.('books-metadata', 'Genres and tags set for a whole series', { series: req.params.id, books: ids.length });
+      res.json({ ok: true, books: ids.length });
+    } catch (e) { fail(res, e); }
+  });
+
   // After a scan: the switched-on parts of the flow.
   // → 'started' | 'queued' (a run is going: the new books follow when it ends) | 'nothing'
   function afterScan() {

@@ -36,6 +36,15 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   assert.equal(ed.status, 200);
   const b = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
   assert.equal(b.metadata_status, 'edited'); assert.deepEqual(JSON.parse(b.locked).sort(), ['genres', 'series', 'subtitle']);
+  // A whole series at once (2026-12-08): its books take the same genres and tags, locked as an edit.
+  const sid = db.prepare('SELECT series_id FROM book_series_entries WHERE book_id = ?').get(id).series_id;
+  const was = db.prepare('SELECT genres, tags FROM books WHERE id = ?').get(id);
+  assert.equal((await call(`/api/admin/bookshelf/series/${sid}/labels`, 'PUT', { genres: [], tags: [] })).status, 400);
+  const whole = await call(`/api/admin/bookshelf/series/${sid}/labels`, 'PUT', { genres: ['Fantasy'], tags: ['Epic Fantasy', 'Epic Fantasy'] });
+  assert.deepEqual([whole.status, whole.body.books], [200, 1]);
+  const sb = db.prepare('SELECT genres, tags, locked FROM books WHERE id = ?').get(id);
+  assert.deepEqual([JSON.parse(sb.genres), JSON.parse(sb.tags), JSON.parse(sb.locked).includes('tags')], [['Fantasy'], ['Epic Fantasy'], true]);
+  db.prepare('UPDATE books SET genres = ?, tags = ? WHERE id = ?').run(was.genres, was.tags, id);   // as the rest of the test expects
 
   const plan = (await call(`/api/admin/bookshelf/books/${id}/write-plan`)).body;
   assert.equal(path.basename(plan.sidecar), 'metadata.opf'); assert.match(plan.opf, /calibre:series" content="The Tidewright Cycle"/);
