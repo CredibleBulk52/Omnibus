@@ -165,11 +165,6 @@
 .bka-dry-same, .bka-dry-cost { color: var(--bk-soft); }
 .bka-answer-head { flex: 1 1 320px; min-width: 0; }
 .bka-sug-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; color: var(--bk-soft); }
-.bka-genre-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; margin: 10px 0; }
-.bka-genre-list h4 { margin: 0 0 6px; font: 600 12px/1 var(--bk-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--bk-accent); }
-.bka-genre-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
-.bka-genre-list span { color: var(--bk-muted); }
-.bka-genre-list ul.bka-tag-list { flex-direction: row; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 6px 12px; font-size: 12.5px; }
 .bka-lists-editor { display: flex; flex-direction: column; gap: 14px; margin: 10px 0; }
 .bka-lists-editor h4 { margin: 0 0 8px; font: 600 12px/1 var(--bk-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--bk-accent); }
 .bka-list-genre { border-left: 2px solid var(--bk-line); padding: 4px 0 6px 10px; margin-bottom: 8px; }
@@ -430,6 +425,12 @@
 /* The classifier, step 1 (2026-12-02): homes as chips, the books under one, the trial folded away */
 .bka-cls-homes h4 { margin: 12px 0 0; font: 600 12px/1.3 var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
 .bka-cls-home-books tbody th { width: 34%; }
+/* Where books stand (2026-12-08): empty genres and shelves dimmed; the picked one's shelves above its books. */
+.bka-chip.is-empty { opacity: .55; }
+.bka-chip.is-empty.is-on { opacity: 1; }
+.bka-chip.bka-small { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
+.bka-standing-pick { margin: 6px 0 14px; padding: 10px 12px; border: 1px solid var(--bk-line); border-radius: 10px; }
+.bka-standing-label { align-self: center; font: 600 11px/1 var(--bk-sans); letter-spacing: .1em; text-transform: uppercase; color: var(--bk-muted); }
 .bka-cls-trial { margin-top: 22px; }
 .bka-cls-trial > summary { cursor: pointer; font-weight: 600; }
 /* The Catalog's suggested terms (2026-12-02) */

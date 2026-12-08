@@ -10,7 +10,6 @@ import ClassifierDryRuns from './ClassifierDryRuns';
 // Library care panels for the Books "Manage library" page (2026-11-26; user: bring the comics Library groups
 // over for books). Each is one group's body; a closed group renders nothing, so it asks the server nothing.
 //   EnricherPanel        the book enricher (AI): automatic once per new book, the backlog when an admin starts it
-//   GenresPanel          the genre and tag lists (shown, edited) and the AI retag (like comics Library › Genres)
 //   WithoutDetailsPanel  books never looked up or missing a description, cover, genres or author
 //   DuplicatesPanel      the same book in more than one record
 
@@ -19,7 +18,6 @@ const plural = (n, w, many = null) => `${n.toLocaleString()} ${n === 1 ? w : man
 const estimate = (n, per) => { const c = n * (per || 0); return !c ? 'cost unknown until the first books are done' : c < 0.01 ? 'under 1¢' : `about ${fmtCost(c)}`; };
 const RUN_KIND = { enrich: 'Enricher', genres: 'Genres retag' };
 // Tag groups as the lists show them (2026-12-01b: periods, for any book).
-const GROUP_NAME = { Region: 'Regions', Country: 'Countries', Period: 'Periods' };
 const REASON = { import: 'new books', backlog: 'backlog', manual: 'one book', accepted: 'accepted' };
 
 function usePolled(url, running) {
@@ -236,74 +234,6 @@ export function EnricherPanel({ onChanged }) {
 }
 
 // ── Genres and tags (2026-11-27: two lists; user: broad genres, the specific ones as tags) ──
-const GKIND = { fiction: 'Fiction', nonfiction: 'Non-fiction' };
-// The lists, read-only (2026-12-02); suggested terms can be added to them since 2026-12-05 (Suggested terms, above).
-// Books get their genres and tags from the classifier (Classifier, above); the AI retag is retired.
-export function GenresPanel({ defaultShow = true }) {
-  const [d, error] = usePolled('/api/admin/bookshelf/genres/status', useCallback(() => false, []));
-  const [show, setShow] = useState(defaultShow);
-  if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
-  const tagsOf = g => d.tags.filter(t => t.genre === g);
-  const chip = t => <li key={t.name}><Link to={`/books/tag/${encodeURIComponent(t.name)}`}>{t.name}</Link> <span>{t.books}</span></li>;
-  return (
-    <div className="bka-genrepanel">
-      <p className="bka-hint">
-        The lists are the Omnibus scheme: {d.genres.filter(g => g.kind === 'fiction').length} fiction genres and{' '}
-        {d.genres.filter(g => g.kind === 'nonfiction').length} non-fiction subjects, each with its shelves and topics. A book's genres are
-        its home and at most one second that earns its place; the classifier gives them. The built-in lists are fixed; terms the classifier
-        suggests (above) can be added to them.{' '}
-        <button type="button" className="bka-linkbtn" onClick={() => setShow(s => !s)}>
-          {show ? 'Hide the lists' : 'Show the lists'}
-        </button>
-      </p>
-      {show && (
-        <div className="bka-genre-list">
-          {Object.entries(GKIND).map(([k, label]) => (
-            <div key={k}>
-              <h4>{label}</h4>
-              <ul>
-                {d.genres
-                  .filter(g => g.kind === k)
-                  .map(g => (
-                    <li key={g.name}>
-                      <Link to={`/books/genre/${encodeURIComponent(g.name)}`}>
-                        <strong>{g.name}</strong>
-                      </Link>{' '}
-                      <span>
-                        {g.books} · {g.definition}
-                      </span>
-                      {tagsOf(g.name).length > 0 && <ul className="bka-tag-list">{tagsOf(g.name).map(chip)}</ul>}
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          ))}
-          <div>
-            <h4>Tags for any genre</h4>
-            <ul className="bka-tag-list">
-              {tagsOf(null)
-                .filter(t => !t.group)
-                .map(chip)}
-            </ul>
-          </div>
-          {[...new Set(d.tags.filter(t => !t.genre && t.group).map(t => t.group))].map(g => (
-            <div key={g}>
-              <h4>
-                {GROUP_NAME[g] || g}{' '}
-                <span className="bka-hint">
-                  ({d.tags.find(t => t.group === g)?.kind === 'nonfiction' ? 'non-fiction only' : 'any book'}
-                  {g === 'Country' ? '; a country brings its region' : ''})
-                </span>
-              </h4>
-              <ul className="bka-tag-list">{d.tags.filter(t => !t.genre && t.group === g).map(chip)}</ul>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 const GAPS = [['notLookedUp', 'Not looked up'], ['review', 'Waiting for review'], ['none', 'No match found'], ['fileName', 'Known only by a file name'],
   ['noDescription', 'No description'], ['noCover', 'No cover'], ['noGenres', 'No genres'], ['noAuthor', 'No author']];
 export function WithoutDetailsPanel() {
@@ -1121,7 +1051,7 @@ function AnswerRows({ rows, onApply, onSkip, busy }) {
         </>}
           {onApply && <div className="bka-actions">
             <button type="button" className="bks-btn bks-btn-primary bka-small" disabled={busy || !p.home} onClick={() => onApply(r.id)}>Apply</button>
-            <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => onSkip(r.id)} title="Leave the book unclassified for now">Skip</button>
+            <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => onSkip(r.id)} title="Leave the book as it is today">Skip</button>
           </div>}</td>
       </tr>;
     })}</tbody>
@@ -1130,12 +1060,24 @@ function AnswerRows({ rows, onApply, onSkip, busy }) {
 const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books', again: 'Classified again', retag: 'Retag' };
 const RUN_STATUS = { applied: 'Applied', review: 'Waiting for you', kept: 'Not applied: its labels were changed by hand', undone: 'Undone', dismissed: 'Skipped', superseded: 'Replaced by a newer answer' };
 // A run's answers beside the books' labels before it (2026-12-07, tagging v2 step 4: checking the trial).
+// Shown: every answer, the ones that moved a book (2026-12-08, for checking the retag), or those waiting or not applied.
+const ANSWER_SHOW = [['all', 'All', () => true], ['moved', 'Shelves changed', r => r.shelvesChanged && r.status === 'applied'],
+  ['review', 'Waiting for you', r => r.status === 'review'], ['other', 'Not applied', r => !['applied', 'review'].includes(r.status) || r.error]];
 function RunAnswers({ runId }) {
-  const [rows, setRows] = useState(null), [error, setError] = useState('');
+  const [rows, setRows] = useState(null), [error, setError] = useState(''), [show, setShow] = useState('all');
   useEffect(() => { getJson(`/api/admin/bookshelf/classify/runs/${encodeURIComponent(runId)}/answers`).then(d => setRows(d.answers), e => setError(e.message)); }, [runId]);
   if (error) return <p className="bka-error">{error}</p>;
   if (!rows) return <BkLoading />;
-  return rows.length ? <AnswerRows rows={rows} /> : <p className="bka-hint">No answers in this run.</p>;
+  if (!rows.length) return <p className="bka-hint">No answers in this run.</p>;
+  const test = ANSWER_SHOW.find(x => x[0] === show)[2];
+  const shown = rows.filter(test);
+  return <>
+    <div className="bka-chips" role="group" aria-label="Show answers">
+      {ANSWER_SHOW.map(([k, label, f]) => { const n = rows.filter(f).length; return <button key={k} type="button" className={`bka-chip bka-small${show === k ? ' is-on' : ''}`}
+        aria-pressed={show === k} disabled={!n && k !== 'all'} onClick={() => setShow(k)}>{label} <strong>{n}</strong></button>; })}
+    </div>
+    {shown.length ? <AnswerRows rows={shown} /> : <p className="bka-hint">None.</p>}
+  </>;
 }
 const VIEW_LINE = v =>
   [
@@ -1169,55 +1111,59 @@ function ShelvingCheck() {
     </table>}
   </>;
 }
-// The books under one home (and those with it as their second), to check before the pages switch over.
-function HomeBooks({ home }) {
+// Where the books stand (2026-12-08, replaces "By home" and the read-only lists): every fiction genre and non-fiction
+// subject of the scheme with the books on it and on each of its shelves or sub-genres, by code from the books' labels.
+const SOURCE_LABEL = { hand: 'Changed by hand', admin: 'Placed by an admin' };
+function BooksOn({ name, part }) {
   const [rows, setRows] = useState(null), [error, setError] = useState('');
-  useEffect(() => { setRows(null); getJson(`/api/admin/bookshelf/classify/home?home=${encodeURIComponent(home)}`).then(d => setRows(d.books), e => setError(e.message)); }, [home]);
+  useEffect(() => { setRows(null); getJson(`/api/admin/bookshelf/classify/on?name=${encodeURIComponent(name)}${part ? `&part=${encodeURIComponent(part)}` : ''}`).then(d => setRows(d.books), e => setError(e.message)); }, [name, part]);
   if (error) return <p className="bka-error">{error}</p>;
   if (!rows) return <BkLoading />;
-  return (
-    <table className="bka-cls-table bka-cls-home-books">
-      <thead>
-        <tr>
-          <th scope="col">Book</th>
-          <th scope="col">Shelved</th>
-          <th scope="col">Tags and places</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(b => (
-          <tr key={b.id}>
-            <th scope="row">
-              <Link to={`/books/book/${encodeURIComponent(b.id)}?tab=details`}>{b.title}</Link>
-              {b.confidence && <span className={`bka-cls-conf is-${b.confidence}`}>{CONF_LABEL[b.confidence]}</span>}
-            </th>
-            <td>
-              {b.also ? (
-                <span className="bka-cls-also">
-                  Also here · home: {b.home}
-                  {b.shelf ? ` › ${b.shelf}` : ''}
-                </span>
-              ) : (
-                <>
-                  {b.shelf || b.home}
-                  {b.second && (
-                    <span className="bka-cls-also">
-                      {' '}
-                      · also {b.second}
-                      {b.secondShelf ? ` › ${b.secondShelf}` : ''}
-                    </span>
-                  )}
-                </>
-              )}
-            </td>
-            <td>
-              {[...b.tags, b.period, b.form, ...b.places, b.audience !== 'adult' ? b.audience : null].filter(Boolean).join(', ') || '—'}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+  if (!rows.length) return <p className="bka-hint">No books here yet.</p>;
+  return <table className="bka-cls-table bka-cls-home-books">
+    <thead><tr><th scope="col">Book ({rows.length})</th><th scope="col">Every shelf it stands on</th><th scope="col">Other labels</th><th scope="col">Additional tags</th></tr></thead>
+    <tbody>{rows.map(b => <tr key={b.id}>
+      <th scope="row"><Link to={`/books/book/${encodeURIComponent(b.id)}?tab=details`}>{b.title}</Link>
+        {SOURCE_LABEL[b.source] ? <span className="bka-cls-conf">{SOURCE_LABEL[b.source]}</span>
+          : b.confidence && <span className={`bka-cls-conf is-${b.confidence}`}>{CONF_LABEL[b.confidence]}</span>}</th>
+      <td>{b.shelves.map(spot).join(' · ')}</td>
+      <td>{b.tags.join(', ') || '—'}</td>
+      <td>{b.extra || '—'}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+function Standing({ standing, views }) {
+  const [pick, setPick] = useState(null);   // { name, part }
+  const group = (label, list) => <div className="bka-cls-homes">
+    <h4>{label}</h4>
+    <div className="bka-chips">{list.map(g => <button key={g.name} type="button" className={`bka-chip${pick?.name === g.name ? ' is-on' : ''}${g.books ? '' : ' is-empty'}`}
+      aria-pressed={pick?.name === g.name} title={g.note} onClick={() => setPick(pick?.name === g.name ? null : { name: g.name, part: null })}>{g.name} <strong>{g.books}</strong></button>)}</div>
+  </div>;
+  const picked = pick && [...standing.fiction, ...standing.subjects].find(g => g.name === pick.name);
+  const isFiction = picked && standing.fiction.some(g => g.name === picked.name);
+  const inUse = standing.regions.filter(r => r.books);
+  return <>
+    <p className="bka-hint">
+      Every fiction genre and non-fiction subject, with the books on it by their own genres and tags. A book stands on up to three
+      shelves, so the counts add up to more than the books. Choose one to see its {isFiction === false ? 'shelves' : 'shelves or sub-genres'} and books.
+    </p>
+    {group('Fiction', standing.fiction)}
+    {group('Non-fiction', standing.subjects)}
+    {picked && <div className="bka-standing-pick">
+      {picked.note && <p className="bka-hint">{picked.name}: {picked.note}</p>}
+      {picked.parts.length > 0 && <div className="bka-chips" role="group" aria-label={isFiction ? 'Sub-genres' : 'Shelves'}>
+        <span className="bka-standing-label">{isFiction ? 'Sub-genres' : 'Shelves'}</span>
+        {picked.parts.map(x => <button key={x.name} type="button" className={`bka-chip bka-small${pick.part === x.name ? ' is-on' : ''}${x.books ? '' : ' is-empty'}`}
+          aria-pressed={pick.part === x.name} onClick={() => setPick({ name: picked.name, part: pick.part === x.name ? null : x.name })}>{x.name} <strong>{x.books}</strong></button>)}
+      </div>}
+      <BooksOn name={picked.name} part={pick.part} />
+    </div>}
+    <p className="bka-hint">
+      Regional Studies: {inUse.length ? inUse.map(r => `${r.name} ${r.books}`).join(' · ') : 'no books yet'}.
+      {standing.countries.length > 0 && <> Countries named: {standing.countries.map(c => `${c.name} ${c.books}`).join(', ')} (of {standing.countryCount} on the list).</>}
+      {VIEW_LINE(views) && <> Second copies: {VIEW_LINE(views)}.</>}
+    </p>
+  </>;
 }
 
 // ── Audiobooks (2026-12-05; claude/BOOKS_AUDIOBOOKS_PLAN.md stage 1): the audiobook folder, read after each books scan or on a
@@ -1348,13 +1294,15 @@ export function AudiobooksPanel({ onChanged = () => {} }) {
 // belongs, then optionally classify its books again; or dismiss it. ──
 // What each choice means, in the words of the Non-fiction and Fiction pages (user 2026-12-05: "we might need to make
 // these more obvious"; a topic is the non-fiction tag).
-const ADD_LABEL = { subject: 'Subject (non-fiction)', shelf: 'Shelf in a subject (non-fiction)', topic: 'Topic tag in a subject (non-fiction)', tag: 'Tag in one fiction genre', any: 'Tag for any fiction genre' };
-const ADD_GROUPS = [['Non-fiction', ['subject', 'shelf', 'topic']], ['Fiction', ['tag', 'any']]];
+// Topics and any-genre tags are additional tags since version 7 (2026-12-08): new terms are subjects, shelves or
+// sub-genres; the earlier kinds keep their names for terms added before.
+const ADD_LABEL = { subject: 'Subject (non-fiction)', shelf: 'Shelf in a subject (non-fiction)', topic: 'Topic in a subject (earlier)', tag: 'Sub-genre in one fiction genre', any: 'Tag for any fiction genre (earlier)' };
+const ADD_GROUPS = [['Non-fiction', ['subject', 'shelf']], ['Fiction', ['tag']]];
 const ADD_HELP = {
   subject: 'Its own section on the Non-fiction page, like History or Food and Drink. Books live in it. A subject with fewer than 5 books sits on the Other subjects shelf until it grows.',
-  shelf: 'A shelf inside one subject, like Military History in History. Each book sits on one shelf of its subject.',
+  shelf: 'A shelf inside one subject, like Technology & Computing in Science, Technology and Nature. A book stands on up to three shelves in all.',
   topic: 'The non-fiction version of a tag: a filter chip inside one subject, like Human Rights. A book can have several topics; it does not move the book.',
-  tag: 'A subgenre chip inside one fiction genre, like Space Opera in Science Fiction.',
+  tag: 'A sub-genre inside one fiction genre, like Space Opera in Science Fiction: a filter on the genre\'s page.',
   any: 'A chip any fiction genre can use, like Time Travel or Coming of Age.',
 };
 function TermRow({ t, scheme, disabled, ready, act }) {
@@ -1485,9 +1433,9 @@ function TermRow({ t, scheme, disabled, ready, act }) {
 }
 
 // ── The Catalog (cutover step 4, 2026-12-02): one place for the scheme and the classifier ──
-// New books are classified once each after a scan (the switch); the rest of the library on a click; By home to check it;
-// the answers that wait for an admin; the terms the classifier suggested (an admin adds or dismisses them, 2026-12-05); runs with Undo; and the
-// lists themselves, read-only. (The 30-book trial that chose Sonnet was retired here.)
+// In order (2026-12-08, after tagging v2): the library (new books classified once each, the rest on a click, the
+// retag); the answers waiting for an admin; recent runs with their answers and Undo; dry runs; where the books stand
+// by their labels; and the terms the classifier suggested (an admin adds or dismisses them).
 // The retag (tagging v2 step 5, 2026-12-08): every book asked again with the shelves it has, on a click and a confirm;
 // a stopped retag continues; once done, it can begin again.
 function RetagLine({ retag, model, disabled, confirm, setConfirm, start }) {
@@ -1518,13 +1466,12 @@ function RetagLine({ retag, model, disabled, confirm, setConfirm, start }) {
 }
 export function CatalogPanel() {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
-  const [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null), [shown, setShown] = useState(null);
+  const [busy, setBusy] = useState(false), [confirmUndo, setConfirmUndo] = useState(null), [shown, setShown] = useState(null);
   const [confirmRetag, setConfirmRetag] = useState(false);
   const act = async fn => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); load(); };
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const running = d.job?.running, s = d.summary;
   const per = d.backlog.estimate / Math.max(1, d.backlog.items);
-  const homes = kind => s.homes.filter(h => h.kind === kind);
   const job = d.job;
   return (
     <div className="bka-classifier">
@@ -1623,49 +1570,15 @@ export function CatalogPanel() {
         </p>
       )}
 
-      {s.classified > 0 && (
-        <>
-          <h3 className="bka-sub">By home</h3>
-          {['fiction', 'nonfiction'].map(
-            k =>
-              homes(k).length > 0 && (
-                <div key={k} className="bka-cls-homes">
-                  <h4>{k === 'fiction' ? 'Fiction' : 'Non-fiction'}</h4>
-                  <div className="bka-chips">
-                    {homes(k).map(h => (
-                      <button
-                        key={h.home}
-                        type="button"
-                        className={`bka-chip${home === h.home ? ' is-on' : ''}`}
-                        aria-pressed={home === h.home}
-                        onClick={() => setHome(home === h.home ? null : h.home)}
-                      >
-                        {h.home}{' '}
-                        <strong>
-                          {h.n}
-                          {h.also ? ` +${h.also} also` : ''}
-                        </strong>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )
-          )}
-          {VIEW_LINE(s.views) && <p className="bka-hint">Second copies: {VIEW_LINE(s.views)}.</p>}
-          {home && <HomeBooks home={home} />}
-          <h3 className="bka-sub">Shelves by labels</h3>
-          <ShelvingCheck />
-        </>
-      )}
-
       {d.review.length > 0 && (
         <>
           <h3 className="bka-sub" id="bka-catalog-review">
             Waiting for you ({d.review.length})
           </h3>
           <p className="bka-hint">
-            Apply the answer as it stands (it also settles fiction or non-fiction), or skip it to leave the book unclassified. To change an
-            answer, apply or skip it, then use the book page (Details › Shelved in).
+            Unsure answers and conflicts. <strong>Apply</strong> writes the answer onto the book (it also settles fiction or non-fiction);
+            <strong>Skip</strong> leaves the book as it is today (a book never classified stays unclassified). To change an answer, apply or
+            skip it, then use the book page (Details › Shelved in).
           </p>
           <AnswerRows
             rows={d.review}
@@ -1675,56 +1588,6 @@ export function CatalogPanel() {
           />
         </>
       )}
-
-      {(d.terms?.length > 0 || d.added?.length > 0) && (
-        <>
-          <h3 className="bka-sub">Suggested terms ({d.terms.length})</h3>
-          <p className="bka-hint">
-            Terms the classifier missed on the lists, with how many books or series asked for one. <strong>Add to the scheme</strong> places
-            a term: a new non-fiction subject, a shelf or a topic in a subject, or a fiction tag. A short note tells the classifier what
-            belongs there. Then <em>Classify again</em> asks about the books that wanted it (about 1¢ each); nothing is asked until you
-            click. Dismiss hides a term you don't want.
-          </p>
-          <ul className="bka-terms">
-            {d.terms.map(t => (
-              <TermRow key={t.term} t={t} scheme={d.scheme} disabled={busy || running} ready={d.ready} act={act} />
-            ))}
-          </ul>
-          {d.added?.length > 0 && (
-            <>
-              <p className="bka-hint" style={{ marginTop: 14 }}>
-                Added from the suggestions:
-              </p>
-              <ul className="bka-terms bka-added">
-                {d.added.map(a => (
-                  <li key={a.term}>
-                    <strong>{a.term}</strong>{' '}
-                    <small>
-                      {ADD_LABEL[a.as]}
-                      {a.parent ? ` in ${a.parent}` : ''}
-                      {a.note ? ` · ${a.note}` : ''}
-                    </small>
-                    {a.count > 0 && (
-                      <button
-                        type="button"
-                        className="bks-btn bka-small"
-                        disabled={busy || running || !d.ready}
-                        onClick={() => act(() => post('/api/admin/bookshelf/classify/again', { items: a.items, term: a.term }))}
-                        title="Ask the classifier again for the books that suggested it (about 1¢ each)"
-                      >
-                        Classify its {plural(a.count, 'book')} again
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </>
-      )}
-
-      <h3 className="bka-sub">Dry runs</h3>
-      <ClassifierDryRuns classifierRuns={d.runs} classifierBusy={!!running} />
 
       {d.runs.length > 0 && (
         <>
@@ -1778,8 +1641,66 @@ export function CatalogPanel() {
         </>
       )}
 
-      <h3 className="bka-sub">The scheme</h3>
-      <GenresPanel defaultShow={false} />
+      <h3 className="bka-sub">Dry runs</h3>
+      <ClassifierDryRuns classifierRuns={d.runs} classifierBusy={!!running} />
+
+      {s.total > 0 && (
+        <>
+          <h3 className="bka-sub">Where books stand</h3>
+          <Standing standing={s.standing} views={s.views} />
+          <h3 className="bka-sub">Shelves by labels</h3>
+          <ShelvingCheck />
+        </>
+      )}
+
+      {(d.terms?.length > 0 || d.added?.length > 0) && (
+        <>
+          <h3 className="bka-sub">Suggested terms ({d.terms.length})</h3>
+          <p className="bka-hint">
+            Terms the classifier missed on the lists, with how many books or series asked for one. <strong>Add to the scheme</strong> places
+            a term: a new non-fiction subject, a shelf in a subject, or a sub-genre in a fiction genre (themes and topics are additional tags now,
+            which the classifier writes itself). A short note tells the classifier what
+            belongs there. Then <em>Classify again</em> asks about the books that wanted it (about 1¢ each); nothing is asked until you
+            click. Dismiss hides a term you don't want.
+          </p>
+          <ul className="bka-terms">
+            {d.terms.map(t => (
+              <TermRow key={t.term} t={t} scheme={d.scheme} disabled={busy || running} ready={d.ready} act={act} />
+            ))}
+          </ul>
+          {d.added?.length > 0 && (
+            <>
+              <p className="bka-hint" style={{ marginTop: 14 }}>
+                Added from the suggestions:
+              </p>
+              <ul className="bka-terms bka-added">
+                {d.added.map(a => (
+                  <li key={a.term}>
+                    <strong>{a.term}</strong>{' '}
+                    <small>
+                      {ADD_LABEL[a.as]}
+                      {a.parent ? ` in ${a.parent}` : ''}
+                      {a.note ? ` · ${a.note}` : ''}
+                    </small>
+                    {a.count > 0 && (
+                      <button
+                        type="button"
+                        className="bks-btn bka-small"
+                        disabled={busy || running || !d.ready}
+                        onClick={() => act(() => post('/api/admin/bookshelf/classify/again', { items: a.items, term: a.term }))}
+                        title="Ask the classifier again for the books that suggested it (about 1¢ each)"
+                      >
+                        Classify its {plural(a.count, 'book')} again
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+
     </div>
   );
 }

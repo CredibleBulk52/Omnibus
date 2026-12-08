@@ -173,8 +173,15 @@ test('the backlog: sure and likely answers applied per book with Undo; unsure an
   assert.equal(K.classOf('hl'), null);
   const s = K.summary();
   assert.deepEqual([s.total, s.classified, s.locked, s.views.regional], [5, 3, 1, 1]);
-  assert.deepEqual(s.homes.map(h => [h.home, h.n, h.also]), [['Science Fiction', 2, 0], ['History', 1, 0]]);
-  assert.deepEqual(K.booksUnder('History').map(b => b.title), ['Impossible Exodus']);
+  // Where the books stand (2026-12-08): by code from their labels, every genre and subject of the scheme with its shelves.
+  const on = (list, name) => list.find(x => x.name === name);
+  assert.equal(on(s.standing.fiction, 'Science Fiction').books, 2);
+  // The book labelled by hand counts too (History, no shelf named: General).
+  assert.deepEqual([on(s.standing.subjects, 'History').books, on(on(s.standing.subjects, 'History').parts, '20th century').books, on(on(s.standing.subjects, 'History').parts, 'General').books], [2, 1, 1]);
+  assert.equal(on(s.standing.fiction, 'Fantasy').books, 0, 'an empty genre is listed too');
+  assert.deepEqual(on(s.standing.regions, 'Middle East & North Africa').books, 1);
+  assert.deepEqual(K.booksOn('History').map(b => [b.title, b.shelves.map(x => x.shelf), b.source]), [['Hand Labelled', [null], 'hand'], ['Impossible Exodus', ['20th century'], 'classifier']]);
+  assert.deepEqual(K.booksOn('History', 'Surveys'), []);
   // Review: apply, and that one-book run has its own Undo.
   const [rv] = K.reviewList();
   assert.equal(rv.title, 'Innovation');
@@ -328,7 +335,8 @@ test('a second shelf of the same subject (Islam, also Christianity); Comparative
   const labels = JSON.parse(db.prepare("SELECT genres, tags FROM books WHERE id = 'aj'").get().genres);
   assert.deepEqual(labels, ['Philosophy and Religion']);
   assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'aj'").get().tags), ['Islam', 'Christianity']);
-  assert.deepEqual(K.summary().homes.filter(h => h.home === 'Philosophy and Religion').map(h => [h.n, h.also]), [[1, 0]], 'a second shelf of the same subject is not counted as "also"');
+  const pr_ = K.summary().standing.subjects.find(x => x.name === 'Philosophy and Religion');
+  assert.deepEqual([pr_.books, pr_.parts.filter(x => x.books).map(x => x.name)], [1, ['Islam', 'Christianity']], 'two shelves of one subject: the book counted once in the subject');
   // Classify again from the book page: the new answer replaces the admin's choice for this book.
   answer = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelf":"Islam","second":{"subject":"Philosophy and Religion","shelf":"Christianity"},"confidence":"likely","reason":"x","propose":[]}';
   const r = await K.classifyBookAgain('aj');
@@ -386,6 +394,7 @@ test('suggested terms (2026-12-05): an admin adds one to the scheme (a subject, 
   try {
     assert.deepEqual(K.suggestedTerms().map(t => [t.term, t.count]), [['Pets & Animals', 2], ['Dog training', 1], ['Feline lore', 1]]);
     assert.throws(() => K.addTerm({ term: 'Dog training', as: 'shelf' }), /Which subject/);
+    assert.throws(() => K.addTerm({ term: 'Dog Shows', as: 'topic', parent: 'History' }), /a subject, a shelf in a subject, or a sub-genre/, 'topics are additional tags now');
     assert.throws(() => K.addTerm({ term: 'History', as: 'subject' }), /already on the lists/);
     const out = K.addTerm({ term: 'Pets & Animals', as: 'subject', note: 'Living with and caring for animals' });
     assert.deepEqual(out.terms.map(t => t.term), ['Dog training', 'Feline lore'], 'an added term leaves the suggestions');
@@ -629,6 +638,9 @@ test('the retag (2026-12-08, tagging v2 step 5): every book asked again with its
   assert.match(asked[1], /Shelved now \(non-fiction\): Science, Technology and Nature › Technology & Computing; Philosophy and Religion › Ethics\./);
   assert.deepEqual(K.viewOf('ge').shelves.map(x => x.shelf), ['Technology & Computing', 'International Relations'], 'the shelf change is applied');
   assert.deepEqual(require('./extraTags').termsOf(db, 'ge').map(t => t.term), ['Artificial Intelligence']);
+  const ans = K.runAnswers(K.job().runId);
+  assert.deepEqual(ans.map(a => [a.bookId, a.shelvesChanged]), [['ak', true], ['ge', true]]);
+  assert.deepEqual(ans[1].now.shelves.map(x => x.shelf), ['Technology & Computing', 'Ethics'], 'the shelves before the run');
   // Finished: nothing left; the next click begins again.
   assert.equal(K.retagStatus().left, 0);
   // Undo puts the shelves back.

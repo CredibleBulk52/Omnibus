@@ -572,7 +572,7 @@ export function BooksLibraryAdmin() {
         {group(
           'catalog',
           'Catalog',
-          'Genres, subjects and shelves: the classifier for new books and the rest of the library, its answers to check, suggested terms, and the scheme',
+          'Genres, subjects and shelves: the classifier for new books, the retag, answers to check, runs and dry runs, where the books stand, and suggested terms',
           <div className="bka-group-body">
             <CatalogPanel />
           </div>,

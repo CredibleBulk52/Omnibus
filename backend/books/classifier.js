@@ -923,10 +923,19 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   const rowView = r => {
     const ids = parse(r.book_ids, []), b = book(ids[0]) || {};
     return { id: r.id, item: r.item, bookId: ids[0], bookIds: ids, title: titleOf(r.item, ids), books: ids.length, model: r.model ? modelName(r.model) : null, error: r.error,
-      now: { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), home: (c => (c && c.kind === 'nonfiction' ? { section: c.home, shelf: c.shelf } : null))(classOf(ids[0])) },
+      // Where the book stands now (2026-12-08, the Catalog after tagging v2): its shelves by code and its additional tags.
+      now: { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), home: null,
+        shelves: SH.shelve({ kind: b.kind || classOf(ids[0])?.kind, genres: b.genres, tags: b.tags }).shelves, extra: b.id ? ET.termsOf(db, b.id).map(t => t.term) : [] },
       answer: parse(r.answer, null), proposal: parse(r.proposal, null), cost: r.cost };
   };
 
+  // The shelves an answer gives: fiction its genres; non-fiction its shelves (an earlier answer: home and second).
+  function shelvesOfProposal(p) {
+    if (!p?.home) return null;
+    if (p.kind === 'fiction') return [p.home.genre, p.second?.genre].filter(Boolean).map(subject => ({ subject, shelf: null }));
+    const list = p.shelves?.length ? p.shelves : [p.home, p.second].filter(Boolean);
+    return list.map(x => ({ subject: x.subject, shelf: x.shelf || null }));
+  }
   // A run's answers with each book's labels and shelves before it (from its Undo record; as they stand when the answer
   // was not applied), for checking a run such as the trial (2026-12-07).
   function runAnswers(runId) {
@@ -938,7 +947,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       const extra = u ? (wasRow ? [...ET.carriedFrom(wasRow), ...parse(wasRow.extra, []).map(t => t.term)] : []) : ET.termsOf(db, id).map(t => t.term);
       // Applied with no Undo record: the book's labels were changed by hand, so the answer was not written onto it.
       const status = r.status === 'applied' && !u ? 'kept' : r.status;
-      return { ...v, status, now: { ...labels, home: null, shelves: SH.shelve(labels).shelves, extra } };
+      const before = SH.shelve(labels).shelves, after = shelvesOfProposal(v.proposal);
+      return { ...v, status, now: { ...labels, home: null, shelves: before, extra }, shelvesChanged: !!after && !SH.sameShelves(before, after) };
     });
   }
   const reviewList = () => db.prepare("SELECT * FROM book_classify_answers WHERE status = 'review' ORDER BY id").all().map(rowView);
@@ -958,22 +968,56 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return { ok: true };
   }
   const runs = () => db.prepare("SELECT * FROM book_class_runs ORDER BY started_at DESC, rowid DESC LIMIT 12").all().map(r => ({ ...r, model: r.model ? modelName(r.model) : null }));
-  // The library by home, and the books under one home (to check before the cutover).
+  // Where the books stand (2026-12-08, the Catalog after tagging v2; replaces "By home"): every fiction genre and
+  // non-fiction subject of the scheme with the books on it and on each of its shelves or sub-genres, by code from the
+  // books' own labels (shelving.js); a book stands on up to 3 shelves, so the counts add up to more than the books.
+  const kindOfRow = b => (b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : classOf(b.id)?.kind || null);
+  function standing() {
+    const fic = new Map(S.FICTION.map(g => [g[0], { name: g[0], note: g[1], books: 0, parts: new Map([...g[2], 'Science Fantasy'].map(n => [n, 0])) }]));
+    const sub = new Map(S.SUBJECTS.map(x => [x[0], { name: x[0], note: x[1], books: 0, parts: new Map([...(x[2].length ? ['General'] : []), ...x[2]].map(n => [n, 0])) }]));
+    const regions = new Map(S.places().regions.map(r => [r, 0])), countries = new Map();
+    const countryNames = new Set(S.places().countries.map(c => c.name));
+    for (const b of db.prepare('SELECT id, kind, genres, tags FROM books').all()) {
+      const kind = kindOfRow(b), placed = SH.shelve({ kind, genres: b.genres, tags: b.tags });
+      if (!placed.shelves.length) continue;
+      const tags = parse(b.tags, []);
+      if (kind === 'fiction') {
+        for (const g of placed.subjects) {
+          const e = fic.get(g); if (!e) continue;
+          e.books++;
+          for (const t of tags) if (e.parts.has(t)) e.parts.set(t, e.parts.get(t) + 1);
+        }
+      } else {
+        for (const name of placed.subjects) { const e = sub.get(name); if (e) e.books++; }
+        for (const x of placed.shelves) { const e = sub.get(x.subject), k = x.shelf || 'General'; if (e?.parts.has(k)) e.parts.set(k, e.parts.get(k) + 1); }
+        for (const r of placed.regions) regions.set(r, (regions.get(r) || 0) + 1);
+        for (const t of tags) if (countryNames.has(t)) countries.set(t, (countries.get(t) || 0) + 1);
+      }
+    }
+    const out = m => [...m.values()].map(e => ({ name: e.name, note: e.note, books: e.books, parts: [...e.parts].map(([name, books]) => ({ name, books })) }));
+    return { fiction: out(fic), subjects: out(sub), regions: [...regions].map(([name, books]) => ({ name, books })),
+      countries: [...countries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, books]) => ({ name, books })), countryCount: countryNames.size };
+  }
   function summary() {
     const total = db.prepare('SELECT COUNT(*) AS n FROM books').get().n;
-    // Each genre or subject with its books at home (n) and those with it as their second (also); one that is only ever a second shows too.
-    const homes = db.prepare(`SELECT kind, name AS home, SUM(home) AS n, SUM(also) AS also FROM (
-        SELECT kind, home AS name, 1 AS home, 0 AS also FROM book_class UNION ALL SELECT kind, second, 0, 1 FROM book_class WHERE second IS NOT NULL AND second <> home)
-      GROUP BY kind, name ORDER BY kind, n DESC, also DESC, name`).all();
     const views = { regional: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE regions != '[]'").get().n,
       youngAdult: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'young adult'").get().n, children: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'children'").get().n };
     const locked = db.prepare('SELECT id FROM books').all().filter(b => handLocked(b.id)).length;
-    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class').get().n, locked, homes, views };
+    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class').get().n, locked, views, standing: standing() };
   }
-  function booksUnder(home) {
-    return db.prepare(`SELECT c.*, b.title FROM book_class c JOIN books b ON b.id = c.book_id WHERE c.home = ? OR c.second = ? ORDER BY c.shelf, b.sort_title`).all(home, home)
-      .map(r => ({ id: r.book_id, title: r.title, kind: r.kind, home: r.home, shelf: r.shelf, second: r.second, secondShelf: r.second_shelf, tags: parse(r.tags, []), period: r.period, form: r.form,
-        audience: r.audience, places: [r.main_place, r.second_place].filter(Boolean), regions: parse(r.regions, []), confidence: r.confidence, also: r.home !== home }));
+  // The books on one genre or subject (part: one of its shelves or sub-genres), with all their shelves.
+  function booksOn(name, part = null) {
+    const out = [];
+    for (const b of db.prepare('SELECT id, title, kind, genres, tags FROM books ORDER BY sort_title').all()) {
+      const kind = kindOfRow(b), placed = SH.shelve({ kind, genres: b.genres, tags: b.tags });
+      if (!placed.subjects.includes(name)) continue;
+      const tags = parse(b.tags, []);
+      if (part && (kind === 'fiction' ? !tags.includes(part) : !placed.shelves.some(x => x.subject === name && (x.shelf || 'General') === part))) continue;
+      const c = classOf(b.id);
+      out.push({ id: b.id, title: b.title, kind, shelves: placed.shelves, tags: tags.filter(t => !placed.shelves.some(x => x.shelf === t)), extra: ET.termsOf(db, b.id).length,
+        confidence: c?.confidence || null, source: handLocked(b.id) ? 'hand' : c?.source || null });
+    }
+    return out;
   }
   function perItem() {
     const m = modelFor(TASK);
@@ -1008,7 +1052,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const fail = m => Object.assign(new Error(m), { status: 400 });
     const name = clip(String(term || '').replace(/\s+/g, ' ').trim(), 40), k = name.toLowerCase();
     if (!name) throw fail('Which term?');
-    if (!S.ADD_AS.includes(as)) throw fail('Add it as a subject, a shelf, a topic or a fiction tag.');
+    // Topics and any-genre tags are additional tags since version 7 (2026-12-08): a term is added as a subject, a
+    // shelf or a fiction sub-genre.
+    if (!['subject', 'shelf', 'tag'].includes(as)) throw fail('Add it as a subject, a shelf in a subject, or a sub-genre in a fiction genre.');
     const T = G.taxonomy();
     if (T.tagOf.has(k) || T.genreOf.has(k) || S.subject(name) || S.fiction(name)) throw fail(`"${name}" is already on the lists.`);
     let p = null;
@@ -1049,7 +1095,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     undoRun,
     runs,
     summary,
-    booksUnder,
+    booksOn,
     classOf,
     perItem,
     projectBook,
@@ -1097,7 +1143,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
       // The post-processor's switch (cutover step 3): new books classified once each after a scan.
       auto: (() => { try { return db.prepare("SELECT value FROM settings WHERE key = 'books_auto_classify'").get()?.value !== '0'; } catch { return true; } })() };
   }));
-  app.get('/api/admin/bookshelf/classify/home', requireAdmin, send(req => ({ books: C.booksUnder(String(req.query.home || '')) })));
+  app.get('/api/admin/bookshelf/classify/on', requireAdmin, send(req => ({ books: C.booksOn(String(req.query.name || ''), req.query.part ? String(req.query.part) : null) })));
   app.get('/api/admin/bookshelf/classify/shelving', requireAdmin, send(() => C.shelvingCheck()));
   app.post('/api/admin/bookshelf/classify/backlog', requireAdmin, send(req => ({ job: C.runBacklog({ userId: user(req) }) })));
   app.post('/api/admin/bookshelf/classify/retag', requireAdmin, send(req => ({ job: C.runRetag({ userId: user(req), fresh: !!req.body?.fresh }) })));
