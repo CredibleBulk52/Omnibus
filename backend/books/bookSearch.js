@@ -2,7 +2,7 @@
 // ─── Books: search suggestions for the top bar (2026-12-01, like the comics' search) ───
 // Forgiving matching from the comics search (search.js scoreName: exact, without spaces, starts with, a whole word,
 // inside, every word): "wheel of time", "wheeloftime", "sanderson", "Herbert, Frank" and "dune herbert" all find their
-// books. Books, series, authors and genres; an ISBN finds its book; "<series> 3" jumps to that book of the series.
+// books. Books, series, authors, genres and tags (with additional tags, 2026-12-08); an ISBN finds its book; "<series> 3" jumps to that book of the series.
 // No AI. Results: { type, id, label, sub, url, thumb, score }, best first.
 const { scoreName, norm } = require('../search');
 const G = require('./genres');
@@ -93,8 +93,20 @@ function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
       url: `/books/genre/${enc(g)}`, thumb: null, score: score - 6 });
   }
 
+  // Tags: the scheme's and the additional tags (tagging v2 step 6, 2026-12-08) on 2 or more books, to their pages.
+  const tagCounts = new Map();
+  const countTag = (t, id) => { const k = String(t).toLowerCase(); const e = tagCounts.get(k) || tagCounts.set(k, { name: t, ids: new Set() }).get(k); e.ids.add(id); };
+  for (const b of books) for (const t of json(b.tags)) countTag(t, b.id);
+  const inBooks = new Set(books.map(b => b.id));
+  try { for (const r of db.prepare('SELECT book_id, term FROM book_extra_tags').iterate()) if (inBooks.has(r.book_id)) countTag(r.term, r.book_id); } catch { /* no additional tags yet */ }
+  for (const { name, ids } of tagCounts.values()) {
+    if (ids.size < 2 || counts.has(name)) continue;
+    const score = scoreName(name, q);
+    if (score >= 75) out.push({ type: 'tag', id: name, label: name, sub: `${ids.size} books · Tag`, url: `/books/tag/${enc(name)}`, thumb: null, score: score - 8 });
+  }
+
   // Best first (a book before a series or an author of the same name); at most five books so series and authors still show.
-  const order = { book: 0, series: 1, author: 2, genre: 3 };
+  const order = { book: 0, series: 1, author: 2, genre: 3, tag: 4 };
   out.sort((a, b) => b.score - a.score || order[a.type] - order[b.type] || a.label.localeCompare(b.label));
   const picked = [];
   let nBooks = 0;

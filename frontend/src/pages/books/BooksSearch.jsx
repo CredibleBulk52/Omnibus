@@ -6,7 +6,7 @@ import BkIcon from './icons';
 // The Books top-bar search (2026-12-01, like the comics' TopbarSearch): suggestions as you type, from
 // /api/bookshelf/suggest (bookSearch.js: books, series, authors, genres; forgiving matching; an ISBN; "<series> 3").
 // ↑/↓ choose, Enter opens the chosen hit (or every matching book in the library), Escape closes.
-const TYPE = { book: 'Book', series: 'Series', author: 'Author', genre: 'Genre' };
+const TYPE = { book: 'Book', series: 'Series', author: 'Author', genre: 'Genre', tag: 'Tag' };
 
 export default function BooksSearch() {
   const navigate = useNavigate();

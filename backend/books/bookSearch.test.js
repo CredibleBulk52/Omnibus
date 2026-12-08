@@ -40,3 +40,14 @@ test('suggestions: books, series, authors and genres, matched the forgiving way'
   assert.deepEqual(suggestBooks(db, 'd'), [], 'two letters at least');
   assert.deepEqual(suggestBooks(db, 'philosophy', { library: 'fic' }).filter(r => r.type === 'book'), [], 'the chosen library only');
 });
+
+test('suggestions: tags, the scheme\'s and the additional ones, once 2 books share them (2026-12-08)', () => {
+  const db = new Database(':memory:'); initBooksSchema(db); require('./extraTags').ensure(db);
+  db.exec(`INSERT INTO books (id, title, sort_title, tags) VALUES ('a', 'Diplomacy', 'diplomacy', '["Space Opera"]'), ('b', 'White House Years', 'white house years', '["Space Opera"]'),
+      ('c', 'Years of Upheaval', 'years of upheaval', '[]');
+    INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES ('a', 'Cold War', 3, 'classifier'), ('b', 'Cold War', 2, 'classifier'), ('c', 'Détente', 2, 'classifier')`);
+  const tags = q => suggestBooks(db, q).filter(r => r.type === 'tag').map(r => `${r.label}|${r.sub}|${r.url}`);
+  assert.deepEqual(tags('cold war'), ['Cold War|2 books · Tag|/books/tag/Cold%20War']);
+  assert.deepEqual(tags('space opera'), ['Space Opera|2 books · Tag|/books/tag/Space%20Opera']);
+  assert.deepEqual(tags('detente'), [], 'one book: not offered');
+});

@@ -45,3 +45,21 @@ describe('Ebook or audiobook (2026-12-06)', () => {
     expect(r.filters.find(f => f.key === 'edition').options.map(([v]) => v).sort()).toEqual(['audiobook', 'ebook']);
   });
 });
+
+describe('Additional tags in the Tag filter (2026-12-08)', () => {
+  const shelf = [
+    { title: 'Diplomacy', tags: ['Cold War'], extra: ['Foreign Policy', 'Détente'] },
+    { title: 'White House Years', tags: [], extra: ['Cold War', 'Foreign Policy', 'Richard Nixon'] },
+    { title: 'Tides', tags: ['Coastal'] },
+  ];
+  const run = q => browseBooks(shelf, new URLSearchParams(q), 'all');
+  it('finds books by their additional tags, a scheme tag and an additional tag the same', () => {
+    expect(run('tag=cold war').rows.map(b => b.title)).toEqual(['Diplomacy', 'White House Years']);
+    expect(run('tag=Foreign Policy').rows.map(b => b.title)).toEqual(['Diplomacy', 'White House Years']);
+    expect(run('q=nixon').rows.map(b => b.title)).toEqual(['White House Years']);
+  });
+  it('offers scheme tags always and an additional tag once two books share it, unless it is chosen', () => {
+    expect(options(run(''), 'tag')).toEqual(['coastal', 'cold war', 'foreign policy']);
+    expect(options(run('tag=Richard Nixon'), 'tag')).toContain('richard nixon');
+  });
+});

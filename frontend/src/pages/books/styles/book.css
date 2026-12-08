@@ -30,6 +30,14 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
 .bks-shelf-book:has(.bks-cover:not(.bks-cover-none)):is(:hover, :focus-visible) .bks-match-label { opacity: 0; }
 .bks-book-hero .bks-chip-tag { border: 1px solid transparent; background: #ffffff0c; color: var(--bk-paper); }
 .bks-book-hero .bks-chip-tag:is(:hover, :focus-visible) { background: #ffffff18; text-decoration: underline; }
+/* Additional tags (tagging v2 step 6, 2026-12-08): closed under the scheme tags; a term alone on its book is plain. */
+.bks-extra { margin-top: 10px; }
+.bks-extra-toggle { border: 0; background: transparent; color: var(--bk-accent); font: inherit; font-size: .85rem; text-decoration: underline; text-underline-offset: .22em; cursor: pointer; padding: .35em 0; }
+.bks-extra .bks-extra-chips { margin-top: 6px; }
+.bks-chip-extra.is-strong { color: var(--bk-paper); }
+.bks-chip-extra.is-alone { border-style: dotted; background: transparent; opacity: .8; }
+.bks-book-hero .bks-chip-extra.is-alone { border: 1px dotted #ffffff30; color: var(--bk-soft); background: transparent; }
+.bks-facts .bks-extra-chips { margin-top: 0; }
 .bks-shell a.bks-read-formats { color: var(--bk-paper); font-size: .78rem; letter-spacing: .08em; text-decoration: none; }
 .bks-shell a.bks-read-formats:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: .2em; }
 #book-synopsis { scroll-margin-top: 86px; }

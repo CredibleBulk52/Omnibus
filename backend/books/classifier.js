@@ -74,6 +74,7 @@ const RULES = [
   'mainPlace: only when the book is about a place itself (its history, politics, society, culture or art); a thinker\'s ideas or a technology are not about a place because of where they began (an introduction to Nietzsche has no place). Name the country when it is on the list, else its region (Tibet: East Asia); null for the whole world or no single place. secondPlace: only for a book about two places: relations between them, or one country\'s dealings with another (a history of American diplomacy in the 1973 Arab-Israeli war: United States and Israel & Palestine). A place mentioned in passing is not the book\'s place.',
   'audience: for a series, the main audience of the series as a whole (adult when only some of its books are for younger readers).',
   'extraTags: 8 to 12 terms a reader might search or browse by to find this book, or books like it: its themes, setting, subjects, the kind of story or argument, real people or events it is about ("Generation Ship", "Unreliable Narrator", "Ottoman Collapse", "Oil Politics", "Shostakovich"). Not the names given above (genres, sub-genres, subjects, shelves, periods, places); not the author or the book\'s own title; no fictional characters; no institutions (the author\'s university, the publisher); no awards, prizes, bestseller lists, film or TV adaptations, or words for the book\'s form ("Short Introduction", "Textbook", "Dialogue Format"). Love Story only when a love story matters to the plot. Each with a weight: 3 what the book is about, 2 important in it, 1 present. Reuse a term from the additional tags in use whenever one fits; write a new one only when none does. Short (1 to 4 words), in Title Case ("Clash of Cultures"). For a series, terms true of the series as a whole.',
+  'When the book\'s shelves now are given, keep them (genres and sub-genres, or subjects and shelves, and places) unless the description shows one is wrong or a needed one is missing; a different answer that would be as fair is not a reason to change. extraTags are always written fresh.',
   'Use only names from the lists for genres, sub-genres, subjects, shelves, periods and places. Leave a name out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong, but a good source of extraTags.',
   'reason: one short sentence (at most 35 words) on what the book is about and why that genre or subject; never name shelves.',
   'confidence: "sure" only when the description makes the answer plain; "likely" when it is a judgement; "unsure" when you are guessing.',
@@ -321,6 +322,23 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return `A fiction series to classify as a whole (every book in it gets this answer): ${it.name}, ${it.bookIds.length} books: ${clip(titles, 900)}\n\n` +
       picks.map((id, i) => `Book ${i + 1}:\n${blockOf(id, { short: i > 0 })}`).join('\n\n');
   }
+  // Where the item stands now, by code from its labels (2026-12-08, user: "keep shelves unless wrong"; Sonnet 5.5 takes
+  // no temperature, and a dry run moved 5 of 19 between fair answers). Not part of the item's hash: applying an answer
+  // changes it. null for a book not shelved yet.
+  function shelvedNow(it) {
+    const b = book(it.bookIds[0]), c = classOf(it.bookIds[0]);
+    const kind = b?.kind === 'fiction' || b?.kind === 'nonfiction' ? b.kind : c?.kind;
+    const placed = b ? SH.shelve({ kind, genres: b.genres, tags: b.tags }) : null;
+    if (!placed?.shelves.length) return null;
+    const tags = parse(b.tags, []).filter(t => typeof t === 'string');
+    if (kind === 'fiction') {
+      const subs = [...new Set(tags.map(t => S.named([...placed.subjects.flatMap(g => S.fiction(g)?.[2] || []), 'Science Fantasy'], t)).filter(Boolean))];
+      return `Shelved now (fiction): ${placed.subjects.join(', ')}${subs.length ? `; sub-genres ${subs.join(', ')}` : ''}${placed.periods.length ? `; period ${placed.periods.join(', ')}` : ''}.`;
+    }
+    const { regions, countries } = S.places();
+    const where = [...new Set(tags.map(t => S.named([...countries.map(x => x.name), ...regions], t)).filter(Boolean))];
+    return `Shelved now (non-fiction): ${placed.shelves.map(x => (x.shelf ? `${x.subject} › ${x.shelf}` : x.subject)).join('; ')}${where.length ? `; places ${where.join(', ')}` : ''}.`;
+  }
   // The additional tags in use, for the classifier to reuse (version 7): the most used first, then the scheme's former
   // topics and any-genre fiction tags not in use yet (the vocabulary's first terms).
   const termsInUse = () => {
@@ -347,10 +365,11 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
         const r = await ai.complete({
           task: TASK,
           system: instructions(cache),
-          prompt: [promptOf(it), hint, termsInUse(), 'Classify it by the rules above. Reply with JSON only, in the shape given.'].filter(Boolean).join('\n\n'),
+          prompt: [promptOf(it), shelvedNow(it), hint, termsInUse(), 'Classify it by the rules above. Reply with JSON only, in the shape given.'].filter(Boolean).join('\n\n'),
           maxTokens: 1800,
           thinking: 'off',
-          // The same answer to the same question (2026-12-08: dry runs flipped 3 of 19 shelves between two runs).
+          // The same answer to the same question where the model takes it (2026-12-08: dry runs flipped 3 of 19
+          // shelves between two runs). Sonnet 5.5 refuses a temperature and is asked without (aiClient.js).
           temperature: 0,
           source: 'books',
           jobId,

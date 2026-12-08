@@ -1,4 +1,5 @@
 import React from 'react';
+import { ExtraChips } from './ExtraTags';
 import { Link } from 'react-router-dom';
 import { fileSize, shelfLabels, shelfOf } from './booksApi';
 import ShelvingRow from './ShelvingRow';
@@ -81,6 +82,7 @@ export default function BookFacts({ book, mine, admin }) {
       ['Audience', book.audience && book.audience[0].toUpperCase() + book.audience.slice(1)],
       ['Genres', book.genres.length > 0 && <span className="bks-chips">{book.genres.map(g => <Link key={g} className="bks-chip" to={`/books/genre/${encodeURIComponent(g)}`}>{g}</Link>)}</span>],
       ['Tags', book.tags?.length > 0 && <span className="bks-chips">{book.tags.map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}</span>],
+      ['Additional tags', book.extra?.length > 0 && <ExtraChips extra={book.extra} />],
     ]} />
     {mine && <Group title="Your reading" rows={[['Status', status], ['Started', place && !place.finished ? date(place.startedAt) : null],
       ['Last read', place && date(place.updatedAt)], ['Your notes', marks || null]]} />}

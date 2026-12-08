@@ -93,7 +93,7 @@ body[data-side="books"] { background: #121417; }
 .bks-suggest-thumb { width: 28px; height: 42px; flex: none; border-radius: 3px; overflow: hidden; background: var(--bk-cloth); display: grid; place-items: center;
   color: var(--bk-gilt); font-family: var(--bk-serif); font-size: 14px; }
 .bks-suggest-thumb.t-author { width: 34px; height: 34px; border-radius: 50%; }
-.bks-suggest-thumb.t-genre { background: var(--bk-line); color: var(--bk-soft); }
+.bks-suggest-thumb.t-genre, .bks-suggest-thumb.t-tag { background: var(--bk-line); color: var(--bk-soft); }
 .bks-suggest-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .bks-suggest-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bks-suggest-text b { font-weight: 600; font-size: .88rem; color: var(--bk-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

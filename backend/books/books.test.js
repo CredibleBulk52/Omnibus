@@ -231,6 +231,19 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   const so = (await get('/api/bookshelf/tags/Space%20Opera')).body;
   assert.equal(so.genre, 'Science Fiction'); assert.ok(so.books.some(b => b.id === com));
   assert.equal((await get('/api/bookshelf/tags/Nope')).status, 404);
+  // Additional tags (tagging v2 step 6, 2026-12-08): on the cards, the book page (with how many books share each) and
+  // a tag's page, through the aliases; a term on one book is still found.
+  const phm = bookIdFor('Project Hail Mary', 'Andy Weir');
+  db.exec(`INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES ('${com}', 'First Contact', 3, 'classifier'), ('${com}', 'Uplift', 1, 'classifier'),
+      ('${phm}', 'First Contact', 2, 'classifier'); INSERT INTO book_extra_tag_aliases (alias, term) VALUES ('Alien Contact', 'First Contact')`);
+  assert.deepEqual((await get('/api/bookshelf/books')).body.books.find(b => b.id === com).extra, ['First Contact', 'Uplift']);
+  assert.deepEqual((await get(`/api/bookshelf/books/${com}`)).body.extra, [{ term: 'First Contact', weight: 3, books: 2 }, { term: 'Uplift', weight: 1, books: 1 }]);
+  const fc = (await get('/api/bookshelf/tags/first%20contact')).body;
+  assert.deepEqual([fc.name, fc.additional, fc.books.map(b => b.id).sort()], ['First Contact', true, [com, phm].sort()]);
+  assert.deepEqual((await get('/api/bookshelf/tags/Alien%20Contact')).body.books.length, 2);
+  assert.equal((await get('/api/bookshelf/tags/Uplift')).body.books.length, 1);
+  assert.equal(so.additional, false);
+  db.exec('DELETE FROM book_extra_tags; DELETE FROM book_extra_tag_aliases');
   // Covers: cover.jpg beside the book (200×300 → kept small), and an EPUB's own cover.
   for (const id of [com, bookIdFor('Project Hail Mary', 'Andy Weir')]) {
     const c = await get(`/api/bookshelf/covers/${id}`);

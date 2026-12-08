@@ -84,7 +84,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const catalogCard = (b, authors, series, formats) => ({ id: b.id, title: b.title, subtitle: b.subtitle || null, kind: shelfKind(b), year: b.first_published || b.year, authors, series,
     publisher: b.publisher, language: b.language, audience: b.audience, isbn: b.isbn,
     line: b.line ? { name: b.line, number: b.line_index || null } : null,
-    formats, genres: json(b.genres), tags: json(b.tags), hasCover: !!(b.cover_copy_id || b.cover_file) });
+    formats, genres: json(b.genres), tags: json(b.tags), extra: [], hasCover: !!(b.cover_copy_id || b.cover_file) });
   const card = b => catalogCard(b, authorsOf.all(b.id), mainSeriesOf.get(b.id) || null, formatsOf.all(b.id).map(r => r.format));
 
   const listedIds = 'IN (SELECT value FROM json_each(?))';
@@ -94,6 +94,10 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   const listSeries = db.prepare(`SELECT e.book_id, s.id, s.name, e.position FROM book_series_entries e
     JOIN book_series s ON s.id = e.series_id WHERE e.book_id ${listedIds} AND e.main = 1`);
   const listFormats = db.prepare(`SELECT DISTINCT book_id, format FROM book_copies WHERE book_id ${listedIds} ORDER BY book_id, format`);
+  // Additional tags (tagging v2 step 6, 2026-12-08): each card's terms, strongest first, for the Tag filter and the
+  // library search. Prepared on first use: the classifier makes the table when it is registered, below.
+  let listExtra = null;
+  const extraOf = ids => { try { return (listExtra ||= db.prepare(`SELECT book_id, term FROM book_extra_tags WHERE book_id ${listedIds} ORDER BY book_id, weight DESC, term`)).iterate(ids); } catch { return []; } };
   function listCards(rows) {
     const cards = rows.map(b => catalogCard(b, [], null, []));
     const byId = new Map(cards.map(c => [c.id, c]));
@@ -101,6 +105,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     for (const { book_id, ...author } of listAuthors.iterate(ids)) byId.get(book_id).authors.push(author);
     for (const { book_id, ...series } of listSeries.iterate(ids)) byId.get(book_id).series ??= series;
     for (const { book_id, format } of listFormats.iterate(ids)) byId.get(book_id).formats.push(format);
+    for (const { book_id, term } of extraOf(ids)) byId.get(book_id)?.extra.push(term);
     return cards;
   }
 
@@ -217,6 +222,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     res.json({ books: out, ...(meta ? { taxonomy: meta } : {}) });
   });
 
+  // A book's additional tags, strongest first, with how many books carry each (a term is a link once 2 or more do).
+  const extraTermsOf = id => { try { return db.prepare(`SELECT e.term, e.weight, (SELECT COUNT(*) FROM book_extra_tags x WHERE x.term = e.term) AS books
+    FROM book_extra_tags e WHERE e.book_id = ? ORDER BY e.weight DESC, e.term`).all(id); } catch { return []; } };
   app.get('/api/bookshelf/books/:id', requireAuth, (req, res) => {
     const b = db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id);
     if (!b) return res.status(404).json({ error: 'Book not found' });
@@ -233,7 +241,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     res.json({ id: b.id, title: b.title, subtitle: b.subtitle, description: b.description, language: b.language, year: b.year, publisher: b.publisher,
       kind: shelfKind(b), audience: b.audience, editionDate: b.edition_date, shelving: classifier.viewOf(b.id),
       ...detailShelves(b, series.length > 0, libOf(req)),
-      isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
+      isbn: b.isbn, asin: b.asin, genres: json(b.genres), tags: json(b.tags), extra: extraTermsOf(b.id), authors: authorsOf.all(b.id), series, copies, hasCover: !!(b.cover_copy_id || b.cover_file),
       // Its audiobooks (2026-12-05): length, chapters, narrators; for an admin, how each found this book.
       audio: AUD.audioOf(db, b.id).map(a => ({ ...a, how: req.user?.role === 'admin' ? a.how : undefined })),
       identifiedBy: b.identified_by, notes: req.user?.role === 'admin' ? json(b.notes) : undefined,
@@ -292,12 +300,21 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     for (const b of books) for (const t of b.tags) counts.set(t, (counts.get(t) || 0) + 1);
     res.json({ name, kind: g?.kind || null, note: g?.note || null, books, tags: [...counts].filter(([t]) => T.tagOf.get(t.toLowerCase())?.genre === name).sort((a, b) => b[1] - a[1]).map(([t, n]) => ({ name: t, books: n })) });
   });
+  // A tag's page also lists the books with it as an additional tag (tagging v2 step 6, 2026-12-08), through the
+  // aliases: a former topic (Cold War) is in both. additional: true when no book carries it as a scheme tag.
   app.get('/api/bookshelf/tags/:name', requireAuth, (req, res) => {
     const T = G.taxonomy(), t = T.tagOf.get(String(req.params.name).toLowerCase());
-    const name = t?.name || req.params.name;
-    const books = inLib(req, byTag.all(name)).map(card);
+    let name = t?.name || req.params.name;
+    const rows = byTag.all(name), seen = new Set(rows.map(b => b.id)), schemeBooks = rows.length;
+    try {
+      const term = db.prepare('SELECT term FROM book_extra_tag_aliases WHERE alias = ?').get(name)?.term || name;
+      const extra = db.prepare(`SELECT b.*, e.term AS extra_term FROM book_extra_tags e JOIN books b ON b.id = e.book_id WHERE e.term = ? ORDER BY b.sort_title`).all(term);
+      if (extra.length && !t && !rows.length) name = extra[0].extra_term;
+      for (const b of extra) if (!seen.has(b.id)) { seen.add(b.id); rows.push(b); }
+    } catch { /* no additional tags yet */ }
+    const books = inLib(req, rows).map(card);
     if (!t && !books.length) return res.status(404).json({ error: 'Tag not found' });
-    res.json({ name, genre: t?.genre || null, books });
+    res.json({ name, genre: t?.genre || null, additional: !schemeBooks, books });
   });
 
   // A series' books in their numbers; books it does not number come after, in publication order, not by title (user,

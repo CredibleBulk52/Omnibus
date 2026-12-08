@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import ExtraTags from './ExtraTags';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BkBack, BkLoading, BkError } from './ui';
 import { isAdmin } from '../../App';
@@ -213,6 +214,7 @@ function BookPage({ id, toolsOpen }) {
                   {(book.tags || []).map(t => <Link key={t} className="bks-chip bks-chip-tag" to={`/books/tag/${encodeURIComponent(t)}`}>{t}</Link>)}
                 </div>
               )}
+              <ExtraTags key={book.id} extra={book.extra} />
               {/* Read and Listen first; the Nightstand and the book club second (user, 2026-12-05). */}
               <div className="bks-read-row">
                 {/* A missing format: Download or Request where Read or Listen would be (2026-12-06). */}

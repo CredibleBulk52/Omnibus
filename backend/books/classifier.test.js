@@ -589,3 +589,21 @@ test('after the trial (2026-12-07): Surveys or periods, never both; tags without
   const p = C.proposalOf(a, { description: 'x'.repeat(100), names: ['Crisis: The Anatomy of Two Major Foreign Policy Crises', 'Henry Kissinger'] });
   assert.deepEqual(p.extra.slice(0, 4).map(t => t.term), ['Foreign Policy', 'Clash of Cultures', 'Opening to China', 'AI Governance'], 'the author and the title are no additional tags');
 });
+
+test('the shelves now go with the question, to be kept unless wrong (2026-12-08); a book not shelved yet has none', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, description) VALUES
+      ('hc', 'Hamas Contained', 'hamas contained', 'nonfiction', '["Politics and Social Sciences","History"]', '["Security & Conflict","20th century","Israel & Palestine"]', 'x'),
+      ('rd', 'The Road', 'road', 'fiction', '["Science Fiction"]', '["Post-Apocalyptic"]', 'x'),
+      ('nw', 'A New Book', 'new book', NULL, '[]', '[]', 'x');`);
+  const asked = [], systems = [];
+  const K = C.createClassifier({ db, ai: { complete: async ({ prompt, system }) => { asked.push(prompt); systems.push(system); return { text: '{"kind":"nonfiction","subject":"History","confidence":"sure","reason":"x"}', model: 'stub' }; } },
+    aiReady: () => true, callCost: () => 0 });
+  for (const id of ['hc', 'rd', 'nw']) await K.askItem({ item: id, bookIds: [id], name: id });
+  assert.match(asked[0], /Shelved now \(non-fiction\): Politics and Social Sciences › Security & Conflict; History › 20th century; places Israel & Palestine\./);
+  assert.match(asked[1], /Shelved now \(fiction\): Science Fiction; sub-genres Post-Apocalyptic\./);
+  assert.doesNotMatch(asked[2], /Shelved now/);
+  assert.match(systems[0][1].text, /When the book's shelves now are given, keep them/);
+});

@@ -11,10 +11,22 @@ export function editionsOf(book) {
   return out;
 }
 
+// A book's tags: the scheme's, then its additional tags (strongest first), each once whatever the case.
+export function tagsOf(book) {
+  const seen = new Set(), out = [];
+  for (const t of [...(book.tags || []), ...(book.extra || [])]) {
+    const k = String(t ?? '').trim().toLowerCase();
+    if (k && !seen.has(k)) { seen.add(k); out.push(t); }
+  }
+  return out;
+}
+
 export const bookFilters = [
   { key: 'edition', label: 'Ebook or audiobook', values: editionsOf },
   { key: 'genre', label: 'Genre', values: book => book.genres || [] },
-  { key: 'tag', label: 'Tag', values: book => book.tags || [] },
+  // Scheme tags and additional tags (tagging v2 step 6, 2026-12-08): one Tag filter, so a link to a former topic
+  // (?tag=Cold War) still finds its books. An additional tag on only one book of the list is left out of the menu.
+  { key: 'tag', label: 'Tag', values: tagsOf, always: book => book.tags || [], minBooks: 2 },
   { key: 'format', label: 'Format', values: book => book.formats || [] },
   { key: 'language', label: 'Language', values: book => [book.language] },
   { key: 'year', label: 'Publication year', values: book => [book.year] },
@@ -41,6 +53,9 @@ function optionLabel(key, text) {
 export function browseBooks(books, params, shelf) {
   const selected = bookFilters.map(({ key }) => keyOf(params.get(key)));
   const choices = bookFilters.map(() => new Map());
+  // For a filter with minBooks: how many listed books carry each value, and the values always offered.
+  const counts = bookFilters.map(() => new Map());
+  const always = bookFilters.map(() => new Set());
   const needle = keyOf(params.get('q'));
   const rows = [];
   for (const book of books) {
@@ -57,12 +72,21 @@ export function browseBooks(books, params, shelf) {
     if (misses > 1) continue;
     values.forEach((items, index) => {
       if (misses && matches[index]) return;
+      const filter = bookFilters[index];
       for (const item of items) {
         const value = keyOf(item);
-        if (!choices[index].has(value)) choices[index].set(value, optionLabel(bookFilters[index].key, item));
+        if (!choices[index].has(value)) choices[index].set(value, optionLabel(filter.key, item));
+        if (filter.minBooks) counts[index].set(value, (counts[index].get(value) || 0) + 1);
       }
+      if (filter.always) for (const item of filter.always(book)) always[index].add(keyOf(item));
     });
   }
+  bookFilters.forEach((filter, index) => {
+    if (!filter.minBooks) return;
+    for (const value of [...choices[index].keys()]) {
+      if (value !== selected[index] && !always[index].has(value) && (counts[index].get(value) || 0) < filter.minBooks) choices[index].delete(value);
+    }
+  });
   const filters = bookFilters.map(({ key, label }, index) => {
     const value = selected[index];
     // Keep a bookmarked or now-unavailable selection visible and removable.
