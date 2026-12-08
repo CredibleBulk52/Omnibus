@@ -570,3 +570,15 @@ test('the trial (2026-12-07, tagging v2 step 4): chosen books asked afresh over 
   assert.deepEqual(ce.now.tags, ['Ethics'], 'the labels as they were before the run');
   assert.deepEqual([lk.status, lk.now.tags], ['kept', ['Islam']], 'labels changed by hand: the answer is shown but not written');
 });
+
+test('after the trial (2026-12-07): Surveys or periods, never both; tags without the author, the title, awards and formats; short words small; at most 12', () => {
+  G.setTaxonomy(null);
+  let a = C.cleanAnswer({ kind: 'nonfiction', subject: 'History', shelves: [{ subject: 'History', shelf: '19th century' }, { subject: 'History', shelf: '20th century' }, { subject: 'History', shelf: 'Surveys' }], confidence: 'sure' });
+  assert.deepEqual(a.shelves, [{ subject: 'History', shelf: 'Surveys' }]);
+  a = C.cleanAnswer({ kind: 'nonfiction', subject: 'Politics and Social Sciences', shelves: [{ subject: 'Politics and Social Sciences', shelf: 'International Relations' }], confidence: 'sure',
+    extraTags: ['Henry Kissinger', 'Crisis', 'Foreign Policy', 'clash Of Cultures', 'Opening To China', 'Pulitzer Prize Winner', 'Hugo Nominee', 'Bestseller', 'Movie Adaptations', 'Short Introduction', 'Textbook', 'AI Governance', 'Terms Of Art', ...Array.from({ length: 12 }, (_, i) => `Term ${i}`)] });
+  assert.deepEqual(a.extra.slice(0, 6).map(t => t.term), ['Henry Kissinger', 'Crisis', 'Foreign Policy', 'Clash of Cultures', 'Opening to China', 'AI Governance']);
+  assert.equal(a.extra.length, 12, 'at most 12');
+  const p = C.proposalOf(a, { description: 'x'.repeat(100), names: ['Crisis: The Anatomy of Two Major Foreign Policy Crises', 'Henry Kissinger'] });
+  assert.deepEqual(p.extra.slice(0, 4).map(t => t.term), ['Foreign Policy', 'Clash of Cultures', 'Opening to China', 'AI Governance'], 'the author and the title are no additional tags');
+});

@@ -69,7 +69,17 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
     setSelNote('');
     try {
       await getJson('/api/admin/bookshelf/classify/books', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...chosen] }) });
-      setSelNote(`Classifying ${chosen.size} book${chosen.size === 1 ? '' : 's'} in the background: see Manage library › Catalog.`);
+      const n = chosen.size, many = n === 1 ? 'book' : 'books';
+      setSelNote(`Classifying ${n} ${many}…`);
+      // Until it finishes (the trial, 2026-12-07: "i cant really tell"): then what it did, and where to see it.
+      for (let i = 0; i < 200; i++) {
+        await new Promise(r => setTimeout(r, 3000));
+        const { job } = await getJson('/api/admin/bookshelf/classify/job');
+        if (!job) break;
+        if (job.running) { setSelNote(`Classifying ${n} ${many}… ${job.done} of ${job.total}`); continue; }
+        setSelNote(`Classified: ${job.applied} applied${job.review ? `, ${job.review} waiting for you` : ''}${job.skipped ? `, ${job.skipped} left as changed by hand` : ''}${job.failed ? `, ${job.failed} failed` : ''}. The answers are in Manage library › Catalog › Recent runs.`);
+        break;
+      }
     } catch (e) { setSelNote(e.message); }
   }
   useEffect(() => {
