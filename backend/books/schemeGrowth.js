@@ -23,6 +23,9 @@ function growList(db, { suggested = [], min = MIN } = {}) {
     const kind = b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : classKind.get(b.id) || null;
     placed.set(b.id, { kind, subjects: SH.shelve({ kind, genres: b.genres, tags: b.tags }).subjects, item: kind === 'fiction' && series.has(b.id) ? `series:${series.get(b.id)}` : b.id });
   }
+  // Books or series standing in each subject or genre, for a tag's share of it.
+  const totals = new Map();
+  for (const p of placed.values()) for (const sub of p.subjects) (totals.get(sub) || totals.set(sub, new Set()).get(sub)).add(p.item);
   const terms = new Map();
   const entry = (term, k) => terms.get(k) || terms.set(k, { term, items: new Set(), books: 0, where: new Map() }).get(k);
   for (const r of db.prepare('SELECT book_id, term FROM book_extra_tags').iterate()) {
@@ -35,23 +38,28 @@ function growList(db, { suggested = [], min = MIN } = {}) {
       w.items.add(p.item);
     }
   }
-  const whereOf = e => [...e.where.values()].map(w => ({ name: w.name, kind: w.kind, n: w.items.size, eligible: w.items.size >= min }))
+  // share: of the books or series in that subject or genre; common: on 40% or more of 10 or more (too broad to tell
+  // books apart).
+  const whereOf = e => [...e.where.values()].map(w => {
+    const total = totals.get(w.name)?.size || 0, share = total ? w.items.size / total : 0;
+    return { name: w.name, kind: w.kind, n: w.items.size, total, share: Math.round(share * 100), eligible: w.items.size >= min, common: total >= 10 && share >= 0.4 };
+  })
     .filter(w => w.n >= 2).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   const rows = new Map();
   for (const [k, e] of terms) {
     const where = whereOf(e);
     if (!where.some(w => w.eligible)) continue;
-    rows.set(k, { term: e.term, items: e.items.size, books: e.books, where, eligible: true, asked: null });
+    rows.set(k, { term: e.term, items: e.items.size, books: e.books, where, eligible: true, common: where.some(w => w.common), asked: null });
   }
   // The terms the classifier asked for, on the same rows: where the books that asked stand.
   for (const t of suggested) {
     const k = t.term.toLowerCase();
     if (hidden.has(k)) continue;
-    const row = rows.get(k) || { term: t.term, items: terms.get(k)?.items.size || 0, books: terms.get(k)?.books || 0, where: terms.get(k) ? whereOf(terms.get(k)) : [], eligible: false, asked: null };
+    const row = rows.get(k) || { term: t.term, items: terms.get(k)?.items.size || 0, books: terms.get(k)?.books || 0, where: terms.get(k) ? whereOf(terms.get(k)) : [], eligible: false, common: false, asked: null };
     if (!row.where.length) {
       const counts = new Map();
       for (const b of t.books || []) for (const s of placed.get(b.id)?.subjects || []) counts.set(s, (counts.get(s) || 0) + 1);
-      row.where = [...counts].map(([name, n]) => ({ name, kind: null, n, eligible: false })).sort((a, b) => b.n - a.n);
+      row.where = [...counts].map(([name, n]) => ({ name, kind: null, n, total: totals.get(name)?.size || 0, share: 0, eligible: false, common: false })).sort((a, b) => b.n - a.n);
     }
     row.asked = { count: t.count, why: t.why, items: t.items, books: t.books };
     rows.set(k, row);

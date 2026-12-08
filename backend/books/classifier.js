@@ -971,9 +971,14 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       const before = SH.shelve({ kind: was.kind || kindNow, genres: was.genres, tags: was.tags }).shelves, now = SH.shelve({ kind: kindNow, genres: u.genres, tags: u.tags }).shelves;
       if (SH.sameShelves(before, now)) continue;
       const a = answerOf.get(u.book_id), c = classOf(u.book_id);
+      const kb = new Set(before.map(x => `${x.subject}|${x.shelf || ''}`)), kn = new Set(now.map(x => `${x.subject}|${x.shelf || ''}`));
+      const added = [...kn].some(k => !kb.has(k)), lost = [...kb].some(k => !kn.has(k));
       rows.push({ bookId: u.book_id, title: u.title, kind: kindNow, before, now, confidence: a?.confidence || null, reason: parse(a?.answer, {})?.reason || null,
-        changedSince: !!c && c.run_id !== runId });
+        change: added && lost ? 'swapped' : lost ? 'lost' : 'added', changedSince: !!c && c.run_id !== runId });
     }
+    // The riskier changes first (user, 2026-12-08): a shelf swapped, then a shelf lost, then shelves only added.
+    const ORDER = { swapped: 0, lost: 1, added: 2 };
+    rows.sort((x, y) => ORDER[x.change] - ORDER[y.change]);
     const n = st => [...reviewed.values()].filter(x => x === st).length;
     return { run, rows, kept: n('kept'), putBack: n('put_back') };
   }
@@ -1134,23 +1139,29 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   // ── A tag made part of the scheme (2026-12-08, Grow the scheme; tagging v2 promotion): the books with it as an
   // additional tag and on that subject or genre take it as a label, by code with no AI call; a run with Undo. Books
   // changed by hand are left; a non-fiction book already on three shelves is listed instead. ──
-  function labelWith(term, as, parent) {
+  // preview: who would take it, nothing written (each with its shelves now and how strongly it carries the tag: 3 what
+  // the book is about, 2 important in it, 1 present). only: the books an admin left ticked.
+  function labelWith(term, as, parent, { preview = false, only = null } = {}) {
     const name = String(term || '').trim(), k = name.toLowerCase();
     if (!['shelf', 'tag'].includes(as)) throw Object.assign(new Error('A tag becomes a shelf or a sub-genre'), { status: 400 });
-    const runId = crypto.randomUUID();
-    const out = { runId, labelled: [], atCap: [], locked: [] };
-    const ids = db.prepare('SELECT DISTINCT book_id FROM book_extra_tags WHERE term = ?').all(name).map(r => r.book_id);
-    db.transaction(() => {
-      db.prepare("INSERT INTO book_class_runs (id, kind, model, started_at, finished_at, items) VALUES (?, 'promote', NULL, datetime('now'), datetime('now'), ?)").run(runId, ids.length);
-      for (const id of ids) {
+    const runId = preview ? null : crypto.randomUUID();
+    const out = { runId, labelled: [], atCap: [], locked: [], left: [] };
+    const tagged = db.prepare('SELECT book_id, MAX(weight) AS weight FROM book_extra_tags WHERE term = ? GROUP BY book_id').all(name);
+    const keep = only ? new Set(only.map(String)) : null;
+    const view = (b, placed, weight) => ({ id: b.id, title: b.title, shelves: placed.shelves, weight });
+    const write = () => {
+      if (runId) db.prepare("INSERT INTO book_class_runs (id, kind, model, started_at, finished_at, items) VALUES (?, 'promote', NULL, datetime('now'), datetime('now'), ?)").run(runId, tagged.length);
+      for (const { book_id: id, weight } of tagged) {
         const b = book(id); if (!b) continue;
         const kind = b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : classOf(id)?.kind;
         const placed = SH.shelve({ kind, genres: b.genres, tags: b.tags });
         if (!placed.subjects.includes(parent) || (as === 'tag') !== (kind === 'fiction')) continue;
-        if (handLocked(id)) { out.locked.push({ id, title: b.title }); continue; }
+        if (handLocked(id)) { out.locked.push(view(b, placed, weight)); continue; }
         const tags = parse(b.tags, []);
         if (tags.some(t => String(t).toLowerCase() === k)) continue;
-        if (as === 'shelf' && placed.shelves.length >= SH.MAX_SHELVES && !placed.shelves.some(x => x.subject === parent && !x.shelf)) { out.atCap.push({ id, title: b.title }); continue; }
+        if (as === 'shelf' && placed.shelves.length >= SH.MAX_SHELVES && !placed.shelves.some(x => x.subject === parent && !x.shelf)) { out.atCap.push(view(b, placed, weight)); continue; }
+        if (preview) { out.labelled.push(view(b, placed, weight)); continue; }
+        if (keep && !keep.has(id)) { out.left.push(view(b, placed, weight)); continue; }
         const c = classOf(id);
         db.prepare('INSERT OR IGNORE INTO book_class_undo (run_id, book_id, before, book_before) VALUES (?, ?, ?, ?)').run(runId, id, c ? JSON.stringify(c) : null, JSON.stringify(labelsOf(id)));
         const src = parse(b.field_sources, {}); src.tags = 'promotion';
@@ -1162,11 +1173,14 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
           syncRow(id, kind === 'nonfiction' ? SH.shelve({ kind, genres: b.genres, tags: next }).shelves : null);
         }
         db.prepare('DELETE FROM book_extra_tags WHERE book_id = ? AND term = ?').run(id, name);
-        out.labelled.push({ id, title: b.title });
+        out.labelled.push(view(b, placed, weight));
       }
-      db.prepare('UPDATE book_class_runs SET items = ?, applied = ?, skipped = ? WHERE id = ?').run(out.labelled.length, out.labelled.length, out.atCap.length + out.locked.length, runId);
-    })();
-    logger?.info?.('books-classifier', 'A tag became part of the scheme', { term: name, as, parent, labelled: out.labelled.length, atCap: out.atCap.length });
+      if (runId) db.prepare('UPDATE book_class_runs SET items = ?, applied = ?, skipped = ? WHERE id = ?').run(out.labelled.length, out.labelled.length, out.atCap.length + out.locked.length + out.left.length, runId);
+    };
+    if (preview) write(); else db.transaction(write)();
+    const byTitle = (a, b) => b.weight - a.weight || a.title.localeCompare(b.title);
+    for (const l of [out.labelled, out.atCap, out.locked, out.left]) l.sort(byTitle);
+    if (!preview) logger?.info?.('books-classifier', 'A tag became part of the scheme', { term: name, as, parent, labelled: out.labelled.length, atCap: out.atCap.length, left: out.left.length });
     return out;
   }
   function dismissTerm(term) {
@@ -1257,10 +1271,15 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   const SG = require('./schemeGrowth');
   app.get('/api/admin/bookshelf/classify/grow', requireAdmin, send(() => ({ ...SG.growList(db, { suggested: C.suggestedTerms() }), added: C.added() })));
   app.post('/api/admin/bookshelf/classify/grow/add', requireAdmin, send(req => {
-    const { term, as, parent = null, note = '' } = req.body || {};
+    const { term, as, parent = null, note = '', books = null } = req.body || {};
     const { added } = C.addTerm({ term, as, parent, note });
-    const labelled = as === 'shelf' || as === 'tag' ? C.labelWith(added.term, as, added.parent) : null;
+    const labelled = as === 'shelf' || as === 'tag' ? C.labelWith(added.term, as, added.parent, { only: Array.isArray(books) ? books.slice(0, 5000) : null }) : null;
     return { added, labelled };
+  }));
+  // The books a shelf or sub-genre would be given to, before anything is added.
+  app.post('/api/admin/bookshelf/classify/grow/preview', requireAdmin, send(req => {
+    const { term, as, parent } = req.body || {};
+    return C.labelWith(String(term || ''), as, String(parent || ''), { preview: true });
   }));
   app.post('/api/admin/bookshelf/classify/grow/hide', requireAdmin, send(req => ({ removed: ET.hide(db, req.body?.term) })));
   app.post('/api/admin/bookshelf/classify/grow/unhide', requireAdmin, send(req => ET.unhide(db, req.body?.term)));

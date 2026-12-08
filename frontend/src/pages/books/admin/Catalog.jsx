@@ -13,9 +13,10 @@ import { post, plural, estimate, usePolled, NoKey } from './careShared';
 //   To review          answers waiting for you (Apply, Skip); shelves changed by the last whole-library run (Keep, Put back)
 //   Runs               each run with its answers and Undo run
 //   Dry runs           the classifier asked about test sets, nothing written (ClassifierDryRuns.jsx)
-//   Grow the scheme    one row per term: what the classifier asked for and tags on 5+ books or series (Add to the
-//                      scheme, Hide tag, Dismiss); similar tags (Merge); hidden tags (Unhide)
-//   Where books stand  every genre and subject with its books, by their labels; Shelves by labels
+//   Grow the scheme    shared tags and requested terms that could become shelves or sub-genres (Review and add: the
+//                      books that would get it, ticked); very common tags (Hide tag); similar spellings (Merge); hidden
+//                      tags (Unhide); requests (Dismiss)
+//   Where books stand  every genre and subject with its books, by their labels; books changed since the classifier answered
 // Every list is a table, long ones in a scroll window.
 
 const CONF_LABEL = { sure: 'Sure', likely: 'Likely', unsure: 'Unsure' };
@@ -96,9 +97,10 @@ function LibrarySection({ d, busy, act }) {
   const againLabel = begun && r.left > 0 && r.left < r.items ? `Continue classifying the library (${r.left} left)` : 'Classify the library again';
   return <>
     <p className="bka-hint">
-      The classifier reads each book's description, its call number and the book sites' subjects, and gives its labels (a genre, or a
-      subject and up to three of its shelves; sub-genres; places) and 8 to 12 additional tags. The book's shelves follow from its labels.
-      Sure and likely answers are applied, the rest wait for you, books changed by hand are left alone, and every run can be undone.
+      The classifier reads a book's description, its Library of Congress call number and the book sites' subjects. It gives the book its
+      <strong> labels</strong> (a fiction genre with sub-genres, or a non-fiction subject with up to three of its shelves; places) and 8 to 12
+      <strong> additional tags</strong> for search and More like this. The book's shelves follow from its labels. Answers it is sure of are applied;
+      the rest wait under To review. Books you changed by hand are left alone.
     </p>
     <NoKey ready={d.ready} task="Book Classifier" />
     <p className="bka-cls-count">
@@ -138,30 +140,39 @@ function LibrarySection({ d, busy, act }) {
 }
 
 // ── 2. To review: answers waiting, and the shelves the last whole-library run changed ──
+// The riskier changes first (user, 2026-12-08): a shelf swapped for another or lost, then shelves only added.
+const CHANGE_LABEL = { swapped: 'Swapped a shelf', lost: 'Lost a shelf', added: 'Added a shelf' };
+const MOVE_SHOW = [['risky', 'Lost or swapped a shelf', r => r.change !== 'added'], ['added', 'Added a shelf only', r => r.change === 'added'], ['all', 'All', () => true]];
 function MovesTable({ rev, busy, act }) {
-  const [m, setM] = useState(null), [error, setError] = useState('');
+  const [m, setM] = useState(null), [error, setError] = useState(''), [show, setShow] = useState(null);
   useEffect(() => { getJson('/api/admin/bookshelf/classify/moves').then(setM, e => setError(e.message)); }, [rev]);
   if (error) return <p className="bka-error">{error}</p>;
   if (!m) return <BkLoading />;
   if (!m.run) return null;
+  const count = f => m.rows.filter(f).length;
+  const current = show || (count(MOVE_SHOW[0][2]) ? 'risky' : 'all');
+  const rows = m.rows.filter(MOVE_SHOW.find(x => x[0] === current)[2]);
   const done = m.kept + m.putBack;
   return <>
-    <h4 className="bka-sub4">Shelves changed by Classify the library again ({m.rows.length})</h4>
+    <h4 className="bka-sub4">Shelves changed by Classify the library again ({m.rows.length} to review)</h4>
     <p className="bka-hint">
-      {sqlTime(m.run.started_at)}. <strong>Keep</strong> accepts the change; <strong>Put back</strong> returns the book to its shelves and labels
-      from before the run (its new additional tags stay).{done ? ` Reviewed: ${m.kept} kept, ${m.putBack} put back.` : ''}
+      The run on {sqlTime(m.run.started_at)} moved these books. <strong>Keep</strong> accepts the new shelves. <strong>Put back</strong> returns
+      the book to the shelves it had before the run; its new additional tags stay.{done ? ` Already reviewed: ${m.kept} kept, ${m.putBack} put back.` : ''}
     </p>
     {m.rows.length > 0 ? <>
-      <div className="bka-actions">
-        <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/moves/keep', { run: m.run.id, books: m.rows.map(r => r.bookId) }))}>
-          Keep all {m.rows.length}</button>
+      <div className="bka-chips" role="group" aria-label="Show">
+        {MOVE_SHOW.map(([k, label, f]) => <button key={k} type="button" className={`bka-chip bka-small${current === k ? ' is-on' : ''}`} aria-pressed={current === k}
+          onClick={() => setShow(k)}>{label} <strong>{count(f)}</strong></button>)}
+        {rows.length > 0 && <button type="button" className="bks-btn bka-small" disabled={busy}
+          onClick={() => act(() => post('/api/admin/bookshelf/classify/moves/keep', { run: m.run.id, books: rows.map(r => r.bookId) }))}>Keep these {rows.length}</button>}
       </div>
-      <Scroll><table className="bka-cls-table bka-moves">
-        <thead><tr><th scope="col">Book</th><th scope="col">Before</th><th scope="col">Now</th><th scope="col">The classifier's reason</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
-        <tbody>{m.rows.map(r => <tr key={r.bookId}>
+      {rows.length ? <Scroll><table className="bka-cls-table bka-moves">
+        <thead><tr><th scope="col">Book</th><th scope="col">Change</th><th scope="col">Shelves before</th><th scope="col">Shelves now</th><th scope="col">The classifier's reason</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
+        <tbody>{rows.map(r => <tr key={r.bookId}>
           <th scope="row">{bookLink(r.bookId, r.title)}<Conf c={r.confidence} /></th>
-          <td data-label="Before"><ShelfDiff list={r.before} other={r.now} mark="is-removed" /></td>
-          <td data-label="Now"><ShelfDiff list={r.now} other={r.before} mark="is-added" /></td>
+          <td data-label="Change"><span className={`bka-change is-${r.change}`}>{CHANGE_LABEL[r.change]}</span></td>
+          <td data-label="Shelves before"><ShelfDiff list={r.before} other={r.now} mark="is-removed" /></td>
+          <td data-label="Shelves now"><ShelfDiff list={r.now} other={r.before} mark="is-added" /></td>
           <td data-label="Reason" className="bka-cls-reason">{r.reason || '—'}</td>
           <td className="bka-cell-actions">
             <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/moves/keep', { run: m.run.id, books: [r.bookId] }))}>Keep</button>
@@ -169,7 +180,8 @@ function MovesTable({ rev, busy, act }) {
               onClick={() => act(() => post('/api/admin/bookshelf/classify/moves/put-back', { run: m.run.id, book: r.bookId }))}>Put back</button>
           </td>
         </tr>)}</tbody>
-      </table></Scroll>
+      </table></Scroll> : <p className="bka-hint">None here.</p>}
+      <p className="bka-hint bka-legend"><span className="bka-shelf-diff"><span className="is-added">Highlighted</span></span>: a shelf the run added. <span className="bka-shelf-diff"><span className="is-removed">Struck through</span></span>: a shelf it took away.</p>
     </> : <p className="bka-hint">Every change is reviewed.</p>}
   </>;
 }
@@ -218,121 +230,175 @@ function RunsTable({ runs, busy, running, act }) {
   </table></Scroll>;
 }
 
-// ── 5. Grow the scheme ──
-const AS_LABEL = { shelf: 'A shelf in a subject', tag: 'A sub-genre in a fiction genre', subject: 'A new subject (non-fiction)' };
-const AS_HELP = {
-  shelf: 'Books with this tag that stand in the subject get the shelf, by code with no AI call (books already on three shelves are listed). Undo from Runs.',
-  tag: 'Books with this tag in the genre get the sub-genre, by code with no AI call: a filter on the genre\'s page. Undo from Runs.',
-  subject: 'Its own section on the Non-fiction page. Books are moved into it only when the classifier is asked again.',
+// ── 5. Grow the scheme: new shelves and sub-genres from the tags books already share ──
+// Levels, in the words of the library pages: a subject (a top section of the Non-fiction page) holds shelves; a fiction
+// genre holds sub-genres. A shared tag can become a shelf under a subject or a sub-genre under a genre; a term the
+// classifier asked for can also become a new subject.
+const LEVEL = {
+  shelf: { label: 'A shelf under a subject', place: 'Subject', example: 'like 20th century under History', done: 'shelf' },
+  tag: { label: 'A sub-genre under a genre', place: 'Genre', example: 'like Space Opera under Science Fiction', done: 'sub-genre' },
+  subject: { label: 'A new subject', place: null, example: 'a top section of the Non-fiction page, like History', done: 'subject' },
+};
+const STRENGTH = { 3: 'What it is about', 2: 'Important in it', 1: 'Present' };
+const placeOf = (row, fiction) => {
+  const top = row.where.find(w => w.eligible) || row.where[0];
+  if (!top) return null;
+  return { as: fiction.has(top.name) ? 'tag' : 'shelf', parent: top.name, n: top.n, share: top.share };
 };
 function AddForm({ row, scheme, ready, busy, act, onDone }) {
-  const fictionWhere = row.where.filter(w => w.kind === 'fiction' || (scheme?.fiction || []).includes(w.name));
-  const first = row.where[0];
-  const isFiction = first && (scheme?.fiction || []).includes(first.name);
-  const [f, setF] = useState({ term: row.term, as: isFiction ? 'tag' : 'shelf', parent: first?.name || '', note: '' });
+  const fiction = new Set(scheme?.fiction || []);
+  const top = placeOf(row, fiction);
+  const [f, setF] = useState({ term: row.term, as: top?.as || 'shelf', parent: top?.parent || '', note: '' });
+  const [pre, setPre] = useState(null), [ticked, setTicked] = useState(null), [result, setResult] = useState(null);
   const parents = f.as === 'shelf' ? (scheme?.subjects || []).map(x => x.name) : f.as === 'tag' ? (scheme?.fiction || []) : null;
-  const near = new Set(row.where.map(w => w.name));
+  const near = new Map(row.where.map(w => [w.name, w.n]));
   const ordered = parents ? [...parents.filter(p => near.has(p)), ...parents.filter(p => !near.has(p))] : null;
+  useEffect(() => {
+    setPre(null); setTicked(null);
+    if (f.as === 'subject' || !f.parent || !row.items) return;
+    post('/api/admin/bookshelf/classify/grow/preview', { term: row.term, as: f.as, parent: f.parent }).then(p => {
+      setPre(p); setTicked(new Set(p.labelled.filter(b => b.weight >= 2).map(b => b.id)));
+    }, () => setPre({ labelled: [], atCap: [], locked: [] }));
+  }, [row.term, row.items, f.as, f.parent]);
   const ok = f.term.trim() && (!parents || parents.includes(f.parent));
-  const [result, setResult] = useState(null);
+  const n = ticked?.size || 0, what = LEVEL[f.as].done;
   const add = again => act(async () => {
-    const out = await post('/api/admin/bookshelf/classify/grow/add', { term: f.term, as: f.as, parent: f.as === 'subject' ? null : f.parent, note: f.note });
+    const out = await post('/api/admin/bookshelf/classify/grow/add', { term: f.term, as: f.as, parent: f.as === 'subject' ? null : f.parent, note: f.note, books: ticked ? [...ticked] : [] });
     if (again && row.asked?.items?.length) await post('/api/admin/bookshelf/classify/again', { items: row.asked.items, term: out.added.term });
     setResult(out); onDone?.();
   });
   if (result) {
     const l = result.labelled;
     return <div className="bka-grow-done" role="status">
-      <strong>{result.added.term}</strong> is now {AS_LABEL[result.added.as]?.toLowerCase()}{result.added.parent ? ` (${result.added.parent})` : ''}.
-      {l && ` ${plural(l.labelled.length, 'book')} labelled.`}
-      {l?.atCap.length > 0 && <> Already on three shelves: {l.atCap.map((b, i) => <React.Fragment key={b.id}>{i ? ', ' : ''}{bookLink(b.id, b.title)}</React.Fragment>)}.</>}
-      {l?.locked.length > 0 && <> Changed by hand, left: {l.locked.map((b, i) => <React.Fragment key={b.id}>{i ? ', ' : ''}{bookLink(b.id, b.title)}</React.Fragment>)}.</>}
+      Added <strong>{result.added.term}</strong> as a {LEVEL[result.added.as]?.done}{result.added.parent ? ` under ${result.added.parent}` : ''}
+      {l ? `, and gave it to ${plural(l.labelled.length, 'book')}.` : '.'} Undo it from Runs (“Added to the scheme”).
     </div>;
   }
-  return <form className="bka-term-form" onSubmit={e => { e.preventDefault(); if (ok) add(false); }}>
-    <label><span>Name</span><input value={f.term} maxLength={40} onChange={e => setF({ ...f, term: e.target.value })} /></label>
-    <label><span>Add it as</span>
-      <select value={f.as} onChange={e => setF({ ...f, as: e.target.value, parent: e.target.value === 'tag' ? (fictionWhere[0]?.name || '') : e.target.value === 'shelf' ? (row.where.find(w => !(scheme?.fiction || []).includes(w.name))?.name || '') : '' })}>
-        {Object.entries(AS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </select></label>
-    {ordered && <label><span>{f.as === 'tag' ? 'In the genre' : 'In the subject'}</span>
+  const toggle = id => setTicked(t => { const x = new Set(t); if (x.has(id)) x.delete(id); else x.add(id); return x; });
+  return <form className="bka-grow-form" onSubmit={e => { e.preventDefault(); if (ok) add(false); }}>
+    <fieldset>
+      <legend>Make “{row.term}”…</legend>
+      {Object.entries(LEVEL).map(([k, v]) => <label key={k} className="bka-grow-level">
+        <input type="radio" name={`as-${row.term}`} checked={f.as === k} onChange={() => setF({ ...f, as: k, parent: k === 'subject' ? '' : (row.where.find(w => (k === 'tag') === fiction.has(w.name))?.name || '') })} />
+        <span><strong>{v.label}</strong> <small>{v.example}</small></span>
+      </label>)}
+    </fieldset>
+    {ordered && <label className="bka-grow-parent"><span>{LEVEL[f.as].place}</span>
       <select value={f.parent} onChange={e => setF({ ...f, parent: e.target.value })}>
         <option value="">Choose…</option>
-        {ordered.map(p => <option key={p} value={p}>{p}{near.has(p) ? ` (${row.where.find(w => w.name === p).n})` : ''}</option>)}
+        {ordered.map(p => <option key={p} value={p}>{p}{near.has(p) ? ` (${near.get(p)} with the tag)` : ''}</option>)}
       </select></label>}
-    <p className="bka-hint bka-term-help">{AS_HELP[f.as]}</p>
-    <label className="bka-term-note"><span>Note for the classifier <small>(what belongs there; optional)</small></span>
-      <input value={f.note} maxLength={160} onChange={e => setF({ ...f, note: e.target.value })} /></label>
+    {f.as === 'subject' && <p className="bka-hint">A new subject starts empty: books move into it only when the classifier is asked about them again.</p>}
+    {f.as !== 'subject' && f.parent && (!row.items ? <p className="bka-hint">No books have this tag yet. Add it, then ask the classifier again about the books that asked for it.</p>
+      : !pre ? <BkLoading /> : <>
+        <p className="bka-hint">
+          {pre.labelled.length
+            ? <>These {plural(pre.labelled.length, 'book')} have the tag and stand in {f.parent}. <strong>Ticked books get the {what} {f.parent} › {f.term}.</strong> Untick any that
+              don't belong. Books where the tag is only “present” start unticked.</>
+            : <>No books in {f.parent} could take it.</>}
+        </p>
+        {pre.labelled.length > 0 && <Scroll><table className="bka-cls-table">
+          <thead><tr><th scope="col"><span className="bks-sr-only">Give it</span></th><th scope="col">Book</th><th scope="col">Shelves now</th><th scope="col">How the tag fits</th></tr></thead>
+          <tbody>{pre.labelled.map(b => <tr key={b.id}>
+            <td className="bka-cell-check"><input type="checkbox" aria-label={`Give ${f.term} to ${b.title}`} checked={!!ticked?.has(b.id)} onChange={() => toggle(b.id)} /></td>
+            <th scope="row">{bookLink(b.id, b.title)}</th>
+            <td data-label="Shelves now">{shelfLine(b.shelves)}</td>
+            <td data-label="How the tag fits"><span className={`bka-strength is-${b.weight}`}>{STRENGTH[b.weight] || '—'}</span></td>
+          </tr>)}</tbody>
+        </table></Scroll>}
+        {(pre.atCap.length > 0 || pre.locked.length > 0) && <p className="bka-hint">
+          {pre.atCap.length > 0 && <>Left as they are, already on three shelves: {pre.atCap.map((b, i) => <React.Fragment key={b.id}>{i ? ', ' : ''}{bookLink(b.id, b.title)}</React.Fragment>)}. </>}
+          {pre.locked.length > 0 && <>Left as they are, changed by hand: {pre.locked.map((b, i) => <React.Fragment key={b.id}>{i ? ', ' : ''}{bookLink(b.id, b.title)}</React.Fragment>)}.</>}
+        </p>}
+      </>)}
+    <div className="bka-grow-names">
+      <label><span>Name</span><input value={f.term} maxLength={40} onChange={e => setF({ ...f, term: e.target.value })} /></label>
+      <label><span>Note for the classifier <small>(what belongs there; optional)</small></span><input value={f.note} maxLength={160} onChange={e => setF({ ...f, note: e.target.value })} /></label>
+    </div>
     <span className="bka-actions">
-      <button type="submit" className="bks-btn bks-btn-primary" disabled={busy || !ok}>Add to the scheme</button>
+      <button type="submit" className="bks-btn bks-btn-primary" disabled={busy || !ok}>
+        {f.as === 'subject' ? 'Add the subject' : n ? `Add the ${what} and give it to ${plural(n, 'book')}` : `Add the ${what}`}</button>
       {row.asked?.items?.length > 0 && <button type="button" className="bks-btn" disabled={busy || !ok || !ready} onClick={() => add(true)}
-        title={`Then ask the classifier again about the ${plural(row.asked.count, 'book or series', 'books or series')} that asked (about 1¢ each)`}>Add and classify its books again</button>}
+        title="About 1¢ each">Add, then ask the classifier again about the {plural(row.asked.count, 'book or series', 'books or series')} that asked</button>}
     </span>
   </form>;
 }
-const GROW_SHOW = [['all', 'All'], ['asked', 'Asked for'], ['tags', 'Tags on 5+'], ['similar', 'Similar tags'], ['hidden', 'Hidden tags']];
+const GROW_SHOW = [['all', 'All'], ['asked', 'Asked for by the classifier'], ['common', 'Very common'], ['similar', 'Similar spellings'], ['hidden', 'Hidden tags']];
 function GrowScheme({ rev, scheme, ready, busy, act }) {
   const [g, setG] = useState(null), [error, setError] = useState(''), [show, setShow] = useState('all'), [open, setOpen] = useState(null), [mine, setMine] = useState(0);
   useEffect(() => { getJson('/api/admin/bookshelf/classify/grow').then(setG, e => setError(e.message)); }, [rev, mine]);
   if (error) return <p className="bka-error">{error}</p>;
   if (!g) return <BkLoading />;
-  const counts = { all: g.rows.length, asked: g.rows.filter(r => r.asked).length, tags: g.rows.filter(r => r.eligible).length, similar: g.similar.length, hidden: g.hidden.length };
-  const rows = g.rows.filter(r => show === 'all' || (show === 'asked' ? r.asked : show === 'tags' ? r.eligible : false));
+  const fiction = new Set(scheme?.fiction || []);
+  const counts = { all: g.rows.length, asked: g.rows.filter(r => r.asked).length, common: g.rows.filter(r => r.common).length, similar: g.similar.length, hidden: g.hidden.length };
+  const rows = g.rows.filter(r => show === 'all' || (show === 'asked' ? r.asked : show === 'common' ? r.common : false));
   const done = () => setMine(x => x + 1);
   const similarOf = new Map();
   for (const p of g.similar) { similarOf.set(p.keep.toLowerCase(), p.other); similarOf.set(p.other.toLowerCase(), p.keep); }
+  const HINT = {
+    all: <>Tags that {g.min} or more books share inside one subject or genre (a series counts once), and terms the classifier asked for. Any of them can
+      become a new <strong>shelf</strong> under a subject or a new <strong>sub-genre</strong> under a fiction genre. <strong>Review and add</strong> shows the
+      books that would get it before anything changes.</>,
+    asked: <>Terms the classifier wanted for a book but could not find in the scheme. Add one, or Dismiss it to stop seeing it.</>,
+    common: <>Tags on 40% or more of a subject's or genre's books. They are too broad to tell books apart in a filter or in More like this.
+      <strong> Hide tag</strong> takes a tag off every book and tells the classifier not to use it again; Unhide reverses that. Hiding is optional.</>,
+    similar: <>Two spellings of what looks like one tag. <strong>Merge</strong> moves the books to the first spelling and remembers it for later answers.</>,
+    hidden: <>Tags you hid. The classifier is told not to use them. <strong>Unhide</strong> lets it use one again; books get it back only when classified again.</>,
+  };
   return <>
-    <p className="bka-hint">
-      What could become part of the scheme, one row per term: terms the classifier asked for, and additional tags on {g.min} or more books
-      or series in one subject or genre (a series counts once). <strong>Add to the scheme</strong> makes a term a shelf, a sub-genre or a
-      subject; <strong>Hide tag</strong> takes a tag off every book and tells the classifier not to use it; <strong>Dismiss</strong> drops a request.
-    </p>
     <div className="bka-chips" role="group" aria-label="Show">
       {GROW_SHOW.map(([k, label]) => <button key={k} type="button" className={`bka-chip bka-small${show === k ? ' is-on' : ''}`} aria-pressed={show === k} onClick={() => setShow(k)}>{label} <strong>{counts[k]}</strong></button>)}
     </div>
+    <p className="bka-hint">{HINT[show]}</p>
     {show === 'similar' ? (g.similar.length ? <Scroll><table className="bka-cls-table bka-grow">
-      <thead><tr><th scope="col">Keep</th><th scope="col">Merge into it</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
+      <thead><tr><th scope="col">Keep this spelling</th><th scope="col">Merge this one into it</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
       <tbody>{g.similar.map(p => <tr key={p.other}>
-        <th scope="row">{p.keep} <small>({p.keepItems})</small></th>
-        <td data-label="Merge into it">{p.other} <small>({p.otherItems})</small></td>
+        <th scope="row">{p.keep} <small>({plural(p.keepItems, 'book')})</small></th>
+        <td data-label="Merge into it">{p.other} <small>({plural(p.otherItems, 'book')})</small></td>
         <td className="bka-cell-actions">
           <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/merge', { from: p.other, into: p.keep }))}>Merge</button>
-          <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/merge', { from: p.keep, into: p.other }))}>Merge the other way</button>
+          <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/merge', { from: p.keep, into: p.other }))}>Keep the other spelling</button>
         </td>
-      </tr>)}</tbody></table></Scroll> : <p className="bka-hint">No similar tags.</p>)
+      </tr>)}</tbody></table></Scroll> : <p className="bka-hint">None.</p>)
       : show === 'hidden' ? (g.hidden.length ? <Scroll><table className="bka-cls-table bka-grow">
         <thead><tr><th scope="col">Hidden tag</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
         <tbody>{g.hidden.map(t => <tr key={t}><th scope="row">{t}</th><td className="bka-cell-actions">
-          <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/unhide', { term: t }))}
-            title="The classifier may use it again; books get it back only when classified again">Unhide</button></td></tr>)}</tbody></table></Scroll>
-        : <p className="bka-hint">No hidden tags.</p>)
+          <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/unhide', { term: t }))}>Unhide</button></td></tr>)}</tbody></table></Scroll>
+        : <p className="bka-hint">None.</p>)
         : rows.length ? <Scroll tall><table className="bka-cls-table bka-grow">
-          <thead><tr><th scope="col">Term</th><th scope="col">Where (books or series)</th><th scope="col">From</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
-          <tbody>{rows.map(r => <React.Fragment key={r.term}>
-            <tr>
-              <th scope="row">{r.items >= 2 ? <Link to={`/books/tag/${encodeURIComponent(r.term)}`}>{r.term}</Link> : r.term}</th>
-              <td data-label="Where">{r.where.length ? r.where.map(w => <span key={w.name} className={`bka-where${w.eligible ? ' is-eligible' : ''}`}>{w.name} <strong>{w.n}</strong></span>) : '—'}</td>
-              <td data-label="From">{r.asked ? <>The classifier asked ({r.asked.count}){r.asked.why ? <small className="bka-grow-why">{r.asked.why}</small> : null}</> : null}
-                {r.asked && r.items > 0 ? <br /> : null}{r.items > 0 ? `A tag on ${plural(r.books, 'book')}` : null}
-                {similarOf.get(r.term.toLowerCase()) && <small className="bka-grow-similar">Similar: {similarOf.get(r.term.toLowerCase())} (see Similar tags)</small>}</td>
-              <td className="bka-cell-actions">
-                <button type="button" className="bks-btn bka-small" disabled={busy} aria-expanded={open === r.term} onClick={() => setOpen(open === r.term ? null : r.term)}>{open === r.term ? 'Close' : 'Add to the scheme…'}</button>
-                {r.items > 0 && <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/hide', { term: r.term }))}>Hide tag</button>}
-                {r.asked && <button type="button" className="bks-linkbtn" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/terms/dismiss', { term: r.term }))}>Dismiss</button>}
-              </td>
-            </tr>
-            {open === r.term && <tr className="bka-run-answers-row"><td colSpan={4}><AddForm row={r} scheme={scheme} ready={ready} busy={busy} act={act} onDone={done} /></td></tr>}
-          </React.Fragment>)}</tbody>
-        </table></Scroll> : <p className="bka-hint">Nothing here.</p>}
+          <thead><tr><th scope="col">Tag</th><th scope="col">Could become</th><th scope="col">Books with the tag</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
+          <tbody>{rows.map(r => {
+            const p = placeOf(r, fiction), top = p && r.where.find(w => w.name === p.parent), rest = r.where.filter(w => w !== top);
+            const common = r.where.find(w => w.common);
+            return <React.Fragment key={r.term}>
+              <tr>
+                <th scope="row">{r.items >= 2 ? <Link to={`/books/tag/${encodeURIComponent(r.term)}`}>{r.term}</Link> : r.term}
+                  {r.asked && <small className="bka-grow-note">Asked for by the classifier ({plural(r.asked.count, 'book')}){r.asked.why ? `: ${r.asked.why}` : ''}</small>}
+                  {common && <small className="bka-grow-note is-warn">Very common: on {common.share}% of {common.name}</small>}
+                  {similarOf.get(r.term.toLowerCase()) && <small className="bka-grow-note">Also spelled {similarOf.get(r.term.toLowerCase())}</small>}</th>
+                <td data-label="Could become">{p && r.items ? <>A {p.as === 'tag' ? 'sub-genre' : 'shelf'} under <strong>{p.parent}</strong></> : 'A shelf, sub-genre or subject (you choose)'}</td>
+                <td data-label="Books with the tag">{top ? <><strong>{top.n}</strong> in {top.name}{top.total ? ` (${top.share}%)` : ''}</> : r.items ? plural(r.items, 'book') : 'None yet'}
+                  {rest.length > 0 && <small className="bka-grow-note">Also: {rest.map(w => `${w.name} ${w.n}`).join(' · ')}</small>}</td>
+                <td className="bka-cell-actions">
+                  <button type="button" className="bks-btn bka-small" disabled={busy} aria-expanded={open === r.term} onClick={() => setOpen(open === r.term ? null : r.term)}>{open === r.term ? 'Close' : 'Review and add…'}</button>
+                  {r.items > 0 && <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/hide', { term: r.term }))}
+                    title="Take this tag off every book and tell the classifier not to use it">Hide tag</button>}
+                  {r.asked && <button type="button" className="bks-linkbtn" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/terms/dismiss', { term: r.term }))}>Dismiss</button>}
+                </td>
+              </tr>
+              {open === r.term && <tr className="bka-run-answers-row"><td colSpan={4}><AddForm row={r} scheme={scheme} ready={ready} busy={busy} act={act} onDone={done} /></td></tr>}
+            </React.Fragment>;
+          })}</tbody>
+        </table></Scroll> : <p className="bka-hint">None.</p>}
     {g.added?.length > 0 && <details className="bka-grow-added">
       <summary>Added to the scheme before ({g.added.length})</summary>
       <Scroll><table className="bka-cls-table bka-grow">
-        <thead><tr><th scope="col">Term</th><th scope="col">As</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th scope="col">Term</th><th scope="col">Added as</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
         <tbody>{g.added.map(a => <tr key={a.term}>
           <th scope="row">{a.term}</th>
-          <td data-label="As">{AS_LABEL[a.as] || (a.as === 'topic' ? 'A topic (earlier)' : 'A tag for any genre (earlier)')}{a.parent ? `: ${a.parent}` : ''}{a.note ? <small> · {a.note}</small> : null}</td>
+          <td data-label="Added as">{LEVEL[a.as] ? `A ${LEVEL[a.as].done}` : a.as === 'topic' ? 'A topic (earlier)' : 'A tag for any genre (earlier)'}{a.parent ? ` under ${a.parent}` : ''}{a.note ? <small> · {a.note}</small> : null}</td>
           <td className="bka-cell-actions">{a.count > 0 && <button type="button" className="bks-btn bka-small" disabled={busy || !ready}
-            onClick={() => act(() => post('/api/admin/bookshelf/classify/again', { items: a.items, term: a.term }))} title="Ask the classifier again about the books that asked for it (about 1¢ each)">Classify its {plural(a.count, 'book')} again</button>}</td>
+            onClick={() => act(() => post('/api/admin/bookshelf/classify/again', { items: a.items, term: a.term }))} title="About 1¢ each">Ask the classifier again about its {plural(a.count, 'book')}</button>}</td>
         </tr>)}</tbody>
       </table></Scroll>
     </details>}
@@ -368,8 +434,8 @@ function Standing({ standing, views }) {
   const isFiction = picked && fiction.has(picked.name);
   const inUse = standing.regions.filter(r => r.books);
   return <>
-    <p className="bka-hint">Every fiction genre and non-fiction subject with the books on it, by their labels. A book stands on up to three shelves,
-      so the counts add up to more than the books. Choose one to see its shelves or sub-genres and its books.</p>
+    <p className="bka-hint">How many books stand on each fiction genre and non-fiction subject now. Choose one to see its sub-genres or shelves and its books.
+      A book can stand on up to three shelves, so the counts add up to more than the books.</p>
     {group('Fiction', standing.fiction)}
     {group('Non-fiction', standing.subjects)}
     {picked && <div className="bka-standing-pick">
@@ -388,20 +454,26 @@ function Standing({ standing, views }) {
     </p>
   </>;
 }
-// Shelves by labels (tagging v2 step 2): books whose labels place them apart from the classifier's last answer.
+// Changed since the classifier's answer (tagging v2 step 2): books whose genres or tags were changed after it answered,
+// by hand (the classifier then leaves them alone) or by a lookup; they stand where their labels put them.
 function ShelvingCheck({ rev }) {
   const [d, setD] = useState(null), [error, setError] = useState('');
   useEffect(() => { getJson('/api/admin/bookshelf/classify/shelving').then(setD, e => setError(e.message)); }, [rev]);
   if (error) return <p className="bka-error">{error}</p>;
   if (!d) return <BkLoading />;
   return <>
-    <p className="bka-hint">{plural(d.same, 'book')} {d.same === 1 ? 'stands' : 'stand'} where the classifier put {d.same === 1 ? 'it' : 'them'}{d.differ.length ? `; ${plural(d.differ.length, 'book')} ${d.differ.length === 1 ? 'differs' : 'differ'} (changed by hand or since):` : '.'}</p>
+    <h4 className="bka-sub4">Changed since the classifier answered ({d.differ.length})</h4>
+    <p className="bka-hint">{d.differ.length
+      ? <>Books that do not stand where the classifier put them: their genres or tags were changed by hand (the classifier then leaves them alone) or
+        after it answered, or it has not classified them yet. Each stands where its own labels put it; <span className="bka-shelf-diff"><span className="is-added">highlighted</span></span> shelves
+        are ones the classifier did not give. Nothing to do unless one looks wrong: fix it on the book's page.</>
+      : <>Every book stands where the classifier put it.</>}</p>
     {d.differ.length > 0 && <Scroll><table className="bka-cls-table">
-      <thead><tr><th scope="col">Book</th><th scope="col">The classifier</th><th scope="col">By its labels (where it stands)</th></tr></thead>
+      <thead><tr><th scope="col">Book</th><th scope="col">Where it stands (its labels)</th><th scope="col">The classifier's answer</th></tr></thead>
       <tbody>{d.differ.map(b => <tr key={b.id}>
-        <th scope="row">{bookLink(b.id, b.title)}{b.edited && <span className="bka-cls-conf">Changed by hand</span>}</th>
-        <td data-label="The classifier">{b.classifier ? shelfLine(b.classifier) : 'Not classified'}</td>
-        <td data-label="By its labels">{shelfLine(b.labels)}</td>
+        <th scope="row">{bookLink(b.id, b.title)}<span className="bka-cls-conf">{b.edited ? 'Changed by hand' : b.classifier ? 'Changed since' : 'Not classified yet'}</span></th>
+        <td data-label="Where it stands">{b.classifier ? <ShelfDiff list={b.labels} other={b.classifier} mark="is-added" /> : shelfLine(b.labels)}</td>
+        <td data-label="The classifier's answer">{b.classifier ? shelfLine(b.classifier) : 'Never classified'}</td>
       </tr>)}</tbody>
     </table></Scroll>}
   </>;
@@ -425,8 +497,8 @@ export function CatalogPanel() {
       <h3 className="bka-sub" id="bka-catalog-review">To review</h3>
       <h4 className="bka-sub4">Waiting for you ({d.review.length})</h4>
       {d.review.length > 0 ? <>
-        <p className="bka-hint">Unsure answers and conflicts. <strong>Apply</strong> writes the answer onto the book (it also settles fiction or non-fiction);
-          <strong> Skip</strong> leaves the book as it is today.</p>
+        <p className="bka-hint">Answers the classifier was unsure of, or that disagree with the book's call number. <strong>Apply</strong> uses the answer
+          (it also settles fiction or non-fiction); <strong>Skip</strong> keeps the book as it is.</p>
         <Scroll tall><AnswerRows rows={d.review} busy={busy || running}
           onApply={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/apply`))}
           onSkip={id => act(() => post(`/api/admin/bookshelf/classify/review/${id}/dismiss`))} /></Scroll>
@@ -434,17 +506,18 @@ export function CatalogPanel() {
       <MovesTable rev={rev} busy={busy || running} act={act} />
 
       <h3 className="bka-sub">Runs</h3>
+      <p className="bka-hint">Every classifier run, newest first. <strong>Answers</strong> shows what it said about each book; <strong>Undo run</strong> puts back every
+        book the run changed.</p>
       <RunsTable runs={d.runs} busy={busy} running={running} act={act} />
 
       <h3 className="bka-sub">Dry runs</h3>
       <ClassifierDryRuns classifierRuns={d.runs} classifierBusy={running} />
 
-      <h3 className="bka-sub">Grow the scheme</h3>
+      <h3 className="bka-sub">Grow the scheme: new shelves and sub-genres</h3>
       <GrowScheme rev={rev} scheme={d.scheme} ready={d.ready} busy={busy || running} act={act} />
 
       <h3 className="bka-sub">Where books stand</h3>
       <Standing standing={d.summary.standing} views={d.summary.views} />
-      <h4 className="bka-sub4">Shelves by labels</h4>
       <ShelvingCheck rev={rev} />
     </div>
   );

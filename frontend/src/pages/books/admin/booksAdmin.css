@@ -432,11 +432,29 @@
 .bka-run-answers-row > td { padding: 4px 0 16px; }
 .bka-sub4 { margin: 16px 0 4px; font: 600 12px/1.3 var(--bk-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--bk-muted); }
 .bka-cls-count { margin: 10px 0; font-size: 15px; }
-.bka-where { display: inline-block; margin: 0 10px 2px 0; white-space: nowrap; color: var(--bk-soft); }
-.bka-where strong { color: var(--bk-text); font-weight: 600; }
-.bka-where.is-eligible strong { color: var(--bk-accent); }
-.bka-grow-why { display: block; color: var(--bk-muted); font-size: 12px; }
 .bka-grow-done { padding: 8px 0; font-size: 13.5px; }
+/* Grow the scheme (2026-12-08, second pass): a note under a tag; choose the level and place; the books that would get it. */
+.bka-grow-note { display: block; margin-top: 2px; font-weight: 400; font-size: 12px; color: var(--bk-muted); }
+.bka-grow-note.is-warn { color: var(--bk-accent); }
+.bka-grow-form { display: grid; gap: 12px; padding: 12px 14px; border: 1px solid var(--bk-line-strong); border-radius: 10px; background: rgba(0,0,0,.15); }
+.bka-grow-form fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
+.bka-grow-form legend { margin-bottom: 6px; font-weight: 600; color: var(--bk-head); }
+.bka-grow-level { display: flex; gap: 8px; align-items: baseline; cursor: pointer; font-size: 13.5px; }
+.bka-grow-level small { color: var(--bk-muted); }
+.bka-grow-parent, .bka-grow-names label { display: grid; gap: 4px; font-size: 13px; color: var(--bk-soft); }
+.bka-grow-parent select { max-width: 360px; }
+.bka-grow-names { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+.bka-grow-names input, .bka-grow-parent select { min-height: 34px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--bk-line-strong); background: var(--bk-bg, #121417); color: var(--bk-text); font: inherit; }
+.bka-grow-form .bka-actions { margin-top: 0; }
+.bka-cls-table td.bka-cell-check { width: 28px; padding-right: 8px; }
+.bka-cls-table:has(td.bka-cell-check) tbody th { width: 30%; }
+.bka-strength { white-space: nowrap; color: var(--bk-soft); }
+.bka-strength.is-3 { color: var(--bk-text); font-weight: 600; }
+.bka-strength.is-1 { color: var(--bk-muted); }
+/* Shelves changed: what kind of change. */
+.bka-change { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; border: 1px solid var(--bk-line-strong); color: var(--bk-soft); }
+.bka-change.is-swapped, .bka-change.is-lost { border-color: var(--bk-accent); color: var(--bk-accent); }
+.bka-legend { font-size: 12px; }
 .bka-grow-added { margin-top: 12px; }
 .bka-grow-added summary { cursor: pointer; color: var(--bk-soft); font-size: 13.5px; }
 .bka-moves td:nth-of-type(3) { color: var(--bk-text); }
@@ -444,8 +462,8 @@
 .bka-shelf-diff { display: inline; }
 .bka-shelf-diff .is-added { color: var(--bk-accent); font-weight: 600; }
 .bka-shelf-diff .is-removed { color: var(--bk-muted); text-decoration: line-through; }
-.bka-grow-similar { display: block; color: var(--bk-muted); font-size: 12px; }
 @media (max-width: 760px) {
+  .bka-grow-names { grid-template-columns: 1fr; }
   .bka-cls-table td.bka-cell-actions { text-align: left; width: auto; white-space: normal; }
   .bka-cls-table .is-num { text-align: left; }
   .bka-table-scroll, .bka-table-scroll.is-tall { max-height: none; }

@@ -41,7 +41,8 @@ test('Grow the scheme: one row per term, a series counted once, the requests on 
   const out = SG.growList(db, { suggested: [{ term: 'Dark Academia', count: 2, why: 'a kind of story', items: ['n1'], books: [{ id: 'n1', title: 'Cold Peace' }] }] });
   assert.deepEqual(out.rows.map(r => r.term), ['Dark Academia', 'Cold War'], 'the requests first; Dragonriders is one series, not three books');
   const cw = out.rows[1];
-  assert.deepEqual([cw.items, cw.where.map(w => [w.name, w.n, w.eligible])], [6, [['History', 6, true]]], 'a term on 2 books in another subject shows there too, but n5 alone in Politics does not');
+  assert.deepEqual([cw.items, cw.where.map(w => [w.name, w.n, w.total, w.share, w.eligible])], [6, [['History', 6, 6, 100, true]]], 'n5 alone in Politics does not show; Cold War is on every History book here');
+  assert.equal(cw.common, false, 'too few books in History to call it too common');
   assert.deepEqual(out.rows[0].where.map(w => w.name), ['History']);
   assert.deepEqual(out.similar, [{ keep: 'Pandemics', keepItems: 2, other: 'Pandemic', otherItems: 1 }]);
 });
@@ -70,12 +71,19 @@ test('hidden tags leave every book, are never written again and are named in the
 
 test('a tag made a shelf: its books on that subject take it by code (not one changed by hand, nor one at three shelves), with Undo', () => {
   const db = library();
-  tag(db, ['n1', 'n2', 'n3', 'n4', 'n5', 'n6'].map(b => [b, 'Cold War']));
+  tag(db, [...['n1', 'n2', 'n3', 'n5', 'n6'].map(b => [b, 'Cold War', 3]), ['n4', 'Cold War', 1]]);
   const K = C.createClassifier({ db, ai: null, aiReady: () => false, callCost: () => 0 });
-  // Cold War is a former topic of History: it may become a shelf.
+  // The preview: who would take it, the strongest first, nothing written.
+  const pre = K.labelWith('Cold War', 'shelf', 'History', { preview: true });
+  assert.deepEqual([pre.runId, pre.labelled.map(b => [b.id, b.weight]), pre.atCap.map(b => b.id), pre.locked.map(b => b.id)],
+    [null, [['n1', 3], ['n2', 3], ['n3', 3], ['n4', 1]], ['n5'], ['n6']]);
+  assert.deepEqual(pre.labelled[0].shelves, [{ subject: 'History', shelf: '20th century' }]);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'n1'").get().tags), ['20th century']);
+  // Cold War is a former topic of History: it may become a shelf. The admin unticked n4 (only "present" in it).
   K.addTerm({ term: 'Cold War', as: 'shelf', parent: 'History' });
-  const out = K.labelWith('Cold War', 'shelf', 'History');
-  assert.deepEqual([out.labelled.map(b => b.id), out.atCap.map(b => b.id), out.locked.map(b => b.id)], [['n1', 'n2', 'n3', 'n4'], ['n5'], ['n6']]);
+  const out = K.labelWith('Cold War', 'shelf', 'History', { only: ['n1', 'n2', 'n3'] });
+  assert.deepEqual([out.labelled.map(b => b.id), out.left.map(b => b.id), out.atCap.map(b => b.id), out.locked.map(b => b.id)], [['n1', 'n2', 'n3'], ['n4'], ['n5'], ['n6']]);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'n4'").get().tags), ['20th century'], 'unticked: left as it was');
   assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'n1'").get().tags), ['20th century', 'Cold War']);
   assert.deepEqual(K.viewOf('n1').shelves.map(x => x.shelf), ['20th century', 'Cold War']);
   assert.deepEqual(ET.termsOf(db, 'n1'), [], 'no longer an additional tag');
@@ -93,7 +101,7 @@ test('the shelves a run changed: listed until kept or put back; Put back restore
   db.prepare("DELETE FROM books WHERE kind = 'fiction' OR id IN ('n3','n4','n5','n6')").run();
   K.runRetag(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
   let m = K.moves();
-  assert.deepEqual(m.rows.map(r => [r.bookId, r.before.map(x => x.shelf), r.now.map(x => x.shelf), r.reason, r.changedSince]), [['n1', ['20th century'], ['Security & Conflict'], 'Moved.', false], ['n2', ['20th century'], ['Security & Conflict'], 'Moved.', false]]);
+  assert.deepEqual(m.rows.map(r => [r.bookId, r.before.map(x => x.shelf), r.now.map(x => x.shelf), r.reason, r.change, r.changedSince]), [['n1', ['20th century'], ['Security & Conflict'], 'Moved.', 'swapped', false], ['n2', ['20th century'], ['Security & Conflict'], 'Moved.', 'swapped', false]]);
   K.keepMoves(m.run.id, ['n2']);
   K.putBack(m.run.id, 'n1');
   m = K.moves();
