@@ -336,49 +336,58 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   // book, any note from the librarian and the terms in use. A single book is not cached (a cache write costs a quarter more).
   const instructions = cache => [{ type: 'text', text: 'You are a careful librarian classifying books with a fixed vocabulary.' },
     { type: 'text', text: [`The vocabulary:\n${vocabulary()}`, RULES, SHAPE].join('\n\n'), ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }];
-  async function classify(it, { runId, again = false, hint = null, cache = false }) {
-    const hash = hashOf(it);
-    const kept = !again && db.prepare("SELECT * FROM book_classify_answers WHERE item = ? AND input_hash = ? AND error IS NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT 1").get(it.item, hash);
-    const first = book(it.bookIds[0]), cn = PL.callNumbersOf(first);
-    let answer = null, model = null, cost = 0, error = null;
-    if (kept) { answer = parse(kept.answer, null); model = kept.model; }
-    else {
-      const jobId = crypto.randomUUID();
-      try {
-        // An unreadable reply is asked once more, within the same run the admin started.
-        for (let attempt = 1; attempt <= 2 && !answer; attempt++) {
-          const r = await ai.complete({
-            task: TASK,
-            system: instructions(cache),
-            prompt: [promptOf(it), hint, termsInUse(), 'Classify it by the rules above. Reply with JSON only, in the shape given.'].filter(Boolean).join('\n\n'),
-            maxTokens: 1800,
-            thinking: 'off',
-            source: 'books',
-            jobId,
-            timeout: 90000,
-          });
-          model = r.model; cost += callCost(r) || 0;
-          answer = cleanAnswer(firstJson(r.text));
-          if (!answer && attempt === 2) {
-            const t = String(r.text || '').trim();
-            throw new Error(
-              `The AI's reply could not be read, twice (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`
-            );
-          }
+  // One item asked (no reuse, nothing stored): the cleaned answer, the model, the cost and the tokens (for dry runs too).
+  async function askItem(it, { hint = null, cache = false } = {}) {
+    let answer = null, model = null, cost = 0, error = null, calls = 0;
+    const usage = { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 };
+    const jobId = crypto.randomUUID();
+    try {
+      // An unreadable reply is asked once more, within the same run the admin started.
+      for (let attempt = 1; attempt <= 2 && !answer; attempt++) {
+        const r = await ai.complete({
+          task: TASK,
+          system: instructions(cache),
+          prompt: [promptOf(it), hint, termsInUse(), 'Classify it by the rules above. Reply with JSON only, in the shape given.'].filter(Boolean).join('\n\n'),
+          maxTokens: 1800,
+          thinking: 'off',
+          source: 'books',
+          jobId,
+          timeout: 90000,
+        });
+        calls++; model = r.model; cost += callCost(r) || 0;
+        const u = r.usage || {};
+        usage.input_tokens += u.input_tokens || 0; usage.output_tokens += u.output_tokens || 0;
+        usage.cache_read += u.cache_read_input_tokens || 0; usage.cache_write += u.cache_creation_input_tokens || 0;
+        answer = cleanAnswer(firstJson(r.text));
+        if (!answer && attempt === 2) {
+          const t = String(r.text || '').trim();
+          throw new Error(`The AI's reply could not be read, twice (${t.length} characters${t ? `, ending "${clip(t.slice(-80), 80)}"` : ''})`);
         }
-      } catch (e) { error = e.message; }
-    }
+      }
+    } catch (e) { error = e.message; }
+    return { answer, model, cost, error, usage, calls };
+  }
+  // What an answer gives for an item's books, with the scheme's rules and the checks.
+  function proposalFor(it, answer) {
+    if (!answer) return null;
+    const first = book(it.bookIds[0]), cn = PL.callNumbersOf(first);
     const years = it.bookIds.map(id => parseInt(String(book(id)?.first_published || book(id)?.year || '').slice(0, 4), 10)).filter(Number.isFinite);
     const forms = it.seriesId ? it.bookIds.map(id => ({ id, title: book(id)?.title, form: formOf(id) })).filter(x => x.form) : null;
     const names = [...it.bookIds.map(id => book(id)?.title), it.seriesId ? it.name : null, ...new Set(it.bookIds.flatMap(id => authorsOf(id)))];
-    const proposal = answer ? proposalOf(answer, { callNumbers: cn, description: first.description, firstYear: years.length ? Math.min(...years) : null, forms, names }) : null;
+    const proposal = proposalOf(answer, { callNumbers: cn, description: first.description, firstYear: years.length ? Math.min(...years) : null, forms, names });
     // Fiction or non-fiction decides the library folder: a disagreement waits for an admin (2026-12-02).
     const kindName = k => (k === 'fiction' ? 'fiction' : 'non-fiction');
     if (proposal && answer.kind && ['fiction', 'nonfiction'].includes(first.kind) && answer.kind !== first.kind)
-      proposal.flags = [
-        ...(proposal.flags || []),
-        `The classifier says ${kindName(answer.kind)}; the book is filed as ${kindName(first.kind)}`,
-      ];
+      proposal.flags = [...(proposal.flags || []), `The classifier says ${kindName(answer.kind)}; the book is filed as ${kindName(first.kind)}`];
+    return proposal;
+  }
+  async function classify(it, { runId, again = false, hint = null, cache = false }) {
+    const hash = hashOf(it);
+    const kept = !again && db.prepare("SELECT * FROM book_classify_answers WHERE item = ? AND input_hash = ? AND error IS NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT 1").get(it.item, hash);
+    let answer = null, model = null, cost = 0, error = null;
+    if (kept) { answer = parse(kept.answer, null); model = kept.model; }
+    else ({ answer, model, cost, error } = await askItem(it, { hint, cache }));
+    const proposal = proposalFor(it, answer);
     const ins = db
       .prepare(
         `INSERT INTO book_classify_answers (item, book_ids, run_id, input_hash, model, answer, proposal, confidence, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -675,8 +684,11 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
 
   // ── Jobs: runs that apply (the backlog on a click, new imports) ──
   let job = null, running = null;   // running: the job's promise (the post-processor waits for it)
+  // A dry run going (classifierDryRun.js, 2026-12-08) holds real runs back, so its "now" stays as it was.
+  let busyElsewhere = () => false;
   function startJob(items, { kind, again = false, userId = null, label, runId: given = null, override = null, hint = null }) {
     if (job?.running) throw Object.assign(new Error('The classifier is already running'), { status: 409 });
+    if (busyElsewhere()) throw Object.assign(new Error('Wait for the dry run to finish'), { status: 409 });
     if (!aiReady(TASK)) throw Object.assign(new Error('No AI key for the Book Classifier\'s model (Settings › AI)'), { status: 400 });
     if (!items.length) throw Object.assign(new Error('Every book is classified already'), { status: 409 });
     const runId = given || crypto.randomUUID();
@@ -793,14 +805,6 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const hint = hintFor(term ? [term] : items.flatMap(it => proposedBy(it.item)));
     return startJob(items, { kind: 'again', again: true, userId, hint, override, label: label || `Book classifier: ${items.length} again` });
   }
-  // Books an admin chose on the library pages (2026-12-07, tagging v2 step 4: the trial): asked afresh, over an
-  // admin's own choice for these books; a book in a fiction series is asked with its series. At most 50.
-  function classifyBooks(ids, { userId = null } = {}) {
-    const list = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter(id => book(id));
-    if (!list.length) throw Object.assign(new Error('Choose some books to classify'), { status: 400 });
-    if (list.length > 50) throw Object.assign(new Error('Choose at most 50 books at a time'), { status: 400 });
-    return classifyItemsAgain(list, { userId, override: new Set(list), label: `Book classifier: ${list.length} chosen book${list.length === 1 ? '' : 's'}` });
-  }
   const stop = () => { if (job) job.stop = true; return job; };
 
   // ── New imports (cutover step 3, 2026-12-02): the post-processor's classifier, once for each new book ──
@@ -870,7 +874,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   };
   const rowView = r => {
     const ids = parse(r.book_ids, []), b = book(ids[0]) || {};
-    return { id: r.id, item: r.item, bookId: ids[0], title: titleOf(r.item, ids), books: ids.length, model: r.model ? modelName(r.model) : null, error: r.error,
+    return { id: r.id, item: r.item, bookId: ids[0], bookIds: ids, title: titleOf(r.item, ids), books: ids.length, model: r.model ? modelName(r.model) : null, error: r.error,
       now: { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), home: (c => (c && c.kind === 'nonfiction' ? { section: c.home, shelf: c.shelf } : null))(classOf(ids[0])) },
       answer: parse(r.answer, null), proposal: parse(r.proposal, null), cost: r.cost };
   };
@@ -1008,8 +1012,10 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     clearAdmin,
     viewOf,
     shelvingCheck,
-    classifyBooks,
     runAnswers,
+    askItem,
+    proposalFor,
+    holdWhile: fn => { busyElsewhere = fn; },
     schemeFor,
     cutoverOnce,
     runImports,
@@ -1046,10 +1052,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));
   app.post('/api/admin/bookshelf/classify/review/:id/dismiss', requireAdmin, send(req => C.dismissReview(Number(req.params.id))));
   app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
-  app.get('/api/admin/bookshelf/classify/job', requireAdmin, send(() => ({ job: C.job() })));
   app.get('/api/admin/bookshelf/classify/runs/:id/answers', requireAdmin, send(req => ({ answers: C.runAnswers(String(req.params.id)) })));
-  // Books chosen on the library pages (the trial, 2026-12-07), in the background.
-  app.post('/api/admin/bookshelf/classify/books', requireAdmin, send(req => ({ job: C.classifyBooks(req.body?.ids, { userId: user(req) }) })));
   // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
   app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
   app.post(
@@ -1073,4 +1076,4 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   return C;
 }
 
-module.exports = { createClassifier, registerClassifierRoutes, cleanAnswer, proposalOf, vocabulary, firstJson, LIMITS };
+module.exports = { createClassifier, registerClassifierRoutes, cleanAnswer, proposalOf, vocabulary, firstJson, LIMITS, VERSION };

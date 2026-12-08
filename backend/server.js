@@ -5945,6 +5945,8 @@ const bookRoutes = require('./books/routes').registerBookRoutes({
   db,
   dbDir,
   getSetting,
+  // Classifier dry-run reports (books/classifierDryRun.js) go to logs/classifier.
+  logDir: LOG_DIR,
   logger,
   requireAdmin,
   requireAuth,

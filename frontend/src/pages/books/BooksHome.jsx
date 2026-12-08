@@ -9,7 +9,6 @@ import BkIcon from './icons';
 import { SelectContext } from './shelf/selectContext';
 import { AddManyToShelf } from './shelf/AddToShelf';
 import { markRead } from './shelf/readState';
-import { isAdmin } from '../../App';
 import { DEPTS, LetterJump } from './library/sections';
 import { GenreBar, DeptNotes, FictionShelves } from './library/fiction';
 import { homesFor, SectionBar, NonfictionShelves } from './library/nonfiction';
@@ -62,25 +61,6 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
     setSelNote('');
     try { await markRead([...chosen], read); setSelNote(`${chosen.size} book${chosen.size === 1 ? '' : 's'} marked as ${read ? 'read' : 'unread'}.`); }
     catch (e) { setSelNote(e.message); }
-  }
-  // Admins: classify the chosen books again (2026-12-07, tagging v2 step 4: the trial), in the background; the answers
-  // are in Manage library › Catalog, under the run.
-  async function classifySelected() {
-    setSelNote('');
-    try {
-      await getJson('/api/admin/bookshelf/classify/books', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...chosen] }) });
-      const n = chosen.size, many = n === 1 ? 'book' : 'books';
-      setSelNote(`Classifying ${n} ${many}…`);
-      // Until it finishes (the trial, 2026-12-07: "i cant really tell"): then what it did, and where to see it.
-      for (let i = 0; i < 200; i++) {
-        await new Promise(r => setTimeout(r, 3000));
-        const { job } = await getJson('/api/admin/bookshelf/classify/job');
-        if (!job) break;
-        if (job.running) { setSelNote(`Classifying ${n} ${many}… ${job.done} of ${job.total}`); continue; }
-        setSelNote(`Classified: ${job.applied} applied${job.review ? `, ${job.review} waiting for you` : ''}${job.skipped ? `, ${job.skipped} left as changed by hand` : ''}${job.failed ? `, ${job.failed} failed` : ''}. The answers are in Manage library › Catalog › Recent runs.`);
-        break;
-      }
-    } catch (e) { setSelNote(e.message); }
   }
   useEffect(() => {
     const controller = new AbortController();
@@ -237,8 +217,6 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
           <button type="button" className="bks-btn bks-btn-primary" onClick={() => setAdding(true)}>＋ Add to a shelf</button>
           <button type="button" className="bks-btn" onClick={() => markSelected(true)}>✓ Mark as read</button>
           <button type="button" className="bks-btn" onClick={() => markSelected(false)}>↺ Mark as unread</button>
-          {isAdmin() && <button type="button" className="bks-btn" disabled={chosen.size > 50} title={chosen.size > 50 ? 'At most 50 books at a time' : 'Ask the classifier afresh for these books (about 2¢ each); a book in a series is asked with its series'}
-            onClick={classifySelected}>Classify again</button>}
           <button type="button" className="bks-linkbtn" onClick={() => setChosen(new Set())}>Clear</button>
         </>}
         {selNote && <small role="status">{selNote}</small>}

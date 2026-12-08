@@ -5,6 +5,7 @@ import { BkLoading } from '../ui';
 import { BookCover } from '../BookCard';
 import { getJson, sqlTime } from '../booksApi';
 import { FolderPicker } from '../../../components/FolderPicker';
+import ClassifierDryRuns from './ClassifierDryRuns';
 
 // Library care panels for the Books "Manage library" page (2026-11-26; user: bring the comics Library groups
 // over for books). Each is one group's body; a closed group renders nothing, so it asks the server nothing.
@@ -1690,6 +1691,9 @@ export function CatalogPanel() {
           )}
         </>
       )}
+
+      <h3 className="bka-sub">Dry runs</h3>
+      <ClassifierDryRuns classifierRuns={d.runs} classifierBusy={!!running} />
 
       {d.runs.length > 0 && (
         <>

@@ -144,8 +144,25 @@
 .bka-enricher .bka-switch { margin: 12px 0 4px; }
 .bka-runs, .bka-answers, .bka-booklist, .bka-sug-parts { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
 .bka-runs li, .bka-answers li, .bka-sug-part { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px;
-.bka-run-answers { flex-basis: 100%; overflow-x: auto; }
   border: 1px solid var(--bk-line); border-radius: 8px; background: var(--bk-bg); }
+.bka-run-answers { flex-basis: 100%; overflow-x: auto; }
+/* Classifier dry runs (ClassifierDryRuns.jsx, 2026-12-08) */
+.bka-dry h4 { margin: 16px 0 6px; font-size: 14px; }
+.bka-dry-editor { display: grid; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--bk-line); border-radius: 8px; }
+.bka-dry-editor label, .bka-dry-draw label { display: grid; gap: 3px; font-size: .85rem; color: var(--bk-soft); }
+.bka-dry-editor input, .bka-dry-editor select { min-height: 34px; max-width: 420px; }
+.bka-dry-draw { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.bka-dry-draw input { width: 80px; min-height: 34px; }
+.bka-dry-draw select { min-height: 34px; }
+.bka-dry-found { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.bka-dry-found small { color: var(--bk-soft); }
+.bka-dry-changes { font-size: 12.5px; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+.bka-dry-add, .bka-dry-del { padding: 1px 6px; border-radius: 4px; }
+.bka-dry-add { background: color-mix(in srgb, #4caf50 22%, transparent); }
+.bka-dry-del { background: color-mix(in srgb, #e05a4f 22%, transparent); }
+.bka-dry-tags { color: var(--bk-soft); }
+.bka-dry-tags.is-lost { text-decoration: line-through; }
+.bka-dry-same, .bka-dry-cost { color: var(--bk-soft); }
 .bka-answer-head { flex: 1 1 320px; min-width: 0; }
 .bka-sug-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; color: var(--bk-soft); }
 .bka-genre-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; margin: 10px 0; }

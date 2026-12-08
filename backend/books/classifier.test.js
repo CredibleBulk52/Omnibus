@@ -553,7 +553,7 @@ test('version 7 (2026-12-07, tagging v2 step 3): up to three shelves and weighte
   assert.deepEqual(K.viewOf('ce').shelves.map(s => s.shelf), ['Ethics', 'Christianity'], 'and shelve the book on both');
 });
 
-test('the trial (2026-12-07, tagging v2 step 4): chosen books asked afresh over an admin\'s choice; a run\'s answers beside the labels before it', async () => {
+test('the trial (2026-12-07, tagging v2 step 4): books asked afresh over an admin\'s choice; a run\'s answers beside the labels before it', async () => {
   G.setTaxonomy(null);
   const db = new Database(':memory:'); initBooksSchema(db);
   db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
@@ -564,9 +564,7 @@ test('the trial (2026-12-07, tagging v2 step 4): chosen books asked afresh over 
   const systems = [];
   const K = C.createClassifier({ db, ai: { complete: async ({ system }) => { systems.push(system); return { text: reply, model: 'stub-model' }; } }, aiReady: () => true, callCost: () => 0.02 });
   K.setByAdmin('ce', { kind: 'nonfiction', shelves: [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }] });
-  assert.throws(() => K.classifyBooks([]), /Choose some books/);
-  assert.throws(() => K.classifyBooks(Array.from({ length: 51 }, (_, i) => 'x' + i)), /Choose some books/, 'unknown ids are left out');
-  K.classifyBooks(['ce', 'lk', 'ce']); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  K.classifyItemsAgain(['ce', 'lk', 'ce'], { override: new Set(['ce', 'lk']) }); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
   assert.deepEqual([K.job().total, K.job().applied, K.job().skipped], [2, 1, 1]);
   assert.equal(K.classOf('ce').source, 'classifier', 'the admin\'s choice gives way for a chosen book');
   const run = K.runs()[0];

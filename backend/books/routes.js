@@ -118,6 +118,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // The classifier (classifier.js; claude/BOOKS_METADATA_PLAN.md): each book's home, second, shelves and places
   // (book_class), the source of the library pages since the cutover (2026-12-02).
   const classifier = require('./classifier').registerClassifierRoutes({ app, db, requireAdmin, logger, ai, aiReady, callCost, estimateCost, modelFor, modelName });
+  // Dry runs (classifierDryRun.js, 2026-12-08): the classifier asked about test sets, nothing written; reports in the logs folder.
+  const dryRuns = require('./classifierDryRun').registerDryRunRoutes({ app, db, requireAdmin, classifier, logDir: deps.logDir || null, logger, version: require('./classifier').VERSION });
+  classifier.holdWhile(() => dryRuns.busy());
   // The post-processor classifies each new import once, after the enricher (cutover step 3, 2026-12-02).
   metadata.useClassifier(classifier);
   const requests = require('./bookRequests').registerBookRequests({ app, db, requireAuth, requireAdmin, monitor: downloads?.monitor || null, wantLibrary: downloads?.wantLibrary || null, logger });
