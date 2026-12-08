@@ -281,6 +281,9 @@ function BookPage({ id, toolsOpen }) {
           {book.series.length > 0 && <WantNext bookId={book.id} />}
           {!!book.lineBooks?.length && <SignShelf small as="h2" id="book-line" className="bks-book-series" name={`More in ${book.line.name}`}
             books={book.lineBooks} tags label={`Other books in the ${book.line.name} publishing line`} />}
+          {/* More from the author when there are more than four of their other books (2026-12-08); else they lead More like this. */}
+          {!!book.authorBooks?.length && <SignShelf small as="h2" id="book-author" className="bks-book-series" name={`More from ${book.authorName || 'this author'}`}
+            books={book.authorBooks} label={`More books by ${book.authorName || 'this author'}`} />}
           {book.recommendations?.length
             ? <SignShelf small as="h2" id="book-recommendations" className="bks-book-series bks-recommendations" name="More like this" books={book.recommendations} label="Recommended books" />
             : <section className="bks-book-series bks-recommendations" aria-labelledby="book-recommendations">

@@ -7,7 +7,7 @@ import { getJson } from './booksApi';
 // The Books search results page (2026-12-08, user: "a search results page similar to comics"): every kind of match for
 // a query, each in its own section: books (by title, author, series or ISBN), series, authors, genres and shelves (the
 // scheme's names), tags (a word of the tag is enough; a broader tag counts every tag under it), and the books carrying a
-// matching tag that are not among the books already. backend/books/bookSearch.js searchAll.
+// matching tag (those found by title too). backend/books/bookSearch.js searchAll.
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 
 function Section({ title, count, children }) {

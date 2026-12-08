@@ -139,8 +139,8 @@ function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
 
 // ── The results page (2026-12-08, user: "a search results page similar to comics") ──
 // Every match, by kind: books (by title, author, series, ISBN), series, authors, genres and labels (subjects, shelves,
-// sub-genres, places), tags (additional and broader; a word of the tag is enough), and the books carrying a matching
-// tag that are not among the books already.
+// sub-genres, places), tags (additional and broader; a word of the tag is enough), and every book carrying a matching
+// tag (those found by title too).
 function searchAll(db, raw, { library = null } = {}) {
   const { q, out } = collect(db, raw, { library, tagScore: 42, tagMin: 1 });
   const of = type => out.filter(x => x.type === type).sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
@@ -149,7 +149,8 @@ function searchAll(db, raw, { library = null } = {}) {
   const labels = [...of('genre').map(g => ({ name: g.label, sub: g.sub, url: g.url, kind: 'genre' })),
     ...tags.filter(t => t.schemeLabel).map(t => ({ name: t.label, sub: t.sub.replace(' · Tag', ''), url: t.url, kind: 'label' }))];
   const extra = tags.filter(t => !t.schemeLabel);
-  const have = new Set(books.map(b => b.id)), tagged = [];
+  // Every book with a matching tag, also those already among the books by title (user, 2026-12-08).
+  const have = new Set(), tagged = [];
   for (const t of [...tags].sort((a, b) => b.score - a.score)) for (const id of t.ids) if (!have.has(id)) { have.add(id); tagged.push(id); }
   const plain = x => ({ id: x.id, label: x.label, sub: x.sub, url: x.url, thumb: x.thumb });
   return { q, books: books.map(b => b.id), series: of('series').slice(0, 40).map(plain), authors: of('author').slice(0, 40).map(plain), labels,

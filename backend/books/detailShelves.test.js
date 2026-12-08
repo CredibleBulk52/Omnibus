@@ -1,23 +1,28 @@
 'use strict';
+// The shelves under a book (2026-12-08, tagging v2 step 6 part 2): the publishing line; More from the author when there
+// are more than four; More like this by shared shelves, labels and additional tags (rarer and stronger count more).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
 const { createDetailShelves } = require('./detailShelves');
+const ET = require('./extraTags');
 
 function catalog(t) {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  initBooksSchema(db);
-  const addBook = db.prepare('INSERT INTO books (id, title, tags, genres, line, line_index, library_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  initBooksSchema(db); ET.ensure(db);
+  const addBook = db.prepare('INSERT INTO books (id, title, kind, tags, genres, line, line_index, library_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const addCredit = db.prepare('INSERT INTO book_credits (book_id, person_id, role) VALUES (?, ?, ?)');
-  const addSeries = db.prepare('INSERT INTO book_series_entries (book_id, series_id) VALUES (?, ?)');
+  const addSeries = db.prepare('INSERT INTO book_series_entries (book_id, series_id, sort, main) VALUES (?, ?, ?, 1)');
+  const addExtra = db.prepare("INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES (?, ?, ?, 'classifier')");
+  db.exec("INSERT INTO book_people (id, name) VALUES ('Jo', 'Jo Writer'), ('Lee', 'Lee Other')");
   const shelves = createDetailShelves(db, db.prepare('SELECT person_id AS id FROM book_credits WHERE book_id = ?'));
-  function book(id, { tags = [], genres = [], line = null, number = null, library = 'local', authors = [], editors = [], series = [] } = {}) {
-    addBook.run(id, id, JSON.stringify(tags), JSON.stringify(genres), line, number, library);
+  function book(id, { kind = 'nonfiction', tags = [], genres = [], line = null, number = null, library = 'local', authors = [], series = null, sort = null, extra = [] } = {}) {
+    addBook.run(id, id, kind, JSON.stringify(tags), JSON.stringify(genres), line, number, library);
     for (const person of authors) addCredit.run(id, person, 'author');
-    for (const person of editors) addCredit.run(id, person, 'editor');
-    for (const group of series) addSeries.run(id, group);
+    if (series) addSeries.run(id, series, sort);
+    for (const [term, w = 2] of extra) addExtra.run(id, term, w);
   }
   function detail(library = null, id = 'source') {
     const source = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
@@ -27,62 +32,42 @@ function catalog(t) {
   return { book, detail };
 }
 
-test('following a line volume can find genre matches when that volume has no author or tag matches', t => {
-  const { book, detail } = catalog(t);
-  book('source', { line: 'Guides', genres: ['History'] });
-  book('volume', { line: 'Guides', genres: ['History', 'Art'], tags: ['Painting'] });
-  book('art', { genres: ['Art'] });
-  book('both', { genres: ['ART', 'History'] });
-  book('elsewhere', { genres: ['Art'], library: 'away' });
-  const next = detail('local').lineBooks[0].id;
-  assert.deepEqual(detail('local', next).recommendations.map(b => [b.id, b.matchReason]),
-    [['both', '2 shared genres'], ['art', 'Shared genre']]);
-  book('tagged', { tags: ['Painting'] });
-  assert.deepEqual(detail('local', next).recommendations.map(b => b.id), ['tagged']);
-});
-
 test('a standalone book shows its publishing line in volume order within the active library', t => {
   const { book, detail } = catalog(t);
-  book('source', { line: 'Classics', authors: ['Lee'] });
-  book('five', { line: ' CLASSICS ', number: '5', authors: ['Lee'], series: ['Trilogy'] });
+  book('source', { line: 'Classics' });
+  book('five', { line: ' CLASSICS ', number: '5' });
   book('ten', { line: 'Classics', number: '10' });
   book('half', { line: 'Classics', number: '0.5' });
   book('appendix', { line: 'Classics' });
   book('elsewhere', { line: 'Classics', library: 'away' });
-  book('another', { authors: ['Lee'] });
-  assert.deepEqual(detail('local').lineBooks.map(b => [b.id, b.position]), [
-    ['half', '0.5'], ['five', '5'], ['ten', '10'], ['appendix', null],
-  ]);
-  assert.deepEqual(detail('local').recommendations.map(b => b.id), ['another']);
+  assert.deepEqual(detail('local').lineBooks.map(b => [b.id, b.position]), [['half', '0.5'], ['five', '5'], ['ten', '10'], ['appendix', null]]);
   assert.equal(detail().lineBooks.length, 5);
 });
 
-test('recommendations rank authors before descending distinct tag overlap and exclude all shared series and lines', t => {
+test('the author: four or fewer other books lead More like this; more than four get their own shelf, in publication order', t => {
   const { book, detail } = catalog(t);
-  book('source', { tags: ['Sea', 'sea', 'Ice', 'Wind'], authors: ['Jo', 'Lee'], editors: ['Ed'], series: ['A', 'B'], line: 'Classics' });
-  book('coauthor', { authors: ['Lee'] });
-  book('editor-only', { editors: ['Jo'] });
-  book('source-editor', { authors: ['Ed'] });
-  book('same-series', { authors: ['Jo'], series: ['A'] });
-  book('secondary-series', { tags: ['Sea'], series: ['C', 'B'] });
-  book('line-peer', { tags: ['Sea'], line: 'Classics' });
-  book('full', { tags: ['ice', 'Wind', ' sea ', 'fire'] });
-  book('two', { tags: ['WIND', 'Ice'] });
-  book('one', { tags: ['Sea', 'SEA', 'sea'] });
-  book('unrelated');
-  assert.deepEqual(detail().lineBooks, []);
-  assert.deepEqual(detail().recommendations.map(b => b.matchLabels), [[], ['Sea', 'Ice', 'Wind'], ['Ice', 'Wind'], ['Sea']]);
-  assert.deepEqual(detail().recommendations.map(b => [b.id, b.matchReason]), [
-    ['coauthor', 'Same author'], ['full', 'All 3 tags match'], ['two', '2 shared tags'], ['one', '1 shared tag'],
-  ]);
+  book('source', { authors: ['Jo'], series: 'S', sort: 1 });
+  book('same-series', { authors: ['Jo'], series: 'S', sort: 2 });
+  for (const i of [1, 2, 3]) book(`jo${i}`, { authors: ['Jo'] });
+  let d = detail();
+  assert.deepEqual([d.authorBooks, d.recommendations.map(b => [b.id, b.matchReason])], [[], [['jo1', 'Same author'], ['jo2', 'Same author'], ['jo3', 'Same author']]]);
+  book('jo4', { authors: ['Jo'] }); book('jo5', { authors: ['Jo'] });
+  d = detail();
+  assert.deepEqual([d.authorName, d.authorBooks.map(b => b.id), d.recommendations], ['Jo Writer', ['jo1', 'jo2', 'jo3', 'jo4', 'jo5'], []], 'not the same series');
 });
 
-test('recommendations cap at ten after library filtering, break ties by title and omit empty shelves', t => {
+test('More like this: shared shelves and rare, strong tags first; a series once, by its first book; the other kind counts less; nothing weak', t => {
   const { book, detail } = catalog(t);
-  book('source', { authors: ['Jo'] });
-  book('A elsewhere', { authors: ['Jo'], library: 'away' });
-  for (let i = 11; i >= 0; i--) book('Title ' + String(i).padStart(2, '0'), { authors: ['Jo'] });
-  assert.deepEqual(detail('local').recommendations.map(b => b.id),
-    Array.from({ length: 10 }, (_, i) => 'Title 0' + i));
-  assert.deepEqual(detail('empty'), { lineBooks: [], recommendations: [] });
+  const rome = [['Imperial Rome', 3], ['Roman Army', 2]];
+  book('source', { genres: ['History'], tags: ['Ancient'], extra: [...rome, ['War', 2]] });
+  book('twin', { genres: ['History'], tags: ['Ancient'], extra: rome });
+  book('same-shelf', { genres: ['History'], tags: ['Ancient'] });
+  book('war-only', { genres: ['History'], tags: ['Medieval'], extra: [['War', 2]] });
+  for (let i = 0; i < 8; i++) book(`filler${i}`, { genres: ['Business and Economics'], extra: [['War', 2]] });
+  for (let i = 0; i < 40; i++) book(`other${i}`, { genres: ['Business and Economics'], extra: [[`Topic ${i}`, 2]] });   // a library of some size
+  book('novel-2', { kind: 'fiction', genres: ['Historical Fiction'], series: 'R', sort: 2, extra: rome });
+  book('novel-1', { kind: 'fiction', genres: ['Historical Fiction'], series: 'R', sort: 1, extra: [['Imperial Rome', 1]] });
+  const recs = detail().recommendations;
+  assert.deepEqual(recs.map(b => b.id), ['twin', 'novel-1', 'same-shelf'], 'War on many books is too common to recommend on its own; the series is shown by its first book');
+  assert.equal(recs[0].matchReason, 'Ancient · Imperial Rome');
 });
