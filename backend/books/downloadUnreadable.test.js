@@ -163,6 +163,16 @@ test('rejecting the release waiting at the import marks it bad, clears it away a
   assert.ok(next.release_id);
   // Only a release waiting at the import can be rejected.
   await call('/' + id + '/reject', 'POST', { release: next.release_id }, 409);
+  // The rejection outlasts the book leaving Wanted (2026-12-08), and the same release name from another indexer is
+  // kept out too: the release list shows it set aside.
+  assert.deepEqual(db.prepare('SELECT release_id, title_key FROM book_download_rejected WHERE wanted=?').all(id).map(r => r.release_id), [first]);
+  db.exec("UPDATE book_download_wanted SET status='wanted'"); await call('/' + id, 'DELETE');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM book_download_bad WHERE wanted=?').get(id).n, 0);
+  await call('/' + id + '/want', 'POST');
+  const listed = await call('/' + id + '/releases?details=1');
+  const shown = listed.rows.find(r => r.id === first);
+  assert.ok(shown && shown.previouslyTried, 'the rejected release stays set aside');
+  assert.ok(listed.rows.some(r => r.id !== first && !r.previouslyTried), 'other releases are still offered');
 });
 
 // User, 2026-12-02 (later): the file is a PDF that opens on disk, but the import could not read it, so nothing was kept.

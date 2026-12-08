@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { getJson } from '../booksApi';
 import './booksAdmin.css';
 import LabelsEditor from './LabelsEditor';
+import { SeriesExtraTags } from './ExtraTagsEditor';
 
 // What a series is (2026-11-27; backend/books/series.js). Admins only, on the series page: one decision here fixes every
 // book in the series — its kind, the world it is part of, the name shown. Omnibus decides the plain cases itself and
@@ -123,6 +124,7 @@ export default function SeriesSettings({ series, onChanged }) {
       {error && <p className="bka-error" role="alert">{error}</p>}
     </section>
     {['series', 'world'].includes(series.kind) && <SeriesLabels series={series} onChanged={onChanged} />}
+    {['series', 'world'].includes(series.kind) && <SeriesExtraTags series={series} />}
   </>
   );
 }

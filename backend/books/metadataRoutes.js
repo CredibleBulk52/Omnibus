@@ -656,6 +656,60 @@ function registerMetadataRoutes({ app, db, dbDir, getSetting, setSetting, logger
     } catch (e) { fail(res, e); }
   });
 
+  // ── Additional tags by hand (2026-12-08, user: "additional tag edits for series and books, either choose from
+  // existing or custom add"). A book's list replaces its terms and marks them hand-edited ('extra' in books.locked),
+  // so the classifier leaves them alone until the book is handed back. ──
+  const ET = require('./extraTags');
+  const extraReady = res => {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'book_extra_tags'").get()) return true;
+    res.status(503).json({ error: 'Additional tags are not set up yet' }); return false;
+  };
+  const seriesBooks = (id, all) => db.prepare(`SELECT DISTINCT book_id FROM book_series_entries WHERE series_id = ?${all ? '' : ' AND main = 1'}`).all(id).map(r => r.book_id);
+  app.get('/api/admin/bookshelf/extra-tags', requireAdmin, (req, res) => {
+    if (!extraReady(res)) return;
+    try { res.json({ terms: ET.inUse(db, 5000) }); } catch (e) { fail(res, e); }
+  });
+  app.get('/api/admin/bookshelf/books/:id/extra', requireAdmin, (req, res) => {
+    if (!extraReady(res)) return;
+    res.json({ terms: ET.termsOf(db, req.params.id), edited: ET.editedByHand(db, req.params.id) });
+  });
+  app.put('/api/admin/bookshelf/books/:id/extra', requireAdmin, (req, res) => {
+    if (!extraReady(res)) return;
+    try {
+      if (!Array.isArray(req.body?.tags)) return res.status(400).json({ error: 'tags is a list' });
+      const out = ET.setByHand(db, req.params.id, req.body.tags);
+      logger?.info?.('books-metadata', 'Additional tags set by hand', { book: req.params.id, terms: out.terms.length });
+      res.json({ ...out, edited: true });
+    } catch (e) { fail(res, e); }
+  });
+  app.post('/api/admin/bookshelf/books/:id/extra/hand-back', requireAdmin, (req, res) => {
+    if (!extraReady(res)) return;
+    ET.handBack(db, req.params.id, { unlock: true });
+    res.json({ terms: ET.termsOf(db, req.params.id), edited: false });
+  });
+  app.get('/api/admin/bookshelf/series/:id/extra', requireAdmin, (req, res) => {
+    if (!extraReady(res)) return;
+    const ids = seriesBooks(req.params.id, req.query.all === '1');
+    const count = new Map();
+    for (const id of ids) for (const t of ET.termsOf(db, id)) {
+      const k = t.term.toLowerCase(), c = count.get(k) || { term: t.term, books: 0, weight: 0 };
+      c.books++; c.weight = Math.max(c.weight, t.weight); count.set(k, c);
+    }
+    res.json({ books: ids.length, terms: [...count.values()].sort((a, b) => b.books - a.books || b.weight - a.weight || a.term.localeCompare(b.term)) });
+  });
+  app.put('/api/admin/bookshelf/series/:id/extra', requireAdmin, (req, res) => {
+    if (!extraReady(res)) return;
+    try {
+      const b = req.body || {};
+      if (!Array.isArray(b.add || []) || !Array.isArray(b.remove || [])) return res.status(400).json({ error: 'add and remove are lists' });
+      const ids = seriesBooks(req.params.id, b.all);
+      if (!ids.length) return res.status(404).json({ error: 'No books in that series' });
+      const out = ET.changeByHand(db, ids, { add: b.add, remove: b.remove });
+      logger?.info?.('books-metadata', 'Additional tags changed for a whole series', { series: req.params.id, books: ids.length });
+      res.json({ ok: true, ...out });
+    } catch (e) { fail(res, e); }
+  });
+
   // After a scan: the switched-on parts of the flow.
   // → 'started' | 'queued' (a run is going: the new books follow when it ends) | 'nothing'
   function afterScan() {

@@ -76,6 +76,7 @@ function carriedFrom(row) {
 
 // The carried-over terms follow the book's row (written again, or gone); terms from other sources are left alone.
 function carryOver(db, bookId, row) {
+  if (editedByHand(db, bookId)) return;
   db.prepare("DELETE FROM book_extra_tags WHERE book_id = ? AND source = 'scheme'").run(bookId);
   const add = db.prepare("INSERT OR IGNORE INTO book_extra_tags (book_id, term, weight, source) VALUES (?, ?, 2, 'scheme')");
   for (const t of carriedFrom(row)) add.run(bookId, t);
@@ -140,6 +141,7 @@ function merge(db, from, into) {
 // The classifier's own terms (version 7, kept on its row as book_class.extra) follow the row the same way, through the
 // aliases; a term an admin wrote (source 'edit') is never replaced; hidden terms and scheme names are left out.
 function fromRow(db, bookId, row) {
+  if (editedByHand(db, bookId)) return;
   db.prepare("DELETE FROM book_extra_tags WHERE book_id = ? AND source = 'classifier'").run(bookId);
   const list = parse(row?.extra, []);
   if (!list.length) return;
@@ -164,10 +166,78 @@ function inUse(db, limit = 150) {
     GROUP BY e.term COLLATE NOCASE ORDER BY books DESC, e.term LIMIT ?`).all(limit + hidden.size).filter(x => !hidden.has(x.term.toLowerCase())).slice(0, limit);
 }
 
+// ── Hand edits (2026-12-08, user: "additional tag edits for series and books, either choose from existing or custom
+// add"). A book whose additional tags an admin set is marked 'extra' in books.locked; the classifier then leaves its
+// terms alone (carryOver and fromRow skip it) until the book is handed back. ──
+const lockedOf = (db, bookId) => parse(db.prepare('SELECT locked FROM books WHERE id = ?').get(String(bookId))?.locked, []);
+const editedByHand = (db, bookId) => { const l = lockedOf(db, bookId); return Array.isArray(l) && l.includes('extra'); };
+
+// A term as it is kept: trimmed, through the aliases, and the existing spelling when the term is in use.
+// → { term } or { term, refused: 'hidden' | 'scheme' }
+function cleanTerm(db, raw) {
+  let term = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (!term) return null;
+  term = db.prepare('SELECT term FROM book_extra_tag_aliases WHERE alias = ?').get(term)?.term || term;
+  term = db.prepare('SELECT term FROM book_extra_tags WHERE term = ? LIMIT 1').get(term)?.term || term;
+  if (hiddenSet(db).has(term.toLowerCase())) return { term, refused: 'hidden' };
+  if (schemeNames().has(term.toLowerCase())) return { term, refused: 'scheme' };
+  return { term };
+}
+const weightOf = w => { const n = Math.round(Number(w)); return n >= 1 && n <= 3 ? n : 2; };
+
+// Sets a book's additional tags by hand: [{ term, weight }] replaces them all. → { terms, refused: [{ term, why }] }
+function setByHand(db, bookId, list) {
+  const id = String(bookId);
+  if (!db.prepare('SELECT 1 FROM books WHERE id = ?').get(id)) throw Object.assign(new Error('Book not found'), { status: 404 });
+  const keep = new Map(), refused = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const c = cleanTerm(db, typeof x === 'string' ? x : x?.term);
+    if (!c) continue;
+    if (c.refused) { refused.push({ term: c.term, why: c.refused }); continue; }
+    keep.set(c.term.toLowerCase(), { term: c.term, weight: weightOf(x?.weight) });
+  }
+  db.transaction(() => {
+    db.prepare('DELETE FROM book_extra_tags WHERE book_id = ?').run(id);
+    const add = db.prepare("INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES (?, ?, ?, 'edit')");
+    for (const t of keep.values()) add.run(id, t.term, t.weight);
+    const l = lockedOf(db, id), locked = Array.isArray(l) ? l : [];
+    if (!locked.includes('extra')) db.prepare("UPDATE books SET locked = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify([...locked, 'extra']), id);
+  })();
+  return { terms: termsOf(db, id), refused };
+}
+
+// Adds and removes terms across books (a series): each book keeps its other terms. → { books, refused }
+function changeByHand(db, bookIds, { add = [], remove = [] } = {}) {
+  const gone = new Set((remove || []).map(t => String(t || '').trim().toLowerCase()).filter(Boolean));
+  const refused = [], adding = [];
+  for (const x of add || []) {
+    const c = cleanTerm(db, typeof x === 'string' ? x : x?.term);
+    if (c?.refused) refused.push({ term: c.term, why: c.refused });
+    else if (c) adding.push({ term: c.term, weight: weightOf(x?.weight) });
+  }
+  db.transaction(() => {
+    for (const id of bookIds) {
+      const mine = new Set(adding.map(a => a.term.toLowerCase()));
+      const now = termsOf(db, id).filter(t => !gone.has(t.term.toLowerCase()) && !mine.has(t.term.toLowerCase())).map(t => ({ term: t.term, weight: t.weight }));
+      setByHand(db, id, [...now, ...adding]);
+    }
+  })();
+  return { books: bookIds.length, refused };
+}
+
+// Hands a book's additional tags back to the classifier: the hand-written terms stay until it classifies the book
+// again, then its own replace them.
+function handBack(db, bookId, { unlock = false } = {}) {
+  db.prepare("UPDATE book_extra_tags SET source = 'classifier' WHERE book_id = ? AND source = 'edit'").run(String(bookId));
+  if (!unlock) return;
+  const l = lockedOf(db, bookId);
+  if (Array.isArray(l) && l.includes('extra')) db.prepare("UPDATE books SET locked = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(l.filter(f => f !== 'extra')), String(bookId));
+}
+
 // A book's terms, strongest first.
 function termsOf(db, bookId) {
   return db.prepare('SELECT term, weight, source FROM book_extra_tags WHERE book_id = ? ORDER BY weight DESC, term').all(bookId);
 }
 
 module.exports = { ensure, carriedFrom, carryOver, fromRow, inUse, termsOf, schemeNames, hiddenList, hiddenSet, hide, unhide, merge,
-  parentsMap, childrenOf, group, ungroup, broaderList, withBroader, termsFor };
+  parentsMap, childrenOf, group, ungroup, broaderList, withBroader, termsFor, editedByHand, cleanTerm, setByHand, changeByHand, handBack };

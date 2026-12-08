@@ -827,8 +827,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   async function handBack(bookId, { again = false, userId = null } = {}) {
     const b = db.prepare('SELECT locked FROM books WHERE id = ?').get(String(bookId));
     if (!b) throw Object.assign(new Error('Book not found'), { status: 404 });
-    const left = parse(b.locked, []).filter(f => f !== 'genres' && f !== 'tags');
+    const left = parse(b.locked, []).filter(f => f !== 'genres' && f !== 'tags' && f !== 'extra');
     db.prepare("UPDATE books SET locked = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(left), String(bookId));
+    ET.handBack(db, String(bookId));
     if (!again) return { shelving: viewOf(bookId) };
     return classifyBookAgain(String(bookId), { userId });
   }

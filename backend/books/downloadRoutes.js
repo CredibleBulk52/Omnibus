@@ -55,6 +55,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     CREATE TABLE IF NOT EXISTS book_download_bad (
       wanted TEXT, release_id TEXT, PRIMARY KEY(wanted, release_id)
     );
+    -- Releases a person rejected (2026-12-08, user: block a rejected file from being downloaded again): kept when the
+    -- book leaves Wanted, and matched by release, by the file's checksum and by the same release name on any indexer.
+    CREATE TABLE IF NOT EXISTS book_download_rejected (
+      wanted TEXT, release_id TEXT, checksum TEXT, title_key TEXT, at INTEGER, PRIMARY KEY(wanted, release_id)
+    );
     CREATE TABLE IF NOT EXISTS book_download_events (
       seq INTEGER PRIMARY KEY, wanted TEXT, title TEXT, status TEXT, message TEXT,
       at INTEGER, release_title TEXT, book_id TEXT
@@ -199,7 +204,12 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       else if (has_position) delete positions[key];
     }
     book.seriesPositions = positions;
-    const bad = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
+    const tried = new Set(db.prepare('SELECT release_id FROM book_download_bad WHERE wanted=?').all(book.id).map(r => r.release_id));
+    // A rejected release stays out however it comes back: the same id, the same file, the same name elsewhere.
+    const rejected = db.prepare('SELECT release_id, checksum, title_key FROM book_download_rejected WHERE wanted=?').all(book.id);
+    const rejIds = new Set(rejected.map(r => r.release_id)), rejSums = new Set(rejected.map(r => r.checksum).filter(Boolean)), rejTitles = new Set(rejected.map(r => r.title_key).filter(Boolean));
+    const bad = { has: id => tried.has(id) || rejIds.has(id) };
+    const blocked = r => bad.has(r.id) || (!!r.hash && rejSums.has(r.hash)) || (!!r.title && rejTitles.has(norm(r.title)));
     const peers = db.prepare(`SELECT DISTINCT json_extract(w.book,'$.title') AS title FROM book_download_members m
       JOIN book_download_members sibling ON sibling.follow=m.follow AND sibling.work<>m.work
       JOIN book_download_works w ON w.id=sibling.work WHERE m.work=?
@@ -210,7 +220,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const sources = kindOf(book) === 'audio' ? [] : [...direct.enabled];   // the direct sources have ebooks only
     if (kindOf(book) === 'audio' && abb.enabled) sources.push('AudioBookBay');
     if (!sources.length || clients.configured?.() !== false) sources.unshift('Prowlarr');
-    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book, {query, eligible:r => !bad.has(r.id) && evaluate(r).confident}) : s === 'AudioBookBay' ? abb.search(book,query) : direct.search(s,book,query)));
+    const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book, {query, eligible:r => !blocked(r) && evaluate(r).confident}) : s === 'AudioBookBay' ? abb.search(book,query) : direct.search(s,book,query)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
     const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
@@ -223,8 +233,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       }
     }
     const initial = found.map(evaluate);
-    if (abb.inspect && !initial.some(r => r.confident && !bad.has(r.id))) {
-      const inspectable = initial.filter(r => r.provider === 'audiobookbay' && !r.format && !r.otherLanguage && !bad.has(r.id)
+    if (abb.inspect && !initial.some(r => r.confident && !blocked(r))) {
+      const inspectable = initial.filter(r => r.provider === 'audiobookbay' && !r.format && !r.otherLanguage && !blocked(r)
         && ['title','corroborated'].includes(r.titleEvidence) && r.decision === 'review')
         .sort((a,b) => compareReleases(a,b,false)).slice(0,2);
       await Promise.all(inspectable.map(async candidate => {
@@ -242,8 +252,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       .sort((a,b) => compareReleases(a,b,direct.memberDownloads));
     if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
-    const choices = rows.filter(r => !bad.has(r.id));
-    if (includeTried) choices.push(...rows.filter(r => bad.has(r.id)).map(r => ({...r,previouslyTried:true})));
+    const choices = rows.filter(r => !blocked(r));
+    if (includeTried) choices.push(...rows.filter(r => blocked(r)).map(r => ({...r,previouslyTried:true})));
     const best = recommend(choices);
     if (best) best.recommended = true;
     choices.warnings = errors; choices.language = language;
@@ -654,7 +664,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     return { ok: true };
   }));
   app.delete(api + '/:id/releases/:release/aside', access, handle(req => {
-    db.prepare('DELETE FROM book_download_bad WHERE wanted=? AND release_id=?').run(String(req.params.id), String(req.params.release));
+    const wanted = String(req.params.id), id = String(req.params.release), seen = releases.get(wanted + '/' + id);
+    db.prepare('DELETE FROM book_download_bad WHERE wanted=? AND release_id=?').run(wanted, id);
+    // Put back also lifts a rejection that kept this one out (by its id, or the same name or file).
+    db.prepare('DELETE FROM book_download_rejected WHERE wanted=? AND (release_id=? OR title_key=? OR checksum=?)').run(wanted, id, seen?.title ? norm(seen.title) : '\u0000', seen?.hash || '\u0000');
     return { ok: true };
   }));
   // Grab on its own, or you pick (2026-12-06). Turned back on: searched again at once.
@@ -737,6 +750,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     busy.add(row.id);
     try {
       const why = 'You rejected this release.';
+      db.prepare('INSERT OR REPLACE INTO book_download_rejected (wanted, release_id, checksum, title_key, at) VALUES (?,?,?,?,?)')
+        .run(row.id, row.release_id, (() => { try { return JSON.parse(row.evidence)?.checksum || null; } catch { return null; } })(), row.release_title ? norm(row.release_title) : null, Date.now());
       if (direct.handles(row.protocol)) {
         await direct.discard(row.token);
         db.transaction(() => {

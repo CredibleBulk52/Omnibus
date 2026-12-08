@@ -7,6 +7,7 @@ import { AiInfo, fmtCost } from '../../../components/AiInfo';
 import './booksAdmin.css';
 import SecondOpinion from '../assistant/SecondOpinion';
 import LabelsEditor from './LabelsEditor';
+import { BookExtraTags } from './ExtraTagsEditor';
 
 // One book's metadata (admins; /books/book/:id/metadata; 2026-11-26, design doc "Metadata standard"):
 //   Record   every field of the standard record, where it came from, and which fields are locked
@@ -536,6 +537,7 @@ export default function BookMetadata({ onRecordLoaded }) {
         )}
       </section>
 
+      <BookExtraTags id={id} />
       <BookAi
         id={id}
         rec={rec}

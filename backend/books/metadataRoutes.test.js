@@ -45,6 +45,24 @@ test('routes: settings, edit (locked), write plan, a run writes settled books on
   const sb = db.prepare('SELECT genres, tags, locked FROM books WHERE id = ?').get(id);
   assert.deepEqual([JSON.parse(sb.genres), JSON.parse(sb.tags), JSON.parse(sb.locked).includes('tags')], [['Fantasy'], ['Epic Fantasy'], true]);
   db.prepare('UPDATE books SET genres = ?, tags = ? WHERE id = ?').run(was.genres, was.tags, id);   // as the rest of the test expects
+  // Additional tags by hand, for the series and the book (2026-12-08).
+  const ET = require('./extraTags'); ET.ensure(db);
+  db.prepare("INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES (?, 'Tides', 2, 'classifier'), (?, 'Archives', 1, 'classifier')").run(id, id);
+  db.prepare("INSERT INTO book_extra_tag_aliases (alias, term) VALUES ('Sea Magic', 'Ocean Magic')").run();
+  const se = await call(`/api/admin/bookshelf/series/${sid}/extra`, 'PUT', { add: [{ term: 'sea magic', weight: 3 }, { term: 'Fantasy' }], remove: ['archives'] });
+  assert.deepEqual([se.status, se.body.books, se.body.refused], [200, 1, [{ term: 'Fantasy', why: 'scheme' }]]);
+  assert.deepEqual((await call(`/api/admin/bookshelf/series/${sid}/extra`)).body.terms.map(t => [t.term, t.books]), [['Ocean Magic', 1], ['Tides', 1]]);
+  const own = (await call(`/api/admin/bookshelf/books/${id}/extra`)).body;
+  assert.deepEqual([own.edited, own.terms.map(t => [t.term, t.weight, t.source])], [true, [['Ocean Magic', 3, 'edit'], ['Tides', 2, 'edit']]]);
+  ET.fromRow(db, id, { extra: JSON.stringify([{ term: 'Storms', weight: 3 }]) });   // the classifier leaves them alone
+  assert.deepEqual(ET.termsOf(db, id).map(t => t.term), ['Ocean Magic', 'Tides']);
+  const put = await call(`/api/admin/bookshelf/books/${id}/extra`, 'PUT', { tags: [{ term: 'Tides', weight: 1 }, 'Lighthouses'] });
+  assert.deepEqual(put.body.terms.map(t => [t.term, t.weight]), [['Lighthouses', 2], ['Tides', 1]]);
+  assert.ok((await call('/api/admin/bookshelf/extra-tags')).body.terms.some(t => t.term === 'Lighthouses'));
+  assert.equal((await call(`/api/admin/bookshelf/books/${id}/extra/hand-back`, 'POST')).body.edited, false);
+  assert.ok(!JSON.parse(db.prepare('SELECT locked FROM books WHERE id = ?').get(id).locked).includes('extra'));
+  ET.fromRow(db, id, { extra: JSON.stringify([{ term: 'Storms', weight: 3 }]) });   // handed back: the classifier's own replace them
+  assert.deepEqual(ET.termsOf(db, id).map(t => t.term), ['Storms']);
 
   const plan = (await call(`/api/admin/bookshelf/books/${id}/write-plan`)).body;
   assert.equal(path.basename(plan.sidecar), 'metadata.opf'); assert.match(plan.opf, /calibre:series" content="The Tidewright Cycle"/);
