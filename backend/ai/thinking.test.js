@@ -26,3 +26,21 @@ test('thinking off: a model that refuses "disabled" is asked again with "between
   await ai.complete({ task: 'book_enricher', prompt: 'y', thinking: 'off' });
   assert.deepEqual(sent.map(t => t.type), ['disabled', 'between_tools', 'between_tools']);
 });
+
+test('temperature (2026-12-08, the book classifier asks for 0): sent to Claude; a model that refuses it is asked again without, and remembered', async () => {
+  const { createAiClient } = require('./aiClient');
+  const sent = [];
+  let refuse = true;
+  const axios = { post: async (url, body) => {
+    sent.push([body.model, body.temperature]);
+    if (refuse && body.model === 'claude-opus-5-5' && body.temperature != null) throw Object.assign(new Error('Request failed with status code 400'), { response: { status: 400, data: { error: { type: 'invalid_request_error', message: 'temperature may only be set to 1 when thinking is enabled' } } } });
+    return { data: { model: body.model, content: [{ type: 'text', text: '{"ok":true}' }], usage: { input_tokens: 10, output_tokens: 5 }, stop_reason: 'end_turn' } };
+  } };
+  let model = 'claude-opus-5-5';
+  const ai = createAiClient({ axios, getAnthropicKey: () => 'k', modelFor: () => model });
+  assert.equal((await ai.complete({ task: 'book_classifier', prompt: 'x', temperature: 0 })).text, '{"ok":true}');
+  await ai.complete({ task: 'book_classifier', prompt: 'y', temperature: 0 });
+  model = 'claude-haiku-5-5';
+  await ai.complete({ task: 'book_classifier', prompt: 'z', temperature: 0 });
+  assert.deepEqual(sent, [['claude-opus-5-5', 0], ['claude-opus-5-5', undefined], ['claude-opus-5-5', undefined], ['claude-haiku-5-5', 0]]);
+});

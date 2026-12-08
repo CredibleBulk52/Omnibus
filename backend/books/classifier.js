@@ -73,7 +73,7 @@ const RULES = [
   'History as a second subject only for a history of events; a history of ideas, of a field or of diplomacy as a practice stays with its own subject.',
   'mainPlace: only when the book is about a place itself (its history, politics, society, culture or art); a thinker\'s ideas or a technology are not about a place because of where they began (an introduction to Nietzsche has no place). Name the country when it is on the list, else its region (Tibet: East Asia); null for the whole world or no single place. secondPlace: only for a book about two places: relations between them, or one country\'s dealings with another (a history of American diplomacy in the 1973 Arab-Israeli war: United States and Israel & Palestine). A place mentioned in passing is not the book\'s place.',
   'audience: for a series, the main audience of the series as a whole (adult when only some of its books are for younger readers).',
-  'extraTags: 8 to 12 terms a reader might search or browse by to find this book, or books like it: its themes, setting, subjects, the kind of story or argument, real people or events it is about ("Generation Ship", "Unreliable Narrator", "Ottoman Collapse", "Oil Politics", "Shostakovich"). Not the names given above (genres, sub-genres, subjects, shelves, periods, places); not the author or the book\'s own title; no fictional characters; no awards, prizes, bestseller lists, film or TV adaptations, or formats ("Short Introduction", "Textbook"). Each with a weight: 3 what the book is about, 2 important in it, 1 present. Reuse a term from the additional tags in use whenever one fits; write a new one only when none does. Short (1 to 4 words), in Title Case ("Clash of Cultures"). For a series, terms true of the series as a whole.',
+  'extraTags: 8 to 12 terms a reader might search or browse by to find this book, or books like it: its themes, setting, subjects, the kind of story or argument, real people or events it is about ("Generation Ship", "Unreliable Narrator", "Ottoman Collapse", "Oil Politics", "Shostakovich"). Not the names given above (genres, sub-genres, subjects, shelves, periods, places); not the author or the book\'s own title; no fictional characters; no institutions (the author\'s university, the publisher); no awards, prizes, bestseller lists, film or TV adaptations, or words for the book\'s form ("Short Introduction", "Textbook", "Dialogue Format"). Love Story only when a love story matters to the plot. Each with a weight: 3 what the book is about, 2 important in it, 1 present. Reuse a term from the additional tags in use whenever one fits; write a new one only when none does. Short (1 to 4 words), in Title Case ("Clash of Cultures"). For a series, terms true of the series as a whole.',
   'Use only names from the lists for genres, sub-genres, subjects, shelves, periods and places. Leave a name out rather than pick a near miss. The book sites\' subjects are reader tags: hints, often wrong, but a good source of extraTags.',
   'reason: one short sentence (at most 35 words) on what the book is about and why that genre or subject; never name shelves.',
   'confidence: "sure" only when the description makes the answer plain; "likely" when it is a judgement; "unsure" when you are guessing.',
@@ -96,7 +96,7 @@ function schemeNames() {
 const SMALL = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'of', 'on', 'or', 'the', 'to', 'versus', 'vs', 'with']);
 const titleCase = t => t.split(' ').map((w, i) => (i > 0 && SMALL.has(w.toLowerCase()) && /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : i === 0 && /^[a-z]/.test(w) ? w[0].toUpperCase() + w.slice(1) : w)).join(' ');
 // Not additional tags (the trial): awards and lists, adaptations, formats.
-const NOT_EXTRA = /\b(awards?|prizes?|nominee|winner|bestsell\w*|best[- ]seller|adaptations?|short introduction|textbook|very short)\b/i;
+const NOT_EXTRA = /\b(awards?|prizes?|nominee|winner|bestsell\w*|best[- ]seller|adaptations?|short introduction|textbook|very short|format)\b/i;
 // Additional tags from a reply: [{ term, weight }], at most LIMITS.extra; a term in plain words, 1 to 3 (2 when not said).
 function cleanExtra(list, taken = schemeNames()) {
   const out = [];
@@ -350,6 +350,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
           prompt: [promptOf(it), hint, termsInUse(), 'Classify it by the rules above. Reply with JSON only, in the shape given.'].filter(Boolean).join('\n\n'),
           maxTokens: 1800,
           thinking: 'off',
+          // The same answer to the same question (2026-12-08: dry runs flipped 3 of 19 shelves between two runs).
+          temperature: 0,
           source: 'books',
           jobId,
           timeout: 90000,

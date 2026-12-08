@@ -42,6 +42,7 @@ const textOf = data => (data?.content || []).filter(b => b.type === 'text').map(
 const webSearchTool = maxUses => ({ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: maxUses });
 const errorText = e => e?.response?.data?.error?.message || e?.message || String(e);
 const BETWEEN_TOOLS = new Set();   // Claude models that take thinking {"type": "between_tools"} for off
+const NO_TEMPERATURE = new Set();   // Claude models that refuse a temperature (with their way of thinking off); asked without
 
 // A job is one piece of work (a description, an event, one Comic Book Guy
 // answer) that may take several calls; usage is compared per job.
@@ -120,15 +121,22 @@ function createAiClient({ axios, getAnthropicKey, getOpenAIKey = () => '', getGe
           timeout, signal,
         });
         // Some models refuse {"type": "disabled"} and turn thinking off with {"type": "between_tools"} instead
-        // (Sonnet 5.5, 2026-12-02, the books classifier). The model is remembered, so the next call sends that at once.
-        if (body.thinking?.type === 'disabled' && BETWEEN_TOOLS.has(body.model)) body = { ...body, thinking: { type: 'between_tools' } };
-        try { data = (await post(body)).data; }
-        catch (e) {
-          if (!(body.thinking?.type === 'disabled' && e?.response?.status === 400 && /between_tools/.test(errorText(e)))) throw e;
-          BETWEEN_TOOLS.add(body.model);
-          logger?.warn?.('ai', 'The model turns thinking off another way; asking again', { model: body.model });
-          body = { ...body, thinking: { type: 'between_tools' } };
-          data = (await post(body)).data;
+        // (Sonnet 5.5, 2026-12-02, the books classifier); some may refuse a temperature (2026-12-08, the classifier asks
+        // for 0). Each refusal is remembered for the model, so the next call is sent right at once.
+        for (let attempt = 0; ; attempt++) {
+          if (body.thinking?.type === 'disabled' && BETWEEN_TOOLS.has(body.model)) body = { ...body, thinking: { type: 'between_tools' } };
+          if (body.temperature != null && NO_TEMPERATURE.has(body.model)) body = (({ temperature, ...rest }) => rest)(body);
+          try { data = (await post(body)).data; break; }
+          catch (e) {
+            const refused = attempt < 2 && e?.response?.status === 400 ? errorText(e) : '';
+            if (refused && body.thinking?.type === 'disabled' && /between_tools/.test(refused)) {
+              BETWEEN_TOOLS.add(body.model);
+              logger?.warn?.('ai', 'The model turns thinking off another way; asking again', { model: body.model });
+            } else if (refused && body.temperature != null && /temperature/i.test(refused)) {
+              NO_TEMPERATURE.add(body.model);
+              logger?.warn?.('ai', 'The model takes no temperature; asking again without it', { model: body.model });
+            } else throw e;
+          }
         }
       } else throw Object.assign(new Error(`AI provider "${provider}" is not set up yet`), { code: 'AI_PROVIDER_UNAVAILABLE' });
       return data;
@@ -171,6 +179,8 @@ function createAiClient({ axios, getAnthropicKey, getOpenAIKey = () => '', getGe
     // thinking: 'off' — newer Claude models think by default and the thinking counts against max_tokens
     // (Haiku 5.5 spent whole tier-note replies thinking, 2026-10-22). Claude only.
     if (opts.thinking === 'off' && providerOf(model) === 'anthropic') body.thinking = { type: 'disabled' };
+    // temperature: Claude only (2026-12-08: the book classifier asks for 0, the same answer to the same question).
+    if (opts.temperature != null && providerOf(model) === 'anthropic') body.temperature = opts.temperature;
     if (opts.toolChoice) body.tool_choice = opts.toolChoice;
     // Gemini: ask for the JSON in words instead of a response schema. With a schema it often skipped
     // Google Search and answered from memory (lookup comparison, 2026-10-20).
