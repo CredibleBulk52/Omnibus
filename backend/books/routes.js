@@ -18,6 +18,7 @@ const SER = require('./series');
 const { createDetailShelves } = require('./detailShelves');
 const R = require('./shelfRules');
 const { shelve } = require('./shelving');
+const ET = require('./extraTags');
 
 const NEEDS = ['app', 'db', 'dbDir', 'getSetting', 'logger', 'requireAdmin', 'requireAuth', 'sharp'];
 module.exports.NEEDS = NEEDS;
@@ -106,6 +107,9 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     for (const { book_id, ...series } of listSeries.iterate(ids)) byId.get(book_id).series ??= series;
     for (const { book_id, format } of listFormats.iterate(ids)) byId.get(book_id).formats.push(format);
     for (const { book_id, term } of extraOf(ids)) byId.get(book_id)?.extra.push(term);
+    // The broader tags their tags fall under (2026-12-08): Ancient Rome for a book tagged Imperial Rome.
+    const pm = ET.parentsMap(db);
+    if (pm.size) for (const c of cards) if (c.extra.length) c.extra = ET.withBroader(c.extra, pm);
     return cards;
   }
 
@@ -190,6 +194,13 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     res.json({ results: suggestBooks(db, String(req.query.q || '').slice(0, 200), { library: libOf(req), limit: Math.min(20, Number(req.query.limit) || 8) }) });
   });
 
+  // The search results page (2026-12-08): every kind of match; books as library cards.
+  const { searchAll } = require('./bookSearch');
+  app.get('/api/bookshelf/search', requireAuth, (req, res) => {
+    const r = searchAll(db, String(req.query.q || '').slice(0, 200), { library: libOf(req) });
+    res.json({ ...r, books: cardsFor(r.books), tagged: cardsFor(r.tagged) });
+  });
+
   app.get('/api/bookshelf/books', requireAuth, (req, res) => {
     const sort = req.query.sort === 'recent' ? 'b.created_at DESC, b.sort_title' : req.query.sort === 'year' ? 'b.year IS NULL, b.year DESC, b.sort_title' : 'b.sort_title';
     const lw = L.where(libOf(req), 'b.library_id', ' WHERE ');
@@ -223,8 +234,22 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   });
 
   // A book's additional tags, strongest first, with how many books carry each (a term is a link once 2 or more do).
-  const extraTermsOf = id => { try { return db.prepare(`SELECT e.term, e.weight, (SELECT COUNT(*) FROM book_extra_tags x WHERE x.term = e.term) AS books
-    FROM book_extra_tags e WHERE e.book_id = ? ORDER BY e.weight DESC, e.term`).all(id); } catch { return []; } };
+  // With the broader tags they fall under, after them (broader: true; books: those with any tag under it).
+  const extraTermsOf = id => {
+    try {
+      const own = db.prepare(`SELECT e.term, e.weight, (SELECT COUNT(*) FROM book_extra_tags x WHERE x.term = e.term) AS books
+        FROM book_extra_tags e WHERE e.book_id = ? ORDER BY e.weight DESC, e.term`).all(id);
+      const pm = ET.parentsMap(db), seen = new Set(own.map(t => t.term.toLowerCase())), out = [...own];
+      const count = db.prepare('SELECT COUNT(DISTINCT book_id) AS n FROM book_extra_tags WHERE term IN (SELECT value FROM json_each(?))');
+      for (const t of own) {
+        const p = pm.get(t.term.toLowerCase());
+        if (!p || seen.has(p.toLowerCase())) continue;
+        seen.add(p.toLowerCase());
+        out.push({ term: p, weight: Math.max(...own.filter(x => pm.get(x.term.toLowerCase()) === p).map(x => x.weight)), books: count.get(JSON.stringify(ET.termsFor(db, p))).n, broader: true });
+      }
+      return out;
+    } catch { return []; }
+  };
   app.get('/api/bookshelf/books/:id', requireAuth, (req, res) => {
     const b = db.prepare('SELECT * FROM books WHERE id = ?').get(req.params.id);
     if (!b) return res.status(404).json({ error: 'Book not found' });
@@ -306,15 +331,20 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     const T = G.taxonomy(), t = T.tagOf.get(String(req.params.name).toLowerCase());
     let name = t?.name || req.params.name;
     const rows = byTag.all(name), seen = new Set(rows.map(b => b.id)), schemeBooks = rows.length;
+    let includes = [], broader = null;
     try {
       const term = db.prepare('SELECT term FROM book_extra_tag_aliases WHERE alias = ?').get(name)?.term || name;
-      const extra = db.prepare(`SELECT b.*, e.term AS extra_term FROM book_extra_tags e JOIN books b ON b.id = e.book_id WHERE e.term = ? ORDER BY b.sort_title`).all(term);
-      if (extra.length && !t && !rows.length) name = extra[0].extra_term;
+      // A broader tag: its own books and those of every tag under it (2026-12-08).
+      const terms = ET.termsFor(db, term);
+      const extra = db.prepare(`SELECT b.*, e.term AS extra_term FROM book_extra_tags e JOIN books b ON b.id = e.book_id WHERE e.term IN (SELECT value FROM json_each(?)) ORDER BY b.sort_title`).all(JSON.stringify(terms));
+      if (terms.length > 1) { includes = terms.slice(1); if (!t && !rows.length) name = db.prepare('SELECT parent FROM book_extra_tag_parents WHERE parent = ? COLLATE NOCASE').get(term)?.parent || term; }
+      else if (extra.length && !t && !rows.length) name = extra[0].extra_term;
+      broader = ET.parentsMap(db).get(String(name).toLowerCase()) || null;
       for (const b of extra) if (!seen.has(b.id)) { seen.add(b.id); rows.push(b); }
     } catch { /* no additional tags yet */ }
     const books = inLib(req, rows).map(card);
     if (!t && !books.length) return res.status(404).json({ error: 'Tag not found' });
-    res.json({ name, genre: t?.genre || null, additional: !schemeBooks, books });
+    res.json({ name, genre: t?.genre || null, additional: !schemeBooks, includes, broader, books });
   });
 
   // A series' books in their numbers; books it does not number come after, in publication order, not by title (user,

@@ -112,3 +112,18 @@ body[data-side="books"] { background: #121417; }
 .bks-menu a:hover, .bks-menu button:hover { background: rgba(255,255,255,.04); }
 .bks-menu .bks-menu-out { color: var(--bk-danger); }
 
+/* The search results page (2026-12-08; BooksSearchPage.jsx): a search box under the title, then one section per kind. */
+.bks-results-form { display: flex; gap: 8px; align-self: end; width: min(100%, 460px); }
+.bks-results-form input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--bk-line-strong); background: var(--bk-bg, #121417); color: var(--bk-text); font: inherit; }
+.bks-results-section { display: grid; gap: 10px; }
+.bks-results-count { margin-left: 6px; font: 600 .8rem var(--bk-sans); color: var(--bk-accent); vertical-align: middle; }
+.bks-results-n { margin-left: 4px; color: var(--bk-muted); font-size: .9em; }
+.bks-chip-broader { border-style: solid; font-weight: 600; }
+.bks-results-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; }
+.bks-results-list a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--bk-line); text-decoration: none; color: var(--bk-text); min-width: 0; }
+.bks-results-list a:is(:hover, :focus-visible) { border-color: var(--bk-accent); }
+.bks-results-list img, .bks-results-letter { flex: none; width: 34px; height: 50px; object-fit: cover; border-radius: 2px; background: var(--bk-line); display: grid; place-items: center; color: var(--bk-soft); }
+.bks-results-list span { display: grid; min-width: 0; }
+.bks-results-list b, .bks-results-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bks-results-list small { color: var(--bk-muted); font-size: .8rem; }
+@media (max-width: 640px) { .bks-results-form { width: 100%; } }

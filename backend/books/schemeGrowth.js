@@ -74,7 +74,12 @@ function growList(db, { suggested = [], min = MIN } = {}) {
     g.sort((a, b) => b.items.size - a.items.size || a.term.localeCompare(b.term));
     for (const e of g.slice(1)) similar.push({ keep: g[0].term, keepItems: g[0].items.size, other: e.term, otherItems: e.items.size });
   }
-  return { min, rows: list, similar: similar.slice(0, 100), hidden: ET.hiddenList(db) };
+  // Each row's broader tag; the broader tags with the tags under them (2026-12-08).
+  const pm = ET.parentsMap(db);
+  for (const r of list) r.parent = pm.get(r.term.toLowerCase()) || null;
+  // Every tag in use, the most used first, for choosing what to group (names only).
+  const names = [...terms.values()].sort((a, b) => b.items.size - a.items.size || a.term.localeCompare(b.term)).map(e => e.term);
+  return { min, rows: list, similar: similar.slice(0, 100), hidden: ET.hiddenList(db), broader: ET.broaderList(db), names };
 }
 
 module.exports = { growList, norm, MIN };

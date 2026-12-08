@@ -112,3 +112,23 @@ test('the shelves a run changed: listed until kept or put back; Put back restore
   db.prepare("DELETE FROM books WHERE id = 'n2'").run();
   assert.equal(K.summary().classified, 1);
 });
+
+test('broader tags: Imperial Rome and Roman Republic under Ancient Rome; each keeps its books; the broader one counts them all, in search and on its page', () => {
+  const db = library();
+  tag(db, [['n1', 'Imperial Rome', 3], ['n2', 'Imperial Rome'], ['n3', 'Roman Republic', 3], ['n4', 'Roman Army']]);
+  assert.deepEqual(ET.group(db, 'Imperial Rome', 'Ancient Rome'), { term: 'Imperial Rome', parent: 'Ancient Rome' });
+  ET.group(db, 'Roman Republic', 'ancient rome');
+  assert.throws(() => ET.group(db, 'Roman Army', 'Imperial Rome'), /itself grouped under "Ancient Rome"/);
+  assert.throws(() => ET.group(db, 'Ancient Rome', 'Antiquity'), /already groups other tags/);
+  assert.deepEqual(ET.broaderList(db), [{ parent: 'Ancient Rome', books: 3, terms: [{ term: 'Imperial Rome', books: 2 }, { term: 'Roman Republic', books: 1 }] }]);
+  assert.deepEqual(ET.withBroader(['Imperial Rome', 'Spies'], ET.parentsMap(db)), ['Imperial Rome', 'Spies', 'Ancient Rome']);
+  const { searchAll, suggestBooks } = require('./bookSearch');
+  const r = searchAll(db, 'rome');
+  // "Rome" is not a word of Roman Republic: its book is found through Ancient Rome.
+  assert.deepEqual(r.tags.map(t => [t.name, t.books, t.broader]), [['Ancient Rome', 3, true], ['Imperial Rome', 2, false]]);
+  assert.deepEqual(r.tagged.sort(), ['n1', 'n2', 'n3']);
+  assert.ok(suggestBooks(db, 'rome').some(x => x.type === 'tag' && x.label === 'Imperial Rome'), 'a word of the tag is enough in the suggestions');
+  assert.deepEqual(SG.growList(db).broader.map(b => b.parent), ['Ancient Rome']);
+  ET.ungroup(db, 'Roman Republic');
+  assert.deepEqual(ET.childrenOf(db, 'Ancient Rome'), ['Imperial Rome']);
+});

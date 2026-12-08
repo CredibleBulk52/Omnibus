@@ -243,7 +243,17 @@ test('catalogue: written, ids stable, removed files leave, the routes answer', a
   assert.deepEqual((await get('/api/bookshelf/tags/Alien%20Contact')).body.books.length, 2);
   assert.equal((await get('/api/bookshelf/tags/Uplift')).body.books.length, 1);
   assert.equal(so.additional, false);
-  db.exec('DELETE FROM book_extra_tags; DELETE FROM book_extra_tag_aliases');
+  // A broader tag (2026-12-08): Uplift under Evolution; the broader tag's page and the book page; the results page.
+  require('./extraTags').group(db, 'Uplift', 'Evolution');
+  const ev = (await get('/api/bookshelf/tags/Evolution')).body;
+  assert.deepEqual([ev.name, ev.includes, ev.books.map(b => b.id)], ['Evolution', ['Uplift'], [com]]);
+  assert.equal((await get('/api/bookshelf/tags/Uplift')).body.broader, 'Evolution');
+  assert.deepEqual((await get(`/api/bookshelf/books/${com}`)).body.extra.at(-1), { term: 'Evolution', weight: 1, books: 1, broader: true });
+  assert.deepEqual((await get('/api/bookshelf/books')).body.books.find(b => b.id === com).extra, ['First Contact', 'Uplift', 'Evolution']);
+  const found = (await get('/api/bookshelf/search?q=evolution')).body;
+  assert.deepEqual([found.tags.map(t => t.name), found.tagged.map(b => b.id)], [['Evolution'], [com]]);
+  assert.ok((await get('/api/bookshelf/search?q=children%20of%20memory')).body.books.some(b => b.id === com));
+  db.exec('DELETE FROM book_extra_tags; DELETE FROM book_extra_tag_aliases; DELETE FROM book_extra_tag_parents');
   // Covers: cover.jpg beside the book (200×300 → kept small), and an EPUB's own cover.
   for (const id of [com, bookIdFor('Project Hail Mary', 'Andy Weir')]) {
     const c = await get(`/api/bookshelf/covers/${id}`);

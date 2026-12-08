@@ -5,7 +5,7 @@ import BkIcon from './icons';
 
 // The Books top-bar search (2026-12-01, like the comics' TopbarSearch): suggestions as you type, from
 // /api/bookshelf/suggest (bookSearch.js: books, series, authors, genres; forgiving matching; an ISBN; "<series> 3").
-// ↑/↓ choose, Enter opens the chosen hit (or every matching book in the library), Escape closes.
+// ↑/↓ choose, Enter opens the chosen hit (or the results page, BooksSearchPage.jsx), Escape closes.
 const TYPE = { book: 'Book', series: 'Series', author: 'Author', genre: 'Genre', tag: 'Tag' };
 
 export default function BooksSearch() {
@@ -35,7 +35,8 @@ export default function BooksSearch() {
 
   const done = () => { setOpen(false); setItems([]); setQuery(''); input.current?.blur(); };
   const go = url => { done(); navigate(url); };
-  const all = () => { const q = query.trim(); done(); navigate(`/books/library${q ? `?q=${encodeURIComponent(q)}` : ''}`); };
+  // Enter with nothing chosen, or All results: the results page (2026-12-08).
+  const all = () => { const q = query.trim(); done(); navigate(q ? `/books/search?q=${encodeURIComponent(q)}` : '/books/library'); };
   const submit = e => {
     e.preventDefault();
     if (open && hi >= 0 && items[hi]) go(items[hi].url); else all();
@@ -67,7 +68,7 @@ export default function BooksSearch() {
             <span className={`bks-suggest-type t-${it.type}`}>{TYPE[it.type] || it.type}</span>
           </li>))}
         <li className="bks-suggest-all" role="option" aria-selected={false} onMouseDown={e => { e.preventDefault(); all(); }}>
-          All books matching “{query.trim()}” ↵</li>
+          All results for “{query.trim()}” ↵</li>
       </ul>}
     </form>
   );

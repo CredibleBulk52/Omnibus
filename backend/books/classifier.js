@@ -1286,6 +1286,9 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/grow/hide', requireAdmin, send(req => ({ removed: ET.hide(db, req.body?.term) })));
   app.post('/api/admin/bookshelf/classify/grow/unhide', requireAdmin, send(req => ET.unhide(db, req.body?.term)));
   app.post('/api/admin/bookshelf/classify/grow/merge', requireAdmin, send(req => ET.merge(db, req.body?.from, req.body?.into)));
+  // Broader tags (2026-12-08): group a tag under a broader one (Imperial Rome under Ancient Rome), or take it out.
+  app.post('/api/admin/bookshelf/classify/grow/group', requireAdmin, send(req => ET.group(db, req.body?.term, req.body?.parent)));
+  app.post('/api/admin/bookshelf/classify/grow/ungroup', requireAdmin, send(req => ET.ungroup(db, req.body?.term)));
   // Shelves changed by the latest whole-library run (or ?run=): Keep, or Put back one book (2026-12-08).
   app.get('/api/admin/bookshelf/classify/moves', requireAdmin, send(req => C.moves(req.query.run ? String(req.query.run) : undefined)));
   app.post('/api/admin/bookshelf/classify/moves/keep', requireAdmin, send(req => C.keepMoves(String(req.body?.run || ''), (Array.isArray(req.body?.books) ? req.body.books : []).slice(0, 2000))));

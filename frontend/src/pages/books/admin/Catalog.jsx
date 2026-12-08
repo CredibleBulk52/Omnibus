@@ -14,8 +14,8 @@ import { post, plural, estimate, usePolled, NoKey } from './careShared';
 //   Runs               each run with its answers and Undo run
 //   Dry runs           the classifier asked about test sets, nothing written (ClassifierDryRuns.jsx)
 //   Grow the scheme    shared tags and requested terms that could become shelves or sub-genres (Review and add: the
-//                      books that would get it, ticked); very common tags (Hide tag); similar spellings (Merge); hidden
-//                      tags (Unhide); requests (Dismiss)
+//                      books that would get it, ticked); very common tags (Hide tag); similar spellings (Merge); broader
+//                      tags (Group under…, Take out); hidden tags (Unhide); requests (Dismiss)
 //   Where books stand  every genre and subject with its books, by their labels; books changed since the classifier answered
 // Every list is a table, long ones in a scroll window.
 
@@ -323,14 +323,27 @@ function AddForm({ row, scheme, ready, busy, act, onDone }) {
     </span>
   </form>;
 }
-const GROW_SHOW = [['all', 'All'], ['asked', 'Asked for by the classifier'], ['common', 'Very common'], ['similar', 'Similar spellings'], ['hidden', 'Hidden tags']];
+const GROW_SHOW = [['all', 'All'], ['asked', 'Asked for by the classifier'], ['common', 'Very common'], ['similar', 'Similar spellings'], ['broader', 'Broader tags'], ['hidden', 'Hidden tags']];
+// Group a tag under a broader one (2026-12-08): a name typed or chosen from the broader tags and tags in use.
+function GroupForm({ term = null, parent = null, names, broader, busy, act, onDone }) {
+  const [t, setT] = useState(term || ''), [p, setP] = useState(parent || '');
+  const id = `grow-names-${(term || parent || 'new').replace(/\W+/g, '-')}`;
+  const ok = t.trim() && p.trim() && t.trim().toLowerCase() !== p.trim().toLowerCase();
+  return <form className="bka-grow-group" onSubmit={e => { e.preventDefault(); if (ok) act(async () => { await post('/api/admin/bookshelf/classify/grow/group', { term: t.trim(), parent: p.trim() }); setT(term || ''); setP(parent || ''); onDone?.(); }); }}>
+    <datalist id={id}>{[...broader.map(b => b.parent), ...names].slice(0, 2000).map(n => <option key={n} value={n} />)}</datalist>
+    {term ? <span>Put <strong>{term}</strong> under</span> : <label><span>Tag</span><input list={id} value={t} onChange={e => setT(e.target.value)} placeholder="e.g. Roman Britain" /></label>}
+    {parent ? <span>under <strong>{parent}</strong></span> : <label><span className={term ? 'bks-sr-only' : undefined}>Broader tag</span><input list={id} value={p} onChange={e => setP(e.target.value)} placeholder="e.g. Ancient Rome" /></label>}
+    <button type="submit" className="bks-btn bks-btn-primary bka-small" disabled={busy || !ok}>Group</button>
+  </form>;
+}
 function GrowScheme({ rev, scheme, ready, busy, act }) {
   const [g, setG] = useState(null), [error, setError] = useState(''), [show, setShow] = useState('all'), [open, setOpen] = useState(null), [mine, setMine] = useState(0);
+  const [grouping, setGrouping] = useState(null);
   useEffect(() => { getJson('/api/admin/bookshelf/classify/grow').then(setG, e => setError(e.message)); }, [rev, mine]);
   if (error) return <p className="bka-error">{error}</p>;
   if (!g) return <BkLoading />;
   const fiction = new Set(scheme?.fiction || []);
-  const counts = { all: g.rows.length, asked: g.rows.filter(r => r.asked).length, common: g.rows.filter(r => r.common).length, similar: g.similar.length, hidden: g.hidden.length };
+  const counts = { all: g.rows.length, asked: g.rows.filter(r => r.asked).length, common: g.rows.filter(r => r.common).length, similar: g.similar.length, broader: g.broader.length, hidden: g.hidden.length };
   const rows = g.rows.filter(r => show === 'all' || (show === 'asked' ? r.asked : show === 'common' ? r.common : false));
   const done = () => setMine(x => x + 1);
   const similarOf = new Map();
@@ -343,6 +356,8 @@ function GrowScheme({ rev, scheme, ready, busy, act }) {
     common: <>Tags on 40% or more of a subject's or genre's books. They are too broad to tell books apart in a filter or in More like this.
       <strong> Hide tag</strong> takes a tag off every book and tells the classifier not to use it again; Unhide reverses that. Hiding is optional.</>,
     similar: <>Two spellings of what looks like one tag. <strong>Merge</strong> moves the books to the first spelling and remembers it for later answers.</>,
+    broader: <>Tags gathered under a broader one, such as Imperial Rome and Roman Republic under Ancient Rome. Each keeps its own books; a book with any of
+      them also turns up under the broader tag in search, the Tag filter and the tag's page. <strong>Group</strong> adds a tag; <strong>Take out</strong> removes one.</>,
     hidden: <>Tags you hid. The classifier is told not to use them. <strong>Unhide</strong> lets it use one again; books get it back only when classified again.</>,
   };
   return <>
@@ -360,6 +375,20 @@ function GrowScheme({ rev, scheme, ready, busy, act }) {
           <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/merge', { from: p.keep, into: p.other }))}>Keep the other spelling</button>
         </td>
       </tr>)}</tbody></table></Scroll> : <p className="bka-hint">None.</p>)
+      : show === 'broader' ? <>
+        <GroupForm names={g.names} broader={g.broader} busy={busy} act={act} onDone={done} />
+        {g.broader.length ? <Scroll><table className="bka-cls-table bka-grow">
+          <thead><tr><th scope="col">Broader tag</th><th scope="col">Tags under it</th><th scope="col" className="is-num">Books</th><th scope="col"><span className="bks-sr-only">Add a tag</span></th></tr></thead>
+          <tbody>{g.broader.map(b => <tr key={b.parent}>
+            <th scope="row"><Link to={`/books/tag/${encodeURIComponent(b.parent)}`}>{b.parent}</Link></th>
+            <td data-label="Tags under it">{b.terms.map(t => <span key={t.term} className="bka-grow-child">{t.term} <small>{t.books}</small>
+              <button type="button" className="bks-linkbtn" disabled={busy} aria-label={`Take ${t.term} out of ${b.parent}`}
+                onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/ungroup', { term: t.term }))}>Take out</button></span>)}</td>
+            <td data-label="Books" className="is-num">{b.books}</td>
+            <td className="bka-cell-actions"><GroupForm parent={b.parent} names={g.names} broader={g.broader} busy={busy} act={act} onDone={done} /></td>
+          </tr>)}</tbody>
+        </table></Scroll> : null}
+      </>
       : show === 'hidden' ? (g.hidden.length ? <Scroll><table className="bka-cls-table bka-grow">
         <thead><tr><th scope="col">Hidden tag</th><th scope="col"><span className="bks-sr-only">Actions</span></th></tr></thead>
         <tbody>{g.hidden.map(t => <tr key={t}><th scope="row">{t}</th><td className="bka-cell-actions">
@@ -375,18 +404,22 @@ function GrowScheme({ rev, scheme, ready, busy, act }) {
                 <th scope="row">{r.items >= 2 ? <Link to={`/books/tag/${encodeURIComponent(r.term)}`}>{r.term}</Link> : r.term}
                   {r.asked && <small className="bka-grow-note">Asked for by the classifier ({plural(r.asked.count, 'book')}){r.asked.why ? `: ${r.asked.why}` : ''}</small>}
                   {common && <small className="bka-grow-note is-warn">Very common: on {common.share}% of {common.name}</small>}
-                  {similarOf.get(r.term.toLowerCase()) && <small className="bka-grow-note">Also spelled {similarOf.get(r.term.toLowerCase())}</small>}</th>
+                  {similarOf.get(r.term.toLowerCase()) && <small className="bka-grow-note">Also spelled {similarOf.get(r.term.toLowerCase())}</small>}
+                  {r.parent && <small className="bka-grow-note">Under the broader tag {r.parent}</small>}</th>
                 <td data-label="Could become">{p && r.items ? <>A {p.as === 'tag' ? 'sub-genre' : 'shelf'} under <strong>{p.parent}</strong></> : 'A shelf, sub-genre or subject (you choose)'}</td>
                 <td data-label="Books with the tag">{top ? <><strong>{top.n}</strong> in {top.name}{top.total ? ` (${top.share}%)` : ''}</> : r.items ? plural(r.items, 'book') : 'None yet'}
                   {rest.length > 0 && <small className="bka-grow-note">Also: {rest.map(w => `${w.name} ${w.n}`).join(' · ')}</small>}</td>
                 <td className="bka-cell-actions">
                   <button type="button" className="bks-btn bka-small" disabled={busy} aria-expanded={open === r.term} onClick={() => setOpen(open === r.term ? null : r.term)}>{open === r.term ? 'Close' : 'Review and add…'}</button>
+                  {r.items > 0 && !r.parent && <button type="button" className="bks-btn bka-small" disabled={busy} aria-expanded={grouping === r.term}
+                    onClick={() => setGrouping(grouping === r.term ? null : r.term)}>Group under…</button>}
                   {r.items > 0 && <button type="button" className="bks-btn bka-small" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/grow/hide', { term: r.term }))}
                     title="Take this tag off every book and tell the classifier not to use it">Hide tag</button>}
                   {r.asked && <button type="button" className="bks-linkbtn" disabled={busy} onClick={() => act(() => post('/api/admin/bookshelf/classify/terms/dismiss', { term: r.term }))}>Dismiss</button>}
                 </td>
               </tr>
               {open === r.term && <tr className="bka-run-answers-row"><td colSpan={4}><AddForm row={r} scheme={scheme} ready={ready} busy={busy} act={act} onDone={done} /></td></tr>}
+              {grouping === r.term && <tr className="bka-run-answers-row"><td colSpan={4}><GroupForm term={r.term} names={g.names} broader={g.broader} busy={busy} act={act} onDone={() => { setGrouping(null); done(); }} /></td></tr>}
             </React.Fragment>;
           })}</tbody>
         </table></Scroll> : <p className="bka-hint">None.</p>}

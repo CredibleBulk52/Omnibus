@@ -7,6 +7,7 @@ import BooksHomePage from './BooksHomePage';
 import BooksLibrary from './BooksHome';
 import BookDetail from './BookDetail';
 import BookGroupPage from './BookGroupPage';
+import BooksSearchPage from './BooksSearchPage';
 import BooksScanReport from './BooksScanReport';
 import TopShelfPage from './topshelf/TopShelfPage';
 import DiscoverPage from './discover/DiscoverPage';
@@ -98,6 +99,7 @@ export default function BooksShell() {
             <Route path="nonfiction" element={<BooksLibrary key="nonfiction-books" tab="books" dept="nonfiction" />} />
             <Route path="nonfiction/series" element={<BooksLibrary key="nonfiction-series" tab="series" dept="nonfiction" />} />
             <Route path="nonfiction/authors" element={<BooksLibrary key="nonfiction-authors" tab="authors" dept="nonfiction" />} />
+            <Route path="search" element={<BooksSearchPage />} />
             <Route path="book/:id" element={<BookDetail />} />
             {/* The audiobook player (2026-12-06; BookListen.jsx). */}
             <Route path="listen/:id" element={<BookListen />} />

@@ -6,6 +6,7 @@
 // No AI. Results: { type, id, label, sub, url, thumb, score }, best first.
 const { scoreName, norm } = require('../search');
 const G = require('./genres');
+const ET = require('./extraTags');
 
 const json = v => { try { return JSON.parse(v || '[]'); } catch { return []; } };
 const cover = id => `/api/bookshelf/covers/${encodeURIComponent(id)}`;
@@ -17,9 +18,11 @@ function allWords(text, q) {
   return want.length > 1 && want.every(w => words.some(x => x === w || (w.length >= 2 && x.startsWith(w))));
 }
 
-function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
+// Every hit for a query, unsorted: { q, out, books }. out: { type, id, label, sub, url, thumb, score } (tags add ids:
+// the books carrying them, and label: true for a scheme label). Shared by the suggestions and the results page.
+function collect(db, raw, { library = null, tagScore = 65, tagMin = 2 } = {}) {
   const q = norm(raw);
-  if (q.length < 2) return [];
+  if (q.length < 2) return { q, out: [], books: [] };
   // library: one id, or a limited user's ids (libScope.js, 2026-12-05).
   const lw = require('./libScope').where(library, 'b.library_id');
   let n = 0;
@@ -93,18 +96,32 @@ function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
       url: `/books/genre/${enc(g)}`, thumb: null, score: score - 6 });
   }
 
-  // Tags: the scheme's and the additional tags (tagging v2 step 6, 2026-12-08) on 2 or more books, to their pages.
+  // Tags: the scheme's labels and the additional tags (tagging v2 step 6, 2026-12-08), to their pages; a word of the
+  // tag is enough ("Rome" finds Imperial Rome, 2026-12-08). A broader tag counts the books of every tag under it.
   const tagCounts = new Map();
-  const countTag = (t, id) => { const k = String(t).toLowerCase(); const e = tagCounts.get(k) || tagCounts.set(k, { name: t, ids: new Set() }).get(k); e.ids.add(id); };
-  for (const b of books) for (const t of json(b.tags)) countTag(t, b.id);
-  const inBooks = new Set(books.map(b => b.id));
-  try { for (const r of db.prepare('SELECT book_id, term FROM book_extra_tags').iterate()) if (inBooks.has(r.book_id)) countTag(r.term, r.book_id); } catch { /* no additional tags yet */ }
-  for (const { name, ids } of tagCounts.values()) {
-    if (ids.size < 2 || counts.has(name)) continue;
+  const countTag = (t, id, label) => { const k = String(t).toLowerCase(); const e = tagCounts.get(k) || tagCounts.set(k, { name: t, ids: new Set(), label: false }).get(k); e.ids.add(id); if (label) e.label = true; };
+  for (const b of books) for (const t of json(b.tags)) countTag(t, b.id, true);
+  const inBooks = new Set(books.map(b => b.id)), pm = ET.parentsMap(db);
+  try {
+    for (const r of db.prepare('SELECT book_id, term FROM book_extra_tags').iterate()) {
+      if (!inBooks.has(r.book_id)) continue;
+      countTag(r.term, r.book_id, false);
+      const p = pm.get(r.term.toLowerCase());
+      if (p) countTag(p, r.book_id, false);
+    }
+  } catch { /* no additional tags yet */ }
+  const broader = new Set([...pm.values()].map(p => p.toLowerCase()));
+  for (const { name, ids, label } of tagCounts.values()) {
+    if (ids.size < tagMin || counts.has(name)) continue;
     const score = scoreName(name, q);
-    if (score >= 75) out.push({ type: 'tag', id: name, label: name, sub: `${ids.size} books · Tag`, url: `/books/tag/${enc(name)}`, thumb: null, score: score - 8 });
+    if (score >= tagScore) out.push({ type: 'tag', id: name, label: name, sub: `${ids.size} book${ids.size === 1 ? '' : 's'} · ${broader.has(name.toLowerCase()) ? 'Broader tag' : 'Tag'}`,
+      url: `/books/tag/${enc(name)}`, thumb: null, score: score - 8, ids: [...ids], schemeLabel: label, broader: broader.has(name.toLowerCase()) });
   }
+  return { q, out, books };
+}
 
+function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
+  const { out } = collect(db, raw, { library });
   // Best first (a book before a series or an author of the same name); at most five books so series and authors still show.
   const order = { book: 0, series: 1, author: 2, genre: 3, tag: 4 };
   out.sort((a, b) => b.score - a.score || order[a.type] - order[b.type] || a.label.localeCompare(b.label));
@@ -113,10 +130,31 @@ function suggestBooks(db, raw, { library = null, limit = 8 } = {}) {
   for (const x of out) {
     if (x.type === 'book' && nBooks >= 5) continue;
     if (x.type === 'book') nBooks++;
-    picked.push({ ...x, score: Math.round(x.score) });
+    const { ids, schemeLabel, broader, ...hit } = x;   // eslint-disable-line no-unused-vars
+    picked.push({ ...hit, score: Math.round(x.score) });
     if (picked.length >= limit) break;
   }
   return picked;
 }
 
-module.exports = { suggestBooks };
+// ── The results page (2026-12-08, user: "a search results page similar to comics") ──
+// Every match, by kind: books (by title, author, series, ISBN), series, authors, genres and labels (subjects, shelves,
+// sub-genres, places), tags (additional and broader; a word of the tag is enough), and the books carrying a matching
+// tag that are not among the books already.
+function searchAll(db, raw, { library = null } = {}) {
+  const { q, out } = collect(db, raw, { library, tagScore: 42, tagMin: 1 });
+  const of = type => out.filter(x => x.type === type).sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
+  const books = of('book').slice(0, 60);
+  const tags = of('tag');
+  const labels = [...of('genre').map(g => ({ name: g.label, sub: g.sub, url: g.url, kind: 'genre' })),
+    ...tags.filter(t => t.schemeLabel).map(t => ({ name: t.label, sub: t.sub.replace(' · Tag', ''), url: t.url, kind: 'label' }))];
+  const extra = tags.filter(t => !t.schemeLabel);
+  const have = new Set(books.map(b => b.id)), tagged = [];
+  for (const t of [...tags].sort((a, b) => b.score - a.score)) for (const id of t.ids) if (!have.has(id)) { have.add(id); tagged.push(id); }
+  const plain = x => ({ id: x.id, label: x.label, sub: x.sub, url: x.url, thumb: x.thumb });
+  return { q, books: books.map(b => b.id), series: of('series').slice(0, 40).map(plain), authors: of('author').slice(0, 40).map(plain), labels,
+    tags: extra.map(t => ({ name: t.label, books: t.ids.length, url: t.url, broader: t.broader })).sort((a, b) => b.books - a.books || a.name.localeCompare(b.name)),
+    tagged: tagged.slice(0, 120) };
+}
+
+module.exports = { suggestBooks, searchAll };

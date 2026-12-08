@@ -19,9 +19,51 @@ function ensure(db) {
       source TEXT NOT NULL,                     -- scheme (carried over) | classifier | edit
       PRIMARY KEY (book_id, term));
     CREATE INDEX IF NOT EXISTS book_extra_tags_term ON book_extra_tags (term);
-    CREATE TABLE IF NOT EXISTS book_extra_tag_aliases (alias TEXT PRIMARY KEY COLLATE NOCASE, term TEXT NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS book_extra_tag_aliases (alias TEXT PRIMARY KEY COLLATE NOCASE, term TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS book_extra_tag_parents (term TEXT PRIMARY KEY COLLATE NOCASE, parent TEXT NOT NULL);`);
   return !had;
 }
+
+// ── Broader tags (2026-12-08, user: "Broader tag"): a tag grouped under a broader one (Imperial Rome, Roman Republic,
+// Roman Army under Ancient Rome). Each keeps its own books; a book with any of them also counts under the broader tag in
+// search, the Tag filter, the tag's page and the book page. One level: a broader tag is not grouped itself. ──
+function parentsMap(db) {
+  try { return new Map(db.prepare('SELECT term, parent FROM book_extra_tag_parents').all().map(r => [r.term.toLowerCase(), r.parent])); }
+  catch { return new Map(); }
+}
+const childrenOf = (db, parent) => { try { return db.prepare('SELECT term FROM book_extra_tag_parents WHERE parent = ? COLLATE NOCASE ORDER BY term').all(String(parent)).map(r => r.term); } catch { return []; } };
+function group(db, term, parent) {
+  const t = String(term || '').trim(), p = String(parent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  const fail = m => Object.assign(new Error(m), { status: 400 });
+  if (!t || !p) throw fail('Which tag, and under which broader tag?');
+  if (t.toLowerCase() === p.toLowerCase()) throw fail('A tag cannot be grouped under itself');
+  const pm = parentsMap(db);
+  if (pm.has(p.toLowerCase())) throw fail(`"${p}" is itself grouped under "${pm.get(p.toLowerCase())}": choose that one`);
+  if (childrenOf(db, t).length) throw fail(`"${t}" already groups other tags`);
+  const same = db.prepare('SELECT parent FROM book_extra_tag_parents WHERE parent = ? COLLATE NOCASE LIMIT 1').get(p)?.parent;   // keep one spelling
+  db.prepare('INSERT OR REPLACE INTO book_extra_tag_parents (term, parent) VALUES (?, ?)').run(t, same || p);
+  return { term: t, parent: same || p };
+}
+const ungroup = (db, term) => ({ removed: db.prepare('DELETE FROM book_extra_tag_parents WHERE term = ?').run(String(term || '').trim()).changes });
+// The broader tags: each with the tags under it and how many books any of them is on.
+function broaderList(db) {
+  let rows = [];
+  try { rows = db.prepare('SELECT term, parent FROM book_extra_tag_parents ORDER BY parent, term').all(); } catch { return []; }
+  const by = new Map();
+  for (const r of rows) (by.get(r.parent.toLowerCase()) || by.set(r.parent.toLowerCase(), { parent: r.parent, terms: [] }).get(r.parent.toLowerCase())).terms.push(r.term);
+  const count = db.prepare('SELECT COUNT(DISTINCT book_id) AS n FROM book_extra_tags WHERE term IN (SELECT value FROM json_each(?))');
+  const one = db.prepare('SELECT COUNT(*) AS n FROM book_extra_tags WHERE term = ?');
+  return [...by.values()].map(g => ({ parent: g.parent, books: count.get(JSON.stringify([g.parent, ...g.terms])).n,
+    terms: g.terms.map(term => ({ term, books: one.get(term).n })) }));
+}
+// A list of a book's terms with the broader tags they fall under added (once, after its own).
+function withBroader(terms, pm) {
+  const seen = new Set(terms.map(t => String(t).toLowerCase())), out = [...terms];
+  for (const t of terms) { const p = pm.get(String(t).toLowerCase()); if (p && !seen.has(p.toLowerCase())) { seen.add(p.toLowerCase()); out.push(p); } }
+  return out;
+}
+// The terms a broader tag stands for (itself and those under it); a plain tag stands for itself.
+const termsFor = (db, name) => [String(name), ...childrenOf(db, name)];
 
 // The terms a classifier row held that become additional tags.
 function carriedFrom(row) {
@@ -86,6 +128,11 @@ function merge(db, from, into) {
       moved++;
     }
     db.prepare('DELETE FROM book_extra_tags WHERE term = ?').run(a);
+    try {   // its broader tag follows it; tags grouped under it follow too
+      db.prepare('INSERT OR IGNORE INTO book_extra_tag_parents (term, parent) SELECT ?, parent FROM book_extra_tag_parents WHERE term = ?').run(b, a);
+      db.prepare('DELETE FROM book_extra_tag_parents WHERE term = ?').run(a);
+      db.prepare('UPDATE book_extra_tag_parents SET parent = ? WHERE parent = ? COLLATE NOCASE').run(b, a);
+    } catch { /* no broader tags yet */ }
   })();
   return { moved };
 }
@@ -122,4 +169,5 @@ function termsOf(db, bookId) {
   return db.prepare('SELECT term, weight, source FROM book_extra_tags WHERE book_id = ? ORDER BY weight DESC, term').all(bookId);
 }
 
-module.exports = { ensure, carriedFrom, carryOver, fromRow, inUse, termsOf, schemeNames, hiddenList, hiddenSet, hide, unhide, merge };
+module.exports = { ensure, carriedFrom, carryOver, fromRow, inUse, termsOf, schemeNames, hiddenList, hiddenSet, hide, unhide, merge,
+  parentsMap, childrenOf, group, ungroup, broaderList, withBroader, termsFor };

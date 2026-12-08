@@ -4,9 +4,10 @@ import { Link } from 'react-router-dom';
 // A book's additional tags (tagging v2 step 6, 2026-12-08; claude/BOOKS_TAGGING_V2.md): strongest first; a term is a
 // link to its books once 2 or more share it. extra: [{ term, weight, books }].
 export function ExtraChips({ extra }) {
-  return <span className="bks-chips bks-extra-chips">{extra.map(({ term, weight, books }) => books >= 2
-    ? <Link key={term} className={`bks-chip bks-chip-tag bks-chip-extra${weight >= 3 ? ' is-strong' : ''}`} to={`/books/tag/${encodeURIComponent(term)}`}
-        title={`${books} books`}>{term}</Link>
+  // A broader tag (2026-12-08: Ancient Rome over Imperial Rome) comes last, outlined, always a link.
+  return <span className="bks-chips bks-extra-chips">{extra.map(({ term, weight, books, broader }) => books >= 2 || broader
+    ? <Link key={term} className={`bks-chip bks-chip-tag bks-chip-extra${weight >= 3 ? ' is-strong' : ''}${broader ? ' bks-chip-broader' : ''}`} to={`/books/tag/${encodeURIComponent(term)}`}
+        title={broader ? `A broader tag: ${books} books` : `${books} books`}>{term}</Link>
     : <span key={term} className={`bks-chip bks-chip-extra is-alone${weight >= 3 ? ' is-strong' : ''}`} title="Only this book so far">{term}</span>)}</span>;
 }
 
