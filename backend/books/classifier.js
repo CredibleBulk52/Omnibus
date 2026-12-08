@@ -769,11 +769,19 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   }
   // term: the books that suggested a term an admin has since added (2026-12-05; user: the classifier kept its own
   // answers, Reference for The New Complete Dog Book after Pets & Animals was added): the prompt says so.
-  function classifyItemsAgain(keys, { userId = null, label = null, term = null } = {}) {
-    const items = [...new Set((Array.isArray(keys) ? keys : []).map(String))].slice(0, 50).map(itemOf).filter(Boolean);
+  function classifyItemsAgain(keys, { userId = null, label = null, term = null, override = null } = {}) {
+    const items = [...new Map([...new Set((Array.isArray(keys) ? keys : []).map(String))].slice(0, 50).map(itemOf).filter(Boolean).map(it => [it.item, it])).values()];
     if (!items.length) throw Object.assign(new Error('No books to classify again'), { status: 400 });
     const hint = hintFor(term ? [term] : items.flatMap(it => proposedBy(it.item)));
-    return startJob(items, { kind: 'again', again: true, userId, hint, label: label || `Book classifier: ${items.length} again` });
+    return startJob(items, { kind: 'again', again: true, userId, hint, override, label: label || `Book classifier: ${items.length} again` });
+  }
+  // Books an admin chose on the library pages (2026-12-07, tagging v2 step 4: the trial): asked afresh, over an
+  // admin's own choice for these books; a book in a fiction series is asked with its series. At most 50.
+  function classifyBooks(ids, { userId = null } = {}) {
+    const list = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter(id => book(id));
+    if (!list.length) throw Object.assign(new Error('Choose some books to classify'), { status: 400 });
+    if (list.length > 50) throw Object.assign(new Error('Choose at most 50 books at a time'), { status: 400 });
+    return classifyItemsAgain(list, { userId, override: new Set(list), label: `Book classifier: ${list.length} chosen book${list.length === 1 ? '' : 's'}` });
   }
   const stop = () => { if (job) job.stop = true; return job; };
 
@@ -849,6 +857,20 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       answer: parse(r.answer, null), proposal: parse(r.proposal, null), cost: r.cost };
   };
 
+  // A run's answers with each book's labels and shelves before it (from its Undo record; as they stand when the answer
+  // was not applied), for checking a run such as the trial (2026-12-07).
+  function runAnswers(runId) {
+    const undo = new Map(db.prepare('SELECT book_id, before, book_before FROM book_class_undo WHERE run_id = ?').all(runId).map(u => [u.book_id, u]));
+    return db.prepare('SELECT * FROM book_classify_answers WHERE run_id = ? ORDER BY id').all(runId).map(r => {
+      const v = rowView(r), id = parse(r.book_ids, [])[0], u = undo.get(id);
+      const was = u ? parse(u.book_before, null) : null, wasRow = u ? parse(u.before, null) : null;
+      const labels = was ? { kind: was.kind, genres: parse(was.genres, []), tags: parse(was.tags, []) } : { kind: v.now.kind, genres: v.now.genres, tags: v.now.tags };
+      const extra = u ? (wasRow ? [...ET.carriedFrom(wasRow), ...parse(wasRow.extra, []).map(t => t.term)] : []) : ET.termsOf(db, id).map(t => t.term);
+      // Applied with no Undo record: the book's labels were changed by hand, so the answer was not written onto it.
+      const status = r.status === 'applied' && !u ? 'kept' : r.status;
+      return { ...v, status, now: { ...labels, home: null, shelves: SH.shelve(labels).shelves, extra } };
+    });
+  }
   const reviewList = () => db.prepare("SELECT * FROM book_classify_answers WHERE status = 'review' ORDER BY id").all().map(rowView);
   function applyReview(answerId, userId = null) {
     const a = db.prepare("SELECT * FROM book_classify_answers WHERE id = ? AND status = 'review'").get(answerId);
@@ -968,6 +990,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     clearAdmin,
     viewOf,
     shelvingCheck,
+    classifyBooks,
+    runAnswers,
     schemeFor,
     cutoverOnce,
     runImports,
@@ -1004,6 +1028,9 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));
   app.post('/api/admin/bookshelf/classify/review/:id/dismiss', requireAdmin, send(req => C.dismissReview(Number(req.params.id))));
   app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
+  app.get('/api/admin/bookshelf/classify/runs/:id/answers', requireAdmin, send(req => ({ answers: C.runAnswers(String(req.params.id)) })));
+  // Books chosen on the library pages (the trial, 2026-12-07), in the background.
+  app.post('/api/admin/bookshelf/classify/books', requireAdmin, send(req => ({ job: C.classifyBooks(req.body?.ids, { userId: user(req) }) })));
   // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
   app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
   app.post(

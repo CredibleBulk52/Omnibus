@@ -144,6 +144,7 @@
 .bka-enricher .bka-switch { margin: 12px 0 4px; }
 .bka-runs, .bka-answers, .bka-booklist, .bka-sug-parts { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
 .bka-runs li, .bka-answers li, .bka-sug-part { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px;
+.bka-run-answers { flex-basis: 100%; overflow-x: auto; }
   border: 1px solid var(--bk-line); border-radius: 8px; background: var(--bk-bg); }
 .bka-answer-head { flex: 1 1 320px; min-width: 0; }
 .bka-sug-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; color: var(--bk-soft); }

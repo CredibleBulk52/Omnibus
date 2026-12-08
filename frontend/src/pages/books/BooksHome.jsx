@@ -9,6 +9,7 @@ import BkIcon from './icons';
 import { SelectContext } from './shelf/selectContext';
 import { AddManyToShelf } from './shelf/AddToShelf';
 import { markRead } from './shelf/readState';
+import { isAdmin } from '../../App';
 import { DEPTS, LetterJump } from './library/sections';
 import { GenreBar, DeptNotes, FictionShelves } from './library/fiction';
 import { homesFor, SectionBar, NonfictionShelves } from './library/nonfiction';
@@ -61,6 +62,15 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
     setSelNote('');
     try { await markRead([...chosen], read); setSelNote(`${chosen.size} book${chosen.size === 1 ? '' : 's'} marked as ${read ? 'read' : 'unread'}.`); }
     catch (e) { setSelNote(e.message); }
+  }
+  // Admins: classify the chosen books again (2026-12-07, tagging v2 step 4: the trial), in the background; the answers
+  // are in Manage library › Catalog, under the run.
+  async function classifySelected() {
+    setSelNote('');
+    try {
+      await getJson('/api/admin/bookshelf/classify/books', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...chosen] }) });
+      setSelNote(`Classifying ${chosen.size} book${chosen.size === 1 ? '' : 's'} in the background: see Manage library › Catalog.`);
+    } catch (e) { setSelNote(e.message); }
   }
   useEffect(() => {
     const controller = new AbortController();
@@ -217,6 +227,8 @@ export default function BooksLibrary({ tab = 'books', dept = null }) {
           <button type="button" className="bks-btn bks-btn-primary" onClick={() => setAdding(true)}>＋ Add to a shelf</button>
           <button type="button" className="bks-btn" onClick={() => markSelected(true)}>✓ Mark as read</button>
           <button type="button" className="bks-btn" onClick={() => markSelected(false)}>↺ Mark as unread</button>
+          {isAdmin() && <button type="button" className="bks-btn" disabled={chosen.size > 50} title={chosen.size > 50 ? 'At most 50 books at a time' : 'Ask the classifier afresh for these books (about 2¢ each); a book in a series is asked with its series'}
+            onClick={classifySelected}>Classify again</button>}
           <button type="button" className="bks-linkbtn" onClick={() => setChosen(new Set())}>Clear</button>
         </>}
         {selNote && <small role="status">{selNote}</small>}

@@ -1091,11 +1091,13 @@ function Proposal({ p }) {
     {p.callNumber && <span><b>Call number</b> {p.callNumber}</span>}
   </div>;
 }
-function Labels({ genres, tags, home }) {
+function Labels({ genres, tags, home, shelves, extra }) {
   return <div className="bka-cls-labels">
     {home && <span className="bka-cls-home">{home.section}{home.shelf && home.shelf !== 'General' ? ` › ${home.shelf}` : ''}</span>}
+    {shelves?.length > 0 && <span className="bka-cls-home">{shelves.map(spot).join(' · ')}</span>}
     {genres?.length > 0 && <span><b>Genres</b> {genres.join(', ')}</span>}
     {tags?.length > 0 && <span><b>Tags</b> {tags.join(', ')}</span>}
+    {extra?.length > 0 && <span><b>Additional tags</b> {extra.join(', ')}</span>}
   </div>;
 }
 // One answer beside today's labels (the trial and the review list); the review list adds Apply and Skip.
@@ -1107,7 +1109,8 @@ function AnswerRows({ rows, onApply, onSkip, busy }) {
       return <tr key={r.id || r.item}>
         <th scope="row"><Link to={`/books/book/${encodeURIComponent(r.bookId)}?tab=details`}>{r.title}</Link>
           {a.confidence && <span className={`bka-cls-conf is-${a.confidence}`}>{CONF_LABEL[a.confidence]}</span>}</th>
-        <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} /></td>
+        <td><Labels genres={r.now.genres} tags={r.now.tags} home={r.now.home} shelves={r.now.shelves} extra={r.now.extra} />
+          {r.status && RUN_STATUS[r.status] && <p className="bka-cls-flags">{RUN_STATUS[r.status]}</p>}</td>
         <td>{r.error ? <p className="bka-error">{r.error}</p> : <>
           <Proposal p={p} />
           {a.reason && <p className="bka-cls-reason">{a.reason}</p>}
@@ -1124,6 +1127,15 @@ function AnswerRows({ rows, onApply, onSkip, busy }) {
   </table>;
 }
 const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books', again: 'Classified again' };
+const RUN_STATUS = { applied: 'Applied', review: 'Waiting for you', kept: 'Not applied: its labels were changed by hand', undone: 'Undone', dismissed: 'Skipped', superseded: 'Replaced by a newer answer' };
+// A run's answers beside the books' labels before it (2026-12-07, tagging v2 step 4: checking the trial).
+function RunAnswers({ runId }) {
+  const [rows, setRows] = useState(null), [error, setError] = useState('');
+  useEffect(() => { getJson(`/api/admin/bookshelf/classify/runs/${encodeURIComponent(runId)}/answers`).then(d => setRows(d.answers), e => setError(e.message)); }, [runId]);
+  if (error) return <p className="bka-error">{error}</p>;
+  if (!rows) return <BkLoading />;
+  return rows.length ? <AnswerRows rows={rows} /> : <p className="bka-hint">No answers in this run.</p>;
+}
 const VIEW_LINE = v =>
   [
     v.regional && `${plural(v.regional, 'book')} in Regional Studies`,
@@ -1477,7 +1489,7 @@ function TermRow({ t, scheme, disabled, ready, act }) {
 // lists themselves, read-only. (The 30-book trial that chose Sonnet was retired here.)
 export function CatalogPanel() {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
-  const [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null);
+  const [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null), [shown, setShown] = useState(null);
   const act = async fn => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); load(); };
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const running = d.job?.running, s = d.summary;
@@ -1719,6 +1731,12 @@ export function CatalogPanel() {
                       Undo
                     </button>
                   ))}
+                {r.finished_at && r.items > 0 && (
+                  <button type="button" className="bks-btn bka-small" aria-expanded={shown === r.id} onClick={() => setShown(shown === r.id ? null : r.id)}>
+                    {shown === r.id ? 'Hide answers' : 'Answers'}
+                  </button>
+                )}
+                {shown === r.id && <div className="bka-run-answers"><RunAnswers runId={r.id} /></div>}
               </li>
             ))}
           </ul>

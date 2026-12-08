@@ -547,3 +547,26 @@ test('version 7 (2026-12-07, tagging v2 step 3): up to three shelves and weighte
   assert.deepEqual([JSON.parse(b.genres), JSON.parse(b.tags)], [['Philosophy and Religion'], ['Ethics', 'Christianity']], 'the labels hold only the scheme\'s names');
   assert.deepEqual(K.viewOf('ce').shelves.map(s => s.shelf), ['Ethics', 'Christianity'], 'and shelve the book on both');
 });
+
+test('the trial (2026-12-07, tagging v2 step 4): chosen books asked afresh over an admin\'s choice; a run\'s answers beside the labels before it', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, locked, description, first_published, pages) VALUES
+      ('ce', 'Christian Ethics', 'christian ethics', 'nonfiction', '["Philosophy and Religion"]', '["Ethics","Cold War"]', '[]', 'An introduction to Christian moral thought, from the Gospels and the Church Fathers to modern debates on war and life.', '2010', 150),
+      ('lk', 'Locked Book', 'locked book', 'nonfiction', '["Philosophy and Religion"]', '["Islam"]', '["tags"]', 'A book whose tags an admin chose by hand, about Islam and Christianity side by side in history.', '2010', 150);`);
+  const reply = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelves":[{"subject":"Philosophy and Religion","shelf":"Ethics"},{"subject":"Philosophy and Religion","shelf":"Christianity"}],"extraTags":[{"term":"Moral Theology","weight":3}],"confidence":"sure","reason":"x","propose":[]}';
+  const K = C.createClassifier({ db, ai: { complete: async () => ({ text: reply, model: 'stub-model' }) }, aiReady: () => true, callCost: () => 0.02 });
+  K.setByAdmin('ce', { kind: 'nonfiction', shelves: [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }] });
+  assert.throws(() => K.classifyBooks([]), /Choose some books/);
+  assert.throws(() => K.classifyBooks(Array.from({ length: 51 }, (_, i) => 'x' + i)), /Choose some books/, 'unknown ids are left out');
+  K.classifyBooks(['ce', 'lk', 'ce']); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual([K.job().total, K.job().applied, K.job().skipped], [2, 1, 1]);
+  assert.equal(K.classOf('ce').source, 'classifier', 'the admin\'s choice gives way for a chosen book');
+  const run = K.runs()[0];
+  assert.match(run.kind, /again/);
+  const [ce, lk] = K.runAnswers(run.id);
+  assert.deepEqual([ce.status, ce.now.shelves.map(x => x.shelf), ce.proposal.shelves.map(x => x.shelf), ce.proposal.extra.map(t => t.term)], ['applied', ['Ethics'], ['Ethics', 'Christianity'], ['Moral Theology']]);
+  assert.deepEqual(ce.now.tags, ['Ethics'], 'the labels as they were before the run');
+  assert.deepEqual([lk.status, lk.now.tags], ['kept', ['Islam']], 'labels changed by hand: the answer is shown but not written');
+});
