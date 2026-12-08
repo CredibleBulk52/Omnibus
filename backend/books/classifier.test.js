@@ -533,13 +533,18 @@ test('version 7 (2026-12-07, tagging v2 step 3): up to three shelves and weighte
   const asked = [];
   const reply = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelves":[{"subject":"Philosophy and Religion","shelf":"Ethics"},{"subject":"Philosophy and Religion","shelf":"Christianity"}],' +
     '"extraTags":[{"term":"Moral Theology","weight":3},{"term":"Just War","weight":2},{"term":"Bioethics","weight":1},{"term":"Ethics","weight":3}],"confidence":"sure","reason":"x","propose":[]}';
-  const K = C.createClassifier({ db, ai: { complete: async ({ prompt }) => { asked.push(prompt); return { text: reply, model: 'stub-model' }; } }, aiReady: () => true, callCost: () => 0.01 });
+  const systems = [];
+  const K = C.createClassifier({ db, ai: { complete: async ({ prompt, system }) => { asked.push(prompt); systems.push(system); return { text: reply, model: 'stub-model' }; } }, aiReady: () => true, callCost: () => 0.01 });
   db.exec(`INSERT INTO book_extra_tags (book_id, term, weight, source) VALUES ('old', 'Just War Theory', 2, 'edit');
     INSERT INTO book_extra_tag_aliases (alias, term) VALUES ('Just War', 'Just War Theory');`);
   K.runBacklog(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
   assert.match(asked[0], /Additional tags in use \(reuse one whenever it fits\): Just War Theory/);
-  assert.match(asked[0], /sub-genres: Space Opera/, 'the vocabulary names sub-genres');
-  assert.doesNotMatch(asked[0], /topics:/, 'topics are additional tags now');
+  // The instructions are the system prompt, cached in a run of several (2026-12-08); the book and the terms in use follow.
+  const instr = systems[0][1];
+  assert.match(instr.text, /sub-genres: Space Opera/, 'the vocabulary names sub-genres');
+  assert.doesNotMatch(instr.text, /topics:/, 'topics are additional tags now');
+  assert.deepEqual(instr.cache_control, { type: 'ephemeral' });
+  assert.doesNotMatch(asked[0], /The vocabulary:/);
   assert.deepEqual(JSON.parse(K.classOf('ce').shelves), [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }, { subject: 'Philosophy and Religion', shelf: 'Christianity' }]);
   assert.deepEqual(ET.termsOf(db, 'ce').map(t => [t.term, t.weight, t.source]), [['Moral Theology', 3, 'classifier'], ['Just War Theory', 2, 'classifier'], ['Bioethics', 1, 'classifier']],
     'the alias gives the term in use; a scheme name (Ethics) is no additional tag');
@@ -556,7 +561,8 @@ test('the trial (2026-12-07, tagging v2 step 4): chosen books asked afresh over 
       ('ce', 'Christian Ethics', 'christian ethics', 'nonfiction', '["Philosophy and Religion"]', '["Ethics","Cold War"]', '[]', 'An introduction to Christian moral thought, from the Gospels and the Church Fathers to modern debates on war and life.', '2010', 150),
       ('lk', 'Locked Book', 'locked book', 'nonfiction', '["Philosophy and Religion"]', '["Islam"]', '["tags"]', 'A book whose tags an admin chose by hand, about Islam and Christianity side by side in history.', '2010', 150);`);
   const reply = '{"kind":"nonfiction","subject":"Philosophy and Religion","shelves":[{"subject":"Philosophy and Religion","shelf":"Ethics"},{"subject":"Philosophy and Religion","shelf":"Christianity"}],"extraTags":[{"term":"Moral Theology","weight":3}],"confidence":"sure","reason":"x","propose":[]}';
-  const K = C.createClassifier({ db, ai: { complete: async () => ({ text: reply, model: 'stub-model' }) }, aiReady: () => true, callCost: () => 0.02 });
+  const systems = [];
+  const K = C.createClassifier({ db, ai: { complete: async ({ system }) => { systems.push(system); return { text: reply, model: 'stub-model' }; } }, aiReady: () => true, callCost: () => 0.02 });
   K.setByAdmin('ce', { kind: 'nonfiction', shelves: [{ subject: 'Philosophy and Religion', shelf: 'Ethics' }] });
   assert.throws(() => K.classifyBooks([]), /Choose some books/);
   assert.throws(() => K.classifyBooks(Array.from({ length: 51 }, (_, i) => 'x' + i)), /Choose some books/, 'unknown ids are left out');
@@ -569,6 +575,9 @@ test('the trial (2026-12-07, tagging v2 step 4): chosen books asked afresh over 
   assert.deepEqual([ce.status, ce.now.shelves.map(x => x.shelf), ce.proposal.shelves.map(x => x.shelf), ce.proposal.extra.map(t => t.term)], ['applied', ['Ethics'], ['Ethics', 'Christianity'], ['Moral Theology']]);
   assert.deepEqual(ce.now.tags, ['Ethics'], 'the labels as they were before the run');
   assert.deepEqual([lk.status, lk.now.tags], ['kept', ['Islam']], 'labels changed by hand: the answer is shown but not written');
+  assert.ok(systems.every(x => x[1].cache_control), 'a run of several caches the instructions');
+  await K.classifyBookAgain('ce');
+  assert.equal(systems.at(-1)[1].cache_control, undefined, 'a single book does not (a cache write costs more)');
 });
 
 test('after the trial (2026-12-07): Surveys or periods, never both; tags without the author, the title, awards and formats; short words small; at most 12', () => {

@@ -5964,7 +5964,9 @@ const bookRoutes = require('./books/routes').registerBookRoutes({
   callCost: x => {
     const u = x?.usage || {};
     try {
-      return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 }) || 0;
+      // Cached input counts too (2026-12-08: the book classifier caches its instructions; read at a tenth, written at 1.25×).
+      return modelCatalog.estimateCost(x.model, { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0,
+        cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0 }) || 0;
     } catch {
       return 0;
     }

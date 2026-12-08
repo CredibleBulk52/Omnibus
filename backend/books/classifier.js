@@ -331,7 +331,12 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   };
   const hashOf = it => crypto.createHash('sha1').update(`${VERSION}|${G.genreVersion()}|${promptOf(it)}`).digest('hex').slice(0, 16);
 
-  async function classify(it, { runId, again = false, hint = null }) {
+  // The question in two parts (2026-12-08, prompt caching): the same instructions every time (vocabulary, rules, reply
+  // shape) as the system prompt, cached in a run of several (later calls read them at a tenth of the price); then the
+  // book, any note from the librarian and the terms in use. A single book is not cached (a cache write costs a quarter more).
+  const instructions = cache => [{ type: 'text', text: 'You are a careful librarian classifying books with a fixed vocabulary.' },
+    { type: 'text', text: [`The vocabulary:\n${vocabulary()}`, RULES, SHAPE].join('\n\n'), ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }];
+  async function classify(it, { runId, again = false, hint = null, cache = false }) {
     const hash = hashOf(it);
     const kept = !again && db.prepare("SELECT * FROM book_classify_answers WHERE item = ? AND input_hash = ? AND error IS NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT 1").get(it.item, hash);
     const first = book(it.bookIds[0]), cn = PL.callNumbersOf(first);
@@ -344,8 +349,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
         for (let attempt = 1; attempt <= 2 && !answer; attempt++) {
           const r = await ai.complete({
             task: TASK,
-            system: 'You are a careful librarian classifying books with a fixed vocabulary.',
-            prompt: [promptOf(it), hint, `The vocabulary:\n${vocabulary()}`, termsInUse(), RULES, SHAPE].filter(Boolean).join('\n\n'),
+            system: instructions(cache),
+            prompt: [promptOf(it), hint, termsInUse(), 'Classify it by the rules above. Reply with JSON only, in the shape given.'].filter(Boolean).join('\n\n'),
             maxTokens: 1800,
             thinking: 'off',
             source: 'books',
@@ -700,7 +705,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       for (const it of items) {
         if (j.stop) break;
         j.current = it.name;
-        const r = await classify(it, { runId, again, hint });
+        const r = await classify(it, { runId, again, hint, cache: items.length > 1 });
         j.cost += r.cost || 0; if (r.reused) j.reused++;
         if (r.error) { j.failed++; if (j.errors.length < 30) j.errors.push(`${it.name}: ${r.error}`); if (j.failed >= 3 && j.done < 3) { j.errors.push('Stopped after 3 failures in a row.'); break; } }
         else {
