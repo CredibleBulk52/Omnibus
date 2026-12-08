@@ -214,7 +214,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
     if (meta) {
       const byId = new Map(rows.map(r => [r.id, r]));
       for (const c of out) {
-        const r = byId.get(c.id), placed = r ? shelve({ kind: shelfKind(r), genres: r.genres, tags: r.tags }) : null;
+        const r = byId.get(c.id), placed = r ? shelve({ kind: shelfKind(r), genres: r.genres, tags: r.tags, locked: r.locked }) : null;
         if (placed?.shelves.length) c.cls = { ...placed, audience: r.audience || null };
       }
       meta.scheme = classifier.schemeFor();

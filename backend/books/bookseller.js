@@ -409,12 +409,12 @@ function createBookseller(deps) {
   // The classifier's genre, period, place and tags (book_class), the books' own genres and tags, and their descriptions.
   const hasClass = (() => { try { db.prepare('SELECT 1 FROM book_class LIMIT 1').get(); return true; } catch { return false; } })();
   // A user limited to some Books libraries (2026-12-05; libScope.js): his tools see only theirs.
-  const kindRows = () => { const w = L.where(L.scoped(null), 'b.library_id', ' WHERE '); return db.prepare(`SELECT b.id, b.title, b.subtitle, b.genres, b.tags, b.description, b.first_published, b.year, b.kind${hasClass
+  const kindRows = () => { const w = L.where(L.scoped(null), 'b.library_id', ' WHERE '); return db.prepare(`SELECT b.id, b.title, b.subtitle, b.genres, b.tags, b.locked, b.description, b.first_published, b.year, b.kind${hasClass
     ? ', k.tags AS ktags, k.period, k.main_place, k.second_place, k.regions FROM books b LEFT JOIN book_class k ON k.book_id = b.id' : ' FROM books b'}${w.sql}`).all(...w.args); };
   const arr = v => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x.map(String) : []; } catch { return []; } };
   const low = v => String(v || '').toLowerCase();
   // Every shelf the book stands on, by code from its labels (2026-12-07, tagging v2; shelving.js).
-  const shelvesOf = r => shelve({ kind: r.kind, genres: r.genres, tags: r.tags }).shelves.flatMap(s => [s.subject, s.shelf]).filter(Boolean);
+  const shelvesOf = r => shelve({ kind: r.kind, genres: r.genres, tags: r.tags, locked: r.locked }).shelves.flatMap(s => [s.subject, s.shelf]).filter(Boolean);
   const kindOf = r => ({ genres: [...new Set([...shelvesOf(r), ...arr(r.genres)].filter(Boolean))], period: r.period || null,
     places: [...new Set([r.main_place, r.second_place, ...arr(r.regions)].filter(Boolean))], tags: [...new Set([...arr(r.ktags), ...arr(r.tags)])] });
   const shown = (r, st, extra = {}) => { const k = kindOf(r); return { book_id: r.id, title: r.title, authors: byLine(r.id) || undefined, year: year(r) || undefined,

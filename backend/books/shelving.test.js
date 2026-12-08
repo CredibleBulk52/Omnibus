@@ -25,10 +25,18 @@ test('shelving by code from labels (tagging v2 step 2): every shelf named under 
   // Regions: a region named, and a country's region; none for fiction.
   assert.deepEqual(h(['20th century', 'Iraq']).regions, ['Middle East & North Africa']);
   assert.deepEqual(shelve({ kind: 'fiction', genres: ['Historical Fiction', 'Romance', 'Politics and Social Sciences'], tags: ['Early modern', 'Europe', 'Love Story'] }),
-    { subjects: ['Historical Fiction', 'Romance'], shelves: [{ subject: 'Historical Fiction', shelf: null }, { subject: 'Romance', shelf: null }], periods: ['Early modern'], regions: [] });
+    { subjects: ['Historical Fiction', 'Romance'], shelves: [{ subject: 'Historical Fiction', shelf: null }, { subject: 'Romance', shelf: null }], periods: ['Early modern'], regions: [], over: [] });
   // No kind, no shelves; names are matched without case.
   assert.deepEqual(shelve({ kind: null, genres: ['History'], tags: [] }).shelves, []);
   assert.deepEqual(shelve({ kind: 'nonfiction', genres: ['history'], tags: ['ancient'] }).shelves, [{ subject: 'History', shelf: 'Ancient' }]);
   assert.ok(sameShelves([pr('Islam'), pr('Christianity')], [pr('Christianity'), pr('Islam')]));
   assert.ok(!sameShelves([pr('Islam')], [pr('Islam'), pr('Christianity')]));
+});
+
+test('a book changed by hand stands on every shelf its labels name (2026-12-08, user: no limit by hand); others stop at three and say which were left', () => {
+  const book = { kind: 'nonfiction', genres: ['Philosophy and Religion'], tags: ['Comparative Religion', 'Judaism', 'Christianity', 'Islam'] };
+  const capped = shelve(book), hand = shelve({ ...book, locked: '["tags"]' });
+  assert.deepEqual([capped.shelves.map(x => x.shelf), capped.over.map(x => x.shelf)], [['Comparative Religion', 'Judaism', 'Christianity'], ['Islam']]);
+  assert.deepEqual([hand.shelves.map(x => x.shelf), hand.over], [['Comparative Religion', 'Judaism', 'Christianity', 'Islam'], []]);
+  assert.equal(shelve({ kind: 'fiction', genres: ['Fantasy', 'Romance', 'Horror', 'Thriller'], tags: [], locked: ['genres'] }).shelves.length, 4);
 });

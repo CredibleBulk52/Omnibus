@@ -19,9 +19,9 @@ function growList(db, { suggested = [], min = MIN } = {}) {
   try { classKind = new Map(db.prepare('SELECT book_id, kind FROM book_class').all().map(r => [r.book_id, r.kind])); } catch { /* not classified yet */ }
   const series = new Map(db.prepare('SELECT book_id, series_id FROM book_series_entries WHERE main = 1').all().map(r => [r.book_id, r.series_id]));
   const placed = new Map();
-  for (const b of db.prepare('SELECT id, kind, genres, tags FROM books').all()) {
+  for (const b of db.prepare('SELECT id, kind, genres, tags, locked FROM books').all()) {
     const kind = b.kind === 'fiction' || b.kind === 'nonfiction' ? b.kind : classKind.get(b.id) || null;
-    placed.set(b.id, { kind, subjects: SH.shelve({ kind, genres: b.genres, tags: b.tags }).subjects, item: kind === 'fiction' && series.has(b.id) ? `series:${series.get(b.id)}` : b.id });
+    placed.set(b.id, { kind, subjects: SH.shelve({ kind, genres: b.genres, tags: b.tags, locked: b.locked }).subjects, item: kind === 'fiction' && series.has(b.id) ? `series:${series.get(b.id)}` : b.id });
   }
   // Books or series standing in each subject or genre, for a tag's share of it.
   const totals = new Map();

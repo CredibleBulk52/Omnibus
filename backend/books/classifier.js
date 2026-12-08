@@ -323,7 +323,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   function shelvedNow(it) {
     const b = book(it.bookIds[0]), c = classOf(it.bookIds[0]);
     const kind = b?.kind === 'fiction' || b?.kind === 'nonfiction' ? b.kind : c?.kind;
-    const placed = b ? SH.shelve({ kind, genres: b.genres, tags: b.tags }) : null;
+    const placed = b ? SH.shelve({ kind, genres: b.genres, tags: b.tags, locked: b.locked }) : null;
     if (!placed?.shelves.length) return null;
     const tags = parse(b.tags, []).filter(t => typeof t === 'string');
     if (kind === 'fiction') {
@@ -662,14 +662,16 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   // a book never classified but labelled from the scheme is shelved too (source 'tags').
   function viewOf(id) {
     const c = classOf(id), b = book(id);
-    const placed = b ? SH.shelve({ kind: b.kind || c?.kind, genres: b.genres, tags: b.tags }) : null;
+    const placed = b ? SH.shelve({ kind: b.kind || c?.kind, genres: b.genres, tags: b.tags, locked: b.locked }) : null;
     if (!c && !placed?.shelves.length) return null;
-    if (!c) return { kind: b.kind, shelves: placed.shelves, subjects: placed.subjects, regions: placed.regions, places: [], audience: b.audience || null, source: 'tags',
-      view: S.AUDIENCE_VIEWS[b.audience] || null };
+    // over: shelf names in its labels past the limit of three (not stood on); hand: its labels were changed by hand (no limit).
+    const hand = SH.byHand(b?.locked), over = placed?.over || [];
+    if (!c) return { kind: b.kind, shelves: placed.shelves, subjects: placed.subjects, regions: placed.regions, places: [], audience: b.audience || null, source: hand ? 'hand' : 'tags',
+      over, view: S.AUDIENCE_VIEWS[b.audience] || null };
     return { kind: c.kind, home: c.home, shelf: c.shelf, second: c.second, secondShelf: c.second_shelf, shelves: placed?.shelves.length ? placed.shelves : parse(c.shelves, []),
       subjects: placed?.shelves.length ? placed.subjects : parse(c.subjects, []), classified: parse(c.shelves, []),
       regions: placed?.shelves.length ? placed.regions : parse(c.regions, []), places: [c.main_place, c.second_place].filter(Boolean),
-      audience: c.audience, period: c.period, form: c.form, source: c.source, confidence: c.confidence, view: S.AUDIENCE_VIEWS[c.audience] || null };
+      audience: c.audience, period: c.period, form: c.form, source: hand ? 'hand' : c.source, confidence: c.confidence, over, view: S.AUDIENCE_VIEWS[c.audience] || null };
   }
   function undoRun(runId) {
     const run = db.prepare('SELECT * FROM book_class_runs WHERE id = ?').get(runId);
@@ -925,7 +927,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return { id: r.id, item: r.item, bookId: ids[0], bookIds: ids, title: titleOf(r.item, ids), books: ids.length, model: r.model ? modelName(r.model) : null, error: r.error,
       // Where the book stands now (2026-12-08, the Catalog after tagging v2): its shelves by code and its additional tags.
       now: { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), home: null,
-        shelves: SH.shelve({ kind: b.kind || classOf(ids[0])?.kind, genres: b.genres, tags: b.tags }).shelves, extra: b.id ? ET.termsOf(db, b.id).map(t => t.term) : [] },
+        shelves: SH.shelve({ kind: b.kind || classOf(ids[0])?.kind, genres: b.genres, tags: b.tags, locked: b.locked }).shelves, extra: b.id ? ET.termsOf(db, b.id).map(t => t.term) : [] },
       answer: parse(r.answer, null), proposal: parse(r.proposal, null), cost: r.cost };
   };
 
@@ -963,12 +965,12 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const answerOf = new Map();
     for (const a of db.prepare('SELECT book_ids, answer, confidence FROM book_classify_answers WHERE run_id = ?').all(runId)) for (const id of parse(a.book_ids, [])) answerOf.set(id, a);
     const rows = [];
-    for (const u of db.prepare('SELECT u.book_id, u.book_before, b.title, b.kind, b.genres, b.tags FROM book_class_undo u JOIN books b ON b.id = u.book_id WHERE u.run_id = ? ORDER BY b.sort_title').all(runId)) {
+    for (const u of db.prepare('SELECT u.book_id, u.book_before, b.title, b.kind, b.genres, b.tags, b.locked FROM book_class_undo u JOIN books b ON b.id = u.book_id WHERE u.run_id = ? ORDER BY b.sort_title').all(runId)) {
       if (reviewed.has(u.book_id)) continue;
       const was = parse(u.book_before, null);
       if (!was) continue;
       const kindNow = u.kind || classOf(u.book_id)?.kind;
-      const before = SH.shelve({ kind: was.kind || kindNow, genres: was.genres, tags: was.tags }).shelves, now = SH.shelve({ kind: kindNow, genres: u.genres, tags: u.tags }).shelves;
+      const before = SH.shelve({ kind: was.kind || kindNow, genres: was.genres, tags: was.tags }).shelves, now = SH.shelve({ kind: kindNow, genres: u.genres, tags: u.tags, locked: u.locked }).shelves;
       if (SH.sameShelves(before, now)) continue;
       const a = answerOf.get(u.book_id), c = classOf(u.book_id);
       const kb = new Set(before.map(x => `${x.subject}|${x.shelf || ''}`)), kn = new Set(now.map(x => `${x.subject}|${x.shelf || ''}`));
@@ -1042,8 +1044,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const sub = new Map(S.SUBJECTS.map(x => [x[0], { name: x[0], note: x[1], books: 0, parts: new Map([...(x[2].length ? ['General'] : []), ...x[2]].map(n => [n, 0])) }]));
     const regions = new Map(S.places().regions.map(r => [r, 0])), countries = new Map();
     const countryNames = new Set(S.places().countries.map(c => c.name));
-    for (const b of db.prepare('SELECT id, kind, genres, tags FROM books').all()) {
-      const kind = kindOfRow(b), placed = SH.shelve({ kind, genres: b.genres, tags: b.tags });
+    for (const b of db.prepare('SELECT id, kind, genres, tags, locked FROM books').all()) {
+      const kind = kindOfRow(b), placed = SH.shelve({ kind, genres: b.genres, tags: b.tags, locked: b.locked });
       if (!placed.shelves.length) continue;
       const tags = parse(b.tags, []);
       if (kind === 'fiction') {
@@ -1074,8 +1076,8 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
   // The books on one genre or subject (part: one of its shelves or sub-genres), with all their shelves.
   function booksOn(name, part = null) {
     const out = [];
-    for (const b of db.prepare('SELECT id, title, kind, genres, tags FROM books ORDER BY sort_title').all()) {
-      const kind = kindOfRow(b), placed = SH.shelve({ kind, genres: b.genres, tags: b.tags });
+    for (const b of db.prepare('SELECT id, title, kind, genres, tags, locked FROM books ORDER BY sort_title').all()) {
+      const kind = kindOfRow(b), placed = SH.shelve({ kind, genres: b.genres, tags: b.tags, locked: b.locked });
       if (!placed.subjects.includes(name)) continue;
       const tags = parse(b.tags, []);
       if (part && (kind === 'fiction' ? !tags.includes(part) : !placed.shelves.some(x => x.subject === name && (x.shelf || 'General') === part))) continue;

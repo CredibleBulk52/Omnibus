@@ -25,7 +25,7 @@ function createDryRuns({ db, classifier: K, logDir = null, logger = null, versio
       id TEXT PRIMARY KEY, set_id TEXT, name TEXT NOT NULL, book_ids TEXT NOT NULL, model TEXT, version INTEGER,
       started_at TEXT, finished_at TEXT, items INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
       report TEXT, file TEXT, stopped INTEGER NOT NULL DEFAULT 0);`);
-  const bookRow = id => db.prepare('SELECT id, title, kind, genres, tags FROM books WHERE id = ?').get(id);
+  const bookRow = id => db.prepare('SELECT id, title, kind, genres, tags, locked FROM books WHERE id = ?').get(id);
   const known = ids => [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter(id => bookRow(id));
   let job = null;
 
@@ -60,7 +60,7 @@ function createDryRuns({ db, classifier: K, logDir = null, logger = null, versio
   // A book's labels now: its kind, genres and tags, the shelves they give, its places and additional tags.
   function now(id) {
     const b = bookRow(id), c = K.classOf(id);
-    const placed = SH.shelve({ kind: b.kind, genres: b.genres, tags: b.tags });
+    const placed = SH.shelve({ kind: b.kind, genres: b.genres, tags: b.tags, locked: b.locked });
     return { kind: b.kind, genres: parse(b.genres, []), tags: parse(b.tags, []), shelves: placed.shelves, regions: placed.regions,
       places: c ? [c.main_place, c.second_place].filter(Boolean) : [], extra: ET.termsOf(db, id).map(t => t.term) };
   }

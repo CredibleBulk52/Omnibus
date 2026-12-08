@@ -8,7 +8,7 @@
 //                else each period tagged. A subject with shelves but none tagged stands on its General shelf; a
 //                subject without shelves is one shelf. A shelf counts only under a subject the book has.
 //   regions      non-fiction only: each region tagged, and a tagged country's region (Regional Studies)
-// At most 3 shelves, in the order of the labels.
+// At most 3 shelves, in the order of the labels; no limit for a book changed by hand (byHand).
 const S = require('./scheme');
 
 const MAX_SHELVES = 3;
@@ -17,14 +17,20 @@ const list = v => {
   try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x.filter(y => typeof y === 'string') : []; } catch { return []; }
 };
 
-// book: { kind, genres, tags } (arrays or JSON text) → { subjects, shelves: [{ subject, shelf }], periods, regions }
+// A book whose genres or tags an admin changed by hand stands on every shelf its labels name, with no limit (user,
+// 2026-12-08: "No limit by hand"; The Abrahamic Religions on Comparative Religion, Judaism, Christianity and Islam).
+const byHand = locked => list(locked).some(f => f === 'genres' || f === 'tags');
+
+// book: { kind, genres, tags, locked } (arrays or JSON text) → { subjects, shelves: [{ subject, shelf }], periods,
+// regions, over: the shelves its labels name past the limit (not stood on) }
 function shelve(book) {
-  const none = { subjects: [], shelves: [], periods: [], regions: [] };
+  const none = { subjects: [], shelves: [], periods: [], regions: [], over: [] };
   if (!book || (book.kind !== 'fiction' && book.kind !== 'nonfiction')) return none;
-  const genres = list(book.genres), tags = list(book.tags);
+  const genres = list(book.genres), tags = list(book.tags), cap = byHand(book.locked) ? Infinity : MAX_SHELVES;
   if (book.kind === 'fiction') {
-    const names = [...new Set(genres.map(g => S.fiction(g)?.[0]).filter(Boolean))].slice(0, MAX_SHELVES);
-    return { subjects: names, shelves: names.map(subject => ({ subject, shelf: null })), periods: [...new Set(tags.map(t => S.named(S.PERIODS, t)).filter(Boolean))], regions: [] };
+    const all = [...new Set(genres.map(g => S.fiction(g)?.[0]).filter(Boolean))], names = all.slice(0, cap);
+    return { subjects: names, shelves: names.map(subject => ({ subject, shelf: null })), periods: [...new Set(tags.map(t => S.named(S.PERIODS, t)).filter(Boolean))], regions: [],
+      over: all.slice(names.length).map(subject => ({ subject, shelf: null })) };
   }
   const subjects = [...new Set(genres.map(g => S.subject(g)?.[0]).filter(Boolean))];
   const shelves = [];
@@ -41,12 +47,12 @@ function shelve(book) {
     if (!named.length) shelves.push({ subject: name, shelf: null });
     for (const shelf of named) shelves.push({ subject: name, shelf });
   }
-  const kept = shelves.slice(0, MAX_SHELVES);
+  const kept = shelves.slice(0, cap);
   const regions = [];
   for (const t of tags) { const r = S.regionOf(t); if (r && !regions.includes(r)) regions.push(r); }
-  return { subjects: [...new Set(kept.map(s => s.subject))], shelves: kept, periods, regions };
+  return { subjects: [...new Set(kept.map(s => s.subject))], shelves: kept, periods, regions, over: shelves.slice(kept.length) };
 }
 
 const sameShelves = (a, b) => a.length === b.length && a.every(x => b.some(y => y.subject === x.subject && (y.shelf || null) === (x.shelf || null)));
 
-module.exports = { shelve, sameShelves, MAX_SHELVES };
+module.exports = { shelve, sameShelves, byHand, MAX_SHELVES };
