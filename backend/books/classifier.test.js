@@ -607,3 +607,36 @@ test('the shelves now go with the question, to be kept unless wrong (2026-12-08)
   assert.doesNotMatch(asked[2], /Shelved now/);
   assert.match(systems[0][1].text, /When the book's shelves now are given, keep them/);
 });
+
+test('the retag (2026-12-08, tagging v2 step 5): every book asked again with its shelves now; shelf changes applied with Undo; a stopped retag continues', async () => {
+  G.setTaxonomy(null);
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO books (id, title, sort_title, kind, genres, tags, locked, description) VALUES
+      ('ge', 'Genesis', 'genesis', 'nonfiction', '["Science, Technology and Nature","Philosophy and Religion"]', '["Technology & Computing","Ethics"]', NULL, 'A statesman and two technologists on how artificial intelligence will change knowledge, power, war and what it means to be human.'),
+      ('ak', 'America''s Kingdom', 'americas kingdom', 'nonfiction', '["History"]', '["20th century"]', NULL, 'The story of the American oil company Aramco in Saudi Arabia, its camps, its myths and its place in American foreign policy.'),
+      ('hl', 'Hand Locked', 'hand locked', 'nonfiction', '["History"]', '["Surveys"]', '["tags"]', 'x');`);
+  const asked = [];
+  const reply = '{"kind":"nonfiction","subject":"Science, Technology and Nature","shelves":[{"subject":"Science, Technology and Nature","shelf":"Technology & Computing"},{"subject":"Politics and Social Sciences","shelf":"International Relations"}],' +
+    '"extraTags":[{"term":"Artificial Intelligence","weight":3}],"confidence":"likely","reason":"x","propose":[]}';
+  const K = C.createClassifier({ db, ai: { complete: async ({ prompt }) => { asked.push(prompt); return { text: reply, model: 'stub' }; } }, aiReady: () => true, callCost: () => 0.008 });
+  // Already classified books are asked too; a book changed by hand is not.
+  assert.deepEqual(K.retagItems().left.map(it => it.item), ['ak', 'ge']);
+  assert.deepEqual([K.retagStatus().items, K.retagStatus().left, K.retagStatus().since], [2, 2, null]);
+  K.runRetag(); for (let i = 0; i < 100 && K.job().running; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(K.job().kind, 'retag');
+  assert.equal(asked.length, 2);
+  assert.match(asked[1], /Shelved now \(non-fiction\): Science, Technology and Nature › Technology & Computing; Philosophy and Religion › Ethics\./);
+  assert.deepEqual(K.viewOf('ge').shelves.map(x => x.shelf), ['Technology & Computing', 'International Relations'], 'the shelf change is applied');
+  assert.deepEqual(require('./extraTags').termsOf(db, 'ge').map(t => t.term), ['Artificial Intelligence']);
+  // Finished: nothing left; the next click begins again.
+  assert.equal(K.retagStatus().left, 0);
+  // Undo puts the shelves back.
+  const runId = K.job().runId;
+  K.undoRun(runId);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT tags FROM books WHERE id = 'ge'").get().tags), ['Technology & Computing', 'Ethics']);
+  // A stopped retag continues with the items not answered since it began.
+  db.prepare("UPDATE settings SET value = datetime('now', '-1 hour') WHERE key = 'books_retag_since'").run();
+  db.prepare("UPDATE book_classify_answers SET created_at = datetime('now', '-2 hours') WHERE item = 'ge'").run();
+  assert.deepEqual(K.retagItems().left.map(it => it.item), ['ge']);
+});

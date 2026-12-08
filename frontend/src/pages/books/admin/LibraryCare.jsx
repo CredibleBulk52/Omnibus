@@ -1127,7 +1127,7 @@ function AnswerRows({ rows, onApply, onSkip, busy }) {
     })}</tbody>
   </table>;
 }
-const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books', again: 'Classified again' };
+const RUN_NAME = { backlog: 'The library', review: 'From review', import: 'New books', again: 'Classified again', retag: 'Retag' };
 const RUN_STATUS = { applied: 'Applied', review: 'Waiting for you', kept: 'Not applied: its labels were changed by hand', undone: 'Undone', dismissed: 'Skipped', superseded: 'Replaced by a newer answer' };
 // A run's answers beside the books' labels before it (2026-12-07, tagging v2 step 4: checking the trial).
 function RunAnswers({ runId }) {
@@ -1488,9 +1488,38 @@ function TermRow({ t, scheme, disabled, ready, act }) {
 // New books are classified once each after a scan (the switch); the rest of the library on a click; By home to check it;
 // the answers that wait for an admin; the terms the classifier suggested (an admin adds or dismisses them, 2026-12-05); runs with Undo; and the
 // lists themselves, read-only. (The 30-book trial that chose Sonnet was retired here.)
+// The retag (tagging v2 step 5, 2026-12-08): every book asked again with the shelves it has, on a click and a confirm;
+// a stopped retag continues; once done, it can begin again.
+function RetagLine({ retag, model, disabled, confirm, setConfirm, start }) {
+  const begun = !!retag.since, left = begun ? retag.left : retag.items, fresh = begun && retag.left === 0;
+  const label = fresh ? 'Retag again' : begun && retag.left < retag.items ? `Continue the retag (${retag.left} left)` : 'Retag the library';
+  return (
+    <div className="bka-retag">
+      <h3 className="bka-sub">Retag the library</h3>
+      <p className="bka-hint">
+        Asks the classifier again about {plural(retag.items, 'book or series', 'books or series')} ({plural(retag.books, 'book')}; not the ones changed by
+        hand or placed by an admin), telling it the shelves each has now. Every book gets fresh additional tags; shelves change only where
+        the classifier finds them wrong. Unsure answers wait for you. The whole run can be undone from Recent runs.
+        {fresh ? ' The last retag is finished.' : ''}
+      </p>
+      {confirm ? (
+        <div className="bka-actions">
+          <span>Ask about {plural(fresh ? retag.items : left, 'book or series', 'books or series')}{model ? ` with ${model}` : ''}: {estimate(fresh ? retag.items : left, retag.estimate / Math.max(1, left || retag.items))}?</span>
+          <button type="button" className="bks-btn bks-btn-primary" disabled={disabled} onClick={() => { setConfirm(false); start(fresh); }}>Start</button>
+          <button type="button" className="bks-btn" onClick={() => setConfirm(false)}>Cancel</button>
+        </div>
+      ) : (
+        <div className="bka-actions">
+          <button type="button" className="bks-btn" disabled={disabled} onClick={() => setConfirm(true)}>{label}</button>
+        </div>
+      )}
+    </div>
+  );
+}
 export function CatalogPanel() {
   const [d, error, load, setError] = usePolled('/api/admin/bookshelf/classify', useCallback(x => x?.job?.running, []));
   const [busy, setBusy] = useState(false), [home, setHome] = useState(null), [confirmUndo, setConfirmUndo] = useState(null), [shown, setShown] = useState(null);
+  const [confirmRetag, setConfirmRetag] = useState(false);
   const act = async fn => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); load(); };
   if (!d) return error ? <p className="bka-error">{error}</p> : <BkLoading />;
   const running = d.job?.running, s = d.summary;
@@ -1568,6 +1597,8 @@ export function CatalogPanel() {
           </button>
         )}
       </div>
+      {d.retag && d.retag.items > 0 && <RetagLine retag={d.retag} model={d.model} disabled={busy || running || !d.ready}
+        confirm={confirmRetag} setConfirm={setConfirmRetag} start={fresh => act(() => post('/api/admin/bookshelf/classify/retag', { fresh }))} />}
       {job && (
         <p className="bka-job" role="status">
           {running ? `Classifying… ${job.done} of ${job.total}${job.current ? ` · ${job.current}` : ''}` : 'Last run'}: applied{' '}

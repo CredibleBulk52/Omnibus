@@ -777,6 +777,33 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     return itemsFor(ids);
   }
   const runBacklog = ({ userId = null } = {}) => { const items = backlogItems(); return startJob(items, { kind: 'backlog', userId, label: `Book classifier: ${items.length} books and series` }); };
+  // ── The retag (tagging v2 step 5, 2026-12-08): the whole library asked again on an admin's click ──
+  // Every book not changed by hand and not placed by an admin; a series once. Answers apply as in any run (sure and
+  // likely; the rest wait for review), shelf changes too (user: "Apply all, with Undo"); the question carries each
+  // book's shelves now, to keep unless wrong. A stopped retag continues: items answered since it began are not asked again.
+  const RETAG = 'books_retag_since';
+  const retagSince = () => { try { return db.prepare('SELECT value FROM settings WHERE key = ?').get(RETAG)?.value || null; } catch { return null; } };
+  function retagItems(since = retagSince()) {
+    const ids = db.prepare('SELECT id FROM books ORDER BY sort_title').all().map(r => r.id).filter(id => !handLocked(id) && classOf(id)?.source !== 'admin');
+    const items = itemsFor(ids);
+    if (!since) return { all: items, left: items };
+    const answered = new Set(db.prepare('SELECT DISTINCT item FROM book_classify_answers WHERE created_at >= ? AND error IS NULL AND answer IS NOT NULL').all(since).map(r => r.item));
+    return { all: items, left: items.filter(it => !answered.has(it.item)) };
+  }
+  function retagStatus() {
+    const since = retagSince(), { all, left } = retagItems(since), per = perItem();
+    return { since, items: all.length, books: all.reduce((n, it) => n + it.bookIds.length, 0), left: left.length, estimate: (since && left.length ? left.length : all.length) * per };
+  }
+  // fresh: begin again (after a finished retag); otherwise continue the one begun.
+  function runRetag({ userId = null, fresh = false } = {}) {
+    let since = retagSince();
+    if (fresh || !since || !retagItems(since).left.length) {
+      since = db.prepare("SELECT datetime('now') AS t").get().t;
+      try { db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(RETAG, since); } catch { /* no settings table (tests) */ }
+    }
+    const { left } = retagItems(since);
+    return startJob(left, { kind: 'retag', again: true, userId, label: `Book classifier: retag the library (${left.length} books and series)` });
+  }
   // ── Classify again (2026-12-02), on an admin's click: one book from its page (its series with it), or the books that
   // suggested a term. The AI is asked afresh; the answer is applied or waits for review as in any run, and Undo covers it.
   // From the book page an admin's earlier choice gives way to the new answer (the admin asked); a term's books keep it.
@@ -1036,6 +1063,9 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     runAnswers,
     askItem,
     proposalFor,
+    retagItems,
+    retagStatus,
+    runRetag,
     holdWhile: fn => { busyElsewhere = fn; },
     schemeFor,
     cutoverOnce,
@@ -1062,6 +1092,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
     const backlog = C.backlogItems(), per = C.perItem();
     return { ready: C.ready(), model: C.model(),
       backlog: { items: backlog.length, books: backlog.reduce((n, it) => n + it.bookIds.length, 0), estimate: backlog.length * per },
+      retag: C.retagStatus(),
       job: C.job(), review: C.reviewList(), runs: C.runs(), summary: C.summary(), terms: C.suggestedTerms(), added: C.added(), scheme: C.schemeFor(),
       // The post-processor's switch (cutover step 3): new books classified once each after a scan.
       auto: (() => { try { return db.prepare("SELECT value FROM settings WHERE key = 'books_auto_classify'").get()?.value !== '0'; } catch { return true; } })() };
@@ -1069,6 +1100,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.get('/api/admin/bookshelf/classify/home', requireAdmin, send(req => ({ books: C.booksUnder(String(req.query.home || '')) })));
   app.get('/api/admin/bookshelf/classify/shelving', requireAdmin, send(() => C.shelvingCheck()));
   app.post('/api/admin/bookshelf/classify/backlog', requireAdmin, send(req => ({ job: C.runBacklog({ userId: user(req) }) })));
+  app.post('/api/admin/bookshelf/classify/retag', requireAdmin, send(req => ({ job: C.runRetag({ userId: user(req), fresh: !!req.body?.fresh }) })));
   app.post('/api/admin/bookshelf/classify/stop', requireAdmin, send(() => ({ job: C.stop() })));
   app.post('/api/admin/bookshelf/classify/review/:id/apply', requireAdmin, send(req => C.applyReview(Number(req.params.id), user(req))));
   app.post('/api/admin/bookshelf/classify/review/:id/dismiss', requireAdmin, send(req => C.dismissReview(Number(req.params.id))));
