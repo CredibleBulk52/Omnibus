@@ -132,3 +132,16 @@ test('broader tags: Imperial Rome and Roman Republic under Ancient Rome; each ke
   ET.ungroup(db, 'Roman Republic');
   assert.deepEqual(ET.childrenOf(db, 'Ancient Rome'), ['Imperial Rome']);
 });
+
+test('books not classified are named with why; a book changed by hand can be handed back to the classifier', async () => {
+  const db = library();
+  const reply = '{"kind":"nonfiction","subject":"History","shelves":[{"subject":"History","shelf":"20th century"}],"extraTags":[],"confidence":"sure","reason":"x"}';
+  const K = C.createClassifier({ db, ai: { complete: async () => ({ text: reply, model: 'stub' }) }, aiReady: () => true, callCost: () => 0 });
+  const nc = K.summary().notClassified;
+  assert.deepEqual(nc.find(b => b.id === 'n6'), { id: 'n6', title: 'Hand Made', why: 'hand' });
+  assert.equal(nc.find(b => b.id === 'n1').why, 'new');
+  const r = await K.handBack('n6', { again: true });
+  assert.equal(r.applied, 1);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT locked FROM books WHERE id = 'n6'").get().locked), []);
+  assert.equal(K.summary().notClassified.find(b => b.id === 'n6'), undefined);
+});

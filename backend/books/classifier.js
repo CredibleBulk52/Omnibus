@@ -821,6 +821,17 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     const out = { applied: job.applied, review: job.review, failed: job.failed, error: job.errors[0] || null, cost: job.cost, books: it.bookIds.length };
     return { ...out, shelving: viewOf(bookId) };
   }
+  // Hand a book back to the classifier (2026-12-08, user: books changed by hand could not be cleared): its genres and tags
+  // are no longer locked, so later runs may change them; again: ask the classifier about it now (its shelves today go
+  // with the question). Its labels stay as they are until then.
+  async function handBack(bookId, { again = false, userId = null } = {}) {
+    const b = db.prepare('SELECT locked FROM books WHERE id = ?').get(String(bookId));
+    if (!b) throw Object.assign(new Error('Book not found'), { status: 404 });
+    const left = parse(b.locked, []).filter(f => f !== 'genres' && f !== 'tags');
+    db.prepare("UPDATE books SET locked = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(left), String(bookId));
+    if (!again) return { shelving: viewOf(bookId) };
+    return classifyBookAgain(String(bookId), { userId });
+  }
   // The terms an item's latest answer suggested.
   const proposedBy = item =>
     (
@@ -1063,7 +1074,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     }
     const out = m => [...m.values()].map(e => ({ name: e.name, note: e.note, books: e.books, parts: [...e.parts].map(([name, books]) => ({ name, books })) }));
     return { fiction: out(fic), subjects: out(sub), regions: [...regions].map(([name, books]) => ({ name, books })),
-      countries: [...countries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, books]) => ({ name, books })), countryCount: countryNames.size };
+      countries: [...countries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, books]) => ({ name, books, region: S.regionOf(name) || null })), countryCount: countryNames.size };
   }
   function summary() {
     const total = db.prepare('SELECT COUNT(*) AS n FROM books').get().n;
@@ -1071,7 +1082,11 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
       youngAdult: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'young adult'").get().n, children: db.prepare("SELECT COUNT(*) AS n FROM book_class WHERE audience = 'children'").get().n };
     const locked = db.prepare('SELECT id FROM books').all().filter(b => handLocked(b.id)).length;
     // Only books still in the library (2026-12-08: the screen said "439 books of 438").
-    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class c JOIN books b ON b.id = c.book_id').get().n, locked, views, standing: standing() };
+    // The books not classified, each with why (2026-12-08, user: "one book not classified but i can't tell which").
+    const waiting = new Set(db.prepare("SELECT book_ids FROM book_classify_answers WHERE status = 'review'").all().flatMap(r => parse(r.book_ids, [])));
+    const notClassified = db.prepare('SELECT b.id, b.title FROM books b LEFT JOIN book_class c ON c.book_id = b.id WHERE c.book_id IS NULL ORDER BY b.sort_title LIMIT 200').all()
+      .map(b => ({ id: b.id, title: b.title, why: handLocked(b.id) ? 'hand' : waiting.has(b.id) ? 'waiting' : 'new' }));
+    return { total, classified: db.prepare('SELECT COUNT(*) AS n FROM book_class c JOIN books b ON b.id = c.book_id').get().n, locked, views, standing: standing(), notClassified };
   }
   // The books on one genre or subject (part: one of its shelves or sub-genres), with all their shelves.
   function booksOn(name, part = null) {
@@ -1234,6 +1249,7 @@ function createClassifier({ db, ai = null, aiReady = () => false, callCost = () 
     keepMoves,
     putBack,
     labelWith,
+    handBack,
     holdWhile: fn => { busyElsewhere = fn; },
     schemeFor,
     cutoverOnce,
@@ -1300,6 +1316,7 @@ function registerClassifierRoutes({ app, db, requireAdmin, logger = null, ...dep
   app.post('/api/admin/bookshelf/classify/runs/:id/undo', requireAdmin, send(req => C.undoRun(String(req.params.id))));
   app.get('/api/admin/bookshelf/classify/runs/:id/answers', requireAdmin, send(req => ({ answers: C.runAnswers(String(req.params.id)) })));
   // Classify again: one book from its page (waits for the answer), or the books that suggested a term (in the background).
+  app.post('/api/admin/bookshelf/books/:id/hand-back', requireAdmin, send(req => C.handBack(String(req.params.id), { again: !!req.body?.again, userId: user(req) })));
   app.post('/api/admin/bookshelf/books/:id/classify-again', requireAdmin, send(req => C.classifyBookAgain(String(req.params.id), { userId: user(req) })));
   app.post(
     '/api/admin/bookshelf/classify/again',

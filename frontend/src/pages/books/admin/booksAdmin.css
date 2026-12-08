@@ -422,10 +422,14 @@
 }
 /* The Catalog's tables (2026-12-08): long lists in a scroll window, the header row kept in view, numbers right-aligned,
    the actions of a row together. */
-.bka-table-scroll { max-height: 28rem; overflow: auto; margin-top: 10px; border: 1px solid var(--bk-line); border-radius: 10px; padding: 0 12px; }
+/* A darker window behind every table and empty list (2026-12-08, user: easier to see). */
+.bka-classifier, .bka-modal { --bka-window: #121417; }
+.bka-table-scroll { max-height: 28rem; overflow: auto; margin-top: 10px; border: 1px solid var(--bk-line); border-radius: 10px; padding: 0 12px; background: var(--bka-window, #121417); }
+.bka-window { margin-top: 8px; border: 1px solid var(--bk-line); border-radius: 10px; padding: 10px 14px; background: var(--bka-window, #121417); }
+.bka-empty { color: var(--bk-soft); font-size: 14px; }
 .bka-table-scroll.is-tall { max-height: 40rem; }
 .bka-table-scroll > .bka-cls-table { margin-top: 0; }
-.bka-table-scroll .bka-cls-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bk-panel, #1b1e22); padding-top: 10px; box-shadow: 0 1px 0 var(--bk-line); }
+.bka-table-scroll .bka-cls-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bka-window, #121417); padding-top: 10px; box-shadow: 0 1px 0 var(--bk-line); }
 .bka-cls-table .is-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bka-cls-table td.bka-cell-actions { white-space: nowrap; text-align: right; width: 1%; }
 .bka-cell-actions > * + * { margin-left: 6px; }
@@ -522,3 +526,19 @@
 .bka-cell-actions .bka-grow-group { margin: 0; justify-content: flex-end; }
 .bka-grow-child { display: inline-flex; align-items: baseline; gap: 4px; margin: 0 12px 4px 0; white-space: nowrap; }
 .bka-grow-child small { color: var(--bk-muted); }
+/* Where books stand as tables (2026-12-08): a genre's sub-genres or a subject's shelves as small buttons. */
+.bka-standing tr.is-empty th, .bka-standing tr.is-empty td { color: var(--bk-muted); opacity: .6; }
+.bka-standing .bks-linkbtn { font-weight: 600; color: var(--bk-text); text-align: left; }
+.bka-standing .bks-linkbtn:disabled { color: inherit; font-weight: 400; cursor: default; text-decoration: none; }
+.bka-part { display: inline-flex; align-items: baseline; gap: 4px; margin: 0 6px 4px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--bk-line-strong); background: transparent; color: var(--bk-soft); font: inherit; font-size: 12.5px; cursor: pointer; }
+.bka-part small { color: var(--bk-accent); font-weight: 600; }
+.bka-part.is-on { background: var(--bk-accent); border-color: var(--bk-accent); color: var(--bk-on-accent); }
+.bka-part.is-on small { color: inherit; }
+.bka-part-empty { color: var(--bk-muted); font-size: 12px; }
+/* The dry runs' window over the page. */
+.bka-modal-back { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.6); }
+.bka-modal { width: min(1100px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--bk-line-strong); background: var(--bk-panel, #1b1e22); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.bka-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--bk-line); }
+.bka-modal-head .bka-sub { margin: 0; }
+.bka-modal-body { overflow: auto; padding: 12px 16px 16px; }
+@media (max-width: 640px) { .bka-modal-back { padding: 0; } .bka-modal { max-height: 100vh; height: 100%; border-radius: 0; } }
