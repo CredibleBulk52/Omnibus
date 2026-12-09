@@ -11,15 +11,47 @@
 .bkr-bottom { border-top: 1px solid color-mix(in srgb, var(--bkr-fg) 12%, transparent); }
 .bkr:not(.is-chrome) .bkr-top { opacity: 0; transform: translateY(-100%); pointer-events: none; }
 .bkr:not(.is-chrome) .bkr-bottom { opacity: 0; transform: translateY(100%); pointer-events: none; }
-.bkr-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.bkr-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; }
+.bkr-title strong { font-size: 15px; max-width: 100%; }
+.bkr-title span { max-width: 100%; }
 .bkr-title strong, .bkr-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bkr-title span { color: var(--bkr-soft); font-size: 12px; }
-.bkr-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .bkr-icon { min-width: 36px; height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 18px; line-height: 1; }
 .bkr-icon:hover:not(:disabled), .bkr-icon:focus-visible { background: color-mix(in srgb, var(--bkr-fg) 10%, transparent); }
 .bkr-icon:disabled { opacity: .35; cursor: default; }
 .bkr-icon.is-on { color: var(--bkr-link); }
 .bkr-aa { font-family: Georgia, serif; font-size: 16px; }
+
+/* The bars, after the comic reader (2026-12-08): labelled buttons on a raised face; the reading tools in the bottom bar. */
+.bkr-top { gap: 12px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); min-height: 56px; }
+.bkr-bottom { flex-direction: column; align-items: stretch; gap: 8px; padding: 8px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.bkr-bar-btn, .bkr-act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 12px; flex: none; white-space: nowrap;
+  border-radius: 8px; border: 1px solid color-mix(in srgb, var(--bkr-fg) 16%, transparent); background: color-mix(in srgb, var(--bkr-bg) 88%, var(--bkr-fg));
+  font-weight: 600; font-size: 14px; cursor: pointer; }
+.bkr-bar-btn { min-width: 40px; }
+.bkr-bar-btn:hover:not(:disabled), .bkr-act:hover:not(:disabled), .bkr-bar-btn:focus-visible, .bkr-act:focus-visible { border-color: var(--bkr-link); }
+.bkr-bar-btn:disabled, .bkr-act:disabled { opacity: .4; cursor: default; }
+.bkr-bar-btn.is-on { color: var(--bkr-link); }
+.bkr-bar-btn.is-open, .bkr-act.is-open { border-color: var(--bkr-link); color: var(--bkr-link); }
+.bkr-progress { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+.bkr-actions { display: flex; gap: 8px; justify-content: center; }
+.bkr-act { flex: 1 1 0; min-width: 0; max-width: 220px; }
+.bkr-act-icon { font-size: 17px; line-height: 1; flex: none; }
+.bkr-act-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bkr-act-ask { color: #E0B46A; border-color: color-mix(in srgb, #E0B46A 50%, transparent); padding-left: 6px; }
+.bkr-act-ask .bks-as-face { width: 28px; height: 28px; flex: none; background: linear-gradient(110deg, #263c2c 4%, #304632 45%, #1a2b20); }
+.bkr-act-ask .bks-as-mono { font: 600 12px/1 Georgia, serif; color: #F2CD8E; }
+.bkr-light .bkr-act-ask, .bkr-sepia .bkr-act-ask { color: #8a5a14; }
+.bkr-narrow-word, .bkr-narrow { display: none; }
+.bkr-more { position: relative; display: flex; flex: 1 1 0; min-width: 0; max-width: 220px; }
+.bkr-more > .bkr-act { flex: 1; max-width: none; }
+.bkr-more-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 8; display: flex; flex-direction: column; min-width: 230px; padding: 6px;
+  border-radius: 12px; background: color-mix(in srgb, var(--bkr-bg) 88%, var(--bkr-fg)); border: 1px solid color-mix(in srgb, var(--bkr-fg) 14%, transparent);
+  box-shadow: 0 12px 36px rgba(0,0,0,.35); }
+.bkr-more-menu .bkr-row { white-space: nowrap; padding: 9px 10px; }
+.bkr-more-menu .bkr-row:disabled { opacity: .5; cursor: default; }
+.bkr-more-menu .bkr-narrow { display: none; }
+.bkr.is-chrome .bkr-toast, .bkr.is-chrome .bkr-pop { bottom: 124px; }
 .bkr-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bkr-fg) 25%, transparent); background: transparent; cursor: pointer; white-space: nowrap; }
 .bkr-btn:hover, .bkr-btn:focus-visible { border-color: var(--bkr-link); }
 .bkr-btn.is-on { background: var(--bkr-link); border-color: var(--bkr-link); color: var(--bkr-bg); }
@@ -41,7 +73,7 @@
 .bkr-turn:hover { opacity: 1; background: color-mix(in srgb, var(--bkr-fg) 8%, transparent); }
 @media (hover: none) { .bkr-turn { display: none; } }
 
-.bkr-chapter { flex: 0 1 30%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bkr-soft); font-size: 12px; }
+.bkr-chapter { flex: 0 1 28%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bkr-soft); font-size: 12px; }
 .bkr-pct { flex: none; color: var(--bkr-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .bkr-offline { flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bkr-soft); color: var(--bkr-soft); }
 
@@ -67,7 +99,7 @@
 .bkr-def { margin-top: 8px; } .bkr-def em { color: var(--bkr-soft); } .bkr-def ol { margin: 4px 0 0; padding-left: 20px; line-height: 1.5; }
 .bkr-source { display: inline-block; margin-top: 10px; font-size: 12px; }
 
-.bkr-panel { position: fixed; z-index: 7; top: 48px; right: 0; bottom: 0; width: min(380px, 100vw); display: flex; flex-direction: column; box-sizing: border-box;
+.bkr-panel { position: fixed; z-index: 7; top: 56px; right: 0; bottom: 0; width: min(380px, 100vw); display: flex; flex-direction: column; box-sizing: border-box;
   background: color-mix(in srgb, var(--bkr-bg) 94%, var(--bkr-fg)); border-left: 1px solid color-mix(in srgb, var(--bkr-fg) 12%, transparent);
   box-shadow: -12px 0 40px rgba(0,0,0,.25); padding: 10px 14px 14px; overflow: hidden; }
 .bkr-panel > :not(.bkr-panel-head) { overflow: auto; min-height: 0; flex: 1; }
@@ -98,11 +130,21 @@
 .bkr-field input[type=range] { accent-color: var(--bkr-link); }
 
 @media (max-width: 560px) {
-  .bkr-top { gap: 4px; padding: 6px 6px; }
-  /* Phones: full screen and Save for offline are in Reading settings (Aa), so the title keeps room (2026-12-05). */
-  .bkr-wide { display: none; }
-  .bkr-icon { min-width: 32px; padding: 0 5px; font-size: 17px; }
-  .bkr-chapter { display: none; }
+  .bkr-top { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .bkr-word { display: none; }
+  .bkr-bar-btn { padding: 0 10px; }
+  /* Phones: the chapter on its own line above the slider; the tools as icons over short words; full screen under More. */
+  .bkr-progress { flex-wrap: wrap; row-gap: 2px; }
+  .bkr-chapter { flex: 1 0 100%; text-align: center; }
+  .bkr-actions { gap: 4px; }
+  .bkr-act { flex-direction: column; gap: 2px; min-height: 48px; padding: 4px 2px; font-size: 11px; font-weight: 600; }
+  .bkr-act-ask { padding-left: 2px; }
+  .bkr-act-ask .bks-as-face { width: 22px; height: 22px; }
+  .bkr-act-ask .bks-as-mono { font-size: 9px; }
+  .bkr-wide, .bkr-wide-word { display: none; }
+  .bkr-narrow-word { display: inline; }
+  .bkr-more-menu .bkr-narrow { display: block; }
+  .bkr-more-menu { min-width: 210px; }
 }
 
 /* Turn pages with, full screen, the slider's tooltip and the end card (2026-12-01, from the comics reader). */
@@ -118,7 +160,7 @@
 .bkr-report { align-self: flex-start; padding-left: 0; font-size: 13px; }
 .bkr-scrub { flex: 1; min-width: 60px; display: flex; position: relative; }
 .bkr-scrub input[type=range] { flex: 1; min-width: 0; accent-color: var(--bkr-link); }
-.bkr-scrub-tip { position: fixed; bottom: 54px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 10px; border-radius: 8px;
+.bkr-scrub-tip { position: fixed; bottom: 104px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 10px; border-radius: 8px;
   background: var(--bkr-fg); color: var(--bkr-bg); font-size: 12px; white-space: nowrap; max-width: 220px; pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 9; }
 .bkr-scrub-tip b { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .bkr-end { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--bkr-bg) 70%, transparent); backdrop-filter: blur(3px); }
@@ -134,9 +176,4 @@
 .bkr-want-next-error, .bkr-end-next .bks-want-next-error { font-size: 13px; opacity: .8; }
 .bkr-end-stand { margin: 10px 0 0; text-align: center; font-size: 14px; opacity: .85; }
 .bkr-end .bkr-pop-actions { justify-content: center; margin-top: 14px; }
-/* Listen from here (2026-12-07): the audiobook at this page; beside Ask in the top bar. */
-.bkr-listen { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, #E0B46A 50%, transparent);
-  background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
-.bkr-listen:hover:not(:disabled) { border-color: #E0B46A; }
-.bkr-listen:disabled { opacity: .5; cursor: default; }
-@media (max-width: 700px) { .bkr-listen-word { display: none; } .bkr-listen { padding: 6px; } }
+/* Listen from here (2026-12-07) is a bottom-bar tool since 2026-12-08 (.bkr-act). */
