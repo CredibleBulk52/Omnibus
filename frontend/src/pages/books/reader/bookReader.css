@@ -33,7 +33,10 @@
 .bkr-bar-btn:disabled, .bkr-act:disabled { opacity: .4; cursor: default; }
 .bkr-bar-btn.is-on { color: var(--bkr-link); }
 .bkr-bar-btn.is-open, .bkr-act.is-open { border-color: var(--bkr-link); color: var(--bkr-link); }
-.bkr-progress { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+.bkr-bottom-in { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 1320px; margin: 0 auto; }
+/* The slider centred between equal sides (2026-12-09: on a wide screen the chapter's share pushed it right of centre). */
+.bkr-progress { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr) minmax(0, 1fr); align-items: center; gap: 12px; min-height: 32px; }
+.bkr-progress-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .bkr-actions { display: flex; gap: 8px; justify-content: center; }
 .bkr-act { flex: 1 1 0; min-width: 0; max-width: 220px; }
 .bkr-act-icon { font-size: 17px; line-height: 1; flex: none; }
@@ -51,7 +54,16 @@
 .bkr-more-menu .bkr-row { white-space: nowrap; padding: 9px 10px; }
 .bkr-more-menu .bkr-row:disabled { opacity: .5; cursor: default; }
 .bkr-more-menu .bkr-narrow { display: none; }
-.bkr.is-chrome .bkr-toast, .bkr.is-chrome .bkr-pop { bottom: 124px; }
+.bkr.is-chrome .bkr-toast, .bkr.is-chrome .bkr-pop { bottom: calc(var(--bkr-foot-h, 104px) + 16px); }
+/* Back to where you were (2026-12-09). */
+.bkr-back-chip { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 6px;
+  padding: 6px; border-radius: 999px; max-width: calc(100vw - 24px); box-sizing: border-box;
+  background: color-mix(in srgb, var(--bkr-bg) 84%, var(--bkr-fg)); box-shadow: 0 8px 28px rgba(0,0,0,.35); transition: bottom .2s ease; }
+.bkr.is-chrome .bkr-back-chip { bottom: calc(var(--bkr-foot-h, 104px) + 10px); }
+.bkr-back-chip .bkr-btn { min-height: 36px; }
+.bkr-back-chip .bkr-btn.is-on { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 600; }
+.bkr-back-chip .bkr-btn:not(.is-on) { flex: none; }
+.bkr-scrub-mark { position: absolute; top: 50%; width: 4px; height: 16px; margin: -8px 0 0 -2px; border-radius: 2px; background: var(--bkr-fg); opacity: .75; pointer-events: none; }
 .bkr-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bkr-fg) 25%, transparent); background: transparent; cursor: pointer; white-space: nowrap; }
 .bkr-btn:hover, .bkr-btn:focus-visible { border-color: var(--bkr-link); }
 .bkr-btn.is-on { background: var(--bkr-link); border-color: var(--bkr-link); color: var(--bkr-bg); }
@@ -73,7 +85,7 @@
 .bkr-turn:hover { opacity: 1; background: color-mix(in srgb, var(--bkr-fg) 8%, transparent); }
 @media (hover: none) { .bkr-turn { display: none; } }
 
-.bkr-chapter { flex: 0 1 28%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bkr-soft); font-size: 12px; }
+.bkr-chapter { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bkr-soft); font-size: 12px; }
 .bkr-pct { flex: none; color: var(--bkr-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .bkr-offline { flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bkr-soft); color: var(--bkr-soft); }
 
@@ -134,8 +146,8 @@
   .bkr-word { display: none; }
   .bkr-bar-btn { padding: 0 10px; }
   /* Phones: the chapter on its own line above the slider; the tools as icons over short words; full screen under More. */
-  .bkr-progress { flex-wrap: wrap; row-gap: 2px; }
-  .bkr-chapter { flex: 1 0 100%; text-align: center; }
+  .bkr-progress { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .bkr-chapter { grid-column: 1 / -1; text-align: center; }
   .bkr-actions { gap: 4px; }
   .bkr-act { flex-direction: column; gap: 2px; min-height: 48px; padding: 4px 2px; font-size: 11px; font-weight: 600; }
   .bkr-act-ask { padding-left: 2px; }

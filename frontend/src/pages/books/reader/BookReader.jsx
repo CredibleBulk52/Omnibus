@@ -105,6 +105,36 @@ function Reader({ id }) {
   const [more, setMore] = useState(false);   // the bottom bar's More menu (2026-12-08)
   const footRef = useRef(null);
   useEffect(() => { if (!chrome) setMore(false); }, [chrome]);
+  // The bottom bar's height, for what sits just above it (the Back to chip, messages, the slider's tooltip).
+  const [footH, setFootH] = useState(0);
+  useEffect(() => {
+    const el = footRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => setFootH(el.offsetHeight));
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
+  // ── Back to where you were (2026-12-09, user: jumped ahead on the slider by accident and could not find the place
+  // again). Like Kindle's "back to page": any jump (the slider, Contents, Search, Notes, a link in the book) keeps the
+  // place it left; a chip offers to go back there or stay. The first place is kept through further jumps, until used,
+  // dismissed or read back to. Kept on this device, so it survives closing the reader. ──
+  const backKey = `omnibus.bkr.back.${id}`;
+  const [back, setBackState] = useState(() => {
+    try { const b = JSON.parse(localStorage.getItem(backKey) || 'null'); return b && Date.now() - (b.at || 0) < 7 * 864e5 ? { ...b, away: true } : null; } catch { return null; }   // a week at most
+  });
+  const setBack = useCallback(b => {
+    setBackState(b);
+    try { if (b) localStorage.setItem(backKey, JSON.stringify(b)); else localStorage.removeItem(backKey); } catch { /* storage unavailable */ }
+  }, [backKey]);
+  const backRef = useRef(back); backRef.current = back;
+  const markJump = useCallback(() => {
+    const l = locRef.current;
+    if (!l?.cfi || backRef.current) return;
+    setBack({ cfi: l.cfi, fraction: l.fraction || 0, page: l.page || null, chapter: l.chapter || '', format: dataRef.current?.copy.format || null, at: Date.now() });
+  }, [setBack]);
+  const jumpRef = useRef(markJump); jumpRef.current = markJump;
+  // The slider moves the book when let go, not while dragged (2026-12-09).
+  const [drag, setDrag] = useState(null);
+  const sliderRef = useRef(null), dragging = useRef(false);   // true between pressing the slider (or a key on it) and letting go
   // The bookseller (2026-12-05, round 2; like the comics reader's Ask): opened from the top bar, a selection or the end card.
   const [asst] = useBooksellerStatus();
   const [askOpen, setAskOpen] = useState(false), [askQuote, setAskQuote] = useState('');   // Add to a shelf (2026-12-01)   // { fraction, x }: the position slider's tooltip
@@ -114,6 +144,14 @@ function Reader({ id }) {
   const prefsRef = useRef(prefs), notesRef = useRef(notes), locRef = useRef(loc), savedRef = useRef(saved), turnsRef = useRef(turns);
   prefsRef.current = prefs; notesRef.current = notes; locRef.current = loc; savedRef.current = saved; turnsRef.current = turns;
 
+  useEffect(() => {
+    if (!back || !loc) return;
+    if (back.format && dataRef.current?.copy.format && back.format !== dataRef.current.copy.format) { setBack(null); return; }
+    // Cleared when read back to, once the book has left the place (the jump's own page comes a moment after it is kept).
+    const near = loc.cfi === back.cfi || Math.abs((loc.fraction || 0) - back.fraction) < 0.0015;
+    if (!near && !back.away) setBack({ ...back, away: true });
+    else if (near && back.away) setBack(null);
+  }, [loc, back, setBack]);
   const say = useCallback(text => { setMessage(text); setTimeout(() => setMessage(m => (m === text ? '' : m)), 3500); }, []);
   const sayRef = useRef(say); sayRef.current = say;
 
@@ -215,6 +253,7 @@ function Reader({ id }) {
         const n = notesRef.current.find(x => x.cfi === e.detail.value);
         if (n) setPopover({ kind: 'note', note: n });
       });
+      view.addEventListener('link', () => jumpRef.current?.());   // a link inside the book (a note, the contents page)
       view.addEventListener('external-link', e => { e.preventDefault(); window.open(e.detail.a.href, '_blank', 'noopener'); });
       applyLayout(view, p);
       setToc(view.book.toc || []);
@@ -430,6 +469,30 @@ function Reader({ id }) {
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     setScrub({ fraction: f, x: e.clientX });
   }
+  // Let go of the slider (its change event: on release, or each arrow key): the book moves there, and the place left
+  // is kept for Back to.
+  const commitDrag = useCallback(f => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    setDrag(null); setScrub(null);
+    if (!Number.isFinite(f) || Math.abs(f - (locRef.current?.fraction || 0)) < 0.001) return;
+    jumpRef.current?.();
+    viewRef.current?.goToFraction(f);
+  }, []);
+  useEffect(() => {
+    const el = sliderRef.current;
+    if (!el) return undefined;
+    const on = e => commitDrag(Number(e.target.value));
+    el.addEventListener('change', on);
+    return () => el.removeEventListener('change', on);
+  }, [status, commitDrag]);
+  function goBack() {
+    const b = backRef.current;
+    setBack(null);
+    if (!b) return;
+    if (b.cfi) viewRef.current?.goTo(b.cfi)?.catch?.(() => viewRef.current?.goToFraction(b.fraction));
+    else viewRef.current?.goToFraction(b.fraction);
+  }
 
   // ── Finished ──
   async function markFinished(done) {
@@ -482,7 +545,7 @@ function Reader({ id }) {
   }
   const close = () => setPanel(null);
   // The slider's tooltip sits just above the slider, wherever the bottom bar puts it.
-  const tipBottom = () => { const r = footRef.current?.querySelector('.bkr-scrub')?.getBoundingClientRect(); return r ? window.innerHeight - r.top + 6 : 54; };
+  const tipBottom = () => { const r = sliderRef.current?.getBoundingClientRect(); return r ? window.innerHeight - r.top + 6 : 54; };
 
   // What is on screen when a question is sent: the place, and the page's first words (the server cuts the text there).
   const placeNow = () => {
@@ -502,7 +565,7 @@ function Reader({ id }) {
   const askName = asst?.name || 'the bookseller';
 
   return (<>
-    <div className={`bkr bkr-${prefs.theme}${chrome || panel ? ' is-chrome' : ''}`} style={style}>
+    <div className={`bkr bkr-${prefs.theme}${chrome || panel ? ' is-chrome' : ''}`} style={{ ...style, '--bkr-foot-h': `${footH || 104}px` }}>
       {/* The bars follow the comic reader (2026-12-08, user: "more like the comic book reader"): the top bar holds Back,
           the title, Bookmark and Settings; the bottom bar the place in the book, then the reading tools as labelled
           buttons, with the less used book actions under More. */}
@@ -526,20 +589,30 @@ function Reader({ id }) {
       </main>
 
       <footer ref={footRef} className="bkr-bottom" aria-label="Progress and reading tools">
-        {status === 'ready' && <>
+        {status === 'ready' && <div className="bkr-bottom-in">
           <div className="bkr-progress">
             <span className="bkr-chapter">{loc?.chapter || ''}</span>
             <span className="bkr-scrub">
-              <input type="range" min="0" max="1" step="0.001" value={loc?.fraction || 0} aria-label="Position in the book"
-                aria-valuetext={`${pct(loc?.fraction)}${loc?.chapter ? `, ${loc.chapter}` : ''}`}
-                onPointerMove={scrubAt} onPointerDown={scrubAt} onPointerLeave={() => setScrub(null)} onBlur={() => setScrub(null)}
-                onChange={e => viewRef.current?.goToFraction(Number(e.target.value))} />
-              {scrub && <span className="bkr-scrub-tip" style={{ left: Math.min(Math.max(scrub.x, 110), window.innerWidth - 110), bottom: tipBottom() }} aria-hidden="true">
-                {chapterAt(scrub.fraction) && <b>{chapterAt(scrub.fraction)}</b>}<span>{pct(scrub.fraction)}</span></span>}
+              <input ref={sliderRef} type="range" min="0" max="1" step="0.001" value={drag ?? loc?.fraction ?? 0} aria-label="Position in the book"
+                aria-valuetext={`${pct(drag ?? loc?.fraction)}${loc?.chapter && drag == null ? `, ${loc.chapter}` : ''}`}
+                onPointerMove={scrubAt} onPointerDown={e => { dragging.current = true; scrubAt(e); }} onKeyDown={e => { if (/^(Arrow|Page|Home$|End$)/.test(e.key)) dragging.current = true; }}
+                onPointerLeave={() => { if (drag == null) setScrub(null); }} onBlur={() => { if (drag != null) commitDrag(drag); setScrub(null); }}
+                onChange={e => { if (dragging.current) setDrag(Number(e.target.value)); }} />
+              {back && <span className="bkr-scrub-mark" style={{ left: `calc(${back.fraction} * (100% - 16px) + 8px)` }} title={`Where you were: ${pct(back.fraction)}`} aria-hidden="true" />}
+              {(() => {
+                const f = drag ?? scrub?.fraction;
+                if (f == null) return null;
+                const r = sliderRef.current?.getBoundingClientRect();
+                const x = drag != null && r ? r.left + 8 + drag * (r.width - 16) : scrub?.x ?? 0;
+                return <span className="bkr-scrub-tip" style={{ left: Math.min(Math.max(x, 110), window.innerWidth - 110), bottom: tipBottom() }} aria-hidden="true">
+                  {chapterAt(f) && <b>{chapterAt(f)}</b>}<span>{pct(f)}{drag != null ? ' · let go to jump' : ''}</span></span>;
+              })()}
             </span>
-            <span className="bkr-pct">{loc?.page ? `p. ${loc.page} · ` : ''}{pct(loc?.fraction)}</span>
-            {!online && <span className="bkr-offline" title="Changes are kept and sent when the connection is back">Offline</span>}
-            {(finished || (loc?.fraction || 0) >= 0.98) && <button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => markFinished(!finished)}>{finished ? 'Finished ✓' : 'Mark as finished'}</button>}
+            <span className="bkr-progress-end">
+              <span className="bkr-pct">{loc?.page ? `p. ${loc.page} · ` : ''}{pct(loc?.fraction)}</span>
+              {!online && <span className="bkr-offline" title="Changes are kept and sent when the connection is back">Offline</span>}
+              {(finished || (loc?.fraction || 0) >= 0.98) && <button type="button" className={`bkr-btn${finished ? ' is-on' : ''}`} onClick={() => markFinished(!finished)}>{finished ? 'Finished ✓' : 'Mark as finished'}</button>}
+            </span>
           </div>
           <div className="bkr-actions">
             {[['toc', '☰', 'Contents', 'Contents'], ['search', '⌕', 'Search', 'Search in the book'], ['notes', '✎', 'Notes', 'Bookmarks and highlights']].map(([k, icon, word, label]) =>
@@ -565,10 +638,14 @@ function Reader({ id }) {
               </span>}
             </span>
           </div>
-        </>}
+        </div>}
       </footer>
 
       {message && <div className="bkr-toast" role="status">{message}</div>}
+      {back && status === 'ready' && !endCard && <div className="bkr-back-chip" role="group" aria-label="Where you were">
+        <button type="button" className="bkr-btn is-on" onClick={goBack}>↩ Back to {back.page ? `p. ${back.page}` : back.chapter || 'where you were'} · {pct(back.fraction)}</button>
+        <button type="button" className="bkr-btn" onClick={() => setBack(null)}>Stay here</button>
+      </div>}
       {shelving && data && <AddToShelf bookId={id} title={data.book.title} onClose={() => setShelving(false)} />}
 
       {endCard && <div className="bkr-end" role="dialog" aria-label="The end of the book">
@@ -620,9 +697,9 @@ function Reader({ id }) {
       {panel && <aside className="bkr-panel" role="dialog" aria-label={{ toc: 'Contents', search: 'Search', notes: 'Bookmarks and highlights', settings: 'Reading settings' }[panel]}>
         <div className="bkr-panel-head"><strong>{{ toc: 'Contents', search: 'Search', notes: 'Bookmarks and highlights', settings: 'Reading settings' }[panel]}</strong>
           <button type="button" className="bkr-icon" onClick={close} aria-label="Close">×</button></div>
-        {panel === 'toc' && <Toc items={toc} current={loc?.chapter} onGo={href => { viewRef.current?.goTo(href); close(); }} />}
-        {panel === 'search' && <SearchPanel view={viewRef.current} onGo={cfi => { viewRef.current?.goTo(cfi); }} />}
-        {panel === 'notes' && <NotesPanel notes={notes} onGo={n => { viewRef.current?.goTo(n.cfi); close(); }} onOpen={n => setPopover({ kind: 'note', note: n, editing: true })} />}
+        {panel === 'toc' && <Toc items={toc} current={loc?.chapter} onGo={href => { markJump(); viewRef.current?.goTo(href); close(); }} />}
+        {panel === 'search' && <SearchPanel view={viewRef.current} onGo={cfi => { markJump(); viewRef.current?.goTo(cfi); }} />}
+        {panel === 'notes' && <NotesPanel notes={notes} onGo={n => { markJump(); viewRef.current?.goTo(n.cfi); close(); }} onOpen={n => setPopover({ kind: 'note', note: n, editing: true })} />}
         {panel === 'settings' && <Settings prefs={prefs} set={setPref} isPdf={isPdf} copies={data?.copies || []} format={data?.copy.format}
           onFormat={f => { setPanel(null); setFormat(f); }} turns={turns} setTurn={setTurn}
           onReport={() => { setPanel(null); reportProblem({ type: 'page', id, label: `Book: ${data?.book.title || id}`, kinds: ['file', 'metadata', 'other'] }); }} />}
