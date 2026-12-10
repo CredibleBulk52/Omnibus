@@ -101,7 +101,7 @@ test('a book with no readable text, or outside the books folder', async () => {
 test('Kindle and PDF text: chapters found by their headings; a running head makes one chapter; too few headings, one section', () => {
   const { chaptersOf } = require('./bookStory');
   const body = n => `${'Words of the story. '.repeat(n)}\n`;
-  const text = `Title page\nContents\n\nPrologue\n${body(5)}CHAPTER ONE\n${body(5)}Chapter 2: The Ford\n${body(3)}Chapter 2: The Ford\n${body(3)}Chapter III\n${body(5)}He read chapter 4 of the manual.\nEpilogue\n${body(2)}`;
+  const text = `Title page\nContents\n\nPrologue\n${body(25)}CHAPTER ONE\n${body(25)}Chapter 2: The Ford\n${body(20)}Chapter 2: The Ford\n${body(20)}Chapter III\n${body(25)}He read chapter 4 of the manual.\nEpilogue\n${body(20)}`;
   const c = chaptersOf(text);
   assert.deepEqual(c.map(x => x.label), [null, 'Prologue', 'CHAPTER ONE', 'Chapter 2: The Ford', 'Chapter III', 'Epilogue']);
   assert.ok(c[3].text.split('Chapter 2: The Ford').length === 3, 'the repeated head stays inside one chapter');
@@ -175,4 +175,13 @@ test('an EPUB cut by its table of contents, anchors inside a file included', asy
   const { epubChapters } = require('./sidecars');
   const secs = await epubChapters(file);
   assert.deepEqual(secs.map(s => [s.label, s.chapter, s.text.replace(/\n/g, ' ')]), [['Prologue', 0, 'Book Title Before it all.'], ['1', 1, '1 Marius woke.'], ['2', 2, 'Book Title 2 Sulla woke.']]);
+});
+
+test('Kindle and PDF headings: not the contents page, not a sentence that starts with a chapter\'s name (2026-12-10, The autumn of dictatorship)', () => {
+  const { chaptersOf } = require('./bookStory');
+  const body = n => ' The state shrank as revenues fell. '.repeat(n);
+  const text = 'The Autumn of Dictatorship\nContents\nIntroduction\nChapter 1 The Shrinking State\nChapter 2 Revenue\nChapter 3 Local Government\nChapter 4 Taxes\nChapter 5 Spending\nEpilogue\n' + body(40)
+    + '\nChapter 3 deals with the impact of the financial crisis on local government\nChapter 4 focuses on the regime’s attempts\nChapter 5, where the diminishing size\n' + body(60)
+    + '\nChapter 1\n' + body(200) + '\nChapter 2: Revenue\n' + body(200) + '\nCHAPTER 3\n' + body(200) + '\nChapter 4 Taxes and Predation\n' + body(200) + '\nChapter Five\n' + body(200) + '\nEpilogue\n' + body(80);
+  assert.deepEqual(chaptersOf(text).map(c => c.label), [null, 'Chapter 1', 'Chapter 2: Revenue', 'CHAPTER 3', 'Chapter 4 Taxes and Predation', 'Chapter Five', 'Epilogue']);
 });

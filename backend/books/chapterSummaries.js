@@ -16,15 +16,28 @@ const BATCH = 30;                      // chapters per call
 const clean = (v, n = 4000) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // Parts in chapters: a part that carries on its chapter joins it; front and back matter (no story) is left out.
+// Parts without a chapter name (2026-12-10): before the first chapter, one "Opening pages"; in a book with no chapters
+// found, "Section 1", "Section 2"…
+const UNNAMED = /^part \d+ of \d+ \(from \d+%\)$/i;
 function chaptersFrom(parts) {
   const out = [];
+  const isUnnamed = p => UNNAMED.test(String(p.label || '')) || !p.label;
+  const anyNamed = (parts || []).some(p => !p.storyless && !isUnnamed(p));
   for (const p of parts || []) {
     if (p.storyless || !clean(p.notes)) continue;
     const last = out[out.length - 1];
+    const unnamed = isUnnamed(p);
     if (p.cont && last && last.first != null && last.first === p.first) { last.notes.push(p.notes); continue; }
-    out.push({ label: clean(p.label, 160), first: p.first, notes: [p.notes] });
+    if (unnamed && anyNamed && last?.unnamed && !out.some(c => !c.unnamed)) { last.notes.push(p.notes); continue; }   // the opening pages, together
+    out.push({ label: clean(p.label, 160), first: p.first, notes: [p.notes], unnamed });
   }
   return out;
+}
+function nameUnnamed(chapters) {
+  const anyNamed = chapters.some(c => !c.unnamed);
+  let n = 0;
+  for (const c of chapters) if (c.unnamed) c.label = anyNamed ? 'Opening pages' : `Section ${++n}`;
+  return chapters;
 }
 
 // The model's answer: a JSON array of strings (or { summaries: [...] }), else numbered lines.
@@ -39,7 +52,8 @@ function parseList(text, n) {
   return lines.length === n ? lines : null;
 }
 
-const SUMMARY_RULES = `Each summary: 2 to 4 plain sentences, 40 to 80 words. For non-fiction: the chapter's main argument or subject and its key points. For fiction: what happens and to whom. Write in your own words: never copy sentences from the notes or the book, and quote nothing longer than a few words. Only what the notes say; nothing from outside the book. No headings, no lists, no opinions, no "this chapter…" openings every time.`;
+const SUMMARY_RULES = `Each summary: 2 to 4 plain sentences, 40 to 80 words. For non-fiction: the chapter's main argument or subject and its key points. For fiction: what happens and to whom. Write in your own words: never copy sentences from the notes or the book, and quote nothing longer than a few words. Only what the notes say; nothing from outside the book. No headings, no lists, no opinions, no "this chapter…" openings every time.
+If a chapter's notes show it is only front or back matter (a title page, copyright, contents, dedication, acknowledgements, an index, notes, a bibliography), give an empty string for it.`;
 
 function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverDir = null, fontDir = null, today = () => new Date().toISOString().slice(0, 10) }) {
   db.exec(`CREATE TABLE IF NOT EXISTS book_chapter_summaries (
@@ -94,7 +108,7 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
     job.stage = 'notes';
     const n = await story.chapterNotes(id, { userId, title: b.title, onTotal: t => { job.total = t; job.done = 0; }, onNote: () => { job.done++; } });
     if (n.error) throw Object.assign(new Error(n.error), { status: 422 });
-    const chapters = chaptersFrom(n.parts);
+    let chapters = chaptersFrom(n.parts);
     if (!chapters.length) throw Object.assign(new Error('No chapters with text were found in this book.'), { status: 422 });
     job.stage = 'summaries'; job.total = chapters.length; job.done = 0;
     let model = null;
@@ -109,12 +123,14 @@ Answer with a JSON array of ${batch.length} strings, one summary per chapter in 
         const r = await call(system, content, 6000, userId, usage);
         model = r.model;
         const got = parseList(r.text, batch.length);
-        if (got && got.length === batch.length && got.every(Boolean)) list = got;
+        if (got && got.length === batch.length) list = got;   // an empty one: front or back matter
       }
       if (!list) throw Object.assign(new Error('The summaries came back in a form Omnibus could not read. Try again.'), { status: 502 });
       batch.forEach((c, k) => { c.summary = list[k]; });
       job.done = Math.min(chapters.length, i + batch.length);
     }
+    chapters = nameUnnamed(chapters.filter(c => c.summary));
+    if (!chapters.length) throw Object.assign(new Error('No chapters with text were found in this book.'), { status: 422 });
     job.stage = 'overview';
     const r = await call(`You write the opening paragraph of a set of chapter summaries of ${head}: what the whole book is about, in 80 to 120 words of plain sentences, from the chapter summaries given. For non-fiction: its subject, its argument and how it is built. For fiction: the premise, the main characters and where the story goes, ending included. Your own words; no quotations, no opinions, no heading.`,
       chapters.map(c => `${c.label}: ${c.summary}`).join('\n'), 1000, userId, usage);
@@ -253,4 +269,4 @@ function registerChapterSummaryRoutes({ app, requireAuth, canDownload, summaries
   });
 }
 
-module.exports = { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, parseList };
+module.exports = { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, nameUnnamed, parseList };

@@ -7,7 +7,7 @@ const http = require('http');
 const express = require('express');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
-const { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, parseList } = require('./chapterSummaries');
+const { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, nameUnnamed, parseList } = require('./chapterSummaries');
 const { createBookseller } = require('./bookseller');
 const { initShelvesSchema } = require('./shelfRoutes');
 
@@ -22,6 +22,13 @@ test('parts become chapters: a part that carries on its chapter joins it; front 
     part('Chapter 3 to Chapter 5', 'War in Africa.', { first: 3 }),
   ]);
   assert.deepEqual(out.map(c => [c.label, c.notes.length]), [['Chapter 1', 1], ['Chapter 2', 2], ['Chapter 3 to Chapter 5', 1]]);
+});
+
+test('parts without a chapter name: the pages before the first chapter as one "Opening pages"; a book with no chapters in sections', () => {
+  const named = nameUnnamed(chaptersFrom([part('part 1 of 31 (from 0%)', 'Title page.'), part('part 2 of 31 (from 3%)', 'An introduction.'), part('Chapter 1', 'The shrinking state.', { first: 1 })]));
+  assert.deepEqual(named.map(c => [c.label, c.notes.length]), [['Opening pages', 2], ['Chapter 1', 1]]);
+  const none = nameUnnamed(chaptersFrom([part('part 1 of 3 (from 0%)', 'A.'), part('part 2 of 3 (from 33%)', 'B.'), part('part 3 of 3 (from 66%)', 'C.')]));
+  assert.deepEqual(none.map(c => c.label), ['Section 1', 'Section 2', 'Section 3']);
 });
 
 test('the model\'s list is read from JSON, fenced JSON or numbered lines', () => {
@@ -71,6 +78,20 @@ test('written on a click, kept per book file, and drawn as a PDF', async () => {
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
   assert.ok(pdf.length > 1500);
   assert.equal(S.fileName('b1'), 'The First Man in Rome - chapter summaries.pdf');
+});
+
+test('front or back matter the model leaves empty is left out of the summaries', async () => {
+  const { db } = setup();
+  const ai = { request: async body => {
+    const n = (body.system[0].text.match(/JSON array of (\d+) strings/) || [])[1];
+    return { content: [{ type: 'text', text: n ? JSON.stringify(['', 'The state shrinks while Egyptian capitalism grows.', '']) : 'A study of the Egyptian state under Mubarak.' }], usage: {} };
+  } };
+  const story = { keyOf: () => 'k', chapterNotes: async () => ({ key: 'k', format: 'pdf', words: 1,
+    parts: [part('part 1 of 9 (from 0%)', 'Title page and contents.'), part('Chapter 1', 'The shrinking state.', { first: 1 }), part('Index', 'Names.', { first: 2 })] }) };
+  const S = createChapterSummaries({ db, story, ai, modelFor: () => 'm', fontDir: os.tmpdir() });
+  S.start('b1', 'ann');
+  const s = await S.wait('b1', 5000);
+  assert.deepEqual(s.list.map(c => c.label), ['Chapter 1']);
 });
 
 test('a book with no chapters of text says so', async () => {

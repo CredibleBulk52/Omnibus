@@ -43,9 +43,23 @@ const squash = s => flat(s).replace(/ {2,}/g, ' ').trim();
 // "Chapter 12", "CHAPTER TWELVE: The Ford", "Part One", "Prologue" or "Epilogue" (2026-12-05). Fewer than three: one
 // section (parts by length). A heading repeated on every page (a PDF's running head) makes one chapter.
 const HEADING = /^[ \t]*((?:chapter|part|book)[ \t]+(?:\d{1,3}|[ivxlc]{1,7}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty[\w-]*|thirty[\w-]*|forty[\w-]*|fifty[\w-]*)\b[^\n]{0,70}|prologue|epilogue|interlude|afterword)[ \t]*$/gim;
+// Not headings (2026-12-10, The autumn of dictatorship): a sentence that starts with a chapter's name ("Chapter 3 deals
+// with…", "Chapter 5, where…": the introduction's outline of the book), and the contents page (three or more headings
+// a few lines apart).
+const sentence = label => /^\s*[,;]|^\s+[a-z]/.test(String(label).replace(/^(?:chapter|part|book)\s+[^\s,;]+/i, ''));
+const CONTENTS_GAP = 300;   // characters between contents lines; a real chapter is far longer
 function chaptersOf(text) {
   const t = String(text || '');
-  const marks = [...t.matchAll(HEADING)].map(m => ({ at: m.index, label: m[1].replace(/\s+/g, ' ').trim() }));
+  let marks = [...t.matchAll(HEADING)].map(m => ({ at: m.index, label: m[1].replace(/\s+/g, ' ').trim() }))
+    .filter(m => !sentence(m.label));
+  const listed = new Set();
+  for (let i = 0; i < marks.length;) {
+    let j = i;
+    while (j + 1 < marks.length && marks[j + 1].at - marks[j].at < CONTENTS_GAP) j++;
+    if (j - i >= 2) for (let k = i; k <= j; k++) listed.add(k);
+    i = j + 1;
+  }
+  marks = marks.filter((m, i) => !listed.has(i));
   if (marks.length < 3) return [{ label: null, text: t }];
   const out = [{ label: null, text: t.slice(0, marks[0].at) }];
   marks.forEach((m, i) => {
@@ -214,7 +228,8 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
     if (!inRoot(c.path)) return { error: 'This book\'s file is outside the books folder.' };
     // Kindle and PDF parts follow chapters since 2026-12-05: their notes are keyed apart from the older parts by length.
     // EPUB parts follow the table of contents since 2026-12-06 (':toc'): their notes are keyed apart from the older ones.
-    const key = `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch'}`;
+    // ':ch2' (2026-12-10): Kindle and PDF headings found anew (no sentences, no contents page); notes written again.
+    const key = `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch2'}`;
     if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return hit; }
     const f = String(c.format).toLowerCase();
     let sections;
@@ -384,7 +399,7 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
   // The copy a book's text would be read from, as its notes are keyed (no reading).
   function keyOf(bookId, format) {
     const c = copyOf(bookId, format);
-    return c ? `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch'}` : null;
+    return c ? `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch2'}` : null;
   }
 
   // Where a reader is, as a part of the text (the recap cache's key).
