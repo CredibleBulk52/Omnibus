@@ -79,43 +79,49 @@ test('written on a click, kept per book file, and drawn as a PDF', async () => {
   assert.equal(s.chapters, 2);
   assert.match(s.overview, /Marius/);
   assert.deepEqual(s.list.map(c => c.label), ['Chapter 1', 'Chapter 2']);
-  // Two calls: the chapters (one batch) and the book in brief; short summaries in the model's own words.
-  assert.equal(calls.length, 2);
-  assert.match(calls[0].system[0].text, /40 to 80 words/);
+  // Three calls: each chapter alone, then the book in brief; short summaries, stated as claims, in the model's own words.
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.slice(0, 2).map(c => c.messages[0].content.split(':')[0]).sort(), ['1. Chapter 1', '1. Chapter 2']);
+  assert.match(calls[0].system[0].text, /50 to 90 words/);
+  assert.match(calls[0].system[0].text, /no "it discusses…"/);
   assert.deepEqual(calls[0].tools.map(t => t.name), ['summaries']);
   assert.match(calls[0].system[0].text, /own words/);
   assert.match(calls[0].system[0].text, /a novel \(fiction\)/);
-  assert.deepEqual(calls.map(c => c.thinking), [{ type: 'disabled' }, { type: 'disabled' }]);
+  assert.deepEqual(calls.map(c => c.thinking), [{ type: 'disabled' }, { type: 'disabled' }, { type: 'disabled' }]);
+  assert.equal(s.outdated, false);
   const pdf = await S.pdf('b1');
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
   assert.ok(pdf.length > 1500);
   assert.equal(S.fileName('b1'), 'The First Man in Rome - chapter summaries.pdf');
 });
 
-test('front and back matter is found by its name or its notes and left out; an empty answer is asked again', async () => {
+test('front and back matter (index letters too) is left out; an empty answer is asked again', async () => {
   const kept = chaptersFrom([part('part 1 of 9 (from 0%)', 'The title page, copyright notice and table of contents, with no narrative content.'),
     part('Chapter 1', 'The shrinking state and the growth of Egyptian capitalism; the author rejects neo-Weberian measures.', { first: 1 }),
-    part('Index', 'Names and places.', { first: 2 }), part('Chapter 2', 'Revenue from the Suez Canal, oil and aid.', { first: 3 })]);
+    part('Index', 'Names and places.', { first: 2 }), part('Chapter 2', 'Revenue from the Suez Canal, oil and aid.', { first: 3 }),
+    part('A to D', 'Entries for Abu-Lughod, archives and accommodation, with page numbers.', { first: 4 }), part('G to K', 'Generational difference, gesture.', { first: 5 }), part('Z', 'Zoroaster.', { first: 6 })]);
   assert.deepEqual(kept.map(c => c.label), ['Chapter 1', 'Chapter 2']);
   const { db } = setup();
-  let n = 0;
+  let n = 0, seen2 = 0;
   const ai = { request: async body => {
     if (!body.tools) return { content: [{ type: 'text', text: 'A study of the Egyptian state under Mubarak.' }], usage: {} };
     n++;
     assert.doesNotMatch(body.system[0].text, /empty string for it/);
     assert.deepEqual(body.tool_choice, { type: 'tool', name: 'summaries' });
-    // First answer: chapter 1 only, as text in an unexpected shape; then the missing one, asked again alone.
-    if (n === 1) return { content: [{ type: 'text', text: '[{"n": 1, "summary": "The state shrinks while capitalism grows."}]' }], usage: {} };
-    assert.deepEqual(asked(body), [2]);
-    return { content: [{ type: 'tool_use', name: 'summaries', input: { summaries: [{ n: 2, summary: 'Rent from the canal, oil and aid.' }] } }], usage: {} };
+    const which = body.messages[0].content.includes('Chapter 1') ? 1 : 2;
+    assert.deepEqual(asked(body), [1], 'one chapter a call');
+    // Chapter 1 as text in an unexpected shape; chapter 2 empty at first, then asked again.
+    if (which === 1) return { content: [{ type: 'text', text: '[{"n": 1, "summary": "The state shrinks while capitalism grows."}]' }], usage: {} };
+    if (!seen2++) return { content: [{ type: 'tool_use', name: 'summaries', input: { summaries: [] } }], usage: {} };
+    return { content: [{ type: 'tool_use', name: 'summaries', input: { summaries: [{ n: 1, summary: 'Rent from the canal, oil and aid.' }] } }], usage: {} };
   } };
   const story = { keyOf: () => 'k', chapterNotes: async () => ({ key: 'k', format: 'pdf', words: 1,
     parts: [part('Chapter 1', 'The shrinking state.', { first: 1 }), part('Chapter 2', 'Rent.', { first: 2 })] }) };
   const S = createChapterSummaries({ db, story, ai, modelFor: () => 'm', fontDir: os.tmpdir() });
   S.start('b1', 'ann');
   const s = await S.wait('b1', 5000);
-  assert.equal(n, 2, 'the missing chapter asked again');
-  assert.deepEqual(s.list.map(c => c.label), ['Chapter 1', 'Chapter 2']);
+  assert.equal(n, 3, 'the empty chapter asked again');
+  assert.deepEqual(s.list.map(c => [c.label, c.summary]), [['Chapter 1', 'The state shrinks while capitalism grows.'], ['Chapter 2', 'Rent from the canal, oil and aid.']]);
 });
 
 test('a book with no chapters of text says so', async () => {

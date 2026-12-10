@@ -12,7 +12,11 @@ const path = require('path');
 const { NOTE_TASK } = require('./bookStory');
 const { providerOf } = require('../ai/aiClient');
 
-const BATCH = 30;                      // chapters per call
+// One chapter per call (2026-12-11, Between Muslims): with every chapter's notes in one call, Haiku lost count, gave
+// chapter 2's second half as chapter 3's summary and skipped the real chapter 3. Four calls at a time.
+const AT_ONCE = 4;
+// Kept with each set: sets written before this version show Write again.
+const SUMMARIES_V = 2;
 const clean = (v, n = 4000) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // Parts in chapters: a part that carries on its chapter joins it; front and back matter (no story) is left out.
@@ -23,7 +27,9 @@ const UNNAMED = /^part \d+ of \d+ \(from \d+%\)$/i;
 // left every chapter of The autumn of dictatorship empty): a part named so, or short notes that say so.
 const MATTER_LABEL = /^(?:contents|table of contents|copyright|title page|dedication|acknowledg(?:e)?ments?|index|bibliography|references|notes|endnotes|about the authors?|also by|list of (?:tables|figures|illustrations|abbreviations))\b/i;
 const MATTER_NOTES = /\b(?:title page|copyright|table of contents|contents page|dedication|acknowledg(?:e)?ments|an? index|bibliograph|endnotes|front matter|back matter|no (?:narrative|story|substantive|argument)\b)/i;
-const isMatter = p => MATTER_LABEL.test(String(p.label || '').trim()) || (clean(p.notes).length < 700 && MATTER_NOTES.test(String(p.notes || '')));
+// An index's letters as chapter names ("A", "G to K"): back matter too (2026-12-11, Between Muslims).
+const INDEX_LETTERS = /^[A-Z](?:\s*(?:to|[–—-])\s*[A-Z])?(?: \(cont\.\))?$/;
+const isMatter = p => INDEX_LETTERS.test(String(p.label || '').trim()) || MATTER_LABEL.test(String(p.label || '').trim()) || (clean(p.notes).length < 700 && MATTER_NOTES.test(String(p.notes || '')));
 function chaptersFrom(parts) {
   const out = [];
   const isUnnamed = p => UNNAMED.test(String(p.label || '')) || !p.label;
@@ -85,8 +91,13 @@ function summariesOf(r) {
   return out;
 }
 
-const SUMMARY_RULES = `Each summary: 2 to 4 plain sentences, 40 to 80 words. For non-fiction: the chapter's main argument or subject and its key points. For fiction: what happens and to whom. Write in your own words: never copy sentences from the notes or the book, and quote nothing longer than a few words. Only what the notes say; nothing from outside the book. No headings, no lists, no opinions, no "this chapter…" openings every time.
-Every chapter gets a summary: no empty strings.`;
+// Say what the chapter says, not what it is about (2026-12-11, user: the Between Muslims summaries "discuss the
+// structure of the chapter but don't really summarize contents").
+const SUMMARY_RULES = `The summary: 2 to 4 plain sentences, 50 to 90 words, covering the whole chapter, not only its opening.
+For non-fiction: what the chapter argues or finds, and the main evidence or examples behind it, stated as claims ("Bush argues that…", "Nineteenth-century poets used…"). Never only name topics: no "it discusses…", "it examines…", "it covers…", "it explores…", "it also looks at…"; when the notes give a point, say what the point is.
+For fiction: what happens, to whom, and what changes.
+Your own words: never copy sentences from the notes or the book, and quote nothing longer than a few words. Only what the notes say; nothing from outside the book. No headings, no lists, no opinions; do not start with "This chapter".
+Never leave the summary empty.`;
 
 function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverDir = null, fontDir = null, today = () => new Date().toISOString().slice(0, 10) }) {
   db.exec(`CREATE TABLE IF NOT EXISTS book_chapter_summaries (
@@ -113,6 +124,7 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
       ready: !!k, writtenAt: k?.at || null, chapters: k?.chapters?.length || 0, overview: k?.overview || null,
       list: k ? k.chapters.map(c => ({ label: c.label, summary: c.summary })) : [],
       older: !!(k && key && k.key !== key),          // the book's file changed since
+      outdated: !!(k && (k.v || 1) < SUMMARIES_V),    // written by an earlier version of this
       readable: !!key,                                // an ebook to read
       running: job && !job.error ? { stage: job.stage, done: job.done, total: job.total } : null,
       error: job?.error || null,
@@ -146,25 +158,22 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
     if (!chapters.length) throw Object.assign(new Error('No chapters with text were found in this book.'), { status: 422 });
     job.stage = 'summaries'; job.total = chapters.length; job.done = 0;
     let model = null;
-    for (let i = 0; i < chapters.length; i += BATCH) {
-      const batch = chapters.slice(i, i + BATCH);
-      const system = `You write short chapter summaries of ${head}, for its readers, from private reading notes on each chapter.
+    const system = `You write a short summary of one chapter of ${head}, for its readers, from private reading notes on that chapter.
 ${SUMMARY_RULES}
-Give them with the summaries tool: one entry per chapter, with the chapter's number n as given.`;
-      // Each chapter keeps its number; the ones missing from an answer are asked again, once.
-      let todo = batch.map((c, k) => ({ c, n: k + 1 }));
-      for (let attempt = 0; attempt < 2 && todo.length; attempt++) {
-        const content = todo.map(({ c, n }) => `${n}. ${c.label}:\n${c.notes.join('\n')}`).join('\n\n');
-        const r = await call(system, content, 8000, userId, usage, { tools: [SUMMARIES_TOOL], tool_choice: { type: 'tool', name: SUMMARIES_TOOL.name } });
+Give it with the summaries tool, as entry 1.`;
+    // Each chapter in its own call, asked again once if the answer is empty.
+    const one = async c => {
+      for (let attempt = 0; attempt < 2 && !c.summary; attempt++) {
+        const r = await call(system, `1. ${c.label}:\n${c.notes.join('\n')}`, 1500, userId, usage, { tools: [SUMMARIES_TOOL], tool_choice: { type: 'tool', name: SUMMARIES_TOOL.name } });
         model = r.model;
         const got = summariesOf(r);
-        for (const x of todo) if (got.get(x.n)) x.c.summary = got.get(x.n);
-        const missing = todo.filter(x => !x.c.summary);
-        if (missing.length) logger?.warn?.('books-summaries', 'Some chapter summaries missing from the answer', { book: id, asked: todo.length, missing: missing.length, stop: r.stop, tool: !!r.tool, start: String(r.text || JSON.stringify(r.tool || '')).slice(0, 300) });
-        todo = missing;
+        c.summary = got.get(1) || (got.size === 1 ? [...got.values()][0] : '') || '';
+        if (!c.summary) logger?.warn?.('books-summaries', 'A chapter summary came back empty', { book: id, chapter: c.label, stop: r.stop, tool: !!r.tool, start: String(r.text || JSON.stringify(r.tool || '')).slice(0, 300) });
       }
-      job.done = Math.min(chapters.length, i + batch.length);
-    }
+      job.done++;
+    };
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, chapters.length) }, async () => { while (next < chapters.length) await one(chapters[next++]); }));
     chapters = nameUnnamed(chapters.filter(c => c.summary));
     if (!chapters.length) throw Object.assign(new Error('The summaries came back empty. Try again.'), { status: 502 });
     job.stage = 'overview';
@@ -172,7 +181,7 @@ Give them with the summaries tool: one entry per chapter, with the chapter's num
       chapters.map(c => `${c.label}: ${c.summary}`).join('\n'), 1000, userId, usage);
     const overview = clean(r.text, 2000);
     const data = { title: b.title, subtitle: b.subtitle || null, authors: b.authors, kind: b.kind || null, year: String(b.first_published || b.year || '').slice(0, 4) || null,
-      format: n.format, words: n.words, overview, chapters: chapters.map(c => ({ label: c.label, summary: c.summary })) };
+      v: SUMMARIES_V, format: n.format, words: n.words, overview, chapters: chapters.map(c => ({ label: c.label, summary: c.summary })) };
     db.prepare(`INSERT INTO book_chapter_summaries (book_id, copy_key, data, model, input_tokens, output_tokens, created_by) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(book_id, copy_key) DO UPDATE SET data = excluded.data, model = excluded.model, input_tokens = excluded.input_tokens,
         output_tokens = excluded.output_tokens, created_by = excluded.created_by, created_at = datetime('now')`)

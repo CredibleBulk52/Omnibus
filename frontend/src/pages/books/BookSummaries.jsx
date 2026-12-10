@@ -87,7 +87,8 @@ export default function BookContents({ book }) {
           <div className="bks-summaries-actions">
             <button type="button" className="bks-btn bks-btn-primary" onClick={save}>⤓ Download PDF</button>
             <button type="button" className="bks-btn" aria-pressed={show} onClick={() => setShow(o => !o)}>{show ? 'Hide the summaries' : `Show the summaries (${ending})`}</button>
-            {s.canWrite && s.older && !s.running && <button type="button" className="bks-btn" onClick={write} title="The book's file has changed since they were written">Write again</button>}
+            {s.canWrite && (s.older || s.outdated) && !s.running && <button type="button" className="bks-btn" onClick={write}
+              title={s.older ? "The book's file has changed since they were written" : 'Written by an earlier version of Omnibus; the reading notes are kept, so this is quick'}>Write again</button>}
           </div>
         </> : s.running ? (
           <p className="bks-summaries-progress" role="status">
