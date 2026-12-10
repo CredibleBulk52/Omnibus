@@ -185,3 +185,14 @@ test('the contents: the chapters with where each starts, read once per book file
   assert.equal(reads, 1, 'kept');
   assert.deepEqual(await S.contents('nope'), { readable: false, entries: [] });
 });
+
+test('the contents: no cover or contents page, and the index letters become one Index entry', async () => {
+  const { db } = setup();
+  const L = (label, start) => ({ label, start });
+  const story = { keyOf: () => 'k2', textOf: async () => ({ format: 'epub', text: 'x'.repeat(1000),
+    chapters: [L('Cover', 0), L('Contents', 10), L('Preface', 20), L('I', 100), L('II', 300), L('Notes', 700), L('Bibliography', 800),
+      L('A', 900), L('D', 910), L('G–K', 920), L('Z', 990)] }) };
+  const S = createChapterSummaries({ db, story, ai: null, modelFor: null, fontDir: os.tmpdir() });
+  assert.deepEqual((await S.contents('b1')).entries.map(e => [e.label, e.at]),
+    [['Preface', 0.02], ['Chapter I', 0.1], ['Chapter II', 0.3], ['Notes', 0.7], ['Bibliography', 0.8], ['Index', 0.9]]);
+});

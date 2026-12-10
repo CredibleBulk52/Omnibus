@@ -294,11 +294,28 @@ Give them with the summaries tool: one entry per chapter, with the chapter's num
     const t = await story.textOf(bookId);
     if (t.error) return { readable: true, entries: [], error: t.error };
     const len = t.text.length || 1, entries = [];
-    for (const c of t.chapters || []) {
-      // Named as the summaries name it (bookStory's labelOf): a bare number is "Chapter 3".
-      const raw = clean(c.label, 200);
-      const label = clean(c.name, 200) || (/^\d+$/.test(raw) || /^[ivxlc]+$/i.test(raw) ? `Chapter ${raw}` : raw);
-      if (!label || entries[entries.length - 1]?.label === label) continue;
+    const chs = t.chapters || [];
+    // An index's letter dividers ("A", "D", "G" … or "A–C"), listed in some books' contents (2026-12-11, Between
+    // Muslims): a run of three or more in order becomes one "Index" entry at the first letter.
+    const letter = c => { const m = /^([A-Z])(?:\s*[–—-]\s*([A-Z]))?$/.exec(clean(c.label, 10)); return m ? m[1] : null; };
+    const indexRun = i => {
+      let j = i;
+      while (j < chs.length && letter(chs[j]) && (j === i || letter(chs[j]) > letter(chs[j - 1]))) j++;
+      const run = chs.slice(i, j).map(letter);
+      return j - i >= 3 && run.some(x => !/^[IVXLC]$/.test(x)) ? j : i;
+    };
+    for (let i = 0; i < chs.length; i++) {
+      const c = chs[i], end = c.name ? i : indexRun(i);
+      let label;
+      if (end > i) { label = 'Index'; i = end - 1; }
+      else {
+        // Named as the summaries name it (bookStory's labelOf): a bare number is "Chapter 3".
+        const raw = clean(c.label, 200);
+        label = clean(c.name, 200) || (/^\d+$/.test(raw) || /^[ivxlc]+$/i.test(raw) ? `Chapter ${raw}` : raw);
+      }
+      // The cover, title page and the contents page itself add nothing to a contents list.
+      if (!label || /^(?:(?:front )?cover(?: page)?|title page|half title|(?:table of )?contents)$/i.test(label)) continue;
+      if (entries[entries.length - 1]?.label === label) continue;
       entries.push({ label, at: Math.round((c.start / len) * 1000) / 1000 });
     }
     const out = { readable: true, format: t.format, entries };
