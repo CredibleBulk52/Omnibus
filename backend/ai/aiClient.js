@@ -18,8 +18,10 @@ const { randomUUID } = require('node:crypto');
 // starts one wraps it in aiRun(); every AI call made inside it, however deep, carries the run's id and label.
 const { AsyncLocalStorage } = require('node:async_hooks');
 const runStore = new AsyncLocalStorage();
-function aiRun({ label = null, userId = null } = {}, fn) {
-  if (runStore.getStore()) return fn();   // already inside a run: stay in it
+// fresh (2026-12-10): a run of its own even when started inside another (chapter summaries Mortimer starts in a question
+// run its own entry in the AI menu, not a part of his answer).
+function aiRun({ label = null, userId = null, fresh = false } = {}, fn) {
+  if (runStore.getStore() && !fresh) return fn();   // already inside a run: stay in it
   return runStore.run({ id: randomUUID(), label: label ? String(label).replace(/\s+/g, ' ').trim().slice(0, 200) : null, userId: userId || null }, fn);
 }
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';

@@ -189,7 +189,11 @@ Give them with the summaries tool: one entry per chapter, with the chapter's num
     const job = jobs.get(id);
     if (job && !job.error) return status(id);
     jobs.set(id, { stage: 'notes', done: 0, total: 0, error: null, startedBy: String(userId || '') });
-    write(id, userId).then(() => jobs.delete(id), e => {
+    // One run for the whole job (2026-12-10, user: one entry in the AI menu for the notes, the summaries and the book in
+    // brief, with their total cost), of its own even when Mortimer starts it during a question.
+    const title = bookOf(id)?.title || id;
+    const work = () => write(id, userId);
+    (ai.run ? ai.run({ label: `Chapter summaries: ${title}`, userId: userId || null, fresh: true }, work) : work()).then(() => jobs.delete(id), e => {
       logger?.warn?.('books-summaries', 'Chapter summaries failed', { book: id, error: e.message });
       const j = jobs.get(id); if (j) j.error = e.message;
       setTimeout(() => { if (jobs.get(id)?.error) jobs.delete(id); }, 10 * 60 * 1000).unref?.();

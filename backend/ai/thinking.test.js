@@ -44,3 +44,17 @@ test('temperature (2026-12-08, the book classifier asks for 0): sent to Claude; 
   await ai.complete({ task: 'book_classifier', prompt: 'z', temperature: 0 });
   assert.deepEqual(sent, [['claude-opus-5-5', 0], ['claude-opus-5-5', undefined], ['claude-opus-5-5', undefined], ['claude-haiku-5-5', 0]]);
 });
+
+test('a fresh run is its own run even inside another (chapter summaries started during a question, 2026-12-10)', async () => {
+  const { aiRun } = require('./aiClient');
+  const { createAiClient } = require('./aiClient');
+  const seen = [];
+  const axios = { post: async (url, body) => ({ data: { model: body.model, content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } } }) };
+  const ai = createAiClient({ axios, getAnthropicKey: () => 'k', modelFor: () => 'claude-haiku-5-5', onCall: e => seen.push(e.run?.label) });
+  await aiRun({ label: 'Question' }, async () => {
+    await ai.request({ model: 'claude-haiku-5-5', max_tokens: 5, messages: [{ role: 'user', content: 'a' }] });
+    await aiRun({ label: 'Nested' }, () => ai.request({ model: 'claude-haiku-5-5', max_tokens: 5, messages: [{ role: 'user', content: 'b' }] }));
+    await aiRun({ label: 'Chapter summaries: X', fresh: true }, () => ai.request({ model: 'claude-haiku-5-5', max_tokens: 5, messages: [{ role: 'user', content: 'c' }] }));
+  });
+  assert.deepEqual(seen, ['Question', 'Question', 'Chapter summaries: X']);
+});
