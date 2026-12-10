@@ -172,3 +172,16 @@ test('Mortimer: says whether summaries exist, writes them only on write: true fo
   assert.equal(r.ready, true);
   assert.equal(kid.files.length, 1);
 });
+
+test('the contents: the chapters with where each starts, read once per book file', async () => {
+  const { db } = setup();
+  let reads = 0;
+  const story = { keyOf: id => (id === 'b1' ? 'k1' : null), textOf: async () => { reads++; return { format: 'epub', text: 'x'.repeat(1000),
+    chapters: [{ label: null, start: 0 }, { label: 'Introduction', start: 20 }, { label: '3', name: 'THE FIRST YEAR, Chapter 3', start: 500 }, { label: '3', name: 'THE FIRST YEAR, Chapter 3', start: 600 }, { label: 'IV', start: 800 }] }; } };
+  const S = createChapterSummaries({ db, story, ai: null, modelFor: null, fontDir: os.tmpdir() });
+  const c = await S.contents('b1');
+  assert.deepEqual(c.entries, [{ label: 'Introduction', at: 0.02 }, { label: 'THE FIRST YEAR, Chapter 3', at: 0.5 }, { label: 'Chapter IV', at: 0.8 }]);
+  await S.contents('b1');
+  assert.equal(reads, 1, 'kept');
+  assert.deepEqual(await S.contents('nope'), { readable: false, entries: [] });
+});

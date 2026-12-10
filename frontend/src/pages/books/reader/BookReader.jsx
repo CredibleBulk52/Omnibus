@@ -278,6 +278,17 @@ function Reader({ id }) {
         await view.goToFraction(to.fraction);
         sayRef.current?.(to.how === 'chapter' ? `Opened where you stopped listening: ${to.label}.` : `Opened at about where you stopped listening (${Math.round(to.fraction * 100)}%).`);
         window.history.replaceState(window.history.state, '', window.location.pathname);
+      } else if (q.get('chapter') || q.get('near')) {
+        // Opened at a chapter from the book page's Contents (2026-12-10): its entry in the reader's own contents, by
+        // name (a long name may end "…"), else about where it starts in the text. The place left is kept for Back to.
+        const key = v => String(v || '').toLowerCase().replace(/…$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const want = key(q.get('chapter')), near = Number(q.get('near'));
+        const item = want ? flatToc(view.book.toc || []).find(t => { const k = key(t.label); return k === want || (want.length > 12 && k.startsWith(want)); }) : null;
+        await new Promise(r => setTimeout(r, 50));   // the saved place on screen first, so Back to returns to it
+        jumpRef.current?.();
+        if (item?.href) await view.goTo(item.href);
+        else if (Number.isFinite(near) && near >= 0 && near <= 1) await view.goToFraction(near);
+        window.history.replaceState(window.history.state, '', window.location.pathname);
       }
       if (!cancelled) setStatus('ready');
     })().catch(e => { if (!cancelled) { setError(e.offline ? 'You are offline and this book is not saved on this device.' : e.message || 'The book could not be opened.'); setStatus('error'); } });

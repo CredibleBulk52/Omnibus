@@ -133,3 +133,17 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
 .bks-summaries-list h3:first-child { margin-top: 0; }
 .bks-summaries-list p { margin: 0; line-height: 1.6; }
 .bks-summaries .bks-error { color: #e0806f; margin-top: 10px; }
+
+/* Contents (2026-12-10; BookSummaries.jsx): the chapters, each opening the reader; summaries under them on request. */
+.bks-contents { max-width: 820px; }
+.bks-summaries-bar { margin: 4px 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--bk-line); }
+.bks-contents-brief { margin: 0 0 18px; padding: 16px 20px; border: 1px solid var(--bk-line); border-radius: 10px; background: color-mix(in srgb, var(--bk-bg) 88%, #000); }
+.bks-contents-brief h3 { margin: 0 0 6px; font-size: 15px; color: var(--bk-accent); }
+.bks-contents-brief p { margin: 0; line-height: 1.6; }
+.bks-contents-list { list-style: none; margin: 0; padding: 0; counter-reset: none; }
+.bks-contents-item { padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--bk-line) 70%, transparent); }
+.bks-contents-item:last-child { border-bottom: 0; }
+.bks-contents-name { font-weight: 600; color: var(--bk-head, var(--bk-text)); text-decoration: none; overflow-wrap: anywhere; }
+a.bks-contents-name:hover, a.bks-contents-name:focus-visible { color: var(--bk-accent); text-decoration: underline; text-underline-offset: 3px; }
+.bks-contents-item p { margin: 6px 0 0; line-height: 1.6; color: var(--bk-text); }
+.bks-contents-span { color: var(--bk-muted); font-size: 13px; font-weight: 600; }

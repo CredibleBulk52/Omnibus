@@ -283,11 +283,38 @@ Give them with the summaries tool: one entry per chapter, with the chapter's num
     return `${base} - chapter summaries.pdf`;
   };
 
-  return { status, start, wait, pdf, fileName, kept, chaptersFrom };
+  // ── The book's contents (2026-12-10, user: "a tab … to view books table of contents"): the chapters as the reader
+  // and the summaries find them (an EPUB's table of contents, a PDF's outline, else headings in the text), each with
+  // how far into the text it starts, for opening the reader there. No AI. Kept per book file. ──
+  const contentsCache = new Map();
+  async function contents(bookId) {
+    const key = story?.keyOf ? story.keyOf(bookId) : null;
+    if (!key) return { readable: false, entries: [] };
+    if (contentsCache.has(key)) return contentsCache.get(key);
+    const t = await story.textOf(bookId);
+    if (t.error) return { readable: true, entries: [], error: t.error };
+    const len = t.text.length || 1, entries = [];
+    for (const c of t.chapters || []) {
+      // Named as the summaries name it (bookStory's labelOf): a bare number is "Chapter 3".
+      const raw = clean(c.label, 200);
+      const label = clean(c.name, 200) || (/^\d+$/.test(raw) || /^[ivxlc]+$/i.test(raw) ? `Chapter ${raw}` : raw);
+      if (!label || entries[entries.length - 1]?.label === label) continue;
+      entries.push({ label, at: Math.round((c.start / len) * 1000) / 1000 });
+    }
+    const out = { readable: true, format: t.format, entries };
+    contentsCache.set(key, out);
+    while (contentsCache.size > 50) contentsCache.delete(contentsCache.keys().next().value);
+    return out;
+  }
+
+  return { status, start, wait, pdf, fileName, kept, chaptersFrom, contents };
 }
 
 // Routes: the status and the PDF for any signed-in reader; writing for those allowed to download (the user's choice).
 function registerChapterSummaryRoutes({ app, requireAuth, canDownload, summaries }) {
+  app.get('/api/bookshelf/books/:id/contents', requireAuth, async (req, res) => {
+    try { res.json(await summaries.contents(req.params.id)); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   app.get('/api/bookshelf/books/:id/summaries', requireAuth, (req, res) => {
     res.json({ ...summaries.status(req.params.id), canWrite: !!canDownload(req) });
   });
