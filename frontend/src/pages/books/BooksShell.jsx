@@ -136,16 +136,17 @@ export default function BooksShell() {
   );
 }
 
-// Kept tight (user, 2026-11-26: "we're starting to proliferate tabs"): Browse; one Shelves group (Top Shelf, Reading
-// Orders and the reader's own shelves were two groups); for admins one Library care group of two. Metadata review
-// and the scan report open from Manage library (its badge counts what waits for review).
+// Kept tight (user, 2026-11-26: "we're starting to proliferate tabs"). Metadata review and the scan report open from
+// Manage library (its badge counts what waits for review).
 const GROUPS = [
   // Fiction and Non-fiction replace the Library entry (2026-12-01); /books/library still works for links and unsorted books.
+  // The same four groups as the Comics sidebar (2026-12-09, user: "Browse/Must reads/Mine/Tools"): Browse, Must reads
+  // (Top Shelf and Discover), Mine (the reader's own) and Tools (Downloads for those allowed; admins add Manage library
+  // and Settings below).
   ['Browse', [['/books', 'Home', 'home', true], ['/books/fiction', 'Fiction', 'fiction'], ['/books/nonfiction', 'Non-fiction', 'library']]],
-  ['Shelves', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/shelves', 'My Shelves', 'shelves'], ['/books/club', 'Book Club', 'club'],
-    ['/books/offline', 'On this device', 'device']]],
-  // Discover (user, 2026-12-04): books not in the library, and Downloads (moved from Browse; shown to those allowed).
-  ['Discover', [['/books/discover', 'Discover', 'compass'], ['/books/downloads', 'Downloads', 'orders', false, 0, 'download']]],
+  ['Must reads', [['/books/top-shelf', 'Top Shelf', 'top'], ['/books/discover', 'Discover', 'compass']]],
+  ['Mine', [['/books/shelves', 'My Shelves', 'shelves'], ['/books/club', 'Book Club', 'club'], ['/books/offline', 'On this device', 'device']]],
+  ['Tools', [['/books/downloads', 'Downloads', 'orders', false, 0, 'download']]],
 ];
 
 function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
@@ -178,7 +179,8 @@ function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
     };
   }, [admin]);
   // Admins: the Books library tools and the settings both sides share (like the comics sidebar's admin items).
-  const groups = admin ? [...GROUPS, ['Library care', [['/books/admin', 'Manage library', 'library', false, waiting], ['/books/settings', 'Settings', 'settings']]]] : GROUPS;
+  const groups = GROUPS.map(([label, items]) => [label, label === 'Tools' && admin
+    ? [...items, ['/books/admin', 'Manage library', 'library', false, waiting], ['/books/settings', 'Settings', 'settings']] : items]);
   return (
     <aside className="bks-sidebar" aria-label="Books">
       <div className="bks-sidebar-top">
@@ -192,10 +194,10 @@ function BooksSidebar({ onClose, library, onLibrary, canDownload }) {
       </nav>}
       <LibrarySwitch library={library} onLibrary={onLibrary} />
       <nav className="bks-sidenav" aria-label="Books sections">
-        {groups.map(([label, items]) => (
+        {groups.map(([label, all]) => [label, all.filter(i => i[5] !== 'download' || canDownload)]).filter(([, items]) => items.length).map(([label, items]) => (
           <div className="bks-sidegroup" key={label}>
             <p className="bks-sidegroup-label">{label}</p>
-            {items.filter(i => i[5] !== 'download' || canDownload).map(([to, text, icon, end, badge]) => (
+            {items.map(([to, text, icon, end, badge]) => (
               <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive || (librarySection && to === '/books/library') || (careSection && to === '/books/admin') ? 'on' : '')}>
                 <BkIcon name={icon} /><span>{text}</span>
                 {badge > 0 && <span className="bks-badge" title={`${badge} need${badge === 1 ? 's' : ''} you (Manage library)`}>{badge > 99 ? '99+' : badge}</span>}

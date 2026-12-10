@@ -24,7 +24,10 @@ test('a place kept offline waits, the latest per issue, and is sent with when it
 
 test('the saved copies take a newer place from the server; an older one, or one waiting to be sent, stays', async () => {
   queueProgress('b2', { page: 2, completed: false });
-  vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, status: 200, json: async () => (url.endsWith('b1') ? { page: 12, completed: 1, updatedAt: 2000 } : { page: 1, completed: 0, updatedAt: 4000 }) })));
+  const asked = [];
+  vi.stubGlobal('fetch', vi.fn(async (url, o) => { asked.push([url, JSON.parse(o.body)]); return { ok: true, status: 200, json: async () => ({ b1: { page: 12, completed: 1, updatedAt: 2000 }, b3: { page: 1, completed: 0, updatedAt: 4000 } }) }; }));
   expect(await refreshOfflineProgress()).toBe(1);
   expect(kept).toEqual([['b1', { page: 12, completed: true, at: 2000 }]]);
+  // One request for all the saved issues but the one waiting to be sent (2026-12-09).
+  expect(asked).toEqual([['/api/read-progress/lookup', { ids: ['b1', 'b3'] }]]);
 });

@@ -44,21 +44,27 @@ export function flushProgress() {
 }
 
 // The saved copies take the server's place where it is newer (read on another device). Offline: nothing.
+// One request for all of them (2026-12-09; it was one request per issue, in a row, at every start).
 export async function refreshOfflineProgress() {
   const saved = await listOfflineComics().catch(() => []);
   const waiting = read();
+  const todo = saved.filter(c => !waiting[c.bookId]);   // this device's own place goes first
   let changed = 0;
-  for (const c of saved) {
-    if (waiting[c.bookId]) continue;                 // this device's own place goes first
+  for (let i = 0; i < todo.length; i += 200) {
+    const part = todo.slice(i, i + 200);
+    let places;
     try {
-      const r = await fetch(`/api/read-progress/${encodeURIComponent(c.bookId)}`);
-      if (!r.ok) { if (r.status === 503) break; continue; }
-      const p = await r.json();
-      if (p.updatedAt && (!c.progress?.at || p.updatedAt > c.progress.at)) {
-        await setOfflineProgress(c.bookId, { page: p.page || 0, completed: !!p.completed, at: p.updatedAt });
+      const r = await fetch('/api/read-progress/lookup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: part.map(c => c.bookId) }) });
+      if (!r.ok) break;                              // 503: offline (the service worker's answer)
+      places = await r.json();
+    } catch { break; }
+    for (const c of part) {
+      const p = places?.[c.bookId];
+      if (p?.updatedAt && (!c.progress?.at || p.updatedAt > c.progress.at)) {
+        await setOfflineProgress(c.bookId, { page: p.page || 0, completed: !!p.completed, at: p.updatedAt }).catch(() => {});
         changed++;
       }
-    } catch { break; }
+    }
   }
   return changed;
 }
@@ -69,6 +75,7 @@ export function startProgressSync() {
   if (started || typeof window === 'undefined') return;
   started = true;
   const go = () => flushProgress().then(() => refreshOfflineProgress()).catch(() => {});
-  if (navigator.onLine !== false) go();
+  // At start, after the page has had its own requests (2026-12-09): the check is for later reading, not this page.
+  if (navigator.onLine !== false) setTimeout(go, 4000);
   window.addEventListener('online', go);
 }

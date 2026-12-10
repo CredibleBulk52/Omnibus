@@ -469,7 +469,7 @@ function Shell() {
 
 function Sidebar({ libraryBadge }) {
   const location = useLocation();
-  const isActive = path => path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
+  const isActive = path => navActive(path, location.pathname);
   const appSettings = useAppSettings();
   const dlAdminOnly = appSettings.download_manager_admin_only === 'true';
 
@@ -499,8 +499,8 @@ function Sidebar({ libraryBadge }) {
       <nav className="sidebar-nav">
         <NavGroup items={homeGroup} />
         <NavGroup items={browseGroup} title="Browse" />
-        <NavGroup items={curatedGroup} title="Must Reads" />
-        <NavGroup items={myReadingGroup} title="My Stuff" />
+        <NavGroup items={curatedGroup} title="Must reads" />
+        <NavGroup items={myReadingGroup} title="Mine" />
         {toolsGroup.length > 0 && <NavGroup items={toolsGroup} title="Tools" />}
       </nav>
       <div className="sidebar-footer">
@@ -641,10 +641,19 @@ const navBadgeStyle = { position: 'absolute', top: 4, right: 4, minWidth: 18, he
   background: 'var(--td-red)', color: 'var(--om-text)', fontSize: 11, fontWeight: 700, lineHeight: '18px', textAlign: 'center', border: '1.5px solid #000', zIndex: 1 };
 const dropItemStyle = { padding: '9px 14px', fontSize: '0.83rem', color: 'color-mix(in srgb, var(--om-text) 70%, var(--om-base))', cursor: 'pointer' };
 
+// Which menu item a page belongs to. My Pull Box opens as its own box (/collections/pull_…), so it lights My Pull Box,
+// not Comic Box (2026-12-09).
+export function navActive(path, pathname) {
+  if (path === '/') return pathname === '/';
+  if (/^\/collections\/pull_/.test(pathname)) return path === '/my-pull-box';
+  return pathname.startsWith(path);
+}
+
 // ─── BottomNav ────────────────────────────────────────────────────
 function navigationGroups(dlAdminOnly, libraryBadge) {
-  // Labeled groups: Browse (the whole library), Must Reads (admin-picked
-  // reading), My Stuff (the user's own), then Tools.
+  // Labeled groups: Browse (the whole library), Must reads (admin-picked
+  // reading), Mine (the user's own), then Tools. The Books sidebar has the same four groups (2026-12-09, user:
+  // "Browse/Must reads/Mine/Tools" on both sides).
   const homeGroup = [
     { path: '/',            icon: <HomeIcon />,        label: 'Home'             },
   ];
@@ -659,15 +668,15 @@ function navigationGroups(dlAdminOnly, libraryBadge) {
   ];
   const myReadingGroup = [
     {path:'/my-pull-box',icon:<PullBoxIcon />,label:'My Pull Box'},
-    {path:'/club',icon:<ClubIcon />,label:'Book Club'},
-    {path:'/offline',icon:<OfflineIcon />,label:'Offline'},
     // Reading Lists retired 2026-11-03: reading orders are boxes (claude/BOXES_UNIFIED_PLAN.md).
     {path:'/my-boxes',icon:<MyBoxesIcon />,label:'My Comic Boxes'},
+    {path:'/club',icon:<ClubIcon />,label:'Book Club'},
+    {path:'/offline',icon:<OfflineIcon />,label:'On this device'},
   ];
   const toolsGroup = [
     ...(!dlAdminOnly || isAdmin() ? [{ path: '/downloads', icon: <DownloadMgrIcon />, label: 'Downloads' }] : []),
     ...(isAdmin() ? [
-      { path: '/library',      icon: <CVAdminIcon />, label: 'Library', badge: libraryBadge },
+      { path: '/library',      icon: <CVAdminIcon />, label: 'Manage library', badge: libraryBadge },
       { path: '/settings',     icon: <SettingsIcon />, label: 'Settings'   },
     ] : []),
   ];
@@ -683,9 +692,9 @@ function BottomNav({ libraryBadge }) {
   useEffect(()=>setOpen(null),[location.pathname]);
   const mine=groups.myReadingGroup;
   const more=[...groups.toolsGroup,{path:'/appearance',icon:<SettingsIcon />,label:'Appearance'},{path:'/my-requests',icon:<ReadingListIcon />,label:'My requests'}];
-  const sections=[{label:'Browse',icon:<SeriesIcon />,items:groups.browseGroup},{label:'Must Reads',icon:<CanonIcon />,items:groups.curatedGroup},{label:'My Stuff',icon:<MyBoxesIcon />,items:mine},{label:'More',icon:<MoreIcon />,items:more}];
-  const explanations={'My Pull Box':'Series you follow, across all libraries','Comic Box':'Explore eras, worlds, and collections','Series':'Browse the entire library','Top Shelf':'Great runs, award winners, and staff picks','Essentials':'Guided character journeys','Timeline':'Events and their reading orders','My Comic Boxes':'Your boxes, reading orders, and the ones you follow','Offline':'Comics saved to this device','Book Club':'The club’s read, its next meeting and the long box'};
-  const current=sections.find(group=>group.items.some(item=>!item.path.includes('#') && location.pathname.startsWith(item.path)));
+  const sections=[{label:'Browse',icon:<SeriesIcon />,items:groups.browseGroup},{label:'Must reads',icon:<CanonIcon />,items:groups.curatedGroup},{label:'Mine',icon:<MyBoxesIcon />,items:mine},{label:'More',icon:<MoreIcon />,items:more}];
+  const explanations={'My Pull Box':'Series you follow, across all libraries','Comic Box':'Explore eras, worlds, and collections','Series':'Browse the entire library','Top Shelf':'Great runs, award winners, and staff picks','Essentials':'Guided character journeys','Timeline':'Events and their reading orders','My Comic Boxes':'Your boxes, reading orders, and the ones you follow','On this device':'Comics saved to this device','Book Club':'The club’s read, its next meeting and the long box'};
+  const current=sections.find(group=>group.items.some(item=>!item.path.includes('#') && navActive(item.path, location.pathname)));
   const chosen=sections.find(group=>group.label===open);
   return <>
     {chosen && <Modal title={chosen.label} onClose={()=>setOpen(null)} className="mobile-group-dialog"><div className="mobile-group-links">{chosen.items.map(item=><Link key={item.path} to={item.path} onClick={()=>setOpen(null)}><span>{item.icon}</span><div><strong>{item.label}{item.badge ? ' ('+item.badge+')' : ''}</strong>{explanations[item.label] && <small>{explanations[item.label]}</small>}</div></Link>)}</div></Modal>}

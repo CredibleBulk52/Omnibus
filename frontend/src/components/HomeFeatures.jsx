@@ -10,7 +10,7 @@ import { EVENT_TIERS } from '../pages/EventsPage';
 import { selectLists, featuredList } from '../pages/listCatalog';
 import { useReadingTheme } from './ReadingTheme';
 import { RichText, CoverFan } from './ReadingListBits';
-import { dailyItem, publicRuns, runDestination, rotatedItem } from './homeSelection';
+import { dailyItem, publicRuns, runDestination, rotatedItem, seriesBlurb, seriesText, withBlurbs } from './homeSelection';
 
 function Cover({ src, name = '', className = '' }) {
   src = useBoxArtwork(src);
@@ -57,7 +57,9 @@ export default function HomeFeatures({ discoverSeries = [], releases, controlsTa
   const event = rotatedItem(eventPool, dailyItem(eventPool), rotation);
   const boxPool = (Array.isArray(data.boxes) ? data.boxes : []).filter(b => !b.owner_id);
   const box = rotatedItem(boxPool, dailyItem(boxPool), rotation);
-  const series = rotatedItem(discoverSeries, dailyItem(discoverSeries), rotation);
+  const seriesPool = withBlurbs(discoverSeries);
+  const series = rotatedItem(seriesPool, dailyItem(seriesPool), rotation);
+  const blurb = series ? seriesBlurb(seriesText(series)) : '';
   const canRotate = [runPool,listPool,eventPool,boxPool,discoverSeries].some(pool=>pool.length>1);
   const runTheme = useReadingTheme({name:run?.title}, run?.coverBookId);
   const essentialTheme = useReadingTheme({name:essential?.name}, essential?.progress?.cover_book_ids?.[0]);
@@ -83,7 +85,7 @@ export default function HomeFeatures({ discoverSeries = [], releases, controlsTa
       </section>;
     })}</div>{releases}</div>
     <div className="hp-browse">
-      <section className="hp-panel hp-browse-series"><div className="hp-browse-copy"><span className="hp-kicker">Browse series</span><h2>A little curiosity.<br />A great discovery.</h2><p>Flip through everything in {activeLibrary?.name || 'your library'}.</p><Link className="comic-action hp-cta" to="/series">Browse all series ↗</Link></div>{series && <div className="hp-browse-detail"><strong>{series.displayTitle || series.metadata?.title || series.name}</strong>{(series.seriesJson?.description_text || series.metadata?.summary) && <div className="hp-browse-description"><RichText text={series.seriesJson?.description_text || series.metadata?.summary} /></div>}<Link className="comic-action hp-example hp-series-reveal-button" to={`/series/${series.id}`}>Explore series ↗</Link></div>}{series && <Link to={`/series/${series.id}`} className="hp-peek" aria-label={`Open ${series.displayTitle || series.name}`}><Cover src={`/api/series/${series.id}/thumbnail`} /></Link>}</section>
+      <section className="hp-panel hp-browse-series"><div className="hp-browse-copy"><span className="hp-kicker">Browse series</span><h2>A little curiosity.<br />A great discovery.</h2><p>Flip through everything in {activeLibrary?.name || 'your library'}.</p><Link className="comic-action hp-cta" to="/series">Browse all series ↗</Link></div>{series && <div className="hp-browse-detail"><strong>{series.displayTitle || series.metadata?.title || series.name}</strong>{blurb && <div className="hp-browse-description"><RichText text={blurb} /></div>}<Link className="comic-action hp-example hp-series-reveal-button" to={`/series/${series.id}`}>Explore series ↗</Link></div>}{series && <Link to={`/series/${series.id}`} className="hp-peek" aria-label={`Open ${series.displayTitle || series.name}`}><Cover src={`/api/series/${series.id}/thumbnail`} /></Link>}</section>
       <section className="hp-panel hp-browse-box"><div className="hp-browse-copy"><span className="hp-kicker">The Comic Box</span><h2>Open a new era.<br />Build your Box.</h2><p>Explore eras, worlds, and collections.</p><Link className="comic-action hp-cta" to="/collections">Explore the boxes ↗</Link></div>{box && <div className="hp-browse-detail"><strong>{box.name}</strong>{box.description && <div className="hp-browse-description"><RichText text={box.description} /></div>}<Link className="comic-action hp-example hp-series-reveal-button" to={`/collections/${box.id}`}>Explore {box.name.replace(/\s*\([^)]*\)/g, "").trim() || box.name} ↗</Link></div>}{box && <Link className="hp-box-art" to={`/collections/${box.id}`} aria-label={`Open ${box.name}`}><Cover src={box.cover_image ? `/api/collections/${box.id}/cover?v=${encodeURIComponent(box.cover_image)}` : null} /><b>{box.name}</b></Link>}</section>
     </div>
   </>;

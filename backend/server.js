@@ -137,6 +137,7 @@ app.use((req, res, next) =>
     ? express.json({ limit: req.path === '/api/curated/import' ? '5mb' : '1mb' })
     : express.json())(req, res, next)
 );
+app.use(require('./jsonGzip').jsonGzip());   // large JSON answers compressed (2026-12-09; jsonGzip.js)
 app.use(require('./metadata/requestDiagnostics').metadataRequestDiagnostics({logger:{warn:(...args)=>logger.warn(...args)}}));
 
 // ─── SSE endpoints ────────────────────────────────────────────────
@@ -3216,6 +3217,23 @@ const { makeScanStmts } = scanner;
 let { scanSeriesDir, runLibraryScan } = scanner;   // wrapped for library reads at the end of the file
 
 // ─── Read progress ────────────────────────────────────────────────
+// POST /api/read-progress/lookup { ids } — the places of many issues at once (2026-12-09): the issues saved on a device
+// check for newer places in one request, not one request each (49 for one saved reading order held up every page load).
+// → { [bookId]: { page, completed, updatedAt } } for the issues with a place.
+app.post('/api/read-progress/lookup', requireAuth, (req, res) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))].slice(0, 500);
+    const userId = req.user?.sub || null;
+    const one = db.prepare('SELECT page, completed, updated_at FROM read_progress WHERE book_id = ? AND (user_id = ? OR user_id IS NULL)');
+    const out = {};
+    for (const id of ids) {
+      const row = one.get(id, userId);
+      if (row) out[id] = { page: row.page, completed: row.completed, updatedAt: sqliteMs(row.updated_at) };
+    }
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // GET /api/read-progress/:bookId — fetch current page + completed flag
 app.get('/api/read-progress/:bookId', requireAuth, (req, res) => {
   try {

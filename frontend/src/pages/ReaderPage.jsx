@@ -142,6 +142,36 @@ export default function ReaderPage() {
   const isRtl = book?.series_type === 'manga'; // right-to-left reading for manga
   const scrubTrackRef  = useRef(null);
   const scrubActiveRef = useRef(false); // true during scrub — suppresses zone clicks
+  // ── Back to where you were (2026-12-09; like the Books reader's): a jump of more than a page by the slider or the
+  // page overview keeps the page it left, and a chip offers to go back or stay. The first page is kept through further
+  // jumps until used, dismissed or read back to; kept on this device for a week. ──
+  const backKey = `omnibus.reader.back.${bookId}`;
+  const readBack = () => { try { const b = JSON.parse(localStorage.getItem(backKey) || 'null'); return b && Date.now() - (b.at || 0) < 7 * 864e5 ? { ...b, away: true } : null; } catch { return null; } };
+  const [back, setBackState] = useState(readBack);
+  const backRef = useRef(back); backRef.current = back;
+  const setBack = useCallback(b => {
+    setBackState(b);
+    try { if (b) localStorage.setItem(backKey, JSON.stringify(b)); else localStorage.removeItem(backKey); } catch { /* storage unavailable */ }
+  }, [backKey]);
+  useEffect(() => { setBackState(readBack()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [backKey]);
+  const markJump = useCallback((from, to) => {
+    if (backRef.current || Math.abs(to - from) <= 1) return;
+    setBack({ page: from, at: Date.now() });
+  }, [setBack]);
+  // Cleared when read back to, once the reader has left that page (the jump's own page comes just after it is kept).
+  useEffect(() => {
+    if (!back) return;
+    if (page !== back.page && !back.away) setBack({ ...back, away: true });
+    else if (page === back.page && back.away) setBack(null);
+  }, [page, back, setBack]);
+  const bottomRef = useRef(null);
+  const [bottomH, setBottomH] = useState(0);
+  useEffect(() => {
+    const el = bottomRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => setBottomH(el.offsetHeight));
+    ro.observe(el); return () => ro.disconnect();
+  }, [pageCount > 0]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Touch / swipe refs
   const touchStartX   = useRef(null);
@@ -654,10 +684,10 @@ export default function ReaderPage() {
     e.stopPropagation();
     const target = pctToPage(e.clientX).page;
     setScrubPreview(null);
-    if (commit && target !== pageRef.current) goTo(target);
+    if (commit && target !== pageRef.current) { markJump(pageRef.current, target); goTo(target); }
     setTimeout(() => { scrubActiveRef.current = false; }, 0);
     showAndResetChrome();
-  }, [pctToPage, goTo, showAndResetChrome]);
+  }, [pctToPage, goTo, showAndResetChrome, markJump]);
 
   // ── Touch / swipe handlers ────────────────────────────────────
   // swipe left = next page, swipe right = prev page
@@ -910,6 +940,14 @@ export default function ReaderPage() {
         </div>
       </div>
 
+      {back && !atEnd && !overviewOpen && pageCount > 0 && back.page < pageCount && (
+        <div data-chrome="1" role="group" aria-label="Where you were" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
+          style={{ ...s.backChip, bottom: showChrome ? (bottomH || 120) + 12 : 16 }}>
+          <button className="reader-bar-btn" style={s.backChipGo} onClick={() => { const b = backRef.current; setBack(null); if (b) goTo(b.page); }}>↩ Back to page {back.page + 1}</button>
+          <button className="reader-bar-btn" style={s.backChipStay} onClick={() => setBack(null)}>Stay here</button>
+        </div>
+      )}
+
       {/* ── Opening the next issue ── */}
       {nextToast && (
         <div style={s.nextToast}>
@@ -951,7 +989,7 @@ export default function ReaderPage() {
           <div ref={overviewGridRef} style={{ ...s.overviewGrid, gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 96 : 140}px, 1fr))` }}>
             {Array.from({ length: pageCount }, (_, n) => (
               <button key={n} data-page={n} style={{ ...s.thumbBtn, ...(n === page ? s.thumbCurrent : {}) }}
-                onClick={() => { setOverviewOpen(false); goTo(n); }} title={`Page ${n + 1}`}>
+                onClick={() => { setOverviewOpen(false); markJump(pageRef.current, n); goTo(n); }} title={`Page ${n + 1}`}>
                 <img src={`/api/books/${bookId}/page-thumbs/${n}`} loading="lazy" alt="" style={s.thumbImg} draggable={false} />
                 <span style={{ ...s.thumbNum, ...(n === page ? { background: 'var(--td-yellow)', color: '#000' } : {}) }}>{n + 1}</span>
               </button>
@@ -962,7 +1000,7 @@ export default function ReaderPage() {
 
       {/* ── Bottom bar: progress bar + labeled buttons (overlay only) ── */}
       {pageCount > 0 && (
-        <div data-chrome="1" style={{ ...s.bottomBar, ...barStyle('bottom') }} onPointerDown={showAndResetChrome}>
+        <div ref={bottomRef} data-chrome="1" style={{ ...s.bottomBar, ...barStyle('bottom') }} onPointerDown={showAndResetChrome}>
           <div style={s.scrubRow}>
             <span style={s.pageLabel}>Page {shownPage + 1} of {pageCount}</span>
             <div
@@ -978,6 +1016,7 @@ export default function ReaderPage() {
               role="slider" aria-label="Page" aria-valuemin={1} aria-valuemax={pageCount} aria-valuenow={shownPage + 1}
             >
               <div style={s.scrubRail}><div style={{ ...s.scrubFill, width: `${barPct}%` }} /></div>
+              {back && pageCount > 1 && <div style={{ ...s.scrubMark, left: `${(back.page / (pageCount - 1)) * 100}%` }} title={`Where you were: page ${back.page + 1}`} />}
               <div style={{ ...s.scrubThumb, left: `${barPct}%`, ...(scrubPreview != null ? { width: 28, height: 28 } : {}) }} />
               {scrubPreview != null
                 ? <div style={{ ...s.scrubTip, left: `${barPct}%` }}>Page {scrubPreview + 1}</div>
@@ -1189,6 +1228,23 @@ const s = {
     position: 'absolute', bottom: 'calc(100% + 4px)', transform: 'translateX(-50%)',
     background: 'var(--td-yellow)', color: '#000', fontWeight: 700, fontSize: 13,
     padding: '4px 10px', borderRadius: 6, pointerEvents: 'none', whiteSpace: 'nowrap',
+  },
+  backChip: {
+    position: 'absolute', left: '50%', transform: 'translateX(-50%)', zIndex: 21, display: 'flex', gap: 8, alignItems: 'center',
+    padding: 6, borderRadius: 10, background: 'rgba(14,14,14,0.95)', border: '1px solid color-mix(in srgb, var(--om-base) 85%, white)',
+    boxShadow: '0 6px 24px rgba(0,0,0,0.6)', maxWidth: 'calc(100vw - 24px)', transition: 'bottom 0.2s ease',
+  },
+  backChipGo: {
+    display: 'inline-flex', alignItems: 'center', minHeight: 40, padding: '0 14px', whiteSpace: 'nowrap', borderRadius: 8, cursor: 'pointer',
+    background: 'var(--td-yellow)', color: '#000', border: '2px solid #000', fontSize: 14, fontWeight: 700,
+  },
+  backChipStay: {
+    display: 'inline-flex', alignItems: 'center', minHeight: 40, padding: '0 12px', whiteSpace: 'nowrap', borderRadius: 8, cursor: 'pointer',
+    background: 'transparent', color: 'var(--om-text)', border: '1px solid color-mix(in srgb, var(--om-base) 80%, white)', fontSize: 14, fontWeight: 600,
+  },
+  scrubMark: {
+    position: 'absolute', top: '50%', width: 4, height: 18, marginTop: -9, marginLeft: -2, borderRadius: 2,
+    background: 'var(--om-text)', opacity: 0.8, pointerEvents: 'none',
   },
   nextToast: {
     position: 'absolute', top: '50%', left: '50%',

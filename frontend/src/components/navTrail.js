@@ -41,8 +41,8 @@ const NAMES = [
   [/^\/reading-lists$/, 'Reading Lists'],
   [/^\/reading-lists\/[^/]+$/, 'Reading List'],
   [/^\/search$/, 'Search'],
-  [/^\/offline$/, 'Offline'],
+  [/^\/offline$/, 'On this device'],
   [/^\/downloads$/, 'Downloads'],
-  [/^\/library$/, 'Library'],
+  [/^\/library$/, 'Manage library'],
 ];
 export const pageName = path => (NAMES.find(([re]) => re.test(path)) || [null, 'Back'])[1];

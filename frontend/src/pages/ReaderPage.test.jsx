@@ -70,3 +70,25 @@ test('end card Back to series returns to the series the book was read from, not 
  await act(async()=>back.click());
  expect(host.querySelector('output').textContent).toBe('/series/ww');
 });
+// Back to where you were (2026-12-09): a jump by the page overview keeps the page left, and the chip goes back to it.
+test('a jump from the page overview offers Back to the page left, then clears',async()=>{
+ const fetch0=global.fetch;global.fetch=vi.fn(async url=>url.endsWith('/pages')?{ok:true,json:async()=>({count:10})}:fetch0(url));
+ Element.prototype.scrollIntoView=Element.prototype.scrollIntoView||(()=>{});
+ await mount();
+ const page=()=>host.querySelector('img[alt^="Page"]')?.getAttribute('alt');
+ const btn=text=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes(text));
+ expect(page()).toBe('Page 1');
+ await act(async()=>btn('Pages').click());
+ await act(async()=>host.querySelector('button[title="Page 8"]').click());await act(async()=>vi.advanceTimersByTime(400));
+ expect(page()).toBe('Page 8');
+ expect(btn('Back to page 1')).toBeTruthy();
+ await act(async()=>btn('Back to page 1').click());await act(async()=>vi.advanceTimersByTime(400));
+ expect(page()).toBe('Page 1');
+ expect(btn('Back to page')).toBeFalsy();
+ // Stay here dismisses it.
+ await act(async()=>btn('Pages').click());
+ await act(async()=>host.querySelector('button[title="Page 6"]').click());await act(async()=>vi.advanceTimersByTime(400));
+ await act(async()=>btn('Stay here').click());
+ expect(btn('Back to page')).toBeFalsy();
+ expect(page()).toBe('Page 6');
+});
