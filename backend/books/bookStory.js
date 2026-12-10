@@ -19,7 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { epubChapters } = require('./sidecars');
-const { pdfText } = require('./pdf');
+const { pdfText, pdfOutline, pdfPages, sectionsByOutline } = require('./pdf');
 const mobi = require('./mobi');
 const { providerOf } = require('../ai/aiClient');
 
@@ -209,8 +209,14 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
   const read = {
     epub: readers.epub || epubChapters,
     kindle: readers.kindle || (async file => { const buf = await fs.promises.readFile(file); const { h } = mobi.parseHeader(buf); return chaptersOf(mobi.textOf(buf, h, { maxRecords: 100000 })); }),
-    pdf: readers.pdf || (async file => chaptersOf(await pdfText(file, { pages: 5000, maxChars: 20e6 }))),
+    // A PDF's chapters from its outline when it has one (2026-12-10), else from headings in its text.
+    pdf: readers.pdf || (async file => {
+      const outline = await pdfOutline(file).catch(() => []);
+      if (outline.length >= 3) { const pages = await pdfPages(file); const s = pages && sectionsByOutline(pages, outline); if (s) return s; }
+      return chaptersOf(await pdfText(file, { pages: 5000, maxChars: 20e6 }));
+    }),
   };
+  const keyFor = c => { const f = String(c.format).toLowerCase(); return `${c.id}:${c.mtime || ''}${f === 'epub' ? ':toc' : f === 'pdf' ? ':pdf3' : ':ch2'}`; };
   const inRoot = file => { const root = path.resolve(getRoot()), f = path.resolve(file); return f === root || f.startsWith(root + path.sep); };
   // The copy to read: the format the reader has open, else EPUB first.
   function copyOf(bookId, format) {
@@ -228,8 +234,9 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
     if (!inRoot(c.path)) return { error: 'This book\'s file is outside the books folder.' };
     // Kindle and PDF parts follow chapters since 2026-12-05: their notes are keyed apart from the older parts by length.
     // EPUB parts follow the table of contents since 2026-12-06 (':toc'): their notes are keyed apart from the older ones.
-    // ':ch2' (2026-12-10): Kindle and PDF headings found anew (no sentences, no contents page); notes written again.
-    const key = `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch2'}`;
+    // ':ch2' (2026-12-10): Kindle headings found anew (no sentences, no contents page); ':pdf3': PDF chapters from the
+    // outline when it has one. Notes are written again for the new parts.
+    const key = keyFor(c);
     if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return hit; }
     const f = String(c.format).toLowerCase();
     let sections;
@@ -399,7 +406,7 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
   // The copy a book's text would be read from, as its notes are keyed (no reading).
   function keyOf(bookId, format) {
     const c = copyOf(bookId, format);
-    return c ? `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch2'}` : null;
+    return c ? keyFor(c) : null;
   }
 
   // Where a reader is, as a part of the text (the recap cache's key).

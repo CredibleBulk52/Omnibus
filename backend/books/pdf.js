@@ -17,7 +17,7 @@ async function available() {
   if (tools) return tools;
   // A tool is there when running it does not fail with "not found" (pdfinfo -v exits non-zero on some versions).
   const has = c => new Promise(r => execFile(c, ['-v'], { timeout: 5000, windowsHide: true }, e => r(!e || e.code !== 'ENOENT')));
-  tools = { info: await has('pdfinfo'), text: await has('pdftotext'), image: await has('pdftoppm') };
+  tools = { info: await has('pdfinfo'), text: await has('pdftotext'), image: await has('pdftoppm'), html: await has('pdftohtml') };
   return tools;
 }
 
@@ -85,4 +85,55 @@ async function pdfWordCount(file) {
   return (String(text).match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
 }
 
-module.exports = { readPdf, firstPageImage, available, pdfText, pdfProblem, pdfWordCount };
+// ── Chapters from the PDF's outline (2026-12-10) ──
+// A publisher's PDF names its chapters in its outline (the bookmarks), with their pages: far surer than finding headings
+// in the text (The autumn of dictatorship's chapters are "1 GROWTH OF THE STATE UNDER MUBARAK"; its only "Chapter 1"
+// lines are the endnotes' headings). pdftohtml -xml writes the outline; the top level is the book's chapters.
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unxml = s => String(s || '').replace(/<[^>]+>/g, '').replace(/&(#\d+|#x[0-9a-f]+|\w+);/gi, (m, e) => (e[0] === '#'
+  ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENTITY[e.toLowerCase()] ?? m));
+// The outline in pdftohtml's XML → [{ title, page }], the top level only, in page order.
+function outlineOf(xml) {
+  const at = String(xml || '').indexOf('<outline');
+  if (at < 0) return [];
+  const out = [];
+  let depth = 0;
+  for (const m of String(xml).slice(at).matchAll(/<outline\b[^>]*>|<\/outline>|<item\b[^>]*?page="(\d+)"[^>]*>([\s\S]*?)<\/item>/g)) {
+    if (m[0].startsWith('</outline')) { if (--depth <= 0) break; continue; }
+    if (m[0].startsWith('<outline')) { depth++; continue; }
+    if (depth === 1) { const title = unxml(m[2]).replace(/\s+/g, ' ').trim(); if (title) out.push({ title, page: Number(m[1]) }); }
+  }
+  return out.filter(x => x.page > 0).sort((a, b) => a.page - b.page);
+}
+async function pdfOutline(file) {
+  const t = await available();
+  if (!t.html) return [];
+  const xml = await run('pdftohtml', ['-xml', '-i', '-stdout', '-q', '-f', '1', '-l', '1', file]);
+  return outlineOf(xml);
+}
+// The text page by page (pdftotext ends each page with a form feed). → [pageText], or null.
+async function pdfPages(file) {
+  const t = await available();
+  if (!t.text) return null;
+  const text = await new Promise(resolve => execFile('pdftotext', ['-q', '-enc', 'UTF-8', file, '-'],
+    { timeout: 120000, maxBuffer: 128 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (err, out) => resolve(err ? null : out)));
+  return text == null ? null : String(text).split('\f');
+}
+// Pages and an outline → sections [{ label, text, chapter }]: what comes before the first entry, then each entry to the
+// next. null when the outline does not fit the pages.
+function sectionsByOutline(pages, outline) {
+  const items = (outline || []).filter(o => o.page <= pages.length);
+  if (items.length < 3) return null;
+  const tidy = p => p.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const out = [];
+  const before = pages.slice(0, items[0].page - 1).map(tidy).join('\n\n');
+  if (before.trim()) out.push({ label: null, text: before });
+  items.forEach((o, i) => {
+    const end = i + 1 < items.length ? items[i + 1].page - 1 : pages.length;
+    const text = pages.slice(o.page - 1, Math.max(o.page - 1, end)).map(tidy).join('\n\n');
+    if (text.trim()) out.push({ label: o.title.length > 120 ? `${o.title.slice(0, 117)}…` : o.title, text, chapter: i });
+  });
+  return out.length >= 3 ? out : null;
+}
+
+module.exports = { readPdf, firstPageImage, available, pdfText, pdfProblem, pdfWordCount, pdfOutline, pdfPages, outlineOf, sectionsByOutline };

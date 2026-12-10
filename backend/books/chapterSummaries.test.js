@@ -25,7 +25,7 @@ test('parts become chapters: a part that carries on its chapter joins it; front 
 });
 
 test('parts without a chapter name: the pages before the first chapter as one "Opening pages"; a book with no chapters in sections', () => {
-  const named = nameUnnamed(chaptersFrom([part('part 1 of 31 (from 0%)', 'Title page.'), part('part 2 of 31 (from 3%)', 'An introduction.'), part('Chapter 1', 'The shrinking state.', { first: 1 })]));
+  const named = nameUnnamed(chaptersFrom([part('part 1 of 31 (from 0%)', 'A preface on sources.'), part('part 2 of 31 (from 3%)', 'An introduction.'), part('Chapter 1', 'The shrinking state.', { first: 1 })]));
   assert.deepEqual(named.map(c => [c.label, c.notes.length]), [['Opening pages', 2], ['Chapter 1', 1]]);
   const none = nameUnnamed(chaptersFrom([part('part 1 of 3 (from 0%)', 'A.'), part('part 2 of 3 (from 33%)', 'B.'), part('part 3 of 3 (from 66%)', 'C.')]));
   assert.deepEqual(none.map(c => c.label), ['Section 1', 'Section 2', 'Section 3']);
@@ -80,18 +80,27 @@ test('written on a click, kept per book file, and drawn as a PDF', async () => {
   assert.equal(S.fileName('b1'), 'The First Man in Rome - chapter summaries.pdf');
 });
 
-test('front or back matter the model leaves empty is left out of the summaries', async () => {
+test('front and back matter is found by its name or its notes and left out; an empty answer is asked again', async () => {
+  const kept = chaptersFrom([part('part 1 of 9 (from 0%)', 'The title page, copyright notice and table of contents, with no narrative content.'),
+    part('Chapter 1', 'The shrinking state and the growth of Egyptian capitalism; the author rejects neo-Weberian measures.', { first: 1 }),
+    part('Index', 'Names and places.', { first: 2 }), part('Chapter 2', 'Revenue from the Suez Canal, oil and aid.', { first: 3 })]);
+  assert.deepEqual(kept.map(c => c.label), ['Chapter 1', 'Chapter 2']);
   const { db } = setup();
+  let n = 0;
   const ai = { request: async body => {
-    const n = (body.system[0].text.match(/JSON array of (\d+) strings/) || [])[1];
-    return { content: [{ type: 'text', text: n ? JSON.stringify(['', 'The state shrinks while Egyptian capitalism grows.', '']) : 'A study of the Egyptian state under Mubarak.' }], usage: {} };
+    const k = (body.system[0].text.match(/JSON array of (\d+) strings/) || [])[1];
+    if (!k) return { content: [{ type: 'text', text: 'A study of the Egyptian state under Mubarak.' }], usage: {} };
+    n++;
+    assert.doesNotMatch(body.system[0].text, /empty string for it/);
+    return { content: [{ type: 'text', text: JSON.stringify(n === 1 ? ['', ''] : ['The state shrinks while capitalism grows.', 'Rent from the canal, oil and aid.']) }], usage: {} };
   } };
   const story = { keyOf: () => 'k', chapterNotes: async () => ({ key: 'k', format: 'pdf', words: 1,
-    parts: [part('part 1 of 9 (from 0%)', 'Title page and contents.'), part('Chapter 1', 'The shrinking state.', { first: 1 }), part('Index', 'Names.', { first: 2 })] }) };
+    parts: [part('Chapter 1', 'The shrinking state.', { first: 1 }), part('Chapter 2', 'Rent.', { first: 2 })] }) };
   const S = createChapterSummaries({ db, story, ai, modelFor: () => 'm', fontDir: os.tmpdir() });
   S.start('b1', 'ann');
   const s = await S.wait('b1', 5000);
-  assert.deepEqual(s.list.map(c => c.label), ['Chapter 1']);
+  assert.equal(n, 2, 'asked again after an empty answer');
+  assert.deepEqual(s.list.map(c => c.label), ['Chapter 1', 'Chapter 2']);
 });
 
 test('a book with no chapters of text says so', async () => {

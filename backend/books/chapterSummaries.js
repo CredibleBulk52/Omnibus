@@ -19,12 +19,17 @@ const clean = (v, n = 4000) => String(v ?? '').replace(/\s+/g, ' ').trim().slice
 // Parts without a chapter name (2026-12-10): before the first chapter, one "Opening pages"; in a book with no chapters
 // found, "Section 1", "Section 2"…
 const UNNAMED = /^part \d+ of \d+ \(from \d+%\)$/i;
+// Front and back matter, found here rather than by the model (2026-12-10: asked to leave such chapters empty, Haiku
+// left every chapter of The autumn of dictatorship empty): a part named so, or short notes that say so.
+const MATTER_LABEL = /^(?:contents|table of contents|copyright|title page|dedication|acknowledg(?:e)?ments?|index|bibliography|references|notes|endnotes|about the authors?|also by|list of (?:tables|figures|illustrations|abbreviations))\b/i;
+const MATTER_NOTES = /\b(?:title page|copyright|table of contents|contents page|dedication|acknowledg(?:e)?ments|an? index|bibliograph|endnotes|front matter|back matter|no (?:narrative|story|substantive|argument)\b)/i;
+const isMatter = p => MATTER_LABEL.test(String(p.label || '').trim()) || (clean(p.notes).length < 700 && MATTER_NOTES.test(String(p.notes || '')));
 function chaptersFrom(parts) {
   const out = [];
   const isUnnamed = p => UNNAMED.test(String(p.label || '')) || !p.label;
   const anyNamed = (parts || []).some(p => !p.storyless && !isUnnamed(p));
   for (const p of parts || []) {
-    if (p.storyless || !clean(p.notes)) continue;
+    if (p.storyless || !clean(p.notes) || isMatter(p)) continue;
     const last = out[out.length - 1];
     const unnamed = isUnnamed(p);
     if (p.cont && last && last.first != null && last.first === p.first) { last.notes.push(p.notes); continue; }
@@ -53,7 +58,7 @@ function parseList(text, n) {
 }
 
 const SUMMARY_RULES = `Each summary: 2 to 4 plain sentences, 40 to 80 words. For non-fiction: the chapter's main argument or subject and its key points. For fiction: what happens and to whom. Write in your own words: never copy sentences from the notes or the book, and quote nothing longer than a few words. Only what the notes say; nothing from outside the book. No headings, no lists, no opinions, no "this chapter…" openings every time.
-If a chapter's notes show it is only front or back matter (a title page, copyright, contents, dedication, acknowledgements, an index, notes, a bibliography), give an empty string for it.`;
+Every chapter gets a summary: no empty strings.`;
 
 function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverDir = null, fontDir = null, today = () => new Date().toISOString().slice(0, 10) }) {
   db.exec(`CREATE TABLE IF NOT EXISTS book_chapter_summaries (
@@ -118,14 +123,16 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
 ${SUMMARY_RULES}
 Answer with a JSON array of ${batch.length} strings, one summary per chapter in the order given, and nothing else.`;
       const content = batch.map((c, k) => `${k + 1}. ${c.label}:\n${c.notes.join('\n')}`).join('\n\n');
-      let list = null;
+      let list = null, partial = null;
       for (let attempt = 0; attempt < 2 && !list; attempt++) {
-        const r = await call(system, content, 6000, userId, usage);
+        const r = await call(system, attempt ? `${content}\n\n(Every one of the ${batch.length} chapters needs its summary; none may be empty.)` : content, 6000, userId, usage);
         model = r.model;
         const got = parseList(r.text, batch.length);
-        if (got && got.length === batch.length) list = got;   // an empty one: front or back matter
+        if (got && got.length === batch.length) { if (got.every(Boolean)) list = got; else partial = got; }
       }
-      if (!list) throw Object.assign(new Error('The summaries came back in a form Omnibus could not read. Try again.'), { status: 502 });
+      // Still an empty one after asking again: those chapters are left out; none at all is an error.
+      if (!list && partial?.some(Boolean)) list = partial;
+      if (!list) throw Object.assign(new Error(partial ? 'The summaries came back empty. Try again.' : 'The summaries came back in a form Omnibus could not read. Try again.'), { status: 502 });
       batch.forEach((c, k) => { c.summary = list[k]; });
       job.done = Math.min(chapters.length, i + batch.length);
     }
