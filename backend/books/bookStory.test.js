@@ -65,6 +65,8 @@ test('the story so far: notes for the parts before the place, written once; the 
   assert.equal(r.written_now, 1);
   assert.equal(calls.length, 1);
   assert.match(calls[0].system[0].text, /never what you know of the rest of the book/);
+  // No thinking: it used up the notes' tokens on Haiku 5.5 (2026-12-10).
+  assert.deepEqual([calls[0].thinking, calls[0].max_tokens], [{ type: 'disabled' }, 1200]);
   // Again, and for another reader: the notes are kept.
   const again = await S.storySoFar('h', { fraction: 0.7, userId: 'bo', title: 'The Harbour' });
   assert.deepEqual(again.parts.map(p => p.part), ['Title page to Chapter One', 'Chapter Two']);

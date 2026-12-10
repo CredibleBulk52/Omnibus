@@ -66,6 +66,7 @@ test('written on a click, kept per book file, and drawn as a PDF', async () => {
   assert.match(calls[0].system[0].text, /40 to 80 words/);
   assert.match(calls[0].system[0].text, /own words/);
   assert.match(calls[0].system[0].text, /a novel \(fiction\)/);
+  assert.deepEqual(calls.map(c => c.thinking), [{ type: 'disabled' }, { type: 'disabled' }]);
   const pdf = await S.pdf('b1');
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
   assert.ok(pdf.length > 1500);

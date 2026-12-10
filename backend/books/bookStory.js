@@ -21,6 +21,11 @@ const path = require('path');
 const { epubChapters } = require('./sidecars');
 const { pdfText } = require('./pdf');
 const mobi = require('./mobi');
+const { providerOf } = require('../ai/aiClient');
+
+// Notes are plain writing: no thinking (2026-12-10: Haiku 5.5 thought through all 700 tokens of 4 notes in 9 and gave no
+// notes, so chapter summaries failed with "Book Notes gave no answer"). Claude only; other providers get room instead.
+const noThinking = model => (providerOf(model) === 'anthropic' ? { thinking: { type: 'disabled' } } : {});
 
 const ORDER = ['epub', 'azw3', 'mobi', 'azw', 'pdf'];
 const PART_MIN = 2500, PART_MAX = 24000, PART_AIM = 18000;
@@ -244,7 +249,7 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
     if (!ai?.request || !modelFor) throw new Error('No AI model is set for Book Notes.');
     const model = modelFor(NOTE_TASK);
     const body = {
-      model, max_tokens: 700,
+      model, max_tokens: 1200, ...noThinking(model),
       system: [{ type: 'text', text: `You write private reading notes on one part of a book, used later to remind a reader of the story so far. Only what this part says: never what you know of the rest of the book, never guesses about what comes later.
 Write 120 to 220 words of plain sentences, in the order things happen: what happens; who appears, by full name, with who they are and how they relate to others as this part reveals it; places; anything the reader is clearly meant to wonder about. For non-fiction: the argument, the people and events it covers, the key terms. No headings, no lists, no opinions, no quotations longer than a few words.
 If this part is front or back matter (contents, copyright, acknowledgements, an index), answer only: (no story in this part)` }],
@@ -280,7 +285,7 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
     const model = modelFor(NOTE_TASK);
     const label = `${labelOf(t, parts[0])} to ${labelOf(t, parts[parts.length - 1])}`.replace(/ \(cont\.\)/g, '');
     const body = {
-      model, max_tokens: 500,
+      model, max_tokens: 900, ...noThinking(model),
       system: [{ type: 'text', text: `You condense private reading notes on a stretch of a book into one summary, used later to remind a reader of the story so far. Only what the notes say. 120 to 180 words of plain sentences, in order: the main events, who matters by full name and how they relate, what changed. No headings, no lists, no opinions.` }],
       messages: [{ role: 'user', content: `"${title}", ${label}:\n\n${notes.map((n, i) => `${labelOf(t, parts[i])}: ${n}`).join('\n\n')}` }],
     };

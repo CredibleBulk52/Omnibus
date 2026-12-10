@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { NOTE_TASK } = require('./bookStory');
+const { providerOf } = require('../ai/aiClient');
 
 const BATCH = 30;                      // chapters per call
 const clean = (v, n = 4000) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -73,7 +74,8 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
 
   async function call(system, content, maxTokens, userId, usage) {
     const model = modelFor(NOTE_TASK);
-    const res = await ai.request({ model, max_tokens: maxTokens, system: [{ type: 'text', text: system }], messages: [{ role: 'user', content }] },
+    const res = await ai.request({ model, max_tokens: maxTokens, ...(providerOf(model) === 'anthropic' ? { thinking: { type: 'disabled' } } : {}),
+      system: [{ type: 'text', text: system }], messages: [{ role: 'user', content }] },
       { timeout: 180000, task: NOTE_TASK, source: 'books-summaries' });
     try {
       db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, model_calls, kind, ok) VALUES (?,?,?,?,?,1,'books-summaries',1)`)
@@ -115,7 +117,7 @@ Answer with a JSON array of ${batch.length} strings, one summary per chapter in 
     }
     job.stage = 'overview';
     const r = await call(`You write the opening paragraph of a set of chapter summaries of ${head}: what the whole book is about, in 80 to 120 words of plain sentences, from the chapter summaries given. For non-fiction: its subject, its argument and how it is built. For fiction: the premise, the main characters and where the story goes, ending included. Your own words; no quotations, no opinions, no heading.`,
-      chapters.map(c => `${c.label}: ${c.summary}`).join('\n'), 600, userId, usage);
+      chapters.map(c => `${c.label}: ${c.summary}`).join('\n'), 1000, userId, usage);
     const overview = clean(r.text, 2000);
     const data = { title: b.title, subtitle: b.subtitle || null, authors: b.authors, kind: b.kind || null, year: String(b.first_published || b.year || '').slice(0, 4) || null,
       format: n.format, words: n.words, overview, chapters: chapters.map(c => ({ label: c.label, summary: c.summary })) };
