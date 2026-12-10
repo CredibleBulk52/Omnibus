@@ -170,7 +170,7 @@ module.exports.registerBookRoutes = function registerBookRoutes(deps) {
   // Vellum by default. The shared AI client and models (Quick Answers, Long Answers), as Comic Book Guy.
   if (deps.ai && deps.modelFor) require('./bookseller').registerBookseller({ app, db, requireAuth, requireAdmin, canDownload, getSetting, setSetting, logger, club,
     ai: deps.ai, aiRun: deps.ai.run ? (o, fn) => deps.ai.run(o, fn) : null, modelFor: deps.modelFor, webLookup: deps.webLookup || null, estimateCost: deps.estimateCost || null,
-    dataDir: dbDir, sharp, hardcover: metadata.lookup.sources.hardcover, discover, topShelf, monitor: downloads?.monitor || null, getRoot });
+    dataDir: dbDir, sharp, hardcover: metadata.lookup.sources.hardcover, discover, topShelf, monitor: downloads?.monitor || null, getRoot, coverDir });
   app.get('/api/bookshelf/libraries', requireAuth, (req, res) => {
     const count = db.prepare('SELECT COUNT(*) AS n FROM books WHERE library_id = ?');
     const mine = L.scoped(null), libs = libsOf().filter(l => L.has(mine, l.id)), w = L.where(mine, 'library_id', ' WHERE ');

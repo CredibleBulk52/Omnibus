@@ -10,6 +10,7 @@ import { SignShelf } from './shelves';
 import BookMetadata from './admin/BookMetadata';
 import BookFacts, { seriesTitle } from './BookFacts';
 import BookFiles from './BookFiles';
+import BookSummaries from './BookSummaries';
 import { reportProblem } from '../../components/ReportProblem';
 import { getJson, coverUrl } from './booksApi';
 import { savedMeta, offlineSupported, whyUnsupported, removeBook } from './reader/offlineBooks';
@@ -89,6 +90,8 @@ function BookPage({ id, toolsOpen }) {
   const libraryLabel = { '/books/fiction': 'Fiction', '/books/nonfiction': 'Non-fiction', '/books/library': 'Library' }[libraryPath] || 'Books';
   const admin = isAdmin();
   const sections = [['overview', 'Overview', base], ['details', 'Details', base + '?tab=details'], ['files', 'Files', base + '?tab=files']];
+  // Chapter summaries (2026-12-09): for a book with an ebook to read them from.
+  if (book && canReadBook(book)) sections.splice(2, 0, ['summaries', 'Summaries', base + '?tab=summaries']);
   if (toolsOpen && admin) sections.push(['tools', 'Metadata tools', base + '/metadata']);
   const requestedTab = params.get('tab') === 'metadata' ? 'details' : params.get('tab');
   const tab = toolsOpen && admin ? 'tools' : sections.find(([key]) => key === requestedTab)?.[0] || 'overview';
@@ -245,6 +248,7 @@ function BookPage({ id, toolsOpen }) {
               {mine?.listening && <button type="button" disabled={marking} onClick={resetListening}
                 title="Starts the audiobook from the beginning; your notes and your reading place stay">↺ Reset listening progress</button>}
               <button type="button" onClick={() => { setManageOpen(false); setShelving(true); }}>＋ Add to a shelf…</button>
+              {canReadBook(book) && <button type="button" onClick={() => { setManageOpen(false); navigate(base + '?tab=summaries', { state: location.state }); }}>¶ Chapter summaries (PDF)</button>}
               {readable && (offlineSupported()
                 ? <button type="button" disabled={saving} onClick={toggleDevice}>{saving ? 'Saving…' : onDevice ? '✕ Remove from this device' : '⤓ Save for offline reading'}</button>
                 : <button type="button" onClick={() => { setManageOpen(false); setNotice(whyUnsupported()); }}>⤓ Save for offline reading…</button>)}
@@ -295,6 +299,7 @@ function BookPage({ id, toolsOpen }) {
           <h2 className="bks-h2" id="book-metadata">About this book</h2>
           <BookFacts book={book} mine={mine} admin={admin} />
         </section>}
+        {tab === 'summaries' && <BookSummaries book={book} />}
         {tab === 'files' && <section aria-labelledby="book-files"><h2 className="bks-h2" id="book-files">Library files</h2>
           <BookFiles copies={book.copies} admin={admin} />
           {admin && !!book.notes?.length && <ul className="bks-plain-list">{book.notes.map(n => <li key={n}>{n}</li>)}</ul>}

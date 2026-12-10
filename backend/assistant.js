@@ -155,7 +155,7 @@ module.exports = function createAssistant(deps) {
   const today = () => new Date().toISOString().slice(0, 10);
   // The Books bookseller shares the table (2026-12-05): his recap notes and second opinions are not questions.
   const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
-    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club', 'cbg-club')`).get(userId, today()).n;
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club', 'books-summaries', 'cbg-club')`).get(userId, today()).n;
   const isAdmin = req => req.user?.role === 'admin';
 
   // List prices (USD per million tokens) from modelCatalog.js, for the usage panel. Estimates only.
@@ -2487,11 +2487,11 @@ ${role === 'reading_list' ? LIST_RULES : role === 'gatekeeper' ? ROUTING_RULES :
       const cost = estCost(r);
       const add = (map, key) => {
         const o = map[key] || (map[key] = { key, questions: 0, errors: 0, cost: 0, tokens: 0 });
-        if (!r.ok) o.errors++; else if (!['books-notes', 'books-review', 'books-club'].includes(r.kind)) o.questions++;
+        if (!r.ok) o.errors++; else if (!['books-notes', 'books-review', 'books-club', 'books-summaries'].includes(r.kind)) o.questions++;
         o.cost += cost; o.tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
       };
       add(byUser, r.username || r.user_id || '?');
-      if (!r.ok) total.errors++; else if (!['books-notes', 'books-review', 'books-club'].includes(r.kind)) total.questions++;
+      if (!r.ok) total.errors++; else if (!['books-notes', 'books-review', 'books-club', 'books-summaries'].includes(r.kind)) total.questions++;
       total.cost += cost; total.input_tokens += r.input_tokens || 0; total.output_tokens += r.output_tokens || 0;
       total.cache_read += r.cache_read || 0; total.escalated += r.escalated || 0; total.web_searches += r.web_searches || 0;
       total.cache_write += r.cache_write || 0; total.model_calls += r.model_calls || 0;

@@ -1,0 +1,128 @@
+'use strict';
+// Chapter summaries as a PDF (chapterSummaries.js, 2026-12-09).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('os');
+const http = require('http');
+const express = require('express');
+const Database = require('better-sqlite3');
+const { initBooksSchema } = require('./schema');
+const { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, parseList } = require('./chapterSummaries');
+const { createBookseller } = require('./bookseller');
+const { initShelvesSchema } = require('./shelfRoutes');
+
+const part = (label, notes, o = {}) => ({ label, notes, cont: false, first: null, storyless: false, ...o });
+
+test('parts become chapters: a part that carries on its chapter joins it; front and back matter is left out', () => {
+  const out = chaptersFrom([
+    part('Contents', '(no story in this part)', { storyless: true }),
+    part('Chapter 1', 'Rome in 110 BC.', { first: 1 }),
+    part('Chapter 2', 'Marius marries.', { first: 2 }),
+    part('Chapter 2', 'Sulla appears.', { first: 2, cont: true }),
+    part('Chapter 3 to Chapter 5', 'War in Africa.', { first: 3 }),
+  ]);
+  assert.deepEqual(out.map(c => [c.label, c.notes.length]), [['Chapter 1', 1], ['Chapter 2', 2], ['Chapter 3 to Chapter 5', 1]]);
+});
+
+test('the model\'s list is read from JSON, fenced JSON or numbered lines', () => {
+  assert.deepEqual(parseList('["One.", "Two."]', 2), ['One.', 'Two.']);
+  assert.deepEqual(parseList('```json\n{"summaries": ["One.", "Two."]}\n```', 2), ['One.', 'Two.']);
+  assert.deepEqual(parseList('1. One thing.\n2. Another.', 2), ['One thing.', 'Another.']);
+  assert.equal(parseList('nonsense', 2), null);
+});
+
+function setup({ parts } = {}) {
+  const db = new Database(':memory:'); initBooksSchema(db);
+  db.exec(`INSERT INTO books (id, title, sort_title, kind, first_published) VALUES ('b1', 'The First Man in Rome', 'first man in rome', 'fiction', 1990);
+    INSERT INTO book_people (id, name) VALUES ('cm', 'Colleen McCullough');
+    INSERT INTO book_credits (book_id, person_id, role, position) VALUES ('b1', 'cm', 'author', 0);`);
+  const calls = [];
+  const story = {
+    keyOf: id => (id === 'b1' ? 'c1:1:toc' : null),
+    chapterNotes: async (id, o) => { o.onTotal?.(2); o.onNote?.(); o.onNote?.(); return { key: 'c1:1:toc', format: 'epub', words: 300000, parts: parts || [part('Chapter 1', 'Marius in Rome.', { first: 1 }), part('Chapter 2', 'Julia and Marius wed.', { first: 2 })] }; },
+  };
+  const ai = { request: async body => {
+    calls.push(body);
+    const n = (body.system[0].text.match(/JSON array of (\d+) strings/) || [])[1];
+    return { content: [{ type: 'text', text: n ? JSON.stringify(Array.from({ length: +n }, (_, i) => `Summary of chapter ${i + 1}, in plain words.`)) : 'A novel of the late Roman Republic: Gaius Marius rises.' }], usage: { input_tokens: 1000, output_tokens: 200 } };
+  } };
+  const S = createChapterSummaries({ db, story, ai, modelFor: () => 'notes-model', fontDir: os.tmpdir() });
+  return { db, S, calls, story, ai };
+}
+
+test('written on a click, kept per book file, and drawn as a PDF', async () => {
+  const { S, calls } = setup();
+  assert.equal(S.status('b1').ready, false);
+  assert.equal(S.status('b1').readable, true);
+  const started = S.start('b1', 'ann');
+  assert.ok(started.running);
+  const s = await S.wait('b1', 5000);
+  assert.equal(s.ready, true);
+  assert.equal(s.chapters, 2);
+  assert.match(s.overview, /Marius/);
+  assert.deepEqual(s.list.map(c => c.label), ['Chapter 1', 'Chapter 2']);
+  // Two calls: the chapters (one batch) and the book in brief; short summaries in the model's own words.
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].system[0].text, /40 to 80 words/);
+  assert.match(calls[0].system[0].text, /own words/);
+  assert.match(calls[0].system[0].text, /a novel \(fiction\)/);
+  const pdf = await S.pdf('b1');
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(pdf.length > 1500);
+  assert.equal(S.fileName('b1'), 'The First Man in Rome - chapter summaries.pdf');
+});
+
+test('a book with no chapters of text says so', async () => {
+  const { S } = setup({ parts: [part('Copyright', '(no story in this part)', { storyless: true })] });
+  S.start('b1', 'ann');
+  const s = await S.wait('b1', 5000);
+  assert.equal(s.ready, false);
+  assert.match(s.error, /No chapters with text/);
+});
+
+test('routes: anyone signed in reads the status and the PDF; only readers who may download have them written', async t => {
+  const { S } = setup();
+  const app = express(); app.use(express.json());
+  let user = { sub: 'kid', role: 'user' };
+  const requireAuth = (req, res, next) => { req.user = user; next(); };
+  registerChapterSummaryRoutes({ app, requireAuth, canDownload: req => req.user.sub !== 'kid', summaries: S });
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => server.close());
+  const call = (method, p) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: server.address().port, path: p, method }, res => {
+      const parts = []; res.on('data', d => parts.push(d)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+    });
+    req.on('error', reject); req.end();
+  });
+  assert.equal(JSON.parse((await call('GET', '/api/bookshelf/books/b1/summaries')).body).canWrite, false);
+  assert.equal((await call('POST', '/api/bookshelf/books/b1/summaries')).status, 403);
+  assert.equal((await call('GET', '/api/bookshelf/books/b1/summaries.pdf')).status, 404);
+  user = { sub: 'ann', role: 'user' };
+  assert.equal((await call('POST', '/api/bookshelf/books/b1/summaries')).status, 200);
+  await S.wait('b1', 5000);
+  user = { sub: 'kid', role: 'user' };
+  const pdf = await call('GET', '/api/bookshelf/books/b1/summaries.pdf');
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers['content-type'], 'application/pdf');
+  assert.match(pdf.headers['content-disposition'], /attachment; filename="The First Man in Rome - chapter summaries.pdf"/);
+});
+
+test('Mortimer: says whether summaries exist, writes them only on write: true for readers who may download, and offers the PDF', async () => {
+  const { db, S } = setup();
+  initShelvesSchema(db);
+  const B = createBookseller({ db, getSetting: () => null, logger: { info() {}, warn() {}, error() {} }, ai: {}, modelFor: () => 'm', dataDir: os.tmpdir(),
+    story: { progressOf: () => null }, summaries: S, callModel: async () => ({}) });
+  const kid = { userId: 'kid', canDownload: false, context: { page: 'reader', bookId: 'b1' }, picks: new Map() };
+  let r = await B.summariesTool({}, kid);
+  assert.equal(r.ready, false);
+  assert.equal(r.can_write, false);
+  r = await B.summariesTool({ write: true }, kid);
+  assert.match(r.note, /Only readers who may download/);
+  const ann = { userId: 'ann', canDownload: true, context: { page: 'reader', bookId: 'b1' }, picks: new Map() };
+  r = await B.summariesTool({ write: true }, ann);
+  assert.equal(r.ready, true);
+  assert.deepEqual(ann.files, [{ bookId: 'b1', label: 'Chapter summaries: The First Man in Rome (PDF)', url: '/api/bookshelf/books/b1/summaries.pdf' }]);
+  r = await B.summariesTool({}, kid);
+  assert.equal(r.ready, true);
+  assert.equal(kid.files.length, 1);
+});

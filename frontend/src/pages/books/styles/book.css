@@ -123,3 +123,13 @@ a.bks-chip:hover, a.bks-chip:focus-visible { border-color: var(--bk-accent); col
 @media (min-width: 1600px) { .bks-shell { --bks-book-w: 140px; --bks-book-gap: 24px; } }
 @media (min-width: 2100px) { .bks-shell { --bks-book-w: 158px; --bks-book-gap: 28px; --bks-sidebar-w: 268px; font-size: 16px; } .bks-wrap { max-width: 2100px; } }
 
+
+/* Chapter summaries (2026-12-09; BookSummaries.jsx). */
+.bks-summaries { max-width: 760px; }
+.bks-summaries-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+.bks-summaries-progress { display: flex; align-items: center; gap: 10px; color: var(--bk-muted); }
+.bks-summaries-list { margin-top: 18px; padding: 18px 22px; border: 1px solid var(--bk-line); border-radius: 10px; background: color-mix(in srgb, var(--bk-bg) 88%, #000); }
+.bks-summaries-list h3 { margin: 18px 0 4px; font-size: 15px; color: var(--bk-accent); }
+.bks-summaries-list h3:first-child { margin-top: 0; }
+.bks-summaries-list p { margin: 0; line-height: 1.6; }
+.bks-summaries .bks-error { color: #e0806f; margin-top: 10px; }

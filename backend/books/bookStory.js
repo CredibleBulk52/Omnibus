@@ -237,7 +237,8 @@ function createBookStory({ db, getRoot = () => '/books', ai = null, modelFor = n
 
   // Notes for one part, written once.
   const progress = new Map();   // userId → { done, total }
-  async function notesFor(bookId, t, part, { title, userId }) {
+  async function notesFor(bookId, t, part, meta) {
+    const { title, userId } = meta;
     const have = db.prepare('SELECT notes FROM book_story_notes WHERE book_id = ? AND copy_key = ? AND part = ?').get(String(bookId), t.key, part.index);
     if (have) return have.notes;
     if (!ai?.request || !modelFor) throw new Error('No AI model is set for Book Notes.');
@@ -261,6 +262,7 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
       ON CONFLICT(book_id, copy_key, part) DO UPDATE SET notes = excluded.notes, model = excluded.model, created_at = datetime('now')`)
       .run(String(bookId), t.key, part.index, part.label, part.start, part.end, notes, model);
     const p = progress.get(userId); if (p) p.done++;
+    meta.onNote?.();
     return notes;
   }
   async function notesForAll(bookId, t, parts, meta) {
@@ -355,6 +357,31 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
     return { chapters: chs.map(c => c.name || c.label).join('; '), parts: parts.map((p, i) => ({ part: labelOf(t, p), notes: notes[i] })).filter(p => !storyless(p.notes)) };
   }
 
+  // Every part's notes, the whole book (chapter summaries, 2026-12-09; chapterSummaries.js): with each part's chapter
+  // name (without "(cont.)"), whether it carries on the chapter before it, and its first chapter in the contents.
+  // onTotal(n) says how many notes are still to write; onNote() follows each one written.
+  async function chapterNotes(bookId, { format, userId = '', title = '', onTotal = null, onNote = null } = {}) {
+    const t = await textOf(bookId, format);
+    if (t.error) return { error: t.error };
+    const missing = t.parts.filter(p => !db.prepare('SELECT 1 FROM book_story_notes WHERE book_id = ? AND copy_key = ? AND part = ?').get(String(bookId), t.key, p.index)).length;
+    onTotal?.(missing);
+    const notes = await notesForAll(bookId, t, t.parts, { title, userId, onNote });
+    return {
+      key: t.key, format: t.format, words: Math.round(t.text.length / 6),
+      parts: t.parts.map((p, i) => {
+        const a = p.chapters && t.chapters?.length ? t.chapters[p.chapters[0]] : null;
+        const label = labelOf(t, p);
+        return { label: label.replace(/ \(cont\.\)/g, ''), cont: / \(cont\.\)/.test(label), first: p.chapters ? p.chapters[0] : null,
+          chapter: a ? true : false, notes: notes[i], storyless: storyless(notes[i]) };
+      }),
+    };
+  }
+  // The copy a book's text would be read from, as its notes are keyed (no reading).
+  function keyOf(bookId, format) {
+    const c = copyOf(bookId, format);
+    return c ? `${c.id}:${c.mtime || ''}${String(c.format).toLowerCase() === 'epub' ? ':toc' : ':ch'}` : null;
+  }
+
   // Where a reader is, as a part of the text (the recap cache's key).
   async function placeOf(bookId, { format, pageText, fraction, chapter } = {}) {
     const t = await textOf(bookId, format);
@@ -380,7 +407,7 @@ If this part is front or back matter (contents, copyright, acknowledgements, an 
     return { query, mentions_so_far: hits.length, passages: pick.map(snip), note: hits.length > 8 ? 'The first four and the latest four mentions.' : undefined };
   }
 
-  return { storySoFar, storyDetail, passages, placeOf, textOf, progressOf: userId => progress.get(userId) || null, partsOf, cutAt };
+  return { storySoFar, storyDetail, passages, placeOf, textOf, chapterNotes, keyOf, progressOf: userId => progress.get(userId) || null, partsOf, cutAt };
 }
 
 module.exports = { createBookStory, partsOf, cutAt, chaptersOf, numberOf, chapterSpot, NOTE_TASK, ARC_SIZE, RECENT_PARTS };

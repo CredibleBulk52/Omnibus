@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { coverUrl, getJson } from '../booksApi';
 import { SHELVES_CHANGED } from '../shelf/AddToShelf';
+import { downloadSummaries } from '../BookSummaries';
 import { AiInfo } from '../../../components/AiInfo';
 import { Jacket, BookCard, useRequested } from '../discover/discoverParts';
 import { useAudioPlayer } from '../../../audio/AudioPlayer';
@@ -210,7 +211,7 @@ export default function BooksAssistant({ canDownload = false, reader = null }) {
           : { role: 'user', content: m.quote ? `${m.content}\n[About the passage: "${m.quote.slice(0, 400)}"]` : m.content })),
         context,
       });
-      setMsgs(m => [...m, { role: 'assistant', content: d.answer, follow_ups: d.follow_ups || [], refs: d.refs || [], picks: d.picks || [], proposed_shelf: d.proposed_shelf || null, sources: d.sources || [], route: d.route || '',
+      setMsgs(m => [...m, { role: 'assistant', content: d.answer, follow_ups: d.follow_ups || [], refs: d.refs || [], picks: d.picks || [], files: d.files || [], proposed_shelf: d.proposed_shelf || null, sources: d.sources || [], route: d.route || '',
         usage_id: d.usage_id || null, ai_request: d.ai_request || null, question: q, page: context.page || '' }]);
       setStatus(s => ({ ...s, used_today: d.used_today, daily_limit: d.daily_limit, unlimited: d.unlimited }));
     } catch (e) {
@@ -308,6 +309,18 @@ export function Rich({ text }) {
 }
 
 const REF_ICON = { series: '≡', author: '✒', book: '◆' };
+// A file he offers (2026-12-09: a book's chapter summaries as a PDF), saved through the signed-in fetch.
+function FileButton({ file }) {
+  const [state, setState] = useState('');
+  async function save() {
+    setState('saving');
+    try { await downloadSummaries(file.bookId); setState(''); } catch (e) { setState(e.message); }
+  }
+  return <span className="bks-as-file-wrap">
+    <button type="button" className="bks-as-file" onClick={save} disabled={state === 'saving'}><span aria-hidden="true">⤓</span> {state === 'saving' ? 'Preparing…' : file.label}</button>
+    {state && state !== 'saving' && <span className="bks-as-file-error" role="alert">{state}</span>}
+  </span>;
+}
 function Reply({ msg, onGo, onCard, onRate, onShelfSaved }) {
   return (
     <div className="bks-as-him">
@@ -322,6 +335,7 @@ function Reply({ msg, onGo, onCard, onRate, onShelfSaved }) {
           ))}
         </div>
       )}
+      {msg.files?.length > 0 && <div className="bks-as-files" aria-label="Files">{msg.files.map(f => <FileButton key={f.url} file={f} />)}</div>}
       {msg.picks?.length > 0 && (
         <div className="bks-as-picks" aria-label="Not in the library">
           <p className="bks-as-label">Not in the library</p>

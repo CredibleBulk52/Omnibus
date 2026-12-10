@@ -49,6 +49,9 @@ function createBookseller(deps) {
   const monitor = deps.monitor || null;                // downloads_status (read only)
   // story_so_far and passages (round 2): the book's own text, up to the reader's place (bookStory.js).
   const story = deps.story || (deps.getRoot && ai ? createBookStory({ db, getRoot: deps.getRoot, ai, modelFor, logger }) : null);
+  // Chapter summaries as a PDF (2026-12-09; chapterSummaries.js): from the same notes; the book's page and his tool.
+  const summaries = deps.summaries !== undefined ? deps.summaries
+    : story && ai ? require('./chapterSummaries').createChapterSummaries({ db, story, ai, modelFor, logger, coverDir: deps.coverDir || null }) : null;
   const callModel = deps.callModel || ((body, meta) => ai.request(body, { timeout: CALL_TIMEOUT_MS, task: meta.task, source: meta.source || 'live', jobId: meta.jobId }));
   const run = deps.aiRun || ((o, fn) => fn());
   const estimateCost = deps.estimateCost || (() => 0);
@@ -79,7 +82,7 @@ function createBookseller(deps) {
   const today = () => new Date().toISOString().slice(0, 10);
   // Questions asked today (recap notes and second opinions are spending, not questions: counted in the month's budget only).
   const usedToday = userId => db.prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND day = ? AND ok = 1 AND COALESCE(model, '') != 'cache'
-    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club', 'cbg-club')`).get(userId, today()).n;
+    AND COALESCE(kind, '') NOT IN ('books-notes', 'books-review', 'books-club', 'books-summaries', 'cbg-club')`).get(userId, today()).n;
   const monthCost = () => db.prepare('SELECT model, input_tokens, output_tokens, web_searches FROM ai_usage WHERE day >= ?').all(`${today().slice(0, 7)}-01`)
     .reduce((t, r) => t + (estimateCost(r.model, { input_tokens: r.input_tokens || 0, output_tokens: r.output_tokens || 0 }) || 0) + (r.web_searches || 0) * 0.01, 0);
 
@@ -345,6 +348,12 @@ function createBookseller(deps) {
       input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' } } },
     },
   ];
+  const SUMMARY_TOOL = {
+    name: 'chapter_summaries',
+    description:
+      "A downloadable PDF of short summaries of every chapter of a library book (the whole book, endings included), with a paragraph on the book. Without write: whether they exist (the download button then shows under your answer). write: true only when the reader asked for summaries to be made: they are written from the book's own text, which takes a minute or a few for a long book. In the reader or player it defaults to the open book. Never retell the summaries in your answer.",
+    input_schema: { type: 'object', additionalProperties: false, properties: { book_id: { type: 'string' }, write: { type: 'boolean' } } },
+  };
   const WEB_LOOKUP = { name: 'web_lookup', description: 'Ask the web ONE plain, self-contained question (name the book, author or series) and get short notes. At most once per question, only when the library, the tools and your memory cannot answer.',
     input_schema: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' } } } };
   const HAND_OFF = { name: 'hand_off', description: 'Pass the question to Long Answers: a whole author or series explained, a detailed comparison, a reading path across many books.',
@@ -729,6 +738,34 @@ function createBookseller(deps) {
     };
   }
 
+  // Chapter summaries (2026-12-09): whether a book has them, or written on the reader's request (those who may
+  // download). A PDF that exists is offered as a download button under the answer (reply.files).
+  async function summariesTool(input, st) {
+    if (!summaries) return { note: 'Chapter summaries are not available here.' };
+    const id = String(input.book_id || openBook(st.context || {}) || '');
+    const b = id && q.book.get(id);
+    if (!b) return { error: 'Which book? Give its book_id.' };
+    const offer = s => {
+      st.files = [...(st.files || []).filter(f => f.bookId !== id), { bookId: id, label: `Chapter summaries: ${b.title} (PDF)`, url: `/api/bookshelf/books/${encodeURIComponent(id)}/summaries.pdf` }];
+      return { book: b.title, ready: true, chapters: s.chapters, written: s.writtenAt, note: 'The download button shows under your answer; the book\'s page has it too. Say it covers the whole book, endings included. Do not retell the summaries.' };
+    };
+    let s = summaries.status(id);
+    if (s.ready && !input.write) return offer(s);
+    if (!input.write) {
+      if (s.running) return { book: b.title, ready: false, writing: `${s.running.stage}, ${s.running.done} of ${s.running.total}`, note: 'They are being written now; the book\'s page shows them when done.' };
+      if (!s.readable) return { book: b.title, ready: false, note: 'This book has no ebook in the library, so there is no text to summarise.' };
+      return { book: b.title, ready: false, can_write: !!st.canDownload, note: st.canDownload ? 'None yet. Offer to write them (a minute or a few for a long book); call again with write: true if the reader says yes.' : 'None yet, and this reader may not have them written (only readers who may download can). The book\'s page shows them once someone has.' };
+    }
+    if (!st.canDownload) return { book: b.title, ready: s.ready, note: 'Only readers who may download can have chapter summaries written.' };
+    if (s.ready && !s.older) return offer(s);
+    if (!s.readable) return { book: b.title, ready: false, note: 'This book has no ebook in the library, so there is no text to summarise.' };
+    try { summaries.start(id, st.userId); } catch (e) { return { error: e.message }; }
+    s = await summaries.wait(id, 120000);
+    if (s.ready && !s.running) return offer(s);
+    if (s.error) return { book: b.title, ready: false, error: s.error };
+    return { book: b.title, ready: false, writing: s.running ? `${s.running.stage}, ${s.running.done} of ${s.running.total}` : undefined, note: 'Still being written; the book\'s page shows them, with the download, when done.' };
+  }
+
   async function storyTool(name, input, st) {
     if (!story) return { note: 'The story so far is not available here.' };
     const ctx = st.context || {};
@@ -872,6 +909,7 @@ function createBookseller(deps) {
     const pageTools = inBook ? TOOL_DEFS.filter(t => !['downloads_status', 'followed_books'].includes(t.name)) : TOOL_DEFS;
     const tools = () => {
       let list = story ? [...pageTools, ...STORY_TOOLS] : [...pageTools];
+      if (summaries) list.push(SUMMARY_TOOL);
       if (role === 'quick' && c.webSearch && webLookup && st.lookups < 1) list.push(WEB_LOOKUP);
       if (role === 'quick' && !tour) list.push(HAND_OFF);
       list.push({ ...RESPOND, cache_control: { type: 'ephemeral' } });
@@ -944,6 +982,7 @@ function createBookseller(deps) {
           } else if (u.name === 'find_book') out = await findBook(u.input || {}, st);
           else if (['story_so_far', 'passages', 'story_detail'].includes(u.name)) out = await storyTool(u.name, u.input || {}, st);
           else if (u.name === 'my_notes') out = myNotes(u.input || {}, st);
+          else if (u.name === 'chapter_summaries') out = await summariesTool(u.input || {}, st);
           else out = runTool(u.name, u.input || {}, st);
         } catch (e) { out = { error: e.message }; }
         results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, u.name === 'story_so_far' ? 60000 : 30000) });
@@ -1012,7 +1051,7 @@ function createBookseller(deps) {
     });
     if (!tour && source === 'live') rememberPhrases(userId, answer);
     const follow_ups = [...new Set((Array.isArray(final.follow_ups) ? final.follow_ups : []).map(x => clean(x, 90)).filter(x => x.length >= 4))].slice(0, tour ? 0 : 3);
-    return { reply: { answer, follow_ups, refs, picks, proposed_shelf: shelf, sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
+    return { reply: { answer, follow_ups, refs, picks, proposed_shelf: shelf, files: st.files || [], sources: [...sources].slice(0, 8).map(([url, title]) => ({ url, title })), route: role }, usage, model, escalated, kind };
   }
 
   const tourKey = (context, admin) =>
@@ -1092,6 +1131,7 @@ function createBookseller(deps) {
     runTool,
     findBook,
     storyTool,
+    summariesTool,
     myNotes,
     placeFor,
     recentNote,
@@ -1100,6 +1140,7 @@ function createBookseller(deps) {
     AVATAR_FILE,
     setSetting,
     story,
+    summaries,
     progressOf: userId => story?.progressOf(userId) || null,
   };
 }
@@ -1210,6 +1251,8 @@ function registerBookseller({ app, express = require('express'), requireAuth, re
     if (out.status === 200) { club.saveQuestions(r.read.id, out.body, userOf(req)); return res.json({ questions: club.questionsOf(r.read.id) }); }
     res.status(out.status).json(out.body);
   });
+  // Chapter summaries (2026-12-09): the book page's button, and the PDF.
+  if (B.summaries) require('./chapterSummaries').registerChapterSummaryRoutes({ app, requireAuth, canDownload, summaries: B.summaries });
   // While a recap writes notes for a book's parts: how many are done (the reader's "reading back" line).
   app.get('/api/books-assistant/recap-progress', requireAuth, (req, res) => res.json(B.progressOf(userOf(req)) || {}));
   app.get('/api/books-assistant/avatar', (req, res) => {

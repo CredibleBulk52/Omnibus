@@ -157,3 +157,10 @@
 .bks-as-follow { margin: 2px 0 6px 2px; }
 /* Room under the last thing on the page, so the button never sits on it once you scroll to the end (2026-12 clean-up). */
 body:has(.bks-as-fab) .bks-body::after { content: ''; flex: none; height: 84px; }
+/* A file he offers (2026-12-09: chapter summaries as a PDF). */
+.bks-as-files { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
+.bks-as-file-wrap { display: flex; flex-direction: column; gap: 4px; }
+.bks-as-file { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px; border-radius: 10px; border: 1px solid #E0B46A; background: color-mix(in srgb, #E0B46A 14%, transparent); color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.bks-as-file:hover:not(:disabled) { background: color-mix(in srgb, #E0B46A 24%, transparent); }
+.bks-as-file:disabled { opacity: .6; cursor: default; }
+.bks-as-file-error { font-size: 13px; color: #e0806f; }
