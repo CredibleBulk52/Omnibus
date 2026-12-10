@@ -57,6 +57,34 @@ function parseList(text, n) {
   return lines.length === n ? lines : null;
 }
 
+// The summaries as a tool's input, each with its chapter's number (2026-12-10: a JSON array in the text came back twice
+// in a shape that could not be read for The autumn of dictatorship). A text answer is still read as before.
+const SUMMARIES_TOOL = {
+  name: 'summaries',
+  description: 'The chapter summaries: one entry per chapter, with its number as given.',
+  input_schema: { type: 'object', additionalProperties: false, required: ['summaries'], properties: {
+    summaries: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'summary'], properties: {
+      n: { type: 'integer', description: 'The chapter\'s number as given.' }, summary: { type: 'string' } } } } } },
+};
+// An answer → Map(n → summary): the tool's entries, else a JSON array (strings in order, or { n, summary }), else
+// numbered lines.
+function summariesOf(r) {
+  const out = new Map();
+  const put = (n, v) => { const t = clean(v, 1500); if (Number.isFinite(n) && n > 0 && t) out.set(n, t); };
+  const list = r.tool?.summaries;
+  if (Array.isArray(list)) { list.forEach((x, i) => put(Number(x?.n ?? i + 1), x?.summary)); if (out.size) return out; }
+  const t = String(r.text || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  try {
+    const a = t.indexOf('['), b = t.lastIndexOf(']');
+    const j = JSON.parse(a >= 0 && b > a ? t.slice(a, b + 1) : t);
+    const arr = Array.isArray(j) ? j : Array.isArray(j?.summaries) ? j.summaries : [];
+    arr.forEach((x, i) => put(Number(typeof x === 'object' && x ? x.n ?? i + 1 : i + 1), typeof x === 'string' ? x : x?.summary));
+    if (out.size) return out;
+  } catch { /* numbered lines */ }
+  for (const m of t.matchAll(/(?:^|\n)\s*(\d{1,3})[.)]\s+([\s\S]*?)(?=\n\s*\d{1,3}[.)]\s|$)/g)) put(Number(m[1]), m[2]);
+  return out;
+}
+
 const SUMMARY_RULES = `Each summary: 2 to 4 plain sentences, 40 to 80 words. For non-fiction: the chapter's main argument or subject and its key points. For fiction: what happens and to whom. Write in your own words: never copy sentences from the notes or the book, and quote nothing longer than a few words. Only what the notes say; nothing from outside the book. No headings, no lists, no opinions, no "this chapter…" openings every time.
 Every chapter gets a summary: no empty strings.`;
 
@@ -91,17 +119,18 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
     };
   }
 
-  async function call(system, content, maxTokens, userId, usage) {
+  async function call(system, content, maxTokens, userId, usage, extra = {}) {
     const model = modelFor(NOTE_TASK);
     const res = await ai.request({ model, max_tokens: maxTokens, ...(providerOf(model) === 'anthropic' ? { thinking: { type: 'disabled' } } : {}),
-      system: [{ type: 'text', text: system }], messages: [{ role: 'user', content }] },
+      system: [{ type: 'text', text: system }], messages: [{ role: 'user', content }], ...extra },
       { timeout: 180000, task: NOTE_TASK, source: 'books-summaries' });
     try {
       db.prepare(`INSERT INTO ai_usage (user_id, day, model, input_tokens, output_tokens, model_calls, kind, ok) VALUES (?,?,?,?,?,1,'books-summaries',1)`)
         .run(String(userId || ''), today(), model, res.usage?.input_tokens || 0, res.usage?.output_tokens || 0);
     } catch { /* no usage table (tests) */ }
     usage.input_tokens += res.usage?.input_tokens || 0; usage.output_tokens += res.usage?.output_tokens || 0;
-    return { model, text: (res.content || []).filter(x => x.type === 'text').map(x => x.text).join('\n') };
+    const tool = (res.content || []).find(x => x.type === 'tool_use' && x.name === SUMMARIES_TOOL.name)?.input || null;
+    return { model, tool, stop: res.stop_reason || null, text: (res.content || []).filter(x => x.type === 'text').map(x => x.text).join('\n') };
   }
 
   async function write(bookId, userId) {
@@ -121,23 +150,23 @@ function createChapterSummaries({ db, story, ai, modelFor, logger = null, coverD
       const batch = chapters.slice(i, i + BATCH);
       const system = `You write short chapter summaries of ${head}, for its readers, from private reading notes on each chapter.
 ${SUMMARY_RULES}
-Answer with a JSON array of ${batch.length} strings, one summary per chapter in the order given, and nothing else.`;
-      const content = batch.map((c, k) => `${k + 1}. ${c.label}:\n${c.notes.join('\n')}`).join('\n\n');
-      let list = null, partial = null;
-      for (let attempt = 0; attempt < 2 && !list; attempt++) {
-        const r = await call(system, attempt ? `${content}\n\n(Every one of the ${batch.length} chapters needs its summary; none may be empty.)` : content, 6000, userId, usage);
+Give them with the summaries tool: one entry per chapter, with the chapter's number n as given.`;
+      // Each chapter keeps its number; the ones missing from an answer are asked again, once.
+      let todo = batch.map((c, k) => ({ c, n: k + 1 }));
+      for (let attempt = 0; attempt < 2 && todo.length; attempt++) {
+        const content = todo.map(({ c, n }) => `${n}. ${c.label}:\n${c.notes.join('\n')}`).join('\n\n');
+        const r = await call(system, content, 8000, userId, usage, { tools: [SUMMARIES_TOOL], tool_choice: { type: 'tool', name: SUMMARIES_TOOL.name } });
         model = r.model;
-        const got = parseList(r.text, batch.length);
-        if (got && got.length === batch.length) { if (got.every(Boolean)) list = got; else partial = got; }
+        const got = summariesOf(r);
+        for (const x of todo) if (got.get(x.n)) x.c.summary = got.get(x.n);
+        const missing = todo.filter(x => !x.c.summary);
+        if (missing.length) logger?.warn?.('books-summaries', 'Some chapter summaries missing from the answer', { book: id, asked: todo.length, missing: missing.length, stop: r.stop, tool: !!r.tool, start: String(r.text || JSON.stringify(r.tool || '')).slice(0, 300) });
+        todo = missing;
       }
-      // Still an empty one after asking again: those chapters are left out; none at all is an error.
-      if (!list && partial?.some(Boolean)) list = partial;
-      if (!list) throw Object.assign(new Error(partial ? 'The summaries came back empty. Try again.' : 'The summaries came back in a form Omnibus could not read. Try again.'), { status: 502 });
-      batch.forEach((c, k) => { c.summary = list[k]; });
       job.done = Math.min(chapters.length, i + batch.length);
     }
     chapters = nameUnnamed(chapters.filter(c => c.summary));
-    if (!chapters.length) throw Object.assign(new Error('No chapters with text were found in this book.'), { status: 422 });
+    if (!chapters.length) throw Object.assign(new Error('The summaries came back empty. Try again.'), { status: 502 });
     job.stage = 'overview';
     const r = await call(`You write the opening paragraph of a set of chapter summaries of ${head}: what the whole book is about, in 80 to 120 words of plain sentences, from the chapter summaries given. For non-fiction: its subject, its argument and how it is built. For fiction: the premise, the main characters and where the story goes, ending included. Your own words; no quotations, no opinions, no heading.`,
       chapters.map(c => `${c.label}: ${c.summary}`).join('\n'), 1000, userId, usage);
@@ -276,4 +305,4 @@ function registerChapterSummaryRoutes({ app, requireAuth, canDownload, summaries
   });
 }
 
-module.exports = { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, nameUnnamed, parseList };
+module.exports = { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, nameUnnamed, parseList, summariesOf };

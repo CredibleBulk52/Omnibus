@@ -7,10 +7,12 @@ const http = require('http');
 const express = require('express');
 const Database = require('better-sqlite3');
 const { initBooksSchema } = require('./schema');
-const { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, nameUnnamed, parseList } = require('./chapterSummaries');
+const { createChapterSummaries, registerChapterSummaryRoutes, chaptersFrom, nameUnnamed, parseList, summariesOf } = require('./chapterSummaries');
 const { createBookseller } = require('./bookseller');
 const { initShelvesSchema } = require('./shelfRoutes');
 
+// The chapter numbers a summaries call asks for ("1. Chapter 1:\n…").
+const asked = body => [...String(body.messages[0].content).matchAll(/(?:^|\n\n)(\d+)\. /g)].map(m => Number(m[1]));
 const part = (label, notes, o = {}) => ({ label, notes, cont: false, first: null, storyless: false, ...o });
 
 test('parts become chapters: a part that carries on its chapter joins it; front and back matter is left out', () => {
@@ -29,6 +31,14 @@ test('parts without a chapter name: the pages before the first chapter as one "O
   assert.deepEqual(named.map(c => [c.label, c.notes.length]), [['Opening pages', 2], ['Chapter 1', 1]]);
   const none = nameUnnamed(chaptersFrom([part('part 1 of 3 (from 0%)', 'A.'), part('part 2 of 3 (from 33%)', 'B.'), part('part 3 of 3 (from 66%)', 'C.')]));
   assert.deepEqual(none.map(c => c.label), ['Section 1', 'Section 2', 'Section 3']);
+});
+
+test('an answer is read by chapter number: the tool, a JSON array, objects with n, or numbered lines', () => {
+  const as = m => [...m.entries()];
+  assert.deepEqual(as(summariesOf({ tool: { summaries: [{ n: 2, summary: 'Two.' }, { n: 1, summary: 'One.' }] } })), [[2, 'Two.'], [1, 'One.']]);
+  assert.deepEqual(as(summariesOf({ text: 'Here they are:\n["One.", "Two."]' })), [[1, 'One.'], [2, 'Two.']]);
+  assert.deepEqual(as(summariesOf({ text: '```json\n{"summaries": [{"n": 3, "summary": "Three."}]}\n```' })), [[3, 'Three.']]);
+  assert.deepEqual(as(summariesOf({ text: '1. One thing.\n2. Another thing,\nover two lines.' })), [[1, 'One thing.'], [2, 'Another thing, over two lines.']]);
 });
 
 test('the model\'s list is read from JSON, fenced JSON or numbered lines', () => {
@@ -50,8 +60,9 @@ function setup({ parts } = {}) {
   };
   const ai = { request: async body => {
     calls.push(body);
-    const n = (body.system[0].text.match(/JSON array of (\d+) strings/) || [])[1];
-    return { content: [{ type: 'text', text: n ? JSON.stringify(Array.from({ length: +n }, (_, i) => `Summary of chapter ${i + 1}, in plain words.`)) : 'A novel of the late Roman Republic: Gaius Marius rises.' }], usage: { input_tokens: 1000, output_tokens: 200 } };
+    const ns = asked(body);
+    return body.tools ? { content: [{ type: 'tool_use', name: 'summaries', input: { summaries: ns.map(n => ({ n, summary: `Summary of chapter ${n}, in plain words.` })) } }], usage: { input_tokens: 1000, output_tokens: 200 } }
+      : { content: [{ type: 'text', text: 'A novel of the late Roman Republic: Gaius Marius rises.' }], usage: { input_tokens: 1000, output_tokens: 200 } };
   } };
   const S = createChapterSummaries({ db, story, ai, modelFor: () => 'notes-model', fontDir: os.tmpdir() });
   return { db, S, calls, story, ai };
@@ -71,6 +82,7 @@ test('written on a click, kept per book file, and drawn as a PDF', async () => {
   // Two calls: the chapters (one batch) and the book in brief; short summaries in the model's own words.
   assert.equal(calls.length, 2);
   assert.match(calls[0].system[0].text, /40 to 80 words/);
+  assert.deepEqual(calls[0].tools.map(t => t.name), ['summaries']);
   assert.match(calls[0].system[0].text, /own words/);
   assert.match(calls[0].system[0].text, /a novel \(fiction\)/);
   assert.deepEqual(calls.map(c => c.thinking), [{ type: 'disabled' }, { type: 'disabled' }]);
@@ -88,18 +100,21 @@ test('front and back matter is found by its name or its notes and left out; an e
   const { db } = setup();
   let n = 0;
   const ai = { request: async body => {
-    const k = (body.system[0].text.match(/JSON array of (\d+) strings/) || [])[1];
-    if (!k) return { content: [{ type: 'text', text: 'A study of the Egyptian state under Mubarak.' }], usage: {} };
+    if (!body.tools) return { content: [{ type: 'text', text: 'A study of the Egyptian state under Mubarak.' }], usage: {} };
     n++;
     assert.doesNotMatch(body.system[0].text, /empty string for it/);
-    return { content: [{ type: 'text', text: JSON.stringify(n === 1 ? ['', ''] : ['The state shrinks while capitalism grows.', 'Rent from the canal, oil and aid.']) }], usage: {} };
+    assert.deepEqual(body.tool_choice, { type: 'tool', name: 'summaries' });
+    // First answer: chapter 1 only, as text in an unexpected shape; then the missing one, asked again alone.
+    if (n === 1) return { content: [{ type: 'text', text: '[{"n": 1, "summary": "The state shrinks while capitalism grows."}]' }], usage: {} };
+    assert.deepEqual(asked(body), [2]);
+    return { content: [{ type: 'tool_use', name: 'summaries', input: { summaries: [{ n: 2, summary: 'Rent from the canal, oil and aid.' }] } }], usage: {} };
   } };
   const story = { keyOf: () => 'k', chapterNotes: async () => ({ key: 'k', format: 'pdf', words: 1,
     parts: [part('Chapter 1', 'The shrinking state.', { first: 1 }), part('Chapter 2', 'Rent.', { first: 2 })] }) };
   const S = createChapterSummaries({ db, story, ai, modelFor: () => 'm', fontDir: os.tmpdir() });
   S.start('b1', 'ann');
   const s = await S.wait('b1', 5000);
-  assert.equal(n, 2, 'asked again after an empty answer');
+  assert.equal(n, 2, 'the missing chapter asked again');
   assert.deepEqual(s.list.map(c => c.label), ['Chapter 1', 'Chapter 2']);
 });
 
