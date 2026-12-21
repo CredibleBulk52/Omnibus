@@ -36,7 +36,7 @@ function catalogEvidence(row, book) {
 }
 // Among manual picks, identify the work before comparing its format or source.
 const evidenceRank = { conflict: 0, ambiguous: 1, possible: 2, title: 3, corroborated: 4 };
-function compareReleases(a, b, memberDownloads) {
+function compareReleases(a, b) {
   const eligible = Number(!!b.confident) - Number(!!a.confident);
   if (eligible) return eligible;
   if (!a.confident) {
@@ -45,8 +45,7 @@ function compareReleases(a, b, memberDownloads) {
     if (a.kind === 'audio' && b.kind === 'audio' && !!a.format !== !!b.format) return a.format ? -1 : 1;
   }
   return Number(a.format === 'pdf') - Number(b.format === 'pdf')
-    || (memberDownloads && (Number(b.protocol === 'anna') - Number(a.protocol === 'anna')
-      || Number(b.format === 'epub') - Number(a.format === 'epub')))
+    || Number(b.format === 'epub') - Number(a.format === 'epub')
     || b.score-a.score || b.availability-a.availability;
 }
 module.exports = { catalogEvidence, compareReleases };

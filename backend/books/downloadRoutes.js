@@ -68,7 +68,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     CREATE INDEX IF NOT EXISTS book_catalog_isbn ON books(isbn);
   `);
   // Reconcile legacy AA transfers once so completed files import and incomplete requests find another source.
-  if (!direct.enabled.includes('anna')) db.exec("UPDATE book_download_wanted SET status='tracking',due=0 WHERE protocol='anna' AND status IN ('unconfirmed','transfer-review')");
+  db.exec("UPDATE book_download_wanted SET status='tracking',due=0 WHERE protocol='anna' AND status IN ('unconfirmed','transfer-review')");
   // After an import: what the books pipeline did with it, followed until it is filed and written (2026-11-30, user:
   // "are we logging that so i can tell?"). followed: JSON of the steps already reported; follow_until: ms.
   const wcols = new Set(db.prepare('PRAGMA table_info(book_download_wanted)').all().map(c => c.name));
@@ -188,7 +188,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     return wantedLanguage(follow) || defaultLanguage();
   }
   // query: the person's own search words (Releases, 2026-12-06), for Prowlarr; releases whose title differs are shown, doubted.
-  async function choices(book, browserSearch = null, includeTried = false, language = languageFor(book.id), query = null) {
+  async function choices(book, includeTried = false, language = languageFor(book.id), query = null) {
     // Use the current catalog entry even for audiobook jobs queued before a metadata refresh.
     const work = book.work || workOf(book.id);
     const entry = catalog.get(work);
@@ -223,20 +223,13 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const results = await Promise.allSettled(sources.map(s => s === 'Prowlarr' ? clients.search(book, {query, eligible:r => !blocked(r) && evaluate(r).confident}) : s === 'AudioBookBay' ? abb.search(book,query) : direct.search(s,book,query)));
     const errors = results.flatMap((r,i) => r.status === 'rejected' ? [sources[i]+': '+note(r.reason,'Search unavailable.')] : []);
     // Every source's releases are judged against the language wanted: one in another language is never picked on its own.
-    const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-    if (direct.memberDownloads) {
-      const indexed = new Set(found.filter(r => r.protocol === 'anna').map(r => r.hash));
-      for (const release of found.filter(r => r.protocol === 'libgen')) {
-        if (!/^[a-f0-9]{32}$/.test(release.hash) || indexed.has(release.hash)) continue;
-        indexed.add(release.hash);
-        found.push({...release, id:'anna-'+release.hash, protocol:'anna', listingUrl:direct.archiveRecord?.('anna-'+release.hash), indexer:'Anna’s Archive (LibGen record)'});
-      }
-    }
+    const found = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
+      .filter(r => r.protocol !== 'anna' && !/^anna['’]?s[\s-]+archive\b/i.test(r.indexer || ''));
     const initial = found.map(evaluate);
     if (abb.inspect && !initial.some(r => r.confident && !blocked(r))) {
       const inspectable = initial.filter(r => r.provider === 'audiobookbay' && !r.format && !r.otherLanguage && !blocked(r)
         && ['title','corroborated'].includes(r.titleEvidence) && r.decision === 'review')
-        .sort((a,b) => compareReleases(a,b,false)).slice(0,2);
+        .sort(compareReleases).slice(0,2);
       await Promise.all(inspectable.map(async candidate => {
         const original = found.find(r => r.id === candidate.id);
         try {
@@ -249,8 +242,8 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       }));
     }
     const rows = found.map(evaluate)
-      .sort((a,b) => compareReleases(a,b,direct.memberDownloads));
-    if (!rows.length && errors.length && !browserSearch) throw Error(errors.join(' '));
+      .sort(compareReleases);
+    if (!rows.length && errors.length) throw Error(errors.join(' '));
     for (const row of rows) releases.set(book.id + '/' + row.id, row);
     const choices = rows.filter(r => !blocked(r));
     if (includeTried) choices.push(...rows.filter(r => blocked(r)).map(r => ({...r,previouslyTried:true})));
@@ -317,8 +310,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       evidence, confirmed:null, review_files:null, cleaned:null, progress_at:null });
     try {
       const clientId = await (direct.handles(release.protocol) ? direct : clients).submit(release, token);
-      update(book.id, 'tracking', release.protocol === 'anna' ? 'Queued at Anna’s Archive.' : 'Sent to the download client.',
-        release.protocol === 'anna' ? 0 : 15000, { client_id: clientId || null });
+      update(book.id, 'tracking', 'Sent to the download client.', 15000, { client_id: clientId || null });
     } catch { update(book.id, 'tracking', 'Checking whether the client received this release.', 15000); }
   }
   async function run(row) {
@@ -372,6 +364,13 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       }
       if (transfer.blocked) return update(row.id,'transfer-review',transfer.error,0);
       if (transfer.failed) {
+        if (row.protocol === 'anna') {
+          const manual = row.manual_only || JSON.parse(row.evidence)?.selection === 'manual';
+          update(row.id, manual ? 'pick-release' : 'wanted', manual ? 'Source retired. Choose another release.' : 'Source retired. Looking for another release.', 0,
+            {protocol:null,token:null,client_id:null,release_id:null,release_title:null,evidence:null,progress:0});
+          await direct.discard(row.token);
+          return;
+        }
         if (JSON.parse(row.evidence)?.selection === 'manual') {
           if (direct.handles(row.protocol)) return update(row.id,'transfer-review',transfer.error || 'Retry the selected release or choose another.',0);
           db.prepare('INSERT OR IGNORE INTO book_download_bad VALUES (?,?)').run(row.id,row.release_id);
@@ -624,8 +623,7 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       (SELECT json_group_array(name) FROM (SELECT name FROM book_download_reasons WHERE work=w.id ORDER BY name)) AS reasons
       FROM book_download_wanted w ${scope} ORDER BY updated DESC`).all().map(({token,language,manual_only,...row}) => ({
         ...row, manual: !!manual_only, book:JSON.parse(row.book), language:{ own: wantedLanguage(language), wanted: row.status === 'imported' ? null : languageFor(row.id) }, reasons:JSON.parse(row.reasons), evidence:JSON.parse(row.evidence), review_files:JSON.parse(row.review_files) || [],
-      ...(row.protocol === 'anna' && row.status === 'tracking' ? {transfer:direct.snapshot?.(token)} : {}),
-      ...(row.protocol === 'anna' && row.status === 'transfer-review' ? {archiveRecord:direct.archiveRecord?.(row.release_id)} : {})
+        ...(row.protocol === 'libgen' && row.status === 'tracking' ? {transfer:direct.snapshot?.(token)} : {})
       }));
   }));
   // Live progress for the Downloads page (2026-12-03; user: smooth, like comics): the clients asked now for each job they
@@ -648,13 +646,12 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   app.get(api + '/activity', logAccess, handle(() => db.prepare('SELECT * FROM book_download_events ORDER BY seq DESC LIMIT 200').all()));
   app.get(api + '/:id/releases', access, handle(async req => {
     const book = bookOf(req.params.id);
-    const browserSearch = req.query.details === '1' && direct.archiveSearch?.(book);
     // language: look under another language than the book's own (the Releases filter); 'any' shows every release unjudged.
     const asked = wantedLanguage(req.query.language);
     const query = typeof req.query.q === 'string' && req.query.q.trim().length >= 2 ? req.query.q.trim().slice(0, 200) : null;
-    const list = await choices(book,browserSearch,req.query.details === '1',asked || languageFor(book.id),query);
+    const list = await choices(book,req.query.details === '1',asked || languageFor(book.id),query);
     const rows = list.map(({url,hash,...release}) => release);
-    return req.query.details === '1' ? { rows,warnings:list.warnings,...(browserSearch ? {browserSearch} : {}),
+    return req.query.details === '1' ? { rows,warnings:list.warnings,
       language:{ wanted:list.language, own:wantedLanguage(read(book.id)?.language), default:defaultLanguage(), options:LANGUAGE_OPTIONS } } : rows;
   }));
   // Not this one (2026-12-06): a release set aside for this book is never picked on its own and shows under Hidden;
@@ -714,24 +711,11 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
     const id = req.params.id, book = bookOf(id), row = read(id);
     if (owned(book)) throw fault(kindOf(book) === 'audio' ? 'This audiobook is already in your library.' : 'This ebook is already in your library.');
     if (busy.has(id) || (row && row.status !== 'imported' && !editable.has(row.status))) throw fault('This request is already active. Refresh Wanted.');
-    const release = req.body?.archiveRecord ? direct.browserRelease(book, req.body.archiveRecord, req.body.format) : releases.get(id + '/' + String(req.body?.release));
+    const release = releases.get(id + '/' + String(req.body?.release));
     if (!release) throw fault('Refresh Releases before choosing a download.');
     add(book); busy.add(id);
     try { await grab(book, release); } finally { busy.delete(id); }
     return { ok: true, status:read(id).status };
-  }));
-  app.post(api + '/:id/archive-file', access, handle(async req => {
-    const row = read(req.params.id);
-    if (!row || row.protocol !== 'anna' || row.status !== 'transfer-review' || busy.has(row.id)
-      || req.headers['x-omnibus-release'] !== row.release_id || !req.is('application/octet-stream')) {
-      throw fault('Refresh the queue and choose a file for the current Anna’s Archive release.');
-    }
-    busy.add(row.id);
-    try {
-      await direct.attach(row.token,req,Number(req.headers['content-length']));
-      update(row.id,'tracking','Browser download verified. Ready to import.',0);
-    } finally { busy.delete(row.id); }
-    return {ok:true};
   }));
   app.post(api + '/:id/confirm-file', access, handle(req => {
     const row = read(req.params.id), key = req.body?.file;
@@ -846,4 +830,3 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
   return { tick, monitor, wantLibrary };
 }
 module.exports = { registerBookDownloads };
-

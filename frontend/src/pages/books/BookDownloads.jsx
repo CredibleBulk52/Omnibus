@@ -14,11 +14,11 @@ const api = '/api/book-downloads';
 const labels = { wanted: 'Wanted', review: 'Choose release', setup: 'Check connection', tracking: 'With client', unconfirmed: 'Check client', importing: 'Importing', 'transfer-review': 'Check transfer', 'import-review': 'Check import', imported: 'In library' };
 labels['pick-release'] = 'Choose another release';
 const changeable = ['wanted', 'setup', 'review', 'import-review','transfer-review','pick-release'];
-const clientName = p => ({ torrent:'qBittorrent', usenet:'SABnzbd', anna:'Direct download', libgen:'Direct download' })[p] || p;
+const clientName = p => ({ torrent:'qBittorrent', usenet:'SABnzbd', libgen:'Direct download' })[p] || p;
 const queueStates = ['tracking','unconfirmed','importing','import-review','transfer-review'];
 const needsAttention = new Set(['review','setup','unconfirmed','import-review','transfer-review','pick-release']);
-const methodName = { torrent: 'Torrent', usenet: 'NZB', anna: 'Direct download', libgen: 'Direct download' };
-const directName = { anna: 'Anna’s Archive', libgen: 'LibGen' };
+const methodName = { torrent: 'Torrent', usenet: 'NZB', libgen: 'Direct download' };
+const directName = { libgen: 'LibGen' };
 // Find a book's "More options" (2026-11-30): the fields the server's /find takes besides q.
 const OPTION_FIELDS = [['title', 'Title'], ['author', 'Author'], ['isbn', 'ISBN'], ['series', 'Series'], ['publisher', 'Publisher'], ['yearFrom', 'Published from'], ['yearTo', 'Published to']];
 const LANGUAGES = [['', 'Any language'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ru', 'Russian'], ['ja', 'Japanese'], ['zh', 'Chinese']];
@@ -249,7 +249,7 @@ function JobStatus({ job, inQueue, live = null }) {
   const tracking = job.status === 'tracking';
   const transfer = tracking && job.transfer;
   if (transfer) {
-    const labels = {waiting:'Archive wait', retrying:'Automatic retry scheduled', resolving:'Finding an archive partner',
+    const labels = {retrying:'Automatic retry scheduled',
       connecting:'Connecting to file server', downloading:'Downloading', verifying:'Verifying file checksum'};
     const downloading = transfer.phase === 'downloading';
     const percent = downloading && transfer.total > 0 ? Math.min(100, Math.floor(transfer.bytes*100/transfer.total)) : null;
@@ -315,15 +315,15 @@ export default function BookDownloads() {
     try {
       const [list, follows, activity] = await Promise.all([getJson(api+'?current=1'),queueOnly === true ? null : getJson(api+'/monitor'),tab === 'Logs' ? getJson(api+'/activity') : []]);
       if (n === listSeq.current) { setJobs(list); if (follows) setGroups(follows); setEvents(activity); setQueueError(''); }
-      return tab === 'Queue' && list.some(job => job.protocol === 'anna' && job.status === 'tracking');
+      return tab === 'Queue' && list.some(job => job.protocol === 'libgen' && job.status === 'tracking');
     }
     catch (e) { if (n === listSeq.current) setQueueError(e.message); }
   }, [tab]);
   useEffect(() => {
     let stopped = false, timer;
     async function poll(queueOnly = false) {
-      const activeArchive = await refresh(queueOnly);
-      if (!stopped) timer = setTimeout(() => poll(activeArchive), activeArchive ? 2500 : 10000);
+      const activeDirect = await refresh(queueOnly);
+      if (!stopped) timer = setTimeout(() => poll(activeDirect), activeDirect ? 2500 : 10000);
     }
     poll();
     return () => { stopped = true; clearTimeout(timer); listSeq.current++; };
@@ -374,7 +374,6 @@ export default function BookDownloads() {
           book,
           q,
           rows: result.rows,
-          browserSearch: result.browserSearch,
           warnings: result.warnings,
           language: result.language?.wanted || language,
           info: result.language,
@@ -427,17 +426,6 @@ export default function BookDownloads() {
       (job.evidence?.selection === 'manual' ? 'waits for you to choose another release.' : 'looks for another release.'),confirmLabel:'Reject release',danger:true})) {
       await act(job.book,'reject',null,{release:job.release_id});
     }
-  }
-  async function attach(job, file) {
-    if (!file) return;
-    if (file.size > 512 * 1024 * 1024) { setError('Choose an ebook under the 512 MB transfer limit.'); return; }
-    setWorking(true); setError(''); setNotice('');
-    try {
-      await getJson(api + '/' + job.id + '/archive-file', {method:'POST', body:file,
-        headers:{'Content-Type':'application/octet-stream','X-Omnibus-Release':job.release_id}});
-      setNotice('File verified. Queued for import.'); await refresh();
-    } catch (err) { setError(err.message); }
-    finally { setWorking(false); }
   }
   // Search all now (comics' Scan & grab) and Grab on its own (2026-12-06).
   async function searchAll() {
@@ -624,41 +612,6 @@ export default function BookDownloads() {
             </>
           );
         })()}
-        {picker.browserSearch && (
-          <details open={picker.rows.length === 0 || undefined}>
-            <summary>Find a release in your browser</summary>
-            <p>
-              <a href={picker.browserSearch} target="_blank" rel="noreferrer">
-                Search Anna’s Archive for {book.title} ↗
-              </a>
-            </p>
-            <form
-              className="bks-dl-actions"
-              onSubmit={e => {
-                e.preventDefault();
-                const fields = new FormData(e.currentTarget);
-                act(book, 'grab', null, { archiveRecord: fields.get('record'), format: fields.get('format') });
-              }}
-            >
-              <label>
-                Archive record URL <input name="record" type="url" required placeholder="https://…/md5/…" />
-              </label>
-              <label>
-                File format{' '}
-                <select name="format">
-                  {['epub', 'azw3', 'mobi', 'pdf'].map(f => (
-                    <option key={f} value={f}>
-                      {f.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button className="bks-btn" disabled={working}>
-                Queue archive release
-              </button>
-            </form>
-          </details>
-        )}
       </section>
     );
   }
@@ -1003,27 +956,6 @@ export default function BookDownloads() {
                         <JobStatus job={job} inQueue={tab === 'Queue'} live={live[job.id] || null} />
                         <div className="bks-dl-actions">
                           {job.book_id && view(job.book_id)}
-                          {job.archiveRecord && (
-                            <div>
-                              <a href={job.archiveRecord} target="_blank" rel="noreferrer">
-                                Open release in Anna’s Archive ↗
-                              </a>
-                              <p>Complete the download in your browser, then attach the file to this request.</p>
-                              <label>
-                                Attach downloaded ebook{' '}
-                                <input
-                                  type="file"
-                                  accept=".epub,.pdf,.azw3,.mobi"
-                                  disabled={working}
-                                  onChange={e => {
-                                    const file = e.target.files[0];
-                                    e.target.value = '';
-                                    attach(job, file);
-                                  }}
-                                />
-                              </label>
-                            </div>
-                          )}
                           {/* One gold button per row: the next step (2026-12-06, mockup). */}
                           {job.status === 'import-review' && button('Reject release', () => rejectRelease(job), true)}
                           {changeable.includes(job.status) &&

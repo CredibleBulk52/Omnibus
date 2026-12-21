@@ -134,9 +134,9 @@ test('author monitoring leaves the backlist unselected and sends only the chosen
 });
 
 
-test('Queue shows AA retry timing and measured or unknown transfer size', async () => {
+test('Queue shows LibGen retry timing and measured or unknown transfer size', async () => {
   const book = {id:'work1',title:'Winter Sea',authors:['Rae Winter']};
-  const job = {id:book.id,book,status:'tracking',protocol:'anna',message:'Downloading'};
+  const job = {id:book.id,book,status:'tracking',protocol:'libgen',message:'Downloading'};
   const host = document.createElement('div'), root = createRoot(host);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   vi.stubGlobal('fetch',vi.fn(async url=>({ok:true,json:async()=>url.endsWith('?current=1') ? [job] : []})));
@@ -156,44 +156,6 @@ test('Queue shows AA retry timing and measured or unknown transfer size', async 
     expect(host.querySelector('progress').hasAttribute('value')).toBe(false);
     expect(host.textContent).toContain('2 KB received');
   } finally {act(()=>root.unmount()); vi.unstubAllGlobals();}
-});
-
-test('when archive search needs a browser, a reader can queue the chosen record and attach its file', async () => {
-  const book = {id:'work1',title:'Winter Sea',authors:['Rae Winter']};
-  const record = 'https://archive.test/md5/'+'a'.repeat(32);
-  let job = {id:book.id,book,status:'review'}, attached;
-  const rootHost = document.createElement('div'), root = createRoot(rootHost);
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
-  vi.stubGlobal('fetch',vi.fn(async (url, opts) => {
-    let data;
-    if (url.endsWith('?current=1')) data = [job];
-    else if (url.endsWith('/monitor')) data = [];
-    else if (url.endsWith('/releases?details=1')) data = {rows:[],warnings:['Browser verification required'],browserSearch:'https://archive.test/search?q=Winter'};
-    else if (url.endsWith('/grab')) {
-      expect(JSON.parse(opts.body)).toEqual({archiveRecord:record,format:'epub'});
-      job = {...job,status:'transfer-review',protocol:'anna',archiveRecord:record,release_id:'anna-'+'a'.repeat(32)};
-      data = {status:job.status};
-    } else if (url.endsWith('/archive-file')) {
-      expect(opts.headers['X-Omnibus-Release']).toBe(job.release_id);
-      attached = opts.body; job = {...job,archiveRecord:null,status:'tracking'}; data = {ok:true};
-    }
-    return {ok:true,json:async()=>data};
-  }));
-  try {
-    await act(async()=>root.render(<MemoryRouter initialEntries={['/books/downloads?tab=wanted']}><BookDownloads /></MemoryRouter>));
-    await act(async()=>[...rootHost.querySelectorAll('button')].find(b=>b.textContent==='Releases').click());
-    const form = rootHost.querySelector('details[open] form');
-    expect(form).toBeTruthy();
-    form.elements.record.value = record;
-    await act(async()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
-    expect(rootHost.querySelector('a[target="_blank"]').href).toBe(record);
-    const file = new File(['fixture'],'Winter Sea.epub');
-    const upload = rootHost.querySelector('input[type="file"]');
-    Object.defineProperty(upload,'files',{value:[file]});
-    await act(async()=>upload.dispatchEvent(new Event('change',{bubbles:true})));
-    expect(attached).toBe(file);
-    expect(rootHost.textContent).toContain('Queued for import');
-  } finally { act(()=>root.unmount()); vi.unstubAllGlobals(); }
 });
 
 test('a followed author shows a photo; each book shows its cover and opens its description on a click', async () => {

@@ -85,15 +85,6 @@ export default function EbookDownloadConnections() {
         <div className="settings-two-col">
           {config.fields.books_abb_url && field('books_abb_url', 'AudioBookBay HTTPS origin', 'Use https://audiobookbay.lu to search audiobook torrents and send them to your qBittorrent audiobook category.')}
           {field('books_libgen_url', 'LibGen HTTPS origin')}
-          {field('books_aa_url', 'Anna’s Archive HTTPS origin')}
-          <div className="form-group">
-            <label className="form-label" htmlFor="connection-books_aa_key">Anna’s Archive member key</label>
-            <input className="form-input" id="connection-books_aa_key" type="password" autoComplete="new-password"
-              disabled={busy} value={draft.books_aa_key || ''} onChange={e => edit('books_aa_key', e.target.value || undefined)} />
-            <small className="form-hint">{config.fields.books_aa_key?.source} · The member key is sent to the configured Anna’s Archive origin for fast downloads.</small>
-            {config.fields.books_aa_key?.configured && <button type="button" className="adm-btn" disabled={busy}
-              onClick={() => edit('books_aa_key', '')}>{draft.books_aa_key === '' ? 'Removal pending' : 'Remove saved key'}</button>}
-          </div>
         </div>
       </details>
       <div className="a-flex a-ai-c a-gap-10 a-mt-8">
