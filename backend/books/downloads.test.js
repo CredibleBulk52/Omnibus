@@ -345,3 +345,14 @@ test('ebook and audiobook promotion distinguishes an Eragon single from a full-s
   assert.equal(packLabel('The Complete Roman Army - Adrian Goldsworthy', {title:'The Complete Roman Army'}), false);
   assert.equal(packLabel('The Complete Collection [EPUB]', {title:'The Complete Collection'}), false);
 });
+
+test('LibGen corroborates an omitted subtitle with a matching edition and middle initial', () => {
+  const book = {title:'African Dominion',authors:['Michael Gomez']};
+  const row = (id, suffix, isbn, author) => '<tr><td><a href="edition.php?id='+id+'">African Dominion'+suffix+'</a> '+isbn+
+    '</td><td>'+author+'</td><td>epub</td><td><a href="ads.php?md5='+String(id).repeat(32)+'">1</a></td></tr>';
+  const html = row(1, ': A New History', '9780691177427', 'Michael A. Gomez')
+    + row(2, '', '9780691177427', 'Gomez, Michael A.')
+    + row(3, ': Another Work', '9780691196824', 'Michael A. Gomez')
+    + row(4, '', '9780691177427', 'Matthew A. Gomez');
+  assert.deepEqual(parseResults('libgen',html,book).map(r => r.confident),[true,true,false,false]);
+});

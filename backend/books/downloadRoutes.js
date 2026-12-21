@@ -343,9 +343,10 @@ function registerBookDownloads({ app, db, access, logAccess = access, metadata, 
       if (setupMessage) return update(row.id, 'setup', setupMessage, 0);
       const [wait, when, searches] = nextSearch(row);
       // Torrents held back only for their seeders (fewer than 5, or none reported): said plainly (2026-12-02).
-      const seedsOnly = list.length > 0 && list.every(r => !r.confident) && list.some(r => r.doubts?.length && r.doubts.every(d => /seeder/.test(d)));
+      const seedsOnly = list.length > 0 && list.every(r => r.protocol === 'torrent' && r.fewSeeders && r.doubts?.length && r.doubts.every(d => /seeder/.test(d)));
       // Held back only for their language (2026-12-02): said plainly, with the languages found.
-      const others = [...new Set(list.filter(r => r.otherLanguage && r.doubts.length === 1).map(r => r.languageName).filter(Boolean))];
+      const others = list.every(r => r.otherLanguage && r.languageName && r.doubts.length === 1)
+        ? [...new Set(list.map(r => r.languageName))] : [];
       return update(row.id, list.length ? 'review' : 'wanted', seedsOnly ? `Only torrents with few seeders so far. Choose one in Releases, or wait. Searching again ${when}.`
         : others.length ? `Only ${others.join(', ')} releases so far; ${languageName(list.language)} is wanted. Choose one in Releases, or wait. Searching again ${when}.`
         : list.length ? `Choose a release to confirm the match. Searching again ${when}.` : `No matching release yet. Checking again ${when}.`, wait, { searches });

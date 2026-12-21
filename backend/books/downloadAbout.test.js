@@ -104,8 +104,10 @@ test('the wanted scan leaves a thin torrent for a person and sends a well-seeded
   const db = new Database(':memory:'); t.after(() => db.close()); initBooksSchema(db);
   const book = { id: 'b1', title: 'Moon Library', authors: ['Alex Smith'], isbns: [] };
   let seeders = 2;
+  const directRows = [];
   const sent = [];
   const worker = registerBookDownloads({ app: express(), db, startWorker: false, access: (q, s, n) => n(), metadata: { afterScan: () => 'started', lookup: { sources: {} } },
+    direct: { enabled:['libgen'], search:async () => directRows, handles:p => p === 'libgen', reap:async () => {} },
     getSetting: () => null, clients: { prepare: async () => {}, submit: async release => { sent.push(release.seeders); return 'c1'; },
       search: async () => rankReleases(book, [{ title: 'Moon Library Alex Smith EPUB', indexer: 'Test', size: 123456, protocol: 'torrent', downloadUrl: 'https://example.invalid/r', seeders }]) } });
   db.prepare("INSERT INTO book_download_wanted (id,book,status,due,updated) VALUES ('b1',?,'wanted',0,0)").run(JSON.stringify(book));
@@ -113,6 +115,10 @@ test('the wanted scan leaves a thin torrent for a person and sends a well-seeded
   let row = db.prepare("SELECT * FROM book_download_wanted WHERE id='b1'").get();
   assert.equal(row.status, 'review'); assert.match(row.message, /^Only torrents with few seeders so far\. Choose one in Releases, or wait\./);
   assert.deepEqual(sent, []);
+  directRows.push({id:'direct',protocol:'libgen',title:'Moon Library',format:'epub',confident:false,titleEvidence:'ambiguous'});
+  db.exec('UPDATE book_download_wanted SET due=0');
+  await worker.tick();
+  assert.match(db.prepare("SELECT message FROM book_download_wanted WHERE id='b1'").get().message,/Choose a release to confirm/);
   seeders = 6;
   db.exec('UPDATE book_download_wanted SET due=0'); await worker.tick();
   row = db.prepare("SELECT * FROM book_download_wanted WHERE id='b1'").get();

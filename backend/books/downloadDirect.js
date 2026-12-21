@@ -11,7 +11,7 @@ const { norm, formats } = require('./downloadClients');
 
 const LIMIT = 512 * 1024 * 1024;
 const plain = html => html.replace(/<(?:[^>'"]|"[^"]*"|'[^']*')*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();
-const { normalizePerson } = require('./standard');
+const { normalizePerson, isbnsInText } = require('./standard');
 const names = { libgen:'LibGen' };
 const retryDelays = [15000, 60000, 180000];
 const retryableNetwork = new Set(['ECONNRESET','ECONNABORTED','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','ERR_CANCELED','EAI_AGAIN','ENOTFOUND','ECONNREFUSED','ENETUNREACH','ERANGE']);
@@ -27,6 +27,16 @@ function retryAfter(header, time) {
 
 function parseResults(provider, html, book) {
   const items = [];
+  const verifiedIsbns = new Set(book.isbns || []);
+  const subtitled = [];
+  const authors = new Set(book.authors.map(a => norm(normalizePerson(a)?.name)).filter(Boolean));
+  function matchesAuthor(name) {
+    if (authors.has(name)) return true;
+    const parts = name.split(' ');
+    return parts.length === 3 && parts.every(p => /^\p{L}+$/u.test(p))
+      && parts[1].length === 1 && parts[0].length > 1 && parts[2].length > 1
+      && authors.has(parts[0]+' '+parts[2]);
+  }
   const chunks = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
   for (const chunk of chunks) {
     const hash = chunk.match(/(?:\/md5\/|[?&]md5=)([a-f0-9]{32})/i)?.[1]?.toLowerCase();
@@ -41,20 +51,35 @@ function parseResults(provider, html, book) {
       .filter(m => /\bhref\s*=\s*["'](?:[^"'?#]*\/)?edition\.php\?id=\d+/i.test(m[1])).map(m => plain(m[2]));
     const expected = new Set([norm(book.title), norm([book.title, book.subtitle].filter(Boolean).join(' '))]);
     const titles = editionTitles.length ? editionTitles : fields;
-    const authors = new Set(book.authors.map(a => norm(normalizePerson(a)?.name)).filter(Boolean));
     const matchesTitle = t => {
       if (expected.has(norm(t))) return true;
       const byline = t.match(/:\s*([^:]+)$/);
       return byline && expected.has(norm(t.slice(0,byline.index))) && authors.has(norm(byline[1]));
     };
-    const confident = titles.some(matchesTitle) && fields.some(field => !expected.has(norm(field))
+    const authorMatches = fields.some(field => !expected.has(norm(field))
       && field.split(/\s*[;|]\s*/).some(person => {
         const credit = normalizePerson(person);
-        return credit?.role === 'author' && authors.has(norm(credit.name));
+        return credit?.role === 'author' && matchesAuthor(norm(credit.name));
       }));
+    const confident = titles.some(matchesTitle) && authorMatches;
+    const isbns = isbnsInText(label);
+    if (confident) for (const isbn of isbns) verifiedIsbns.add(isbn);
     items.push({ id:provider+'-'+hash, hash, protocol:provider, format, title:label.slice(0,400), indexer:names[provider],
       listingTitle:titles.find(matchesTitle) || editionTitles[0] || null, titleEvidence:confident ? 'corroborated' : 'ambiguous',
       confident, score:(confident ? 1100 : 90) + (4-formats.indexOf(format))*12, availability:0 });
+    const title = editionTitles[0];
+    if (!confident && authorMatches && !book.subtitle && title?.includes(':')
+        && norm(title.split(':')[0]) === norm(book.title)) {
+      subtitled.push({row:items.at(-1),isbns});
+    }
+  }
+  // Only exact listings seed the ISBN set, regardless of the order of the results.
+  for (const {row,isbns} of subtitled) {
+    if (!isbns.some(isbn => verifiedIsbns.has(isbn))) continue;
+    row.confident = true;
+    row.titleEvidence = 'corroborated';
+    row.score += 1100 - 90;
+    row.why = ['title, author and edition ISBN match'];
   }
   return [...new Map(items.map(r => [r.id,r])).values()];
 }
