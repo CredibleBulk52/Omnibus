@@ -252,7 +252,7 @@ test('LibGen follows a public CDN and validates the next redirect before fetchin
   assert.deepEqual(await fs.readFile((await settle()).file),bytes);
 });
 
-test('an interrupted direct download stays available for retry', async t => {
+test('an interrupted direct download keeps partial bytes for scheduled retry', async t => {
   const root = await fs.mkdtemp(path.join(tmpdir(),'broken-file-stream-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const db = new Database(':memory:'); t.after(()=>db.close());
@@ -269,14 +269,14 @@ test('an interrupted direct download stays available for retry', async t => {
   direct.submit({hash:'a'.repeat(32),protocol:'libgen',format:'epub'},token);
   for (let i=0;i<100;i++) {
     const result = await direct.poll({token});
-    if (result.blocked) {
-      assert.match(result.error,/LibGen transfer was interrupted.*Retry transfer/);
+    if (direct.snapshot(token)?.phase === 'retrying') {
+      assert.match(result.message,/LibGen file stream at mirror.test was interrupted.*Retry 1 of 3/);
       assert.deepEqual(await fs.readdir(path.join(root,token)),['transfer.part']);
       return;
     }
     await new Promise(resolve=>setTimeout(resolve,5));
   }
-  assert.fail('Interrupted transfer did not enter review');
+  assert.fail('Interrupted transfer did not schedule a retry');
 });
 
 test('LibGen 500s report the failing stage, persist the pause per book and stop after three retries', async t => {
@@ -303,4 +303,19 @@ test('LibGen 500s report the failing stage, persist the pause per book and stop 
   await direct.poll({token}); await new Promise(resolve => setImmediate(resolve));
   assert.equal((await direct.poll({token})).blocked,true);
   assert.equal(calls,4);
+});
+
+test('a LibGen release page timeout retries the same request after restart',async t => {
+  const db = new Database(':memory:'); t.after(()=>db.close());
+  let time = 1000;
+  const token = 'omnibus-book-' + randomUUID();
+  const make = () => createDirect({db, now:()=>time, env:{BOOKS_LIBGEN_URL:'https://library.test'},
+    http:{get:async () => { throw Object.assign(Error('timeout'),{code:'ECONNABORTED'}); }}});
+  const direct = make();
+  direct.submit({protocol:'libgen',format:'epub',hash:'a'.repeat(32)},token);
+  await direct.poll({token});
+  await new Promise(resolve=>setImmediate(resolve));
+  const restarted = make();
+  assert.match((await restarted.poll({token})).message,/release page at library.test timed out.*Retry 1 of 3/);
+  assert.equal(restarted.snapshot(token).until,time+15000);
 });

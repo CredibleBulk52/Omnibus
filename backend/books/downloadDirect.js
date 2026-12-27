@@ -123,7 +123,16 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
         error.libgenFailure = 'LibGen ' + stage + ' at ' + new URL(url).hostname + ' returned HTTP 500.';
         throw error;
       }
-      if (![429, 503].includes(error.response?.status)) throw error;
+      if (![429, 503].includes(error.response?.status)) {
+        if (transient(error)) {
+          const reason = error.response ? 'returned HTTP ' + error.response.status
+            : ['ETIMEDOUT','ECONNABORTED'].includes(error.code) ? 'timed out'
+            : 'connection failed (' + (error.code || 'interrupted') + ')';
+          error.libgenFailure = 'LibGen ' + stage + ' at ' + new URL(url).hostname + ' ' + reason + '.';
+          if (stage === 'search') error.message = error.libgenFailure;
+        }
+        throw error;
+      }
       error.response.data?.destroy?.();
       const prior = sourcePause.get(key);
       const time = now();
@@ -179,7 +188,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     const { provider,hash,token } = row;
     const base = origin(provider);
     let lastError;
-    const response = await libgenGet(base+'/ads.php',{ ...opts,params:{ md5:hash }, responseType:'text' }, 'release page');
+    const response = await libgenGet(base+'/ads.php',{ ...opts,timeout:45000,params:{ md5:hash }, responseType:'text' }, 'release page');
     const links = [...String(response.data).matchAll(/href=["']((?:[^"']*\/)?get\.php\?[^"']+)["']/gi)].map(m => m[1].replace(/&amp;/gi,'&'));
     if (!links?.length) throw Error(names[provider]+' did not return a file link.');
     state(token,'fetching');
@@ -188,7 +197,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
         active.set(token,{phase:'connecting'});
         try { await fetchFile(row,raw,base); return; }
         catch (error) {
-          if (error.sourcePaused || error.libgenFailure) throw error;
+          if (error.sourcePaused || error.response?.status === 500) throw error;
           lastError = error;
           if (!transient(error) || attempt === 1) break;
           await new Promise(resolve => setTimeout(resolve,350));
@@ -230,7 +239,14 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       }
       const start = res.status === 206 ? offset : 0;
       const total = res.status === 206 ? Number(res.headers['content-range'].split('/')[1]) : Number(res.headers['content-length']);
-      await saveFile(row,res.data,total,start);
+      try {
+        await saveFile(row,res.data,total,start);
+      } catch (error) {
+        if (transient(error) && error.code !== 'ERANGE') {
+          error.libgenFailure = 'LibGen file stream at ' + url.hostname + ' was interrupted (' + (error.code || 'aborted') + ').';
+        }
+        throw error;
+      }
       return;
     }
     throw Error('Too many file redirects.');
@@ -244,7 +260,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
     return null;
   }
   function report(info) {
-    const messages = {connecting:'Connecting to file server', downloading:'Downloading', verifying:'Verifying file checksum'};
+    const messages = {resolving:'Opening LibGen release page', connecting:'Connecting to file server', downloading:'Downloading', verifying:'Verifying file checksum'};
     const progress = info.total > 0 ? Math.min(99,Math.floor(info.bytes*100/info.total)) : 0;
     return {progress,message:messages[info.phase]};
   }
@@ -283,7 +299,7 @@ function createDirect({ db, getSetting, env = process.env, http = axios, now = D
       return report(pending);
     }
     if (active.size < 2) {
-      const starting = {phase:'connecting'};
+      const starting = {phase:'resolving'};
       active.set(row.token,starting);
       if (row.state !== 'waiting') state(row.token,'fetching');
       if (row.provider === 'libgen') libgenActive = true;

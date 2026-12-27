@@ -249,7 +249,7 @@ function JobStatus({ job, inQueue, live = null }) {
   const tracking = job.status === 'tracking';
   const transfer = tracking && job.transfer;
   if (transfer) {
-    const labels = {retrying:'Automatic retry scheduled',
+    const labels = {resolving:'Opening LibGen release page', retrying:'Automatic retry scheduled',
       connecting:'Connecting to file server', downloading:'Downloading', verifying:'Verifying file checksum'};
     const downloading = transfer.phase === 'downloading';
     const percent = downloading && transfer.total > 0 ? Math.min(100, Math.floor(transfer.bytes*100/transfer.total)) : null;
